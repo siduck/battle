@@ -42,6 +42,7 @@ pub var touch_ads: f32 = 0.95;
 pub var touch_assist: f32 = 0.5;
 
 pub var player_name: [16]u8 = @splat(0);
+pub var frozen = false;
 
 pub const crosshair_styles = [_][:0]const u8{ "Classic", "Dot", "Circle", "Cross" };
 pub const crosshair_names = [_][:0]const u8{ "White", "Green", "Yellow", "Cyan", "Red" };
@@ -278,6 +279,8 @@ fn retune() void {
 }
 
 pub fn save() void {
+    if (frozen) return;
+
     const path = writePath() orelse return;
     var buf: [2048]u8 = undefined;
     var len: usize = 0;

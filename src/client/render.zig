@@ -1,5 +1,6 @@
 const std = @import("std");
 const pvs = @import("pvs.zig");
+const occlude = @import("occlude.zig");
 const rl = @import("raylib");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
@@ -692,6 +693,7 @@ fn mark(i: usize) void {
 
 pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: Game, v: View, dt: f32) void {
     mark(0);
+
     r.ambientBoost(if (indoors(v.eye)) 1.8 else 1);
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
@@ -731,6 +733,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         if (gap > 90 or (gap > 3 and (!gfx.sphereVisible(d.pos, 1.5) or !pvs.visible(v.eye, d.pos, 1)))) continue;
 
+        if (r.phase == .main and gap > 3 and occlude.around(d.pos, 2.5, 1.5, 6)) continue;
+
         const bob: Vec3 = .{ .y = @sin(d.phase * 1.3) * 0.08 };
 
         const near = gap < 40;
@@ -748,6 +752,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         const gap = p.pos.sub(v.eye).length();
 
         if (gap > 90 or (gap > 3 and (!gfx.sphereVisible(p.pos, 1) or !pvs.visible(v.eye, p.pos, 1)))) continue;
+
+        if (r.phase == .main and gap > 3 and occlude.around(p.pos, 1.5, 1, 1.5)) continue;
 
         const m = if (p.kind == .ammo) models.pickup else models.medkit;
         const at = p.pos.add(.{ .y = @sin(p.phase) * 0.12 });
@@ -769,6 +775,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         if (dist > limit) continue;
 
         if (dist > 6 and r.phase != .shadow and (!gfx.sphereVisible(car.pos, 6) or !pvs.visible(v.eye, car.pos, 4))) continue;
+
+        if (dist > 8 and r.phase == .main and occlude.around(car.pos, 7, 2, 6)) continue;
 
         vehicleart.draw(r, cars, car, g.accumulator / movement.dt);
     }
@@ -842,9 +850,11 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     if (fx_state == null) fx_state = fx_mod.Fx.init();
 
+    r.blend(true);
     fx_state.?.draw(r, g, .{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle });
 
     if (r.phase != .shadow) dust(v.eye, g.time);
+    r.blend(false);
     mark(6);
 
     if (driving.driving() or air.flying() or clean_shot or !on(64)) return;
@@ -883,7 +893,12 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         if (show_hands) arms(r, models, arts, g, v, pose);
         r.setSheen(0);
 
-        if (r.phase == .main) fx_state.?.flash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle }, g);
+        if (r.phase == .main) {
+            r.blend(true);
+            fx_state.?.flash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = v.muzzle }, g);
+            r.blend(false);
+        }
+
         r.setSurface(.{ .roughness = 0.5, .metallic = 0.08 });
 
         if (spec.class != .melee and arts[held.weapon].body == null) {

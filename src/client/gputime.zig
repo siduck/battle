@@ -16,6 +16,8 @@ const GetQueryu64v = *const fn (c_uint, c_uint, *u64) callconv(.c) void;
 
 extern fn eglGetProcAddress(name: [*:0]const u8) ?*const anyopaque;
 
+pub var last: f32 = 0;
+pub var serial: u32 = 0;
 var gen: ?GenQueries = null;
 var counter: ?QueryCounter = null;
 var get_iv: ?GetQueryiv = null;
@@ -74,6 +76,8 @@ pub fn endFrame() void {
     for (0..marks) |i| get_u64.?(ids[old][i], result, &t[i]);
 
     used[old] = false;
+    last = @floatCast(@as(f64, @floatFromInt(t[marks - 1] -% t[0])) / 1e6);
+    serial +%= 1;
 
     for (0..marks - 1) |i| sums[i] += @as(f64, @floatFromInt(t[i + 1] -% t[i])) / 1e6;
 

@@ -1,5 +1,17 @@
 const std = @import("std");
 
+fn buildInfo(b: *std.Build) *std.Build.Module {
+    const options = b.addOptions();
+    const commit = switch (b.runFallible(&.{ "git", "describe", "--always", "--dirty" }, .{ .stderr_behavior = .ignore })) {
+        .success => |out| std.mem.trim(u8, out, " \n"),
+        else => "unknown",
+    };
+
+    options.addOption([]const u8, "commit", commit);
+
+    return options.createModule();
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseFast });
@@ -35,6 +47,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "raylib", .module = raylib_dep.module("raylib") },
             .{ .name = "rlgl", .module = raylib_dep.module("rlgl") },
             .{ .name = "raymath", .module = raylib_dep.module("raymath") },
+            .{ .name = "build_info", .module = buildInfo(b) },
         },
     });
 
@@ -222,6 +235,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
             .{ .name = "raylib", .module = bindings[0] },
             .{ .name = "rlgl", .module = bindings[1] },
             .{ .name = "raymath", .module = bindings[2] },
+            .{ .name = "build_info", .module = buildInfo(b) },
         },
     });
 

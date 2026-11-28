@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
@@ -11,6 +12,7 @@ const world = shared.world;
 const Vec3 = shared.math.Vec3;
 const pvs = @import("pvs.zig");
 const assets = @import("assets.zig");
+const occlude = @import("occlude.zig");
 
 const kind_count = props.kind_capacity;
 
@@ -28,6 +30,38 @@ const Slot = struct {
     size: f32 = 0,
     extent: f32 = 0,
 };
+
+const Bounds = struct {
+    spheres: []Sphere = &.{},
+    flat: [][16]f32 = &.{},
+    min: Vec3 = .{},
+    max: Vec3 = .{},
+    rects: [4][]occlude.Box = @splat(&.{}),
+};
+
+var bounds: [kind_count]Bounds = @splat(.{});
+
+const Sphere = struct {
+    center: Vec3,
+    radius: f32,
+};
+
+const Batch = struct {
+    kind: u16,
+    level: u8,
+    start: u32,
+    count: u32,
+};
+
+var stage: [][16]f32 = &.{};
+var stream: [3][2]c_uint = @splat(@splat(0));
+var stream_frame: usize = 0;
+var batches: [kind_count * 4]Batch = undefined;
+const max_cells = 256;
+var chosen: [kind_count][max_cells]u8 = undefined;
+
+
+
 
 const Cell = struct {
     start: u32,
@@ -167,7 +201,46 @@ fn buildCells(gpa: std.mem.Allocator, slot: *Slot, scales: []const f32) void {
     slot.cells = cells.toOwnedSlice(gpa) catch &.{};
 }
 
-fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8) void {
+fn buildSpheres(gpa: std.mem.Allocator, slot: *const Slot, bound: *Bounds) void {
+    const spheres = gpa.alloc(Sphere, slot.count) catch return;
+    const flat = gpa.alloc([16]f32, slot.count) catch return gpa.free(spheres);
+
+    for (slot.all[0..slot.count], spheres, flat) |m, *s, *f| {
+        const c = bound.min.add(bound.max).scale(0.5);
+        const scale = (Vec3{ .x = m.m0, .y = m.m1, .z = m.m2 }).length();
+
+        s.* = .{
+            .center = .{
+                .x = m.m0 * c.x + m.m4 * c.y + m.m8 * c.z + m.m12,
+                .y = m.m1 * c.x + m.m5 * c.y + m.m9 * c.z + m.m13,
+                .z = m.m2 * c.x + m.m6 * c.y + m.m10 * c.z + m.m14,
+            },
+            .radius = (bound.max.sub(bound.min).length() / 2 + slot.extent * 0.021) * scale + 0.1,
+        };
+        f.* = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };
+    }
+
+    bound.spheres = spheres;
+    bound.flat = flat;
+}
+
+fn widen(bound: *Bounds, model: rl.Model) void {
+    const box = rl.GetModelBoundingBox(model);
+
+    bound.min = .{ .x = @min(bound.min.x, box.min.x), .y = @min(bound.min.y, box.min.y), .z = @min(bound.min.z, box.min.z) };
+    bound.max = .{ .x = @max(bound.max.x, box.max.x), .y = @max(bound.max.y, box.max.y), .z = @max(bound.max.z, box.max.z) };
+}
+
+fn occluder(i: usize) bool {
+    const info = props.info(@fromBackingInt(@intCast(i)));
+
+    return !info.foliage and !glassy(i) and std.mem.startsWith(u8, info.file, "japan/") and switch (info.group) {
+        .tree, .bush, .ground => false,
+        else => true,
+    };
+}
+
+fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, bound: *Bounds, solid: bool) void {
     var buf: [512]u8 = undefined;
     const errs_path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.lods", .{ dir, stem }, 0) catch return;
 
@@ -198,6 +271,10 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8) v
         if (step_used == step_pool.len) break;
 
         tint(model, file);
+
+        if (solid) bound.rects[k + 1] = occlude.extract(std.heap.page_allocator, model);
+
+        widen(bound, model);
         mesh.dropCpu(model);
         step_pool[step_used] = model;
         step_used += 1;
@@ -244,6 +321,10 @@ fn dropModel(model: rl.Model) void {
     rl.UnloadModel(model);
 }
 
+fn glassy(i: usize) bool {
+    return std.mem.startsWith(u8, props.info(@fromBackingInt(@intCast(i))).file, "prism/glass_pane");
+}
+
 pub const Props = struct {
     slots: [kind_count]Slot = @splat(.{}),
 
@@ -262,15 +343,35 @@ pub const Props = struct {
             slot.* = .{};
         }
 
+        for (&bounds) |*b| {
+            gpa.free(b.spheres);
+            gpa.free(b.flat);
+
+            for (b.rects) |list| gpa.free(list);
+
+            b.* = .{};
+        }
+
+        gpa.free(stage);
+        stage = &.{};
+
+        for (&stream) |*pair| {
+            for (pair) |*vbo| {
+                if (vbo.* != 0) rlgl.rlUnloadVertexBuffer(vbo.*);
+
+                vbo.* = 0;
+            }
+        }
+
         for (step_pool[0..step_used]) |m| dropModel(m);
 
         step_used = 0;
     }
 
-    pub fn load(gpa: std.mem.Allocator, dir: []const u8) Props {
+    pub fn load(p: *Props, gpa: std.mem.Allocator, dir: []const u8) void {
         step_used = 0;
+        p.* = .{};
 
-        var p: Props = .{};
         var counts: [kind_count]usize = @splat(0);
 
         for (world.placements) |pl| counts[@backingInt(pl.kind)] += 1;
@@ -291,13 +392,17 @@ pub const Props = struct {
                 const name = std.mem.sliceTo(file, 0);
                 const lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}.lod.glb", .{ dir, name[0 .. name.len - 4] }, 0) catch "";
 
-                loadSteps(slot, dir, name[0 .. name.len - 4], std.mem.sliceTo(file, 0));
+                loadSteps(slot, dir, name[0 .. name.len - 4], std.mem.sliceTo(file, 0), &bounds[i], occluder(i));
 
                 if (lod_path.len > 0 and assets.exists(lod_path)) {
                     const lod = rl.LoadModel(lod_path.ptr);
 
                     if (lod.meshCount > 0) {
                         tint(lod, std.mem.sliceTo(file, 0));
+
+                        if (occluder(i)) bounds[i].rects[3] = occlude.extract(gpa, lod);
+
+                        widen(&bounds[i], lod);
                         mesh.dropCpu(lod);
                         slot.lod = lod;
                     }
@@ -309,6 +414,9 @@ pub const Props = struct {
             const box = rl.GetModelBoundingBox(model);
 
             slot.extent = (Vec3{ .x = @max(@abs(box.min.x), @abs(box.max.x)), .y = @max(@abs(box.min.y), @abs(box.max.y)), .z = @max(@abs(box.min.z), @abs(box.max.z)) }).length();
+            if (occluder(i)) bounds[i].rects[0] = occlude.extract(gpa, model);
+
+            widen(&bounds[i], model);
             mesh.dropCpu(model);
             slot.model = model;
             slot.all = gpa.alloc(rl.Matrix, counts[i]) catch continue;
@@ -341,11 +449,17 @@ pub const Props = struct {
             if (slot.model == null or glassy(i)) continue;
 
             buildCells(gpa, slot, scales[i]);
+            buildSpheres(gpa, slot, &bounds[i]);
         }
+
+        var total: usize = 0;
+
+        for (bounds) |b| total += b.spheres.len;
+
+        stage = gpa.alloc([16]f32, total) catch &.{};
 
         for (scales) |sc| gpa.free(sc);
 
-        return p;
     }
 
     fn reach(group: props.Group, shadow: bool) f32 {
@@ -360,9 +474,6 @@ pub const Props = struct {
         return if (shadow) @min(base, if (group == .bush) @as(f32, 30) else @as(f32, 75)) else base;
     }
 
-    fn glassy(i: usize) bool {
-        return std.mem.startsWith(u8, props.info(@fromBackingInt(@intCast(i))).file, "prism/glass_pane");
-    }
 
     pub fn drawGlass(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3) void {
         if (r.phase == .shadow) return;
@@ -380,8 +491,149 @@ pub const Props = struct {
         p.drawWhere(r, eye, forward, false, true);
     }
 
+    fn pickCells(p: *Props, eye: Vec3, aim: Vec3) void {
+        _ = aim;
+
+        for (&p.slots, 0..) |*slot, i| {
+            const model = slot.model orelse continue;
+            const info = props.info(@fromBackingInt(@intCast(i)));
+            const bound = &bounds[i];
+
+            if (glassy(i) or bound.spheres.len == 0) continue;
+
+            const limit = reach(info.group, false) * settings.view_dist;
+            const pixel_limit = gfx.pixelAngle() * min_pixels;
+            const lod_from = if (slot.lod != null) slot.size / (gfx.pixelAngle() * lod_pixels) else 1e9;
+            const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
+
+            for (cells, 0..) |c, ci| {
+                const d = c.center.sub(eye);
+                const flat = @sqrt(d.x * d.x + d.z * d.z) - c.radius;
+
+                chosen[i][ci] = 255;
+
+                if (!(flat < limit and slot.size > pixel_limit * @max(flat, 1) and gfx.sphereVisible(c.bound, c.bound_radius) and pvs.visible(eye, c.bound, c.bound_radius))) continue;
+
+                const level = pickLevel(slot, flat, lod_from);
+
+                if (levelModel(slot, model, level) == null) continue;
+
+                chosen[i][ci] = @intCast(level);
+
+                if (bound.rects[level].len == 0) continue;
+
+                for (c.start..c.start + c.count) |k| {
+                    const s = bound.spheres[k];
+                    const to = s.center.sub(eye);
+
+                    if (to.dot(to) > s.radius * s.radius * 900 or !gfx.sphereVisible(s.center, s.radius)) continue;
+
+                    occlude.add(bound.rects[level], &bound.flat[k]);
+                }
+            }
+        }
+    }
+
+    fn drawCulled(p: *Props, r: *gfx.Renderer, eye: Vec3, late: bool) void {
+        var batch_n: usize = 0;
+        var n: usize = 0;
+
+        if (!late) {
+            const w: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferWidth()));
+            const h: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferHeight()));
+
+            occlude.begin(r.viewProjection(), eye, w / h);
+            p.pickCells(eye, eye);
+        }
+
+        for (&p.slots, 0..) |*slot, i| {
+            const model = slot.model orelse continue;
+            const info = props.info(@fromBackingInt(@intCast(i)));
+            const bound = &bounds[i];
+
+            if (glassy(i) or drawnLate(i) != late or bound.spheres.len == 0) continue;
+
+            const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
+            const sway: f32 = switch (info.group) {
+                .tree => 1.0,
+                .bush => 0.8,
+                .ground => 0.6,
+                else => 0,
+            };
+            const bend = sway * @max(bound.max.y, 0) * 0.015;
+            const low = Vec3{ .x = bound.min.x - bend, .y = bound.min.y, .z = bound.min.z - bend };
+            const high = Vec3{ .x = bound.max.x + bend, .y = bound.max.y, .z = bound.max.z + bend };
+
+            tri_count[i] = 0;
+
+            for (0..4) |level| {
+                const m = levelModel(slot, model, level) orelse continue;
+                const start = n;
+
+                for (cells, 0..) |c, ci| {
+                    if (chosen[i][ci] != level) continue;
+
+                    for (c.start..c.start + c.count) |k| {
+                        const s = bound.spheres[k];
+
+                        if (n >= stage.len or !gfx.sphereVisible(s.center, s.radius)) continue;
+
+                        if (occlude.hidden(low, high, &bound.flat[k])) continue;
+
+                        stage[n] = bound.flat[k];
+                        n += 1;
+                    }
+                }
+
+                if (n == start) continue;
+
+                tri_count[i] += (n - start) * modelTris(m);
+                batches[batch_n] = .{ .kind = @intCast(i), .level = @intCast(level), .start = @intCast(start), .count = @intCast(n - start) };
+                batch_n += 1;
+            }
+        }
+
+        if (n == 0) return;
+
+        const vbo = &stream[stream_frame][@intFromBool(late)];
+
+        if (vbo.* == 0) vbo.* = rlgl.rlLoadVertexBuffer(null, @intCast(stage.len * 64), true);
+
+        rlgl.rlUpdateVertexBuffer(vbo.*, stage.ptr, @intCast(n * 64), 0);
+
+        var last: usize = kind_count;
+
+        for (batches[0..batch_n]) |b| {
+            const slot = &p.slots[b.kind];
+            const model = slot.model orelse continue;
+            const info = props.info(@fromBackingInt(@intCast(b.kind)));
+            const m = levelModel(slot, model, b.level) orelse continue;
+
+            if (last != b.kind) {
+                last = b.kind;
+                r.setSway(switch (info.group) {
+                    .tree => 1.0,
+                    .bush => 0.8,
+                    .ground => 0.6,
+                    else => 0,
+                });
+                r.setMatId(kitMaterial(b.kind));
+            }
+
+            r.drawStaticRange(m, vbo.*, b.start, b.count, info.foliage);
+        }
+
+        r.setMatId(-1);
+    }
+
     fn drawWhere(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3, glass: bool, late: bool) void {
         const shadow = r.phase == .shadow;
+
+        if (!glass and !shadow) {
+            if (!late) stream_frame = (stream_frame + 1) % stream.len;
+
+            return p.drawCulled(r, eye, late);
+        }
 
         for (&p.slots, 0..) |*slot, i| {
             const model = slot.model orelse continue;
@@ -393,64 +645,6 @@ pub const Props = struct {
             var n: usize = 0;
 
             if (shadow and (info.group == .road or info.group == .ground)) continue;
-
-            if (!glass and !shadow) {
-                if (slot.vbo == 0) slot.vbo = gfx.uploadStatic(slot.all[0..slot.count]);
-
-                r.setSway(switch (info.group) {
-                    .tree => 1.0,
-                    .bush => 0.8,
-                    .ground => 0.6,
-                    else => 0,
-                });
-                r.setMatId(kitMaterial(i));
-
-                const pixel_limit = gfx.pixelAngle() * min_pixels;
-                const lod_from = if (slot.lod != null) slot.size / (gfx.pixelAngle() * lod_pixels) else 1e9;
-
-                var levels: [512]u8 = undefined;
-                const cells = slot.cells[0..@min(slot.cells.len, levels.len)];
-
-                tri_count[i] = 0;
-
-                for (cells, 0..) |c, ci| {
-                    const d = c.center.sub(eye);
-                    const flat = @sqrt(d.x * d.x + d.z * d.z) - c.radius;
-
-                    levels[ci] = 255;
-
-                    if (flat < limit and slot.size > pixel_limit * @max(flat, 1) and gfx.sphereVisible(c.bound, c.bound_radius) and pvs.visible(eye, c.bound, c.bound_radius)) {
-                        const level = pickLevel(slot, flat, lod_from);
-
-                        levels[ci] = @intCast(level);
-                        tri_count[i] += c.count * modelTris(levelModel(slot, model, level) orelse model);
-                    }
-                }
-
-                for (0..4) |level| {
-                    const m = levelModel(slot, model, level) orelse continue;
-                    var run_start: usize = 0;
-                    var run_len: usize = 0;
-
-                    for (cells, 0..) |c, ci| {
-                        if (levels[ci] != level) continue;
-
-                        if (run_len > 0 and run_start + run_len == c.start) {
-                            run_len += c.count;
-                        } else {
-                            r.drawStaticRange(m, slot.vbo, run_start, run_len, info.foliage);
-                            run_start = c.start;
-                            run_len = c.count;
-                        }
-                    }
-
-                    r.drawStaticRange(m, slot.vbo, run_start, run_len, info.foliage);
-                }
-
-                r.setMatId(-1);
-
-                continue;
-            }
 
             for (slot.spots[0..slot.count], 0..) |spot, k| {
                 if (glass and world.paneBroken(spot)) continue;

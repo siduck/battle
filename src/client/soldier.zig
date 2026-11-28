@@ -3,6 +3,7 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const pvs = @import("pvs.zig");
+const occlude = @import("occlude.zig");
 const mesh = @import("mesh.zig");
 const game_mod = @import("game.zig");
 const render = @import("render.zig");
@@ -341,7 +342,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         if (r.phase == .main and b.body.pos.sub(eye).length() > 4) {
             const mid = b.body.pos.add(.{ .y = 1 });
 
-            if (!gfx.sphereVisible(mid, 1.5) or !pvs.visible(eye, mid, 1)) continue;
+            if (!gfx.sphereVisible(mid, 1.5) or !pvs.visible(eye, mid, 1) or occlude.around(mid, 2, 1.5, 2)) continue;
         }
 
         const track = &rig.tracks[i % rig.tracks.len];

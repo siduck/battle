@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const mesh = @import("mesh.zig");
@@ -12,6 +13,7 @@ const terrain = shared.terrain;
 const world = shared.world;
 const max_items = 3600;
 const step: f32 = 0.95;
+const span_margin: f32 = 1.2;
 
 const Class = enum { none, grass, sand, dirt, grey };
 
@@ -19,7 +21,23 @@ const Set = struct {
     model: ?rl.Model = null,
     items: [max_items]rl.Matrix = undefined,
     n: usize = 0,
+    spans: [max_spans]Span = undefined,
+    spans_n: usize = 0,
 };
+
+const max_spans = 64;
+const set_count = 5;
+
+const Span = struct {
+    start: u32,
+    count: u32,
+    min: Vec3,
+    max: Vec3,
+};
+
+var vbos: [2]c_uint = .{ 0, 0 };
+var vbo_now: usize = 0;
+var flat: [max_items][16]f32 = undefined;
 
 var ready = false;
 var pebbles: Set = .{};
@@ -412,11 +430,10 @@ fn bake() void {
 fn rebuild(eye: Vec3) void {
     const radius: f32 = if (assets.mobile) 18 else 30;
 
-    pebbles.n = 0;
-    stones.n = 0;
-    flowers[0].n = 0;
-    flowers[1].n = 0;
-    litter.n = 0;
+    for (0..set_count) |k| {
+        sets(@intCast(k)).n = 0;
+        sets(@intCast(k)).spans_n = 0;
+    }
 
     if (!conf.enabled) return;
 
@@ -432,6 +449,13 @@ fn rebuild(eye: Vec3) void {
     for (bz0..bz1 + 1) |bz| {
         for (bx0..bx1 + 1) |bx| {
             const b = bz * buckets_n + bx;
+            var before: [set_count]usize = undefined;
+
+            for (0..set_count) |k| before[k] = sets(@intCast(k)).n;
+
+            defer {
+                for (0..set_count) |k| addSpan(sets(@intCast(k)), before[k]);
+            }
 
             for (items[starts[b]..starts[b + 1]]) |it| {
                 const dx = it.x - eye.x;
@@ -450,6 +474,76 @@ fn rebuild(eye: Vec3) void {
     }
 }
 
+fn addSpan(set: *Set, from: usize) void {
+    if (set.n == from) return;
+
+    var lo: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 };
+    var hi: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 };
+
+    for (set.items[from..set.n]) |m| {
+        lo = .{ .x = @min(lo.x, m.m12), .y = @min(lo.y, m.m13), .z = @min(lo.z, m.m14) };
+        hi = .{ .x = @max(hi.x, m.m12), .y = @max(hi.y, m.m13), .z = @max(hi.z, m.m14) };
+    }
+
+    if (set.spans_n == max_spans) {
+        const last = &set.spans[max_spans - 1];
+
+        last.count = @intCast(set.n - last.start);
+        last.min = .{ .x = @min(last.min.x, lo.x), .y = @min(last.min.y, lo.y), .z = @min(last.min.z, lo.z) };
+        last.max = .{ .x = @max(last.max.x, hi.x), .y = @max(last.max.y, hi.y), .z = @max(last.max.z, hi.z) };
+
+        return;
+    }
+
+    set.spans[set.spans_n] = .{ .start = @intCast(from), .count = @intCast(set.n - from), .min = lo, .max = hi };
+    set.spans_n += 1;
+}
+
+fn upload() void {
+    vbo_now = (vbo_now + 1) % vbos.len;
+
+    const vbo = &vbos[vbo_now];
+
+    if (vbo.* == 0) vbo.* = rlgl.rlLoadVertexBuffer(null, @intCast(set_count * max_items * 64), true);
+
+    for (0..set_count) |k| {
+        const set = sets(@intCast(k));
+
+        if (set.n == 0) continue;
+
+        for (set.items[0..set.n], flat[0..set.n]) |m, *f| f.* = .{ m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7, m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15 };
+
+        rlgl.rlUpdateVertexBuffer(vbo.*, &flat, @intCast(set.n * 64), @intCast(k * max_items * 64));
+    }
+}
+
+fn drawSet(r: *gfx.Renderer, k: u8, two_sided: bool) void {
+    const set = sets(k);
+    const model = set.model orelse return;
+
+    const base = @as(usize, k) * max_items;
+    var start: usize = 0;
+    var len: usize = 0;
+
+    for (set.spans[0..set.spans_n]) |sp| {
+        const half = sp.max.sub(sp.min).scale(0.5);
+
+        if (!gfx.sphereVisible(sp.min.add(half), half.length() + span_margin)) continue;
+
+        if (len > 0 and start + len == sp.start) {
+            len += sp.count;
+
+            continue;
+        }
+
+        r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided);
+        start = sp.start;
+        len = sp.count;
+    }
+
+    r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided);
+}
+
 pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     if (r.phase == .shadow) return;
 
@@ -462,19 +556,14 @@ pub fn draw(r: *gfx.Renderer, eye: Vec3) void {
     if (d.x * d.x + d.z * d.z > 16) {
         centre = eye;
         rebuild(eye);
+        upload();
     }
 
     r.setSway(4);
-
-    for (&flowers) |*f| {
-        if (f.model) |m| r.drawInstanced(m, f.items[0..f.n], true);
-    }
-
+    drawSet(r, 0, true);
+    drawSet(r, 1, true);
     r.setSway(0);
-
-    if (pebbles.model) |m| r.drawInstanced(m, pebbles.items[0..pebbles.n], false);
-
-    if (stones.model) |m| r.drawInstanced(m, stones.items[0..stones.n], false);
-
-    if (litter.model) |m| r.drawInstanced(m, litter.items[0..litter.n], false);
+    drawSet(r, 2, false);
+    drawSet(r, 3, false);
+    drawSet(r, 4, false);
 }

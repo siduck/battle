@@ -98,7 +98,7 @@ pub fn step() void {
         .props => {
             var dir: [1024]u8 = undefined;
 
-            props = propart.Props.load(std.heap.page_allocator, assets.dir(&dir, "props"));
+            props.load(std.heap.page_allocator, assets.dir(&dir, "props"));
             mesh.releaseScratch();
             stage = .ready;
         },

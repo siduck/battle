@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const theme = @import("theme.zig");
 const settings = @import("settings.zig");
+const bench = @import("bench.zig");
 const assets = @import("assets.zig");
 
 const v2 = @import("ui.zig").v2;
@@ -28,6 +29,7 @@ const Kind = union(enum) {
     choice: Choice,
     preset,
     reset_touch,
+    bench,
 };
 
 const Item = struct {
@@ -63,6 +65,7 @@ const graphics_desktop = [_]Item{
     .{ .label = "Anti-aliasing", .kind = .{ .toggle = &settings.msaa }, .note = "Applies after restart" },
     .{ .label = "VSync", .kind = .{ .toggle = &settings.vsync } },
     .{ .label = "Fullscreen", .kind = .{ .toggle = &settings.fullscreen } },
+    .{ .label = "Benchmark", .kind = .bench, .note = "All 12 maps, about 8 minutes" },
 };
 
 const graphics_mobile = [_]Item{
@@ -70,6 +73,7 @@ const graphics_mobile = [_]Item{
     .{ .label = "Shadows", .kind = .{ .choice = .{ .ptr = &settings.shadows, .names = &settings.shadow_names } }, .note = "Medium / High apply after restart", .custom = true },
     .{ .label = "Render scale", .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "View distance", .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
+    .{ .label = "Benchmark", .kind = .bench, .note = "All 12 maps, about 8 minutes" },
 };
 
 const audio = [_]Item{
@@ -92,7 +96,7 @@ const Tab = struct {
     items: []const Item,
 };
 
-const max_rows = 8;
+const max_rows = 9;
 
 pub const Menu = struct {
     open: bool = false,
@@ -225,7 +229,7 @@ pub const Menu = struct {
 
         if (repeat(&m.vhold, &m.vhold_dir, vert, dt)) m.sel = @intCast(@mod(@as(i32, @intCast(m.sel)) + vert, @as(i32, @intCast(rows))));
 
-        if (repeat(&m.hold, &m.hold_dir, horiz, dt)) adjust(items[m.sel], horiz);
+        if (repeat(&m.hold, &m.hold_dir, horiz, dt) and items[m.sel].kind != .bench) adjust(items[m.sel], horiz);
 
         if (activate) adjust(items[m.sel], 1);
 
@@ -293,7 +297,7 @@ pub const Menu = struct {
 
                 switch (it.kind) {
                     .slider => m.drag = i,
-                    .toggle, .reset_touch => adjust(it, 1),
+                    .toggle, .reset_touch, .bench => adjust(it, 1),
                     .choice, .preset => {
                         const c = controlRect(l, i);
 
@@ -435,13 +439,13 @@ pub const Menu = struct {
             },
             .choice => |ch| choiceDraw(c, cy, ch.names[@min(ch.ptr.*, ch.names.len - 1)], if (ch.swatch) settings.crosshairColor() else null, e, ch.ptr.*, ch.names.len, true),
             .preset => choiceDraw(c, cy, settings.preset_names[@backingInt(settings.preset)], null, e, @backingInt(settings.preset), 3, false),
-            .reset_touch => {
+            .reset_touch, .bench => {
                 const bw = 180 * u;
                 const r: rl.Rectangle = .{ .x = c.x + c.width - bw, .y = cy - row.height * 0.34, .width = bw, .height = row.height * 0.62 };
 
                 theme.round(theme.offset(r, 0, 5 * u), 16 * u, theme.fade(theme.rust, e));
                 theme.round(r, 16 * u, theme.fade(theme.coral, e));
-                theme.center(theme.heavy, "RESET", r.x + bw / 2, r.y + r.height / 2, 30 * u, theme.fade(theme.cream, e));
+                theme.center(theme.heavy, if (it.kind == .bench) "RUN" else "RESET", r.x + bw / 2, r.y + r.height / 2, 30 * u, theme.fade(theme.cream, e));
             },
         }
     }
@@ -594,6 +598,10 @@ fn adjust(it: Item, dir: i32) void {
             const next: i32 = if (settings.preset == .custom) (if (dir > 0) 2 else 1) else @mod(cur + dir, 3);
 
             settings.applyPreset(@fromBackingInt(@intCast(next)));
+        },
+        .bench => {
+            settings.save();
+            bench.request();
         },
         .reset_touch => {
             settings.touch_size = 1;

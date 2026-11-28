@@ -35,6 +35,7 @@ const theme = @import("theme.zig");
 const pvs = @import("pvs.zig");
 const gputime = @import("gputime.zig");
 const net = @import("net.zig");
+const bench = @import("bench.zig");
 
 const Game = game_mod.Game;
 const Controls = game_mod.Controls;
@@ -574,6 +575,7 @@ fn applyLive() void {
 }
 
 var prism_glow: gfx.Glow = .{};
+const min_scale: f32 = 0.85;
 var auto_scale: f32 = 1;
 var slow_time: f32 = 0;
 var fast_time: f32 = 0;
@@ -714,7 +716,17 @@ fn nearUsable(g: *Game) bool {
 
 var scale_override: f32 = 0;
 
+var scenery_store: propart.Props = .{};
+var bench_dir: []const u8 = "";
+var bench_gpu: u32 = 0;
+
+fn benchRelaunch() void {
+    backToMenu(bench_dir);
+}
+
 fn sceneScale() f32 {
+    if (bench.active) return bench.scale;
+
     if (scale_override > 0) return scale_override;
 
     return settings.render_scale * auto_scale;
@@ -726,8 +738,12 @@ fn adaptScale(dt: f32) void {
     if (dt > 1.0 / 40.0) slow_time += dt else slow_time = 0;
     if (dt < 1.0 / 57.0) fast_time += dt else fast_time = 0;
 
-    if (slow_time > 1.5 and auto_scale > 0.55) {
-        auto_scale = @max(0.5, auto_scale - 0.1);
+    const floor = @min(1, min_scale / settings.render_scale);
+
+    auto_scale = @max(auto_scale, floor);
+
+    if (slow_time > 1.5 and auto_scale > floor) {
+        auto_scale = @max(floor, auto_scale - 0.1);
         slow_time = 0;
     } else if (fast_time > 8 and auto_scale < 1) {
         auto_scale = @min(1, auto_scale + 0.1);
@@ -921,12 +937,19 @@ pub fn main() void {
     theme.init();
 
     var carried: ?gfx.Renderer = null;
+    var ui_buf: [1024]u8 = undefined;
+    const ui_dir = if (assets.mobile) assets.dir(&ui_buf, "ui") else std.fmt.bufPrint(&ui_buf, "{s}../share/dronefire/ui", .{std.mem.span(rl.GetApplicationDirectory())}) catch "share/dronefire/ui";
 
-    if (std.c.getenv("DF_MAP")) |name| {
+    bench.relaunch = &benchRelaunch;
+    bench_dir = std.mem.span(rl.GetApplicationDirectory());
+
+    if (bench.boot()) |chosen| {
+        shared.terrain.current = chosen;
+        show_loading = true;
+        mapselect.setDir(ui_dir);
+    } else if (std.c.getenv("DF_MAP")) |name| {
         shared.terrain.current = std.meta.stringToEnum(shared.terrain.Map, std.mem.sliceTo(name, 0)) orelse .facility;
     } else {
-        var ui_buf: [1024]u8 = undefined;
-        const ui_dir = if (assets.mobile) assets.dir(&ui_buf, "ui") else std.fmt.bufPrint(&ui_buf, "{s}../share/dronefire/ui", .{std.mem.span(rl.GetApplicationDirectory())}) catch "share/dronefire/ui";
         const chosen = lobby.run(ui_dir, &applyLive) orelse return;
 
         carried = backdrop.finish();
@@ -1050,7 +1073,9 @@ pub fn main() void {
     var props_buf: [1024]u8 = undefined;
     const props_dir = assets.dir(&props_buf, "props");
     loadStep("Loading props", 0.65);
-    var scenery = propart.Props.load(std.heap.page_allocator, props_dir);
+    scenery_store.load(std.heap.page_allocator, props_dir);
+
+    const scenery = &scenery_store;
     const icons = icons_mod.Icons.build(&arts, &models);
     var char_buf: [1024]u8 = undefined;
     const char_path = assets.file(&char_buf, "characters/soldier.glb");
@@ -1063,7 +1088,7 @@ pub fn main() void {
     loadStep("Loading vehicles", 0.9);
     air.load();
     const font = theme.body;
-    var game = Game.init(@intFromFloat(rl.GetTime() * 1000 + 7));
+    var game = Game.init(if (bench.active) bench.seed else @intFromFloat(rl.GetTime() * 1000 + 7));
 
     mesh_mod.releaseScratch();
     var pad: Pad = .{};
@@ -1177,6 +1202,13 @@ pub fn main() void {
 
     if (assets.mobile) releaseHeap();
 
+    if (bench.active) bench.configure();
+
+    var ring_batch = rlgl.rlLoadRenderBatch(8, 2048);
+
+    rlgl.rlSetRenderBatchActive(&ring_batch);
+    defer rlgl.rlSetRenderBatchActive(null);
+
     while (!rl.WindowShouldClose()) {
         const frame_dt = rl.GetFrameTime();
 
@@ -1237,7 +1269,13 @@ pub fn main() void {
 
         if (rl.IsKeyPressed(rl.KEY_F11)) settings.fullscreen = !rl.IsWindowFullscreen();
 
-        if (!playing or menu.open or loadout.open) theme.begin(frame_dt);
+        if (bench.active) {
+            playing = true;
+            menu.open = false;
+            loadout.open = false;
+        }
+
+        if (!playing or menu.open or loadout.open or bench.active) theme.begin(frame_dt);
 
         const menu_was_open = menu.open;
         const loadout_was_open = loadout.open;
@@ -1375,13 +1413,25 @@ pub fn main() void {
         net.drive(&game, &controls);
         const sim_start = rl.GetTime();
 
-        game.simulate(frame_dt, controls);
+        const sim_dt: f32 = if (bench.screen) 0 else if (bench.active) bench.step else frame_dt;
+
+        if (bench.active) {
+            bench.place(&game);
+            controls = bench.drive(&game);
+            gfx.clock = bench.clock;
+        }
+
+        game.simulate(sim_dt, controls);
+
+        if (bench.active) bench.place(&game);
 
         const view = game.view();
 
-        game.update(frame_dt, controls, view);
+        game.update(sim_dt, controls, view);
         net.frame(&game, frame_dt);
-        stat_sim += @floatCast(rl.GetTime() - sim_start);
+        const sim_took: f32 = @floatCast(rl.GetTime() - sim_start);
+
+        stat_sim += sim_took;
 
         if (std.c.getenv("DF_HOLDCAM") != null) {
             if (std.c.getenv("DF_CAM")) |spec| placeCamera(&game, std.mem.sliceTo(spec, 0));
@@ -1409,7 +1459,7 @@ pub fn main() void {
 
             for (0..renderer.cascades) |cascade| {
                 renderer.beginShadow(game.player.pos, cascade);
-                render.scene(&renderer, &models, &arts, &scenery, &rig, kit, &cars, game, now, frame_dt);
+                render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, frame_dt);
                 renderer.endShadow();
             }
         } else if (!shadows_cleared) {
@@ -1436,7 +1486,7 @@ pub fn main() void {
             gputime.mark(0);
             rl.BeginTextureMode(rt);
             renderer.begin(cam, game.time);
-            render.scene(&renderer, &models, &arts, &scenery, &rig, kit, &cars, game, now, frame_dt);
+            render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, sim_dt);
             renderer.end();
             dropDepth(false);
             rl.EndTextureMode();
@@ -1459,7 +1509,7 @@ pub fn main() void {
             if (shared.terrain.current == .prism) prism_glow.composite();
         } else {
             renderer.begin(cam, game.time);
-            render.scene(&renderer, &models, &arts, &scenery, &rig, kit, &cars, game, now, frame_dt);
+            render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, sim_dt);
             renderer.end();
         }
         touch_mod.shown = touch_mod.active() and !(pad.id != null and pad.active);
@@ -1487,12 +1537,24 @@ pub fn main() void {
             pad_toast -= frame_dt;
             padToast(font, pad_seen, pad_name[0..pad_name_len :0], pad_toast);
         }
+        if (bench.screen) bench.results() else if (bench.active) bench.overlay();
+
         const cpu_end = rl.GetTime();
 
         gputime.mark(2);
         dropDepth(true);
         rl.EndDrawing();
         gputime.endFrame();
+
+        if (bench.active) {
+            const fresh = gputime.serial != bench_gpu;
+
+            bench_gpu = gputime.serial;
+            bench.sample(.{ .dt = rl.GetFrameTime(), .cpu = @floatCast((cpu_end - frame_start) * 1000), .sim = sim_took * 1000, .soldiers = render.part_ms[4] * 1000, .gpu = if (fresh) gputime.last else null, .tris = gfx.draw_tris, .draws = gfx.draw_calls }, game.bots.countActive());
+            render.part_ms[4] = 0;
+            gfx.draw_tris = 0;
+            gfx.draw_calls = 0;
+        }
         if (std.c.getenv("DF_TRIS") != null and @mod(rl.GetTime(), 5) < frame_dt) propart.dumpTris();
 
         frameStats(frame_dt, @floatCast(cpu_end - frame_start), @floatCast(rl.GetTime() - cpu_end));

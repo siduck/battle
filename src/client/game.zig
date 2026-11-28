@@ -2754,6 +2754,35 @@ pub const Game = struct {
         });
     }
 
+    pub fn fill(g: *Game, count: usize) void {
+        var tries: usize = 0;
+
+        while (g.bots.countActive() < count and tries < count) : (tries += 1) {
+            const slot = g.bots.countActive();
+
+            g.spawnBot();
+
+            if (slot % 2 != 0) continue;
+
+            const ang = g.yaw + (g.rand() - 0.5) * 1.6;
+            const dist = 8 + g.rand() * 18;
+            const x = std.math.clamp(g.player.pos.x + @sin(ang) * dist, -bounds(), bounds());
+            const z = std.math.clamp(g.player.pos.z + @cos(ang) * dist, -bounds(), bounds());
+            const p: Vec3 = .{ .x = x, .y = terrain.height(x, z), .z = z };
+
+            if (movement.solidAt(pieces, p) or movement.adrift(pieces, p)) continue;
+
+            for (&g.bots.items) |*b| {
+                if (!b.active or b.fire_cd < 1 or b.body.pos.distance(g.player.pos) < 30) continue;
+
+                b.body = movement.Player.spawn(p);
+                b.prev = p;
+
+                break;
+            }
+        }
+    }
+
     fn updateWaves(g: *Game, dt: f32) void {
         if (online) return;
 

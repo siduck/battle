@@ -4,6 +4,7 @@ const mips = @import("mips.zig");
 const rlgl = @import("rlgl");
 const rm = @import("raymath");
 const shared = @import("shared");
+const occlude = @import("occlude.zig");
 const assets = @import("assets.zig");
 
 const Vec3 = shared.math.Vec3;
@@ -119,8 +120,10 @@ const lit_inst_vs =
     \\    uv = vertexTexCoord;
     \\    localY = vertexPosition.y * length(instanceTransform[1].xyz);
     \\    vec4 wp = instanceTransform * vec4(vertexPosition, 1.0);
-    \\    float bend = sway * max(vertexPosition.y, 0.0) * 0.014;
-    \\    wp.xz += vec2(sin(swayTime * 1.3 + wp.x * 0.21 + wp.z * 0.17), cos(swayTime * 1.1 + wp.z * 0.19 - wp.x * 0.07)) * bend;
+    \\    if (sway > 0.0) {
+    \\        float bend = sway * max(vertexPosition.y, 0.0) * 0.014;
+    \\        wp.xz += vec2(sin(swayTime * 1.3 + wp.x * 0.21 + wp.z * 0.17), cos(swayTime * 1.1 + wp.z * 0.19 - wp.x * 0.07)) * bend;
+    \\    }
     \\    worldPos = wp.xyz;
     \\    worldNormal = normalize(mat3(instanceTransform) * vertexNormal);
     \\    tint = vertexColor;
@@ -251,8 +254,12 @@ const lit_fs_head =
     \\
 ;
 
-const lit_fs_pre =
+const lit_fs_fog =
     \\uniform vec3 fogColor;
+    \\
+;
+
+const lit_fs_ground =
     \\vec3 groundSurface(vec3 n, float dist) {
     \\    vec2 guv = (worldPos.xz + groundXf.x) * groundXf.y;
     \\    vec3 g = texture(groundMap, guv).rgb;
@@ -277,6 +284,10 @@ const lit_fs_pre =
     \\    vec3 tip = mix(vec3(1.0), vec3(1.05, 1.07, 0.86), grassW * clamp(d * 2.0, 0.0, 1.0));
     \\    return g * tip * (1.0 + d * 0.95 * amp);
     \\}
+    \\
+;
+
+const lit_fs_start =
     \\void main() {
     \\    vec4 texel = texture(texture0, uv);
 ;
@@ -290,7 +301,15 @@ const lit_fs_post =
     \\    if (!gl_FrontFacing) n = -n;
     \\    float dist = length(viewPos - worldPos);
     \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\
+;
+
+const lit_fs_grounded =
     \\    if (detail > 0.5 && detail < 1.5 && groundXf.z > 0.5) base = groundSurface(n, dist);
+    \\
+;
+
+const lit_fs_light =
     \\    float ndl = max(dot(n, normalize(sunDir)), 0.0);
     \\    vec3 fill = mix(vec3(0.56, 0.59, 0.66), vec3(0.7, 0.73, 0.8), n.y * 0.5 + 0.5);
     \\    vec3 light = fill + vec3(0.5, 0.48, 0.44) * ndl + 0.06 * max(n.y, 0.0);
@@ -301,10 +320,14 @@ const lit_fs_post =
     \\}
 ;
 
-const lit_fs_body = lit_fs_pre ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post;
+const lit_fs_pre = lit_fs_fog ++ lit_fs_ground ++ lit_fs_start;
+const lit_fs_tail = lit_fs_grounded ++ lit_fs_light;
+
+const lit_fs_body = lit_fs_pre ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_tail;
 
 const lit_fs = lit_fs_head ++ lit_fs_body;
-const lit_fs_opaque = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post;
+const lit_fs_opaque = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_tail;
+const lit_fs_plain = lit_fs_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_light;
 
 const sky_vs =
     \\#version 330
@@ -433,6 +456,9 @@ const SkyLocs = struct {
 };
 
 pub const Phase = enum { shadow, main };
+pub var clock: ?f32 = null;
+
+
 
 const inst_cap: usize = 16384;
 pub var draw_calls: u64 = 0;
@@ -680,6 +706,9 @@ fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize
 pub const Renderer = struct {
     lit: rl.Shader,
     lit_inst: rl.Shader,
+    lit_solid: rl.Shader,
+    solid_locs: Locs,
+    solid_material: rl.Material,
     depth: rl.Shader,
     depth_inst: rl.Shader,
     inst_locs: Locs,
@@ -734,11 +763,16 @@ pub const Renderer = struct {
 
     pub fn init(sky_path: [:0]const u8, sky_mesh: rl.Mesh) Renderer {
         const lit = fastShader(lit_vs, lit_fs);
-        var lit_inst = fastShader(lit_inst_vs, lit_fs_opaque);
+        var lit_inst = fastShader(lit_inst_vs, lit_fs_plain);
         const depth = shader(depth_vs, depth_fs);
         var depth_inst = shader(depth_inst_vs, depth_fs);
 
         lit_inst.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst, "instanceTransform");
+
+        const lit_solid = fastShader(lit_vs, lit_fs_opaque);
+        var solid_material = rl.LoadMaterialDefault();
+
+        solid_material.shader = lit_solid;
         depth_inst.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(depth_inst, "instanceTransform");
 
         const sky = shader(sky_vs, sky_fs);
@@ -796,6 +830,9 @@ pub const Renderer = struct {
             .shadow_depth_far = far_tex,
             .lit = lit,
             .lit_inst = lit_inst,
+            .lit_solid = lit_solid,
+            .solid_locs = locsFor(lit_solid),
+            .solid_material = solid_material,
             .depth = depth,
             .depth_inst = depth_inst,
             .inst_locs = locsFor(lit_inst),
@@ -898,6 +935,7 @@ pub const Renderer = struct {
         const env_unit = env_slot;
         const sky_at = retype(rl.Matrix, rm.MatrixTranslate(cam.position.x, cam.position.y, cam.position.z));
 
+        occlude.ready = false;
         r.cam_fovy = cam.fovy;
         r.ao_done = false;
 
@@ -965,10 +1003,29 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.sky, r.sky_locs.prism, &prism_on, rl.SHADER_UNIFORM_FLOAT);
 
         r.setLit(r.lit, r.locs, view, sun, texel, env_unit, shadow_unit);
+        r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_inst, r.inst_locs, view, sun, texel, env_unit, shadow_unit);
         r.setSurface(.{});
 
         r.sky_at = sky_at;
+
+        if (r.phase != .shadow) r.blend(false);
+    }
+
+    pub fn viewProjection(r: *Renderer) rl.Matrix {
+        _ = r;
+
+        const view = retype(rm.Matrix, rlgl.rlGetMatrixModelview());
+        const proj = retype(rm.Matrix, rlgl.rlGetMatrixProjection());
+
+        return retype(rl.Matrix, rm.MatrixMultiply(view, proj));
+    }
+
+    pub fn blend(r: *Renderer, on: bool) void {
+        _ = r;
+        rlgl.rlDrawRenderBatchActive();
+
+        if (on) rlgl.rlEnableColorBlend() else rlgl.rlDisableColorBlend();
     }
 
     fn setLit(r: *Renderer, sh: rl.Shader, l: Locs, view: [3]f32, sun: [3]f32, texel: f32, env_unit: c_int, shadow_unit: c_int) void {
@@ -1087,6 +1144,7 @@ pub const Renderer = struct {
         if (r.phase == .shadow) return;
 
         rlgl.rlDrawRenderBatchActive();
+        r.blend(alpha > 0);
         rl.SetShaderValue(r.lit_inst, r.inst_locs.glass, &alpha, rl.SHADER_UNIFORM_FLOAT);
 
         if (alpha > 0) rlgl.rlDisableDepthMask() else rlgl.rlEnableDepthMask();
@@ -1096,6 +1154,7 @@ pub const Renderer = struct {
         if (r.phase == .shadow) return;
 
         rl.SetShaderValue(r.lit, r.locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
     }
 
     pub fn setPropDetail(r: *Renderer, on: bool) void {
@@ -1113,6 +1172,7 @@ pub const Renderer = struct {
         const v: f32 = if (!on or shared.terrain.current == .courtyard) 0 else if (shared.terrain.current == .prism) 3 else if (panel) 2 else 1;
 
         rl.SetShaderValue(r.lit, r.locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
     }
 
     pub fn setSurface(r: *Renderer, s: Surface) void {
@@ -1125,7 +1185,7 @@ pub const Renderer = struct {
     }
 
     pub fn setSway(r: *Renderer, amount: f32) void {
-        const t: f32 = @floatCast(rl.GetTime());
+        const t: f32 = clock orelse @floatCast(rl.GetTime());
 
         if (sway_loc == -2) {
             sway_loc = rl.GetShaderLocation(r.lit_inst, "sway");
@@ -1198,7 +1258,7 @@ pub const Renderer = struct {
         }
 
         tally(m, 1);
-        rl.DrawMesh(m, r.lit_material, transform);
+        rl.DrawMesh(m, r.solid_material, transform);
     }
 
     pub fn enableSkinning(r: *Renderer, model: *rl.Model) void {
@@ -1292,7 +1352,7 @@ pub const Renderer = struct {
         const loc = r.locs.glass;
         const solid: f32 = 0;
 
-        rlgl.rlDrawRenderBatchActive();
+        r.blend(true);
         rlgl.rlDisableDepthMask();
         i = 0;
 
@@ -1310,7 +1370,7 @@ pub const Renderer = struct {
             rl.DrawMesh(model.meshes[i], material, transform);
         }
 
-        rlgl.rlDrawRenderBatchActive();
+        r.blend(false);
         rlgl.rlEnableDepthMask();
         rl.SetShaderValue(r.lit, loc, &solid, rl.SHADER_UNIFORM_FLOAT);
     }
@@ -1393,6 +1453,7 @@ pub const Renderer = struct {
         if (r.phase == .shadow) return;
 
         rlgl.rlDrawRenderBatchActive();
+        rlgl.rlEnableColorBlend();
         rlgl.rlActiveTextureSlot(shadow_slot);
         rlgl.rlDisableTexture();
         rlgl.rlActiveTextureSlot(shadow_slot_far);
