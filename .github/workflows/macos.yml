@@ -1,9 +1,8 @@
 name: macos
 
 on:
-  push:
-    branches: [mac-build]
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   macos:
@@ -37,5 +36,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dronefire-macos-arm64
-          path: dronefire-macos-arm64.zip
+          path: dronefire-macos-arm64.dmg
           if-no-files-found: error

@@ -26,4 +26,10 @@ vtool -set-build-version macos 11.0 15.0 -replace -output "$app/Contents/MacOS/d
 
 codesign --force --deep --sign - "$app"
 
-ditto -c -k --keepParent "$app" "$root/dronefire-macos-arm64.zip"
+stage="$root/dmg"
+rm -rf "$stage" "$root/dronefire-macos-arm64.dmg"
+mkdir -p "$stage"
+cp -R "$app" "$stage/"
+ln -s /Applications "$stage/Applications"
+hdiutil create -volname Dronefire -srcfolder "$stage" -ov -format UDZO "$root/dronefire-macos-arm64.dmg"
+rm -rf "$stage"
