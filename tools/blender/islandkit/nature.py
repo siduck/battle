@@ -215,9 +215,8 @@ def geranium():
     for k, (x, y, z, s) in enumerate(((0.0, 0.0, 0.73, 0.24), (-0.2, 0.08, 0.68, 0.17), (0.2, -0.07, 0.7, 0.18), (0.08, 0.14, 0.78, 0.15), (-0.1, -0.15, 0.74, 0.16))):
         out += ck.blob((x, y, z), (s, s, s * 0.7), tones, sub=0, jitter=0.2, seed=200 + k, d=2 if k < 3 else 1)
 
-    for k, (x, y, z) in enumerate(((-0.22, -0.1, 0.9), (0.02, 0.02, 1.07), (0.24, 0.05, 0.93), (0.1, -0.2, 0.86), (-0.12, 0.17, 0.96))):
-        out += ck.bar((x * 0.4, y * 0.4, 0.68), (x, y, z), 0.012, "leaf_dk", sides=3, d=0, caps=(False, False))
-        out += ck.blob((x, y, z + 0.02), (0.1, 0.1, 0.075), ("red_lt", "red", "red"), sub=0, jitter=0.22, seed=210 + k, d=2)
+    for k, (x, y, z) in enumerate(((-0.2, -0.1, 0.82), (0.02, 0.02, 0.94), (0.21, 0.05, 0.83), (0.09, -0.18, 0.8), (-0.11, 0.15, 0.86))):
+        out += ck.blob((x, y, z), (0.11, 0.11, 0.08), ("red_lt", "red", "red"), sub=0, jitter=0.18, seed=210 + k, d=2)
 
     return out
 
@@ -404,42 +403,45 @@ def hay():
                 pts = [(x, -half, 0.4 - half), (x, half, 0.4 - half), (x, half, 0.4 + half), (x, -half, 0.4 + half)]
                 out.append(ck.Poly(pts if s > 0 else pts[::-1], col, False, True, False))
 
-    if ck.LOD == 0:
-        for k in range(10):
-            x = -0.58 + (k * 0.47) % 1.14
-            y = -0.2 + (k * 0.29) % 0.4
-            out += ck.box(x, y, 0.795, x + 0.16, y + 0.035, 0.822, "straw_lt" if k % 2 else "straw_dk", skip="d")
-
     return out
 
 
 def haystack():
-    n = 14 if ck.LOD == 0 else 9 if ck.LOD == 1 else 6
-    tiers = [(1.0, 0.0, 0.93, 0.5), (0.97, 0.44, 0.83, 0.94), (0.87, 0.88, 0.66, 1.32), (0.7, 1.27, 0.44, 1.62), (0.48, 1.57, 0.04, 1.82)]
+    n = 13 if ck.LOD == 0 else 9 if ck.LOD == 1 else 6
+    profile = ((0.9, 0.0), (1.0, 0.34), (0.93, 0.68), (0.76, 1.03), (0.53, 1.34), (0.27, 1.56))
+    profile = profile if ck.LOD < 2 else (profile[0], profile[1], profile[3], profile[5])
+    rings = []
+
+    for j, (radius, z) in enumerate(profile):
+        ring = []
+
+        for i in range(n):
+            a = math.tau * (i + 0.5 * (j % 2)) / n
+            k = 0.93 + 0.08 * ck.hash01(i, j, 15.0)
+            lift = (ck.hash01(i, j, 16.0) - 0.5) * 0.09 if j else 0.0
+            ring.append(Vector((math.cos(a) * radius * k, math.sin(a) * radius * k, z + lift)))
+
+        rings.append(ring)
+
     out = ck.Part()
+    tones = ("straw", "straw", "straw_dk", "straw_lt")
 
-    if ck.LOD >= 2:
-        return ck.lathe([(0.98, 0.0, "straw_dk"), (0.9, 0.8, "straw"), (0.55, 1.5, "straw_lt"), (0.02, 1.845, "straw")], 7, smooth=False)
-
-    for k, (rb, zb, rt, zt) in enumerate(tiers):
-        low = []
-        high = []
-
+    for j in range(len(rings) - 1):
         for i in range(n):
-            a = 2 * math.pi * i / n + k * 0.33
-            f = 1.01 if i % 2 else 0.95
-            low.append(Vector((math.cos(a) * rb * f, math.sin(a) * rb * f, max(0.0, zb + (0.0 if i % 2 else 0.05)))))
-            high.append(Vector((math.cos(a) * rt, math.sin(a) * rt, zt)))
+            k = (i + 1) % n
 
-        for i in range(n):
-            j = (i + 1) % n
-            tone = ("straw", "straw_lt", "straw", "straw_dk")[int(ck.hash01(k, i, 15.0) * 4) % 4]
-            out.append(ck.Poly([low[i], low[j], high[j], high[i]], tone))
+            if j % 2 == 0:
+                tris = ((rings[j][i], rings[j][k], rings[j + 1][i]), (rings[j][k], rings[j + 1][k], rings[j + 1][i]))
+            else:
+                tris = ((rings[j][i], rings[j][k], rings[j + 1][k]), (rings[j][i], rings[j + 1][k], rings[j + 1][i]))
 
-            if k and ck.LOD < 2:
-                out.append(ck.Poly([low[j], low[i], Vector((0, 0, zb + 0.12))], "straw_dk"))
+            for t, tri in enumerate(tris):
+                out.append(ck.Poly(list(tri), tones[int(ck.hash01(j, i, t + 17.0) * 4) % 4]))
 
-    out += ck.bar((0, 0, 1.7), (0.03, 0.0, 1.845), 0.035, "wood_dk", sides=5, d=1)
+    tip = Vector((0.04, 0.0, 1.69))
+
+    for i in range(n):
+        out.append(ck.Poly([rings[-1][i], rings[-1][(i + 1) % n], tip], "straw_lt" if i % 3 else "straw"))
 
     return out
 

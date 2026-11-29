@@ -281,8 +281,28 @@ fn smoothTerrain() bool {
     };
 }
 
+fn openSea(x: f32, z: f32, cell: f32) bool {
+    const t = shared.terrain;
+
+    return t.current == .islands and t.offshore(x + cell * 0.5, z + cell * 0.5) > cell * 0.75 + 3;
+}
+
+fn shoreByte(x: f32, z: f32) u8 {
+    const t = shared.terrain;
+
+    if (t.current != .islands) return 255;
+
+    const off = t.offshore(x, z);
+    const code = if (off < 6) (off + 4) * 0.08 else 0.8 + (off - 6) / 110;
+
+    return @intFromFloat(std.math.clamp(code, 0, 1) * 255 + 0.5);
+}
+
 fn terrainCell(b: *Builder, x: f32, z: f32, cell: f32) void {
     const t = shared.terrain;
+
+    if (openSea(x, z, cell)) return;
+
     const p00 = vec(x, t.height(x, z), z);
     const p10 = vec(x + cell, t.height(x + cell, z), z);
     const p01 = vec(x, t.height(x, z + cell), z + cell);
@@ -415,27 +435,9 @@ fn buildChunks() void {
                     ch.things_n += 1;
                 }
 
-                const gc = groundColor(cx, cz);
-                const gk: f32 = if (st.tone == .blob) 0.72 else 0.86;
-                const base = if (st.tone == .blob or st.tone == .blob_soft) [3]f32{ @as(f32, @floatFromInt(gc[0])) * gk, @as(f32, @floatFromInt(gc[1])) * gk, @as(f32, @floatFromInt(gc[2])) * gk } else toneBase(st.tone);
-                const h = (i *% 2654435761) % 1000;
-                const vary = 0.98 + @as(f32, @floatFromInt(h)) / 1000.0 * 0.04;
-                const size = st.max.sub(st.min);
-                const glow: u8 = if (st.tone == .cap_ring or st.tone == .marking) 30 else 0;
-                const big = @min(size.x, @min(size.y, size.z));
+                if (sharpMap() and outreaches(st)) continue;
 
-                if (shared.terrain.current == .desert) {
-                    desertPiece(&sb, st, base);
-
-                    continue;
-                }
-
-                sb.style = .{ .color = shade(base, vary), .glow = glow };
-                sb.grime = if (size.y > 0.5) .{ .floor = st.min.y } else null;
-
-                if (big > 0.12) sb.bevelBox(st.min, st.max, @min(0.08, big * 0.2)) else sb.box(st.min.add(st.max).scale(0.5), Basis.world, size.scale(0.5));
-
-                sb.grime = null;
+                chunkPiece(&sb, i, st);
             }
 
             if (sb.count > 0 and ch.things_n < ch.things.len) {
@@ -448,6 +450,54 @@ fn buildChunks() void {
     }
 
     chunks = list;
+}
+
+fn sharpMap() bool {
+    return shared.maps.current() != null and shared.terrain.current != .desert and shared.terrain.current != .islands;
+}
+
+fn outreaches(st: shared.world.Structure) bool {
+    const t = shared.terrain;
+    const per = t.facet * 28;
+    const mid = st.min.add(st.max).scale(0.5);
+
+    if (@abs(mid.x) >= t.half or @abs(mid.z) >= t.half) return true;
+
+    for ([_][3]f32{ .{ mid.x, st.min.x, st.max.x }, .{ mid.z, st.min.z, st.max.z } }) |axis| {
+        const from = -t.half + @floor((axis[0] + t.half) / per) * per;
+        const centre = (from + @min(from + per, t.half)) / 2;
+
+        if (axis[1] < centre - per * 0.72 or axis[2] > centre + per * 0.72) return true;
+    }
+
+    return st.max.y > t.height(mid.x, mid.z) + 12;
+}
+
+fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
+    const gc = groundColor((st.min.x + st.max.x) / 2, (st.min.z + st.max.z) / 2);
+    const gk: f32 = if (st.tone == .blob) 0.72 else 0.86;
+    const base = if (st.tone == .blob or st.tone == .blob_soft) [3]f32{ @as(f32, @floatFromInt(gc[0])) * gk, @as(f32, @floatFromInt(gc[1])) * gk, @as(f32, @floatFromInt(gc[2])) * gk } else toneBase(st.tone);
+    const h = (i *% 2654435761) % 1000;
+    const vary = 0.98 + @as(f32, @floatFromInt(h)) / 1000.0 * 0.04;
+    const size = st.max.sub(st.min);
+    const glow: u8 = switch (st.tone) {
+        .cap_ring, .marking => 30,
+        .f_light => 140,
+        else => 0,
+    };
+    const big = @min(size.x, @min(size.y, size.z));
+
+    if (shared.terrain.current == .desert) {
+        desertPiece(b, st, base);
+
+        return;
+    }
+
+    b.style = .{ .color = shade(base, vary), .glow = glow };
+    b.grime = if (size.y > 0.5) .{ .floor = st.min.y } else null;
+    defer b.grime = null;
+
+    if (big > 0.12) b.bevelBox(st.min, st.max, if (sharpMap()) 0 else @min(0.08, big * 0.2)) else b.box(st.min.add(st.max).scale(0.5), Basis.world, size.scale(0.5));
 }
 
 fn ribbon(b: *Builder, sg: [4]f32, off: f32, w: f32, lift: f32, color: palette.Rgb) void {
@@ -734,7 +784,12 @@ fn buildWorld() rl.Mesh {
     }
 
     if (shared.maps.current() != null) {
-        structures(&b);
+        for (shared.world.structures, 0..) |st, i| {
+            if (!outreaches(st)) continue;
+
+            flush(&b);
+            chunkPiece(&b, i, st);
+        }
 
         return b.finish();
     }
@@ -1763,7 +1818,7 @@ const GroundGrid = struct {
 
                 for (0..3) |q| g.out[o + q] = @intFromFloat(std.math.clamp(out[q] * ao * 255.0, 0, 255));
 
-                g.out[o + 3] = 255;
+                g.out[o + 3] = shoreByte(x, z);
             }
         }
     }

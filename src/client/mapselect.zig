@@ -223,7 +223,6 @@ pub fn pick() ?Map {
                 const s = cw * 0.16;
                 const badge: rl.Rectangle = .{ .x = image.x + image.width - s - 10 * u, .y = image.y + image.height - s - 10 * u, .width = s, .height = s };
 
-                theme.round(theme.offset(badge, 0, 5 * u), s / 2, theme.fade(theme.rust, in.a));
                 theme.round(badge, s / 2, theme.fade(theme.coral, in.a));
                 theme.icon(.play, badge.x + s / 2, badge.y + s / 2, s * 0.62, theme.fade(theme.cream, in.a));
             }
@@ -287,7 +286,6 @@ pub fn loading(label: [:0]const u8, progress: f32) void {
     const bw = @min(520 * u, iw);
     const bar: rl.Rectangle = .{ .x = v.cx() - bw / 2, .y = y, .width = bw, .height = 20 * u };
 
-    theme.round(theme.offset(bar, 0, 5 * u), 10 * u, theme.fade(rl.BLACK, 0.35));
     theme.round(bar, 10 * u, theme.slate);
 
     if (p > 0.001) theme.round(.{ .x = bar.x, .y = bar.y, .width = @max(bar.height, bw * p), .height = bar.height }, 10 * u, theme.sun);

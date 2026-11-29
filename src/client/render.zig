@@ -177,8 +177,9 @@ fn gunPose(g: Game, v: View, top: ?f32) ?Pose {
     const bob_x = @sin(g.bob) * 0.008 * moving;
     const bob_y = @abs(@cos(g.bob)) * 0.008 * moving;
     var down = -0.165 + (0.165 + adsDrop(spec, top)) * ads + bob_y;
-    var tilt = a.kick * 0.05;
-    var reach: f32 = 0.27 - a.kick * 0.03;
+    const kick = a.kick * (1 - ads);
+    var tilt = kick * 0.05;
+    var reach: f32 = 0.27 - kick * 0.03;
 
     if (scope_eyepiece) |ez| reach += (scope_relief + ez - reach) * ads;
 
@@ -603,8 +604,15 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         const near = dist < 140 + c.r;
 
         r.setSurface(.{ .roughness = 1, .metallic = 0 });
+
+        const ground = if (near) c.hi else c.lo;
+
         r.setDetailMode(1);
-        r.draw(if (near) c.hi else c.lo, mesh.identity, near);
+        r.setSea(true);
+
+        if (ground.triangleCount > 0) r.draw(ground, mesh.identity, near);
+
+        r.setSea(false);
         r.setDetailMode(0);
 
         if (dist < 480 + c.r) {
@@ -667,7 +675,9 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
     scenery.drawFootings(r, v.eye, v.forward);
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    r.setSea(true);
     r.draw(set.backdrop, mesh.identity, false);
+    r.setSea(false);
     r.drawSky();
     scenery.drawGlass(r, v.eye, v.forward);
 }
@@ -843,7 +853,11 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
 
+    r.setSea(true);
+
     if (on(256)) r.draw(models.backdrop, mesh.identity, false);
+
+    r.setSea(false);
 
     if (on(1)) r.drawSky();
     scenery.drawGlass(r, v.eye, v.forward);

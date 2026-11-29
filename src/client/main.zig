@@ -1173,6 +1173,7 @@ pub fn main() void {
     if (std.c.getenv("DF_BLAST")) |pick| driving.blast_test = std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch null;
     var rumble: rumble_mod.Rumble = .{};
     var playing = true;
+    var resume_armed = false;
 
     if (std.c.getenv("DF_SETTINGS")) |tab| {
         playing = false;
@@ -1316,9 +1317,16 @@ pub fn main() void {
             }
         }
 
-        const start_pressed = rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) or rl.IsMouseButtonReleased(rl.MOUSE_BUTTON_LEFT) or rl.IsKeyPressed(rl.KEY_ENTER) or rl.IsKeyPressed(rl.KEY_SPACE);
+        const paused = !playing and !menu.open and !menu_was_open and !loadout_busy and !loadout.open;
 
-        if (!playing and !menu.open and !menu_was_open and !loadout_busy and !loadout.open and start_pressed) {
+        if (!paused) resume_armed = false;
+
+        if (paused and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) resume_armed = rl.GetMousePosition().y < menu_mod.pauseSlot(0).y;
+
+        const tapped = resume_armed and rl.IsMouseButtonReleased(rl.MOUSE_BUTTON_LEFT);
+
+        if (paused and (tapped or rl.IsKeyPressed(rl.KEY_ENTER) or rl.IsKeyPressed(rl.KEY_SPACE))) {
+            resume_armed = false;
             playing = true;
             skip_click = true;
             settle = 3;

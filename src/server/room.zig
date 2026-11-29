@@ -336,7 +336,7 @@ const Room = struct {
 
             if (r.validHit(slot, h)) {
                 r.hits_ok += 1;
-                r.damage(h.target, h.amount, @intCast(slot));
+                r.damage(h.target, if (h.head and !h.splash) @max(h.amount, r.ents[h.target].hp) else h.amount, @intCast(slot));
             } else {
                 r.hits_bad += 1;
             }

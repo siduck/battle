@@ -24,7 +24,6 @@ The engine side lives in `src/shared/maps/api.zig` (the `Def` struct and helpers
 | `construction` | `construction-site-9e40b0` | Construction |
 | `japan` | `japanese-suburban-city-street-baa482` | Suburb |
 | `forest` | `nature-forest-kit-f29d6a` | Forest Camp |
-| `nyc` | `nyc-city-kit-fbca88` | Downtown |
 | `racing` | `racing-cars-kit-660d53` | Highway |
 | `lab` | `research-lab-9b9b5d` | Research Lab |
 | `stadium` | `stadium-5db167` | Stadium |

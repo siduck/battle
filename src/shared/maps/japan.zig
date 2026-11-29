@@ -47,7 +47,7 @@ fn blockUse(i: usize, j: usize) Use {
 
 pub const def: api.Def = .{
     .name = "Suburb",
-    .note = "Shop streets, trams and alleys",
+    .note = "Shop streets, blossoms and alleys",
     .tint = .{ 226, 150, 170 },
     .ready = true,
     .half = api.arena_half + api.arena_rim,
@@ -56,7 +56,7 @@ pub const def: api.Def = .{
     .height = height,
     .ground = ground,
     .build = build,
-    .spots = api.autoSpots,
+    .spots = pinned,
     .props = &k.table,
     .palette = .{
         .sun_dir = .{ 0.52, 0.62, 0.58 },
@@ -73,6 +73,28 @@ pub const def: api.Def = .{
     .backdrop = .{ 170, 168, 176 },
     .grip = 0.86,
 };
+
+const spawn_at = [_][3]f32{ .{ -0.277, -39.998, 0 }, .{ -0.699, 37.9, 3.142 }, .{ -13.452, -5.424, 1.571 }, .{ -37.835, -45.465, 0 }, .{ -37.877, 39.79, 3.142 }, .{ -40.951, 5.927, 0 }, .{ 37.994, -28.706, 0 }, .{ 43.676, 0.933, 4.712 }, .{ 53.408, 26.939, 5.105 }, .{ 8.475, -1.236, 1.571 } };
+const parked_at = [_][3]f32{ .{ -2.056, 3.262, 3.089 }, .{ 22.897, -0.425, 4.355 }, .{ 28.072, 0.932, 5.932 }, .{ 3.554, 0.608, 3.243 }, .{ 40.179, -2.668, 2.512 }, .{ 46.724, -0.937, 4.05 } };
+
+fn pinned(gpa: std.mem.Allocator) void {
+    api.autoSpots(gpa);
+
+    var at: [spawn_at.len]api.Vec3 = undefined;
+    var yaws: [spawn_at.len]f32 = undefined;
+    var parked: [parked_at.len]wd.Spot = undefined;
+
+    for (spawn_at, 0..) |p, i| {
+        at[i] = vec(p[0], t.height(p[0], p[1]), p[1]);
+        yaws[i] = p[2];
+    }
+
+    for (parked_at, 0..) |p, i| parked[i] = .{ .pos = vec(p[0], t.height(p[0], p[1]), p[1]), .yaw = p[2] };
+
+    wd.spawns = gpa.dupe(api.Vec3, &at) catch wd.spawns;
+    wd.spawn_yaws = gpa.dupe(f32, &yaws) catch wd.spawn_yaws;
+    wd.vehicle_spots = gpa.dupe(wd.Spot, &parked) catch wd.vehicle_spots;
+}
 
 fn hash(x: f32, z: f32) f32 {
     return wd.hash2(x, z);
@@ -116,8 +138,6 @@ fn ground(x: f32, z: f32) api.Rgb {
     const sz = near(z, &zs);
 
     if (sz) |s| {
-        if (s.kind == .main and @abs(z) < 4.4) return api.shade(.{ 132, 128, 120 }, l);
-
         if (@abs(z - s.at) > s.hw - sidewalk(s)) return paver(x, z, l);
 
         return asphalt(x, z, l, s.kind);
@@ -177,7 +197,7 @@ fn place(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
 
     b.putAt(kit.of(e), vec(x, y, z), yaw, 1);
 
-    for (k.solids[@intFromEnum(e)]) |s| {
+    for (k.solids[@backingInt(e)]) |s| {
         const r = wd.rotBox(x, z, yaw, s[0], s[1], s[2], s[3]);
 
         b.solid(.{ .box = .{ .min = vec(r[0], y + s[4], r[1]), .max = vec(r[2], y + s[5], r[3]) } });
@@ -202,6 +222,25 @@ fn jitter(b: *Builder, a: f32) f32 {
 
 fn chance(b: *Builder, p: f32) bool {
     return b.rng.next() < p;
+}
+
+fn thin(x: f32, z: f32) bool {
+    return hash(x * 3.7 + 11, z * 2.3 - 5) < 0.4;
+}
+
+fn grow(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
+    b.put(kit.of(e), x, z, yaw, s);
+}
+
+fn clump(b: *Builder, e: K, x: f32, z: f32, n: usize, spread: f32, lo: f32, hi: f32) void {
+    var i: usize = 0;
+
+    while (i < n) : (i += 1) {
+        const a = @as(f32, @floatFromInt(i)) * 2.4 + b.rng.range(-0.5, 0.5);
+        const r = if (i == 0) 0 else spread * b.rng.range(0.6, 1.1);
+
+        grow(b, e, x + @cos(a) * r, z + @sin(a) * r, b.rng.range(0, 6), if (i == 0) hi else b.rng.range(lo, (lo + hi) / 2));
+    }
 }
 
 fn width(e: K) f32 {
@@ -252,6 +291,7 @@ fn frontage(b: *Builder, s: Side, e: K, along: f32) void {
     const r = b.rng.next();
     const p = local(s, along, front + 0.9);
     const yaw = s.yaw;
+    const bare = thin(p[0], p[1]);
 
     if (underBridge(p[0], p[1])) return;
 
@@ -278,28 +318,37 @@ fn frontage(b: *Builder, s: Side, e: K, along: f32) void {
     if (r < 0.1) {
         put(b, .vending, p[0], p[1], yaw);
 
-        if (w >= 8) {
+        if (w >= 8 and !bare) {
             const q = local(s, along + 1.2, front + 0.9);
 
             put(b, .vending, q[0], q[1], yaw);
         }
     } else if (r < 0.17) {
-        put(b, .bikerack, p[0], p[1], yaw + hp);
+        if (!bare) put(b, .bikerack, p[0], p[1], yaw + hp);
     } else if (r < 0.22) {
-        put(b, .potted, p[0], p[1], 0);
-        put(b, .planter, local(s, along + 1.4, front + 0.6)[0], local(s, along + 1.4, front + 0.6)[1], yaw);
+        const q = local(s, along + 1.4, front + 0.6);
+
+        if (!bare) {
+            put(b, .potted, p[0], p[1], 0);
+            put(b, .planter, q[0], q[1], yaw);
+        }
     } else if (r < 0.26) {
-        put(b, .board, p[0], p[1], yaw);
+        if (!bare) put(b, .board, p[0], p[1], yaw);
     } else if (r < 0.3) {
-        put(b, .bin, p[0], p[1], yaw);
+        if (!bare) put(b, .bin, p[0], p[1], yaw);
     } else if (r < 0.42) {
         const sh = local(s, along, front + 0.3);
 
         put(b, .shutter, sh[0], sh[1], yaw);
     } else if (r < 0.45) {
-        put(b, .crate, p[0], p[1], b.rng.range(0, 3));
-        putY(b, .crate, p[0], 0.36, p[1], b.rng.range(0, 3));
-        put(b, .crate, local(s, along + 0.5, front + 0.9)[0], local(s, along + 0.5, front + 0.9)[1], 0.2);
+        const a = b.rng.range(0, 3);
+        const c = b.rng.range(0, 3);
+
+        if (!bare) {
+            put(b, .crate, p[0], p[1], a);
+            putY(b, .crate, p[0], 0.36, p[1], c);
+            put(b, .crate, local(s, along + 0.5, front + 0.9)[0], local(s, along + 0.5, front + 0.9)[1], 0.2);
+        }
     }
 
     if (e == .shop3 or e == .corner or e == .wide or e == .parlour) {
@@ -345,6 +394,12 @@ fn rooftop(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
         const p = wd.rotPoint(x, z, yaw, lx, lz);
         const r = b.rng.next();
 
+        if (thin(p[0], p[1])) {
+            if (r < 0.45) _ = b.rng.range(0, 4);
+
+            continue;
+        }
+
         if (r < 0.45) {
             b.putAt(kit.of(.ac), vec(p[0], h, p[1]), yaw + @round(b.rng.range(0, 4)) * hp, 1);
         } else if (r < 0.65) {
@@ -355,7 +410,7 @@ fn rooftop(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
             b.deco(vec(p[0] - 1.0, h + 2.1, p[1] - 0.8), vec(p[0] + 1.0, h + 2.25, p[1] + 0.8), .f_grey_dark);
         } else {
             b.deco(vec(p[0] - 0.05, h, p[1] - 0.05), vec(p[0] + 0.05, h + 2.6, p[1] + 0.05), .f_metal);
-            b.deco(vec(p[0] - 0.7, h + 2.2, p[1] - 0.04), vec(p[0] + 0.7, h + 2.28, p[1] + 0.04), .f_metal);
+            b.deco(vec(p[0] - 0.22, h + 2.6, p[1] - 0.12), vec(p[0] + 0.22, h + 2.9, p[1] + 0.12), .f_grey);
         }
     }
 }
@@ -403,13 +458,17 @@ fn gapDress(b: *Builder, s: Side, along: f32) void {
         const p = local(s, along + sd * 2.15, -1.5);
         const yaw = s.yaw + sd * hp;
 
-        if (chance(b, 0.35)) b.putAt(kit.of(.ac), vec(p[0], 2.8 + @round(b.rng.range(0, 2)) * 2.6, p[1]), yaw, 1);
+        if (chance(b, 0.35)) {
+            _ = b.rng.range(0, 2);
+
+            b.putAt(kit.of(.ac), vec(p[0], 2.3, p[1]), yaw, 1);
+        }
         if (chance(b, 0.5)) put(b, .meter, local(s, along + sd * 2.2, -0.8)[0], local(s, along + sd * 2.2, -0.8)[1], yaw);
     }
 
     const q = local(s, along, -3.2);
 
-    put(b, .potted, q[0], q[1], 0);
+    if (!thin(q[0], q[1])) put(b, .potted, q[0], q[1], 0);
 }
 
 fn lineSide(b: *Builder, s: Side, gap: bool) void {
@@ -479,7 +538,7 @@ fn rank(s: Street) u8 {
     };
 }
 
-fn rowBlock(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, kw: Street, ke: Street, ks: Street, kn: Street) void {
+fn rowBlock(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, kw: Street, ke: Street, ks: Street, kn: Street, theme: Theme) void {
     const ss = sides(x0, z0, x1, z1, kw, ke, ks, kn);
     for (ss) |s| {
         if (s.kind == .edge) {
@@ -509,14 +568,7 @@ fn rowBlock(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, kw: Street, ke: Str
         }
     }
 
-    backyard(b, x0 + 4.6, z0 + 4.6, x1 - 4.6, z1 - 4.6);
-}
-
-fn fenceLen(e: K) f32 {
-    return switch (e) {
-        .bamboo => 2,
-        else => 4,
-    };
+    backyard(b, x0 + 4.6, z0 + 4.6, x1 - 4.6, z1 - 4.6, theme);
 }
 
 fn wallLine(b: *Builder, e: K, ax: f32, az: f32, bx: f32, bz: f32, gap: f32) void {
@@ -526,7 +578,7 @@ fn wallLine(b: *Builder, e: K, ax: f32, az: f32, bx: f32, bz: f32, gap: f32) voi
 
     if (len < 1) return;
 
-    const piece = fenceLen(e);
+    const piece: f32 = 4;
     const n: usize = @intFromFloat(@max(1, @round(len / piece)));
     const step = len / @as(f32, @floatFromInt(n));
     const yaw = std.math.atan2(dx, dz) + hp;
@@ -568,53 +620,42 @@ fn quarter(b: *Builder) f32 {
     return @round(b.rng.range(0, 4)) * hp;
 }
 
-fn scatterPlot(b: *Builder, p: Plot, kinds: []const K, n: usize, pad: f32) void {
-    const want = (n + 1) / 2;
+fn scatterPlot(b: *Builder, p: Plot, kinds: []const K, want: usize, pad: f32) void {
     var i: usize = 0;
     var tries: usize = 0;
+    const anchor = spot(b, p, 0.9);
 
-    while (i < want and tries < n * 8) : (tries += 1) {
-        const q = spot(b, p, 0.9);
+    while (i < want and tries < want * 16) : (tries += 1) {
+        const q = [2]f32{
+            std.math.clamp(anchor[0] + jitter(b, 2.4), p.x0 + 0.7, p.x1 - 0.7),
+            std.math.clamp(anchor[1] + jitter(b, 2.4), p.z0 + 0.7, p.z1 - 0.7),
+        };
 
         if (wd.covered(b, q[0], q[1], pad)) continue;
 
         const e = kinds[@intFromFloat(@floor(b.rng.range(0, @as(f32, @floatFromInt(kinds.len)) - 0.01)))];
 
-        put(b, e, q[0], q[1], quarter(b) + jitter(b, 0.2));
+        grow(b, e, q[0], q[1], quarter(b) + jitter(b, 0.3), b.rng.range(0.85, 1.15));
         i += 1;
     }
 }
 
+fn beds(b: *Builder, x: f32, z: f32, n: usize) void {
+    const spots = [_][2]f32{ .{ 0, 0 }, .{ 1.35, 0.25 }, .{ 0.2, 1.45 }, .{ 1.7, 1.6 }, .{ -1.25, 0.9 }, .{ 0.5, -1.35 } };
+
+    b.deco(vec(x - 1.9, 0.005, z - 2.0), vec(x + 2.4, 0.036, z + 2.2), .mud);
+
+    for (spots[0..@min(n, spots.len)]) |q| put(b, .bed, x + q[0], z + q[1], jitter(b, 0.25));
+}
+
 fn gardenPlot(b: *Builder, p: Plot) void {
-    const w = p.x1 - p.x0;
-    const d = p.z1 - p.z0;
     const cx = (p.x0 + p.x1) / 2;
     const cz = (p.z0 + p.z1) / 2;
 
-    b.deco(vec(cx - w * 0.3, 0.005, cz - d * 0.3), vec(cx + w * 0.3, 0.03, cz + d * 0.3), .mud);
-
-    var u: f32 = -w * 0.25;
-
-    while (u <= w * 0.25) : (u += 1.6) {
-        var v: f32 = -d * 0.25;
-
-        while (v <= d * 0.25) : (v += 1.6) {
-            if (chance(b, 0.8)) put(b, .bed, cx + u, cz + v, 0) else put(b, .sunflower, cx + u, cz + v, b.rng.range(0, 6));
-        }
-    }
-
-    for ([_]f32{ -1, 1 }) |sd| {
-        if (chance(b, 0.6)) put(b, .sunflower, cx + sd * w * 0.38, cz + jitter(b, d * 0.3), b.rng.range(0, 6));
-    }
-
-    if (chance(b, 0.5)) {
-        put(b, .greenhouse, p.x0 + 2.2, p.z1 - 3.2, 0);
-    } else {
-        put(b, .compost, p.x0 + 1, p.z1 - 1, quarter(b));
-        put(b, .barrow, p.x0 + 2.2, p.z1 - 1.2, 0.6);
-    }
-
-    scatterPlot(b, p, &.{ .olive, .potted, .planter, .compost, .bush }, 5, 1);
+    beds(b, cx + jitter(b, 0.8), cz + jitter(b, 0.8), 3 + @as(usize, @intFromFloat(b.rng.range(0, 2.99))));
+    put(b, .compost, p.x0 + 1, p.z1 - 1, quarter(b));
+    put(b, .barrow, p.x0 + 2.3, p.z1 - 1.1, 0.6);
+    scatterPlot(b, p, &.{ .olive, .potted, .bush }, 2, 1);
 }
 
 fn laundryPlot(b: *Builder, p: Plot) void {
@@ -624,14 +665,10 @@ fn laundryPlot(b: *Builder, p: Plot) void {
     const cx = (p.x0 + p.x1) / 2;
     const cz = (p.z0 + p.z1) / 2;
 
-    b.deco(vec(p.x0 + 0.8, 0.005, p.z0 + 0.8), vec(p.x1 - 0.8, 0.03, p.z1 - 0.8), .concrete);
+    b.deco(vec(p.x0 + 0.8, 0.005, p.z0 + 0.8), vec(p.x1 - 0.8, 0.033, p.z1 - 0.8), .concrete);
     laundryPole(b, cx, cz - (if (along_x) d * 0.18 else 0), along_x);
-
-    if (@max(w, d) > 9) laundryPole(b, cx + (if (along_x) 0 else w * 0.2), cz + (if (along_x) d * 0.2 else 0), along_x);
-
-    put(b, .wheelie, p.x0 + 0.8, p.z0 + 0.8, 0);
-    put(b, .wheelie, p.x0 + 1.6, p.z0 + 0.8, 0);
-    scatterPlot(b, p, &.{ .potted, .olive, .planter, .drum, .crate, .ac }, 7, 1);
+    put(b, .wheelie, p.x0 + 0.8, p.z0 + 0.8, 0.2);
+    scatterPlot(b, p, &.{ .potted, .planter, .drum, .ac }, 2, 1);
 }
 
 fn shedPlot(b: *Builder, p: Plot) void {
@@ -640,10 +677,7 @@ fn shedPlot(b: *Builder, p: Plot) void {
     if (big) put(b, .shed, p.x1 - 2.4, p.z1 - 2.4, quarter(b)) else put(b, .toolshed, p.x1 - 1.4, p.z1 - 1.4, quarter(b));
 
     put(b, .firewood, p.x0 + 1.4, p.z1 - 0.8, 0);
-    put(b, .barrow, p.x0 + 3, p.z1 - 1.4, 1.2);
-    put(b, .drum, p.x1 - 0.7, p.z0 + 0.7, 0);
-    put(b, .drum, p.x1 - 1.3, p.z0 + 0.8, 0);
-    scatterPlot(b, p, &.{ .crate, .compost, .potted, .rock, .firewood, .drum }, 6, 1);
+    scatterPlot(b, p, &.{ .crate, .drum, .rock, .barrow }, 3, 1);
 }
 
 fn patioPlot(b: *Builder, p: Plot) void {
@@ -653,86 +687,170 @@ fn patioPlot(b: *Builder, p: Plot) void {
     b.deco(vec(cx - 2.2, 0.005, cz - 2.2), vec(cx + 2.2, 0.06, cz + 2.2), .f_floor);
     put(b, .grill, cx - 1.2, cz - 1.2, quarter(b));
     put(b, .bench, cx + 0.8, cz + 1.4, 0);
-    put(b, if (chance(b, 0.5)) .maple else .cherry, p.x0 + 1.6, p.z1 - 1.6, b.rng.range(0, 6));
-    put(b, .olive, p.x1 - 0.9, p.z0 + 0.9, 0);
-    put(b, .rock, p.x1 - 1.2, p.z1 - 1, b.rng.range(0, 6));
-    scatterPlot(b, p, &.{ .potted, .planter, .bush, .rock, .olive }, 6, 1);
+    scatterPlot(b, p, &.{ .potted, .planter, .bush, .olive }, 2, 1);
 }
 
 fn storePlot(b: *Builder, p: Plot) void {
-    place(b, .barhut, p.x1 - 2.2, p.z0 + 2.2, quarter(b));
+    place(b, .barhut, p.x1 - 2.2, p.z0 + 2.2, 0);
+    putY(b, .lantern, p.x1 - 3.4, 2.2, p.z0 + 4.3, 0);
+    putY(b, .lantern, p.x1 - 1.0, 2.2, p.z0 + 4.3, 0);
     put(b, .crate, p.x0 + 0.8, p.z0 + 0.8, 0.3);
     putY(b, .crate, p.x0 + 0.8, t.height(p.x0 + 0.8, p.z0 + 0.8) + 0.36, p.z0 + 0.8, 0.1);
     put(b, .crate, p.x0 + 1.3, p.z0 + 0.9, 0.2);
-    scatterPlot(b, p, &.{ .drum, .wheelie, .crate, .compost, .potted }, 7, 1);
+    scatterPlot(b, p, &.{ .drum, .wheelie, .crate }, 2, 1);
 }
 
-fn fillPlot(b: *Builder, p: Plot) void {
+const Yard = enum { blossom, maple, green };
+const Fill = enum { garden, laundry, shed, patio, store };
+const Theme = struct { tree: Yard, a: Fill, b: Fill };
+
+const themes = [_]Theme{
+    .{ .tree = .blossom, .a = .patio, .b = .laundry },
+    .{ .tree = .maple, .a = .shed, .b = .garden },
+    .{ .tree = .green, .a = .store, .b = .laundry },
+    .{ .tree = .blossom, .a = .garden, .b = .shed },
+    .{ .tree = .maple, .a = .store, .b = .patio },
+    .{ .tree = .green, .a = .laundry, .b = .shed },
+};
+
+fn fillPlot(b: *Builder, p: Plot, f: Fill) void {
     if (p.x1 - p.x0 < 3.5 or p.z1 - p.z0 < 3.5) return;
 
-    const r = b.rng.next();
-
-    if (allot_mode == 1) {
-        if (r < 0.55) gardenPlot(b, p) else if (r < 0.8) shedPlot(b, p) else patioPlot(b, p);
-
-        return;
+    switch (f) {
+        .garden => gardenPlot(b, p),
+        .laundry => laundryPlot(b, p),
+        .shed => shedPlot(b, p),
+        .patio => patioPlot(b, p),
+        .store => storePlot(b, p),
     }
-
-    if (allot_mode == 2) {
-        if (r < 0.4) storePlot(b, p) else if (r < 0.7) shedPlot(b, p) else if (r < 0.85) laundryPlot(b, p) else gardenPlot(b, p);
-
-        return;
-    }
-
-    if (r < 0.24) gardenPlot(b, p) else if (r < 0.48) laundryPlot(b, p) else if (r < 0.66) shedPlot(b, p) else if (r < 0.84) patioPlot(b, p) else storePlot(b, p);
 }
 
-var allot_mode: u8 = 0;
+fn brokenFence(b: *Builder, e: K, ax: f32, az: f32, bx: f32, bz: f32, gap: f32) void {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const len = @sqrt(dx * dx + dz * dz);
+    const n: usize = @intFromFloat(@max(1, @round(len / 4)));
+    const step = len / @as(f32, @floatFromInt(n));
+    const yaw = std.math.atan2(dx, dz) + hp;
+    var i: usize = 0;
 
-fn allotment(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, mode: u8) void {
+    while (i < n) : (i += 1) {
+        const u = (@as(f32, @floatFromInt(i)) + 0.5) * step;
+        const x = ax + dx / len * u;
+        const z = az + dz / len * u;
+
+        if (@abs(u - gap) < @max(step * 0.5, 2.1)) continue;
+        if (hash(x * 0.9 + 2, z * 1.1) < 0.34) continue;
+
+        put(b, e, x, z, yaw);
+    }
+}
+
+fn paths(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
 
-    wallLine(b, .stonefence, x0 + 0.3, z0 + 0.3, x1 - 0.3, z0 + 0.3, (x1 - x0) / 2);
-    wallLine(b, .stonefence, x0 + 0.3, z1 - 0.3, x1 - 0.3, z1 - 0.3, (x1 - x0) / 2);
-    wallLine(b, .stonefence, x0 + 0.3, z0 + 0.3, x0 + 0.3, z1 - 0.3, (z1 - z0) / 2);
-    wallLine(b, .stonefence, x1 - 0.3, z0 + 0.3, x1 - 0.3, z1 - 0.3, (z1 - z0) / 2);
     b.deco(vec(cx - 1.2, 0.004, z0), vec(cx + 1.2, 0.03, z1), .concrete);
-    b.deco(vec(x0, 0.004, cz - 1.2), vec(x1, 0.03, cz + 1.2), .concrete);
-    allot_mode = mode;
-
-    const plot: f32 = 8;
-    const path: f32 = 1.6;
-
-    for ([_][4]f32{ .{ x0 + 1, z0 + 1, cx - 1.2, cz - 1.2 }, .{ cx + 1.2, z0 + 1, x1 - 1, cz - 1.2 }, .{ x0 + 1, cz + 1.2, cx - 1.2, z1 - 1 }, .{ cx + 1.2, cz + 1.2, x1 - 1, z1 - 1 } }) |q| {
-        const nx: usize = @intFromFloat(@max(1, @floor((q[2] - q[0] + path) / (plot + path))));
-        const nz: usize = @intFromFloat(@max(1, @floor((q[3] - q[1] + path) / (plot + path))));
-        const pw = (q[2] - q[0] - path * @as(f32, @floatFromInt(nx - 1))) / @as(f32, @floatFromInt(nx));
-        const pd = (q[3] - q[1] - path * @as(f32, @floatFromInt(nz - 1))) / @as(f32, @floatFromInt(nz));
-        var i: usize = 0;
-
-        while (i < nx) : (i += 1) {
-            var j: usize = 0;
-
-            while (j < nz) : (j += 1) {
-                const px = q[0] + @as(f32, @floatFromInt(i)) * (pw + path);
-                const pz = q[1] + @as(f32, @floatFromInt(j)) * (pd + path);
-                const fence: K = if (mode == 1) .bamboo else .blockwall;
-
-                wallLine(b, fence, px, pz, px + pw, pz, pw * 0.5);
-                wallLine(b, fence, px, pz, px, pz + pd, -1);
-                fillPlot(b, .{ .x0 = px + 0.5, .z0 = pz + 0.5, .x1 = px + pw - 0.3, .z1 = pz + pd - 0.3 });
-            }
-        }
-    }
-
-    allot_mode = 0;
-    put(b, .lamp, cx + 1.6, cz + 1.6, 0);
-    put(b, .vending, x0 + 1.5, cz + 2.4, hp);
-    put(b, .bench, cx - 2.2, z0 + 2.2, 0);
+    b.deco(vec(x0, 0.004, cz - 1.2), vec(cx - 1.2, 0.03, cz + 1.2), .concrete);
+    b.deco(vec(cx + 1.2, 0.004, cz - 1.2), vec(x1, 0.03, cz + 1.2), .concrete);
 }
 
-fn backyard(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
+fn edges(b: *Builder, e: K, x0: f32, z0: f32, x1: f32, z1: f32) void {
+    brokenFence(b, e, x0 + 0.3, z0 + 0.3, x1 - 0.3, z0 + 0.3, (x1 - x0) / 2);
+    brokenFence(b, e, x0 + 0.3, z1 - 0.3, x1 - 0.3, z1 - 0.3, (x1 - x0) / 2);
+    brokenFence(b, e, x0 + 0.3, z0 + 0.3, x0 + 0.3, z1 - 0.3, (z1 - z0) / 2);
+    brokenFence(b, e, x1 - 0.3, z0 + 0.3, x1 - 0.3, z1 - 0.3, (z1 - z0) / 2);
+}
+
+fn nursery(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
+    const cx = (x0 + x1) / 2;
+    const cz = (z0 + z1) / 2;
+
+    edges(b, .stonefence, x0, z0, x1, z1);
+    paths(b, x0, z0, x1, z1);
+
+    put(b, .greenhouse, cx + 4.2, cz + 7.6, 0);
+    put(b, .greenhouse, cx + 8.8, cz + 6.4, 0);
+    clump(b, .potted, cx + 3.2, cz + 2.8, 3, 1.1, 0.8, 1.2);
+
+    beds(b, cx - 8.4, cz - 8.2, 6);
+    beds(b, cx - 3.9, cz - 5.4, 4);
+    beds(b, cx - 8.8, cz + 4.6, 3);
+    wallLine(b, .blockwall, cx - 11, cz - 2.6, cx - 3, cz - 2.6, -1);
+    put(b, .compost, cx - 10.6, cz - 4.2, 0);
+    put(b, .compost, cx - 9.6, cz - 4.0, 0.3);
+    put(b, .barrow, cx - 6.2, cz - 8.8, 1.1);
+
+    place(b, .barhut, cx + 7.6, cz - 8.4, 0);
+    put(b, .firewood, cx + 3.8, cz - 9.6, 0);
+    put(b, .drum, cx + 10.4, cz - 5.4, 0);
+    put(b, .drum, cx + 9.7, cz - 4.9, 0);
+    put(b, .bench, cx + 4.4, cz - 3.4, pi);
+
+    grow(b, .cherry, cx - 6.4, cz + 8.6, 1.2, 1.5);
+    grow(b, .cherry, cx - 10.0, cz + 10.0, 3.1, 0.9);
+    clump(b, .bush, cx - 3.4, cz + 10.4, 3, 1.3, 0.9, 1.6);
+    grow(b, .maple, cx + 10.2, cz - 10.2, 0.4, 1.15);
+    put(b, .vending, x0 + 1.5, cz + 2.4, hp);
+    put(b, .lamp, cx + 1.6, cz + 1.6, 0);
+}
+
+fn stall(b: *Builder, x: f32, z: f32, yaw: f32) void {
+    place(b, .barhut, x, z, yaw);
+
+    for ([_]f32{ -1.45, -0.75, 0.75, 1.45 }) |lx| {
+        const q = wd.rotPoint(x, z, yaw, lx, 2.15);
+
+        putY(b, .lantern, q[0], 2.2, q[1], yaw);
+    }
+
+    const n = wd.rotPoint(x, z, yaw, 0, 2.05);
+
+    putY(b, .noren, n[0], 1.65, n[1], yaw);
+}
+
+fn lanternString(b: *Builder, x0: f32, x1: f32, z: f32) void {
+    b.deco(vec(x0 - 0.08, 0, z - 0.08), vec(x0 + 0.08, 3.7, z + 0.08), .f_grey_dark);
+    b.deco(vec(x1 - 0.08, 0, z - 0.08), vec(x1 + 0.08, 3.7, z + 0.08), .f_grey_dark);
+    b.deco(vec(x0 + 0.08, 3.56, z - 0.015), vec(x1 - 0.08, 3.59, z + 0.015), .f_black);
+
+    var x = x0 + 0.9;
+
+    while (x < x1 - 0.6) : (x += 1.25) putY(b, .lantern, x, 3.07, z, 0);
+}
+
+fn nightMarket(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
+    const cx = (x0 + x1) / 2;
+    const cz = (z0 + z1) / 2;
+
+    edges(b, .blockwall, x0, z0, x1, z1);
+    paths(b, x0, z0, x1, z1);
+    b.deco(vec(cx - 6, 0.005, cz - 5.5), vec(cx + 6, 0.045, cz + 5.5), .mud);
+
+    stall(b, cx - 9.2, cz - 4.4, hp);
+    stall(b, cx - 9.2, cz + 1.4, hp);
+    stall(b, cx - 3.6, cz + 9.2, pi);
+    stall(b, cx + 9.4, cz + 3.4, -hp);
+    stall(b, cx + 4.4, cz - 9.2, 0);
+
+    lanternString(b, cx - 5.8, cx + 5.8, cz - 3.4);
+    lanternString(b, cx - 5.8, cx + 5.8, cz + 3.6);
+
+    put(b, .ramen, cx + 3.2, cz + 8.4, pi);
+    put(b, .ramen, cx - 4.8, cz - 8.6, 0);
+    put(b, .bench, cx - 1.9, cz + 1.5, 0);
+    put(b, .bench, cx + 2.6, cz - 1.2, hp);
+    grow(b, .maple, cx + 9.4, cz - 7.4, 2.2, 1.6);
+    grow(b, .maple, cx + 7.0, cz + 10.2, 0.7, 1.0);
+    put(b, .crate, cx - 9.8, cz + 7.2, 0.2);
+    put(b, .crate, cx - 9.2, cz + 7.4, 0.9);
+    putY(b, .crate, cx - 9.8, 0.36, cz + 7.2, 0.5);
+    put(b, .drum, cx - 10.4, cz + 8.4, 0);
+    put(b, .drum, cx - 9.6, cz + 9.0, 0);
+    put(b, .vending, x0 + 1.5, cz - 10.2, hp);
+}
+
+fn backyard(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, theme: Theme) void {
     if (x1 - x0 < 4 or z1 - z0 < 4) return;
 
     const cx = (x0 + x1) / 2 + jitter(b, 2);
@@ -744,125 +862,108 @@ fn backyard(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
         .{ .x0 = x0, .z0 = cz + lane, .x1 = cx - lane, .z1 = z1 },
         .{ .x0 = cx + lane, .z0 = cz + lane, .x1 = x1, .z1 = z1 },
     };
-    const open: usize = @intFromFloat(@floor(b.rng.range(0, 3.99)));
-    const open2 = (open + 1 + @as(usize, @intFromFloat(@floor(b.rng.range(0, 2.99))))) % 4;
+    const first: usize = @intFromFloat(@floor(b.rng.range(0, 3.99)));
+    const second = (first + 1 + @as(usize, @intFromFloat(@floor(b.rng.range(0, 2.99))))) % 4;
+    const grove = for (0..4) |q| {
+        if (q != first and q != second) break q;
+    } else 0;
 
     b.deco(vec(cx - lane + 0.2, 0.004, z0), vec(cx + lane - 0.2, 0.03, z1), .concrete);
-    b.deco(vec(x0, 0.004, cz - lane + 0.2), vec(x1, 0.03, cz + lane - 0.2), .concrete);
+    b.deco(vec(x0, 0.004, cz - lane + 0.2), vec(cx - lane + 0.2, 0.03, cz + lane - 0.2), .concrete);
+    b.deco(vec(cx + lane - 0.2, 0.004, cz - lane + 0.2), vec(x1, 0.03, cz + lane - 0.2), .concrete);
 
-    for (quads, 0..) |q, qi| {
-        if (qi == open or qi == open2) {
-            if (chance(b, 0.5)) put(b, if (chance(b, 0.5)) .maple else .cherry, (q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2, b.rng.range(0, 6));
-
-            continue;
-        }
-
+    for ([_]usize{ first, second }, [_]Fill{ theme.a, theme.b }, 0..) |qi, f, order| {
+        const q = quads[qi];
         const lane_z = if (qi < 2) q.z1 else q.z0;
         const lane_x = if (qi % 2 == 0) q.x1 else q.x0;
-        const wall: K = if (chance(b, 0.5)) .blockwall else .bamboo;
-        const inset: f32 = 0.5;
 
-        wallLine(b, wall, q.x0 + 0.2, lane_z, q.x1 - 0.2, lane_z, (q.x1 - q.x0) * 0.5);
-        wallLine(b, wall, lane_x, q.z0 + 0.2, lane_x, q.z1 - 0.2, (q.z1 - q.z0) * 0.5);
-        fillPlot(b, .{ .x0 = q.x0 + inset, .z0 = q.z0 + inset, .x1 = q.x1 - inset, .z1 = q.z1 - inset });
+        wallLine(b, .blockwall, q.x0 + 0.2, lane_z, q.x1 - 0.2, lane_z, (q.x1 - q.x0) * 0.5);
+
+        if (order == 0) wallLine(b, .stonefence, lane_x, q.z0 + 0.2, lane_x, q.z1 - 0.2, (q.z1 - q.z0) * 0.5);
+
+        fillPlot(b, .{ .x0 = q.x0 + 0.5, .z0 = q.z0 + 0.5, .x1 = q.x1 - 0.5, .z1 = q.z1 - 0.5 }, f);
     }
 
-    for ([_][2]f32{ .{ cx, z0 + 1 }, .{ cx, z1 - 1 }, .{ x0 + 1, cz }, .{ x1 - 1, cz } }) |m| {
-        if (chance(b, 0.3)) put(b, .mirror, m[0] + 1.1, m[1], 0);
+    const g = quads[grove];
+    const gx = (g.x0 + g.x1) / 2;
+    const gz = (g.z0 + g.z1) / 2;
+    const species: K = switch (theme.tree) {
+        .blossom => .cherry,
+        .maple => .maple,
+        .green => .tree,
+    };
+    var tries: usize = 0;
+
+    while (tries < 24) : (tries += 1) {
+        const px = gx + jitter(b, 2.5);
+        const pz = gz + jitter(b, 2.5);
+
+        if (wd.covered(b, px, pz, 1.8)) continue;
+
+        grow(b, species, px, pz, b.rng.range(0, 6), if (theme.tree == .green) 1.15 else 1.4);
+        grow(b, species, px + 2.7, pz + 1.9, b.rng.range(0, 6), 0.8);
+        grow(b, .bush, px - 1.5, pz + 1.2, b.rng.range(0, 6), 1.5);
+        put(b, .rock, px - 1.1, pz - 1.4, b.rng.range(0, 6));
+
+        break;
     }
 
     var a: f32 = x0 + 1;
 
-    while (a < x1 - 1) : (a += 6.4) {
-        if (chance(b, 0.2)) put(b, .ac, a, z0 + 0.35, 0);
-        if (chance(b, 0.2)) put(b, .ac, a, z1 - 0.35, pi);
-        if (chance(b, 0.12)) put(b, .drum, a + 1, z0 + 0.6, 0);
-        if (chance(b, 0.12)) put(b, .wheelie, a + 1, z1 - 0.6, pi);
-    }
-
-    var c: f32 = z0 + 1;
-
-    while (c < z1 - 1) : (c += 6.4) {
-        if (chance(b, 0.15)) put(b, .ac, x0 + 0.35, c, hp);
-        if (chance(b, 0.15)) put(b, .ac, x1 - 0.35, c, -hp);
-        if (chance(b, 0.15)) put(b, .meter, x0 + 0.3, c + 1, hp);
-    }
-
-    var n: usize = 0;
-
-    while (n < 5) : (n += 1) {
-        const px = b.rng.range(x0 + 2, x1 - 2);
-        const pz = b.rng.range(z0 + 2, z1 - 2);
-
-        if (wd.covered(b, px, pz, 2.5)) continue;
-
-        put(b, if (chance(b, 0.6)) .maple else if (chance(b, 0.5)) .cherry else .tree, px, pz, b.rng.range(0, 6));
+    while (a < x1 - 1) : (a += 9.5) {
+        if (chance(b, 0.15)) put(b, .ac, a, z0 + 0.35, 0);
+        if (chance(b, 0.15)) put(b, .ac, a, z1 - 0.35, pi);
     }
 }
 
 fn park(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
-    var a: f32 = x0 + 2;
-
-    while (a < x1 - 1) : (a += 4) {
-        if (@abs(a - (x0 + x1) / 2) > 3) {
-            put(b, .stonefence, a, z0 + 0.3, 0);
-            put(b, .stonefence, a, z1 - 0.3, 0);
-        }
-    }
-
-    var c: f32 = z0 + 2;
-
-    while (c < z1 - 1) : (c += 4) {
-        if (@abs(c - (z0 + z1) / 2) > 3) {
-            put(b, .stonefence, x0 + 0.3, c, hp);
-            put(b, .stonefence, x1 - 0.3, c, hp);
-        }
-    }
-
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
+    const px = cx - 4;
+    const pz = cz - 3;
 
-    paint(b, cx - 1.5, z0, cx + 1.5, z1, .sandbag);
-    paint(b, x0, cz - 1.5, x1, cz + 1.5, .sandbag);
-    b.deco(vec(cx - 5, 0.01, cz - 5), vec(cx + 5, 0.06, cz + 5), .sandbag);
-    b.deco(vec(cx - 3, 0.06, cz - 3), vec(cx + 3, 0.12, cz + 3), .cloth_blue);
-    b.deco(vec(cx - 3.3, 0, cz - 3.3), vec(cx + 3.3, 0.45, cz - 3), .concrete);
-    b.deco(vec(cx - 3.3, 0, cz + 3), vec(cx + 3.3, 0.45, cz + 3.3), .concrete);
-    b.deco(vec(cx - 3.3, 0, cz - 3.3), vec(cx - 3, 0.45, cz + 3.3), .concrete);
-    b.deco(vec(cx + 3, 0, cz - 3.3), vec(cx + 3.3, 0.45, cz + 3.3), .concrete);
+    edges(b, .stonefence, x0, z0, x1, z1);
 
-    for ([_][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ -1, 1 }, .{ 1, 1 } }) |q| {
-        const qx = cx + q[0] * (x1 - x0) * 0.27;
-        const qz = cz + q[1] * (z1 - z0) * 0.27;
+    b.deco(vec(cx + 5, 0.01, z0), vec(cx + 7.6, 0.04, z1), .sandbag);
+    b.deco(vec(x0, 0.01, cz + 8.4), vec(cx + 5, 0.04, cz + 10.6), .sandbag);
+    b.deco(vec(px - 6.6, 0.005, pz - 5.4), vec(px + 6.6, 0.05, pz + 5.4), .sandbag);
+    b.deco(vec(px - 5, 0.06, pz - 3.8), vec(px + 5, 0.12, pz + 3.8), .cloth_blue);
+    b.deco(vec(px - 5.3, 0, pz - 4.1), vec(px + 5.3, 0.42, pz - 3.8), .concrete);
+    b.deco(vec(px - 5.3, 0, pz + 3.8), vec(px + 5.3, 0.42, pz + 4.1), .concrete);
+    b.deco(vec(px - 5.3, 0, pz - 3.8), vec(px - 5, 0.42, pz + 3.8), .concrete);
+    b.deco(vec(px + 5, 0, pz - 3.8), vec(px + 5.3, 0.42, pz + 3.8), .concrete);
 
-        put(b, .cherry, qx + jitter(b, 1.5), qz + jitter(b, 1.5), b.rng.range(0, 6));
-        put(b, .bench, qx - q[0] * 6, cz + q[1] * 3, if (q[1] < 0) 0 else pi);
-        put(b, .rock, qx - 5, qz + 4, b.rng.range(0, 6));
-        put(b, .bush, qx + 3, qz + 5, b.rng.range(0, 6));
-        put(b, .bush, qx - 4, qz - 5, b.rng.range(0, 6));
-        put(b, .planter, cx + q[0] * 6, cz + q[1] * 1.2, 0);
-    }
+    grow(b, .cherry, cx - 6.5, cz + 4.6, 0.6, 2.3);
 
-    put(b, .tree, x0 + 4, z0 + 4, 0);
-    put(b, .tree, x1 - 4, z1 - 4, 1);
-    put(b, .lamp, cx - 2, cz - 6, 0);
-    put(b, .lamp, cx + 2, cz + 6, pi);
-    put(b, .bin, cx + 2.5, z0 + 3, 0);
-    put(b, .vending, x0 + 2, cz + 3, hp);
-    put(b, .vending, x0 + 2, cz + 4.2, hp);
-    put(b, .bikerack, x1 - 3, cz + 4, hp);
+    grow(b, .rock, px - 5.8, pz + 4.6, 0.4, 1.9);
+    grow(b, .rock, px + 1.2, pz - 4.7, 3.3, 1.3);
+    grow(b, .rock, px + 2.3, pz - 4.5, 0.9, 0.7);
+    grow(b, .bush, px + 3.4, pz - 5.0, 0.2, 1.3);
+    grow(b, .bush, px - 6.0, pz - 1.2, 1.7, 1.5);
+    grow(b, .rock, px - 4.5, pz + 5.0, 2.0, 1.1);
+    grow(b, .rock, px - 6.1, pz + 3.3, 4.1, 0.8);
+    grow(b, .rock, px + 5.8, pz - 4.4, 1.3, 1.6);
+    grow(b, .rock, px + 6.1, pz - 3.0, 5.0, 0.9);
+
+    clump(b, .cherry, cx + 10.2, cz + 5.5, 3, 3.6, 0.75, 1.25);
+    clump(b, .cherry, cx + 9.8, cz + 10.4, 2, 2.4, 0.8, 1.0);
+    clump(b, .maple, cx + 10.0, cz - 9.6, 3, 2.7, 0.7, 1.15);
+    grow(b, .tree, x0 + 3.6, z0 + 3.6, 1, 1.2);
+    clump(b, .bush, x0 + 2.4, cz + 1.5, 3, 1.4, 1.0, 1.8);
+    clump(b, .bush, cx + 2.2, cz + 11.2, 3, 1.3, 0.9, 1.5);
+
+    put(b, .bench, px - 1.6, pz - 6.4, 0);
+    put(b, .bench, px + 7.4, pz + 1.2, -hp);
+    put(b, .bench, cx + 3.6, cz + 6.2, -hp * 0.5);
+    put(b, .lantern, px + 5.15, pz + 3.95, 0);
+    put(b, .lamp, cx + 4.4, cz - 7, hp);
+    put(b, .lamp, cx - 2, cz + 11.4, pi);
+    put(b, .bin, cx + 8.3, z0 + 2.4, 0);
+    put(b, .vending, x0 + 2, cz + 6.6, hp);
+    put(b, .bikerack, x1 - 3, cz + 0.6, hp);
 }
 
 fn streets(b: *Builder) void {
-    var x: f32 = -edge;
-
-    while (x < edge) : (x += 4) {
-        if (@abs(x) < 7) continue;
-
-        put(b, .track, x + 2, -2.2, hp);
-        put(b, .track, x + 2, 2.2, hp);
-    }
-
     for (xs) |l| {
         if (l.kind == .edge) continue;
 
@@ -881,17 +982,7 @@ fn streets(b: *Builder) void {
         if (l.kind == .secondary) dashes(b, l.at, false);
     }
 
-    for ([_]f32{ -1, 1 }) |sd| {
-        var dx: f32 = -edge;
-
-        while (dx < edge) : (dx += 8) {
-            if (@abs(dx) < 9) continue;
-
-            paint(b, dx, sd * 7.2 - 0.08, dx + 4, sd * 7.2 + 0.08, .marking);
-        }
-
-        paint(b, -edge, sd * 4.5 - 0.06, edge, sd * 4.5 + 0.06, .paint_line);
-    }
+    avenueLines(b);
 
     for ([_]f32{ -1, 1 }) |sd| {
         var c: f32 = -6;
@@ -932,6 +1023,28 @@ fn streets(b: *Builder) void {
             put(b, .mirror, lx.at + lx.hw + 0.4, lz.at + lz.hw + 0.4, -pi * 0.75);
         }
     }
+}
+
+fn avenueLines(b: *Builder) void {
+    const runs = [_][2]f32{ .{ -edge, -side_at - 5 }, .{ -side_at + 5, -11 }, .{ 11, side_at - 5 }, .{ side_at + 5, edge } };
+
+    for (runs) |r| {
+        paint(b, r[0], -0.08, r[1], 0.08, .paint_line);
+
+        var x = r[0] + 1;
+
+        while (x + 3 <= r[1]) : (x += 7) {
+            for ([_]f32{ -5, 5 }) |z| paint(b, x, z - 0.07, x + 3, z + 0.07, .marking);
+        }
+    }
+}
+
+fn island(b: *Builder, x: f32, z: f32) void {
+    b.mass(vec(x - 1.6, 0, z - 0.55), vec(x + 1.6, 1.05, z + 0.55), .concrete);
+    grow(b, .bush, x - 0.7, z, 0.1, 1.2);
+    grow(b, .bush, x + 0.75, z, 1.9, 0.95);
+
+    for (b.placed.items[b.placed.items.len - 2 ..]) |*q| q.pos.y = 1.05;
 }
 
 fn dashes(b: *Builder, at: f32, along_z: bool) void {
@@ -1022,7 +1135,6 @@ fn footbridge(b: *Builder, x: f32) void {
             }
         }
 
-        b.mass(vec(x - hw, deck - 0.35, za), vec(xa, deck, zb), .concrete);
         b.mass(vec(xb - 0.5, 0, za), vec(xb, 0.2, zb), .concrete);
         b.mass(vec(xa + 4, 0, zc - 0.3), vec(xa + 4.6, deck * 0.6, zc + 0.3), .f_grey);
     }
@@ -1031,10 +1143,16 @@ fn footbridge(b: *Builder, x: f32) void {
 fn avenue(b: *Builder) void {
     for (bridge_at) |bx| footbridge(b, bx);
 
-    for ([_]f32{ -64, -56 }) |sx| {
-        put(b, .bench, sx, 10.4, pi);
-        put(b, .bin, sx + 2, 10.6, 0);
-    }
+    for ([_][2]f32{ .{ -57, 2.6 }, .{ -46, -2.7 }, .{ -20, 2.6 }, .{ 15.5, -2.7 }, .{ 60, 2.6 } }) |q| island(b, q[0], q[1]);
+
+    put(b, .bench, -62, 10.4, pi);
+    put(b, .bin, -59.8, 10.6, 0);
+    grow(b, .cherry, -31.5, -11.2, 0.3, 1.1);
+    grow(b, .cherry, -27.8, -10.9, 2.2, 0.8);
+    grow(b, .cherry, -9.6, -11.1, 4.0, 0.95);
+    grow(b, .cherry, 31.4, 11.0, 1.4, 1.05);
+    grow(b, .cherry, 10.2, 11.2, 5.1, 0.75);
+    grow(b, .cherry, 13.4, 10.8, 3.3, 0.95);
 
     put(b, .kanji, -60, 10.6, 0);
     put(b, .ramen, 50, 11.5, pi);
@@ -1043,25 +1161,47 @@ fn avenue(b: *Builder) void {
     put(b, .postbox, -9, -12, 0);
 }
 
+const towers = [_][3]f32{ .{ -0.6, 1, 0 }, .{ 0.5, 1, 0 }, .{ -1, -0.3, hp }, .{ -1, 0.7, hp }, .{ 1, -0.6, -hp }, .{ 1, 0.4, -hp }, .{ 0.2, -1, pi }, .{ -0.7, -1, pi } };
+
+fn wooded(x: f32, z: f32) bool {
+    for (towers) |p| {
+        if (@abs(x - p[0] * (t.play + 10)) < 10 and @abs(z - p[1] * (t.play + 10)) < 10) return false;
+    }
+
+    return true;
+}
+
 fn perimeter(b: *Builder) void {
     const near_ring = t.play + 1;
-    var a: f32 = -near_ring - 9;
 
-    while (a < near_ring + 9) : (a += 4.2) {
-        for ([_]f32{ -1, 1 }) |s| {
-            const off = near_ring + 2 + b.rng.range(0, 8);
+    for (0..4) |side| {
+        var a: f32 = -near_ring - 6 + b.rng.range(0, 8);
 
-            if (b.rng.next() < 0.5) put(b, .bush, a + jitter(b, 2), s * (near_ring + b.rng.range(0, 6)), b.rng.range(0, 6));
-            if (b.rng.next() < 0.5) put(b, .bush, s * (near_ring + b.rng.range(0, 6)), a + jitter(b, 2), b.rng.range(0, 6));
+        while (a < near_ring + 6) : (a += b.rng.range(12, 23)) {
+            const off = near_ring + b.rng.range(3.5, 10);
+            const sign: f32 = if (side % 2 == 0) 1 else -1;
+            const x = if (side < 2) a else sign * off;
+            const z = if (side < 2) sign * off else a;
 
-            put(b, if (b.rng.next() < 0.5) .tree else .cherry, a + jitter(b, 2), s * off, b.rng.range(0, 6));
-            put(b, if (b.rng.next() < 0.5) .tree else .maple, s * off, a + jitter(b, 2), b.rng.range(0, 6));
+            if (!wooded(x, z)) continue;
+
+            const r = b.rng.next();
+            const species: K = if (r < 0.55) .cherry else if (r < 0.75) .maple else .tree;
+            const n: usize = 2 + @as(usize, @intFromFloat(b.rng.range(0, 3.6)));
+
+            clump(b, species, x, z, n, 4.4, 0.7, b.rng.range(1.15, 1.65));
+
+            const inner = near_ring + b.rng.range(0.5, 3);
+            const bx = if (side < 2) a + 5 else sign * inner;
+            const bz = if (side < 2) sign * inner else a + 5;
+
+            if (chance(b, 0.7)) clump(b, .bush, bx, bz, 2 + @as(usize, @intFromFloat(b.rng.range(0, 2.5))), 1.5, 1.0, 2.0);
         }
     }
 
     const far = t.play + 10;
 
-    for ([_][3]f32{ .{ -0.6, 1, 0 }, .{ 0.5, 1, 0 }, .{ -1, -0.3, hp }, .{ -1, 0.7, hp }, .{ 1, -0.6, -hp }, .{ 1, 0.4, -hp }, .{ 0.2, -1, pi }, .{ -0.7, -1, pi } }) |p| {
+    for (towers) |p| {
         const x = p[0] * far;
         const z = p[1] * far;
 
@@ -1069,11 +1209,14 @@ fn perimeter(b: *Builder) void {
     }
 }
 
+const row_seeds = [_]u64{ 1670008377635102, 1867195292745940145, 16704648981387224159, 13303748417017364142, 14974360110103937712, 9617697299377629974, 1125020103235071087, 5844539011571435871, 564349637353296543, 10585336316639266456, 17427755974453435622, 9826780961174629340, 8272593028893898440 };
+
 fn build(b: *Builder) void {
     streets(b);
     avenue(b);
 
     var i: usize = 0;
+    var row: usize = 0;
 
     while (i + 1 < xs.len) : (i += 1) {
         var j: usize = 0;
@@ -1085,10 +1228,14 @@ fn build(b: *Builder) void {
             const z1 = zs[j + 1].at - zs[j + 1].hw;
 
             switch (blockUse(i, j)) {
-                .row => rowBlock(b, x0, z0, x1, z1, xs[i].kind, xs[i + 1].kind, zs[j].kind, zs[j + 1].kind),
+                .row => {
+                    b.rng.state = row_seeds[row];
+                    rowBlock(b, x0, z0, x1, z1, xs[i].kind, xs[i + 1].kind, zs[j].kind, zs[j + 1].kind, themes[row % themes.len]);
+                    row += 1;
+                },
                 .park => park(b, x0, z0, x1, z1),
-                .parking => allotment(b, x0, z0, x1, z1, 1),
-                .lot => allotment(b, x0, z0, x1, z1, 2),
+                .parking => nursery(b, x0, z0, x1, z1),
+                .lot => nightMarket(b, x0, z0, x1, z1),
             }
         }
     }

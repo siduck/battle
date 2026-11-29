@@ -15,7 +15,6 @@ const all = struct {
     pub const construction = @import("construction.zig");
     pub const japan = @import("japan.zig");
     pub const forest = @import("forest.zig");
-    pub const nyc = @import("nyc.zig");
     pub const racing = @import("racing.zig");
     pub const lab = @import("lab.zig");
     pub const stadium = @import("stadium.zig");

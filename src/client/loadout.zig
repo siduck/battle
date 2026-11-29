@@ -597,7 +597,6 @@ pub const Loadout = struct {
 
             if (gl > 0.01) theme.round(theme.grow(box, 5 * u * gl), 23 * u, theme.fade(theme.sun, gl * e));
 
-            theme.round(theme.offset(box, 0, 6 * u), 18 * u, theme.fade(theme.night, e));
             theme.round(box, 18 * u, theme.fade(theme.slate, e));
 
             if (pop > 0) theme.round(box, 18 * u, theme.fade(theme.cream, pop * 0.3 * e));

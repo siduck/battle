@@ -348,6 +348,8 @@ pub const Builder = struct {
             }
         }
 
+        if (bevel <= 0) return;
+
         for (0..3) |a| {
             const u = (a + 1) % 3;
             const w = (a + 2) % 3;

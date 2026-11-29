@@ -772,6 +772,10 @@ fn tint(model: rl.Model, file: []const u8) void {
         for (mats) |*m| m.maps[0].color = .{ .r = 222, .g = 188, .b = 146, .a = 255 };
     }
 
+    if (std.mem.indexOf(u8, file, "japan/cherry") != null) {
+        for (mats) |*m| m.maps[0].color = .{ .r = 255, .g = 202, .b = 216, .a = 255 };
+    }
+
     if (std.mem.indexOf(u8, file, "Desertjar") != null) {
         for (mats, 0..) |*m, i| m.maps[0].color = if (i % 2 == 0) .{ .r = 196, .g = 112, .b = 70, .a = 255 } else .{ .r = 150, .g = 82, .b = 52, .a = 255 };
     }

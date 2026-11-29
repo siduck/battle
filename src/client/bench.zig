@@ -24,7 +24,6 @@ const list = [_]Entry{
     .{ .map = .construction, .name = "Construction" },
     .{ .map = .japan, .name = "Suburb" },
     .{ .map = .forest, .name = "Forest Camp" },
-    .{ .map = .nyc, .name = "Downtown" },
     .{ .map = .racing, .name = "Highway" },
     .{ .map = .lab, .name = "Research Lab" },
     .{ .map = .stadium, .name = "Stadium" },
@@ -39,7 +38,7 @@ const run_frames = 900;
 const crowd_warm = 120;
 const crowd_frames = 450;
 const crowd = 16;
-const magic: u32 = 0x42463103;
+const magic: u32 = 0x42463104;
 
 const Stats = extern struct {
     fps: f32 = 0,

@@ -8,12 +8,13 @@ pub var play: f32 = 98;
 pub const town: f32 = 54;
 pub const road_half: f32 = 7;
 
-pub const Map = enum { town, desert, valley, islands, facility, conquest, prism, courtyard, airport, alpine, coast, construction, japan, forest, nyc, racing, lab, stadium };
+pub const Map = enum { town, desert, valley, islands, facility, conquest, prism, courtyard, airport, alpine, coast, construction, japan, forest, racing, lab, stadium };
 
 const registry = @import("maps/registry.zig");
 const islands_map = @import("maps/islands.zig");
 
 pub const villageMask = islands_map.villageMask;
+pub const offshore = islands_map.offshore;
 
 pub var current: Map = .facility;
 

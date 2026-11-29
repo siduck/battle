@@ -19,7 +19,6 @@ MAPS = [
     ("construction", "Construction", "industrial"),
     ("japan", "Suburb", "suburban"),
     ("forest", "Forest Camp", "nature"),
-    ("nyc", "Downtown", "dense urban"),
     ("racing", "Highway", "open/vehicle"),
     ("lab", "Research Lab", "industrial"),
     ("stadium", "Stadium", "arena"),

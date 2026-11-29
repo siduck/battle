@@ -10,6 +10,7 @@ const Builder = api.Builder;
 const vec = api.vec;
 const mix3 = api.mix3;
 const hp = api.half_pi;
+const pi = std.math.pi;
 
 pub const def: api.Def = .{
     .name = "Stadium",
@@ -43,29 +44,6 @@ const grid_half: f32 = api.arena_half + api.arena_rim;
 const grid_n: comptime_int = @intFromFloat(grid_half * 2 / cell + 1);
 
 var shade_grid: [grid_n * grid_n]f32 = @splat(0);
-
-const Claim = struct { x: f32, z: f32, r: f32 };
-
-var claims: [1024]Claim = undefined;
-var claim_n: usize = 0;
-
-fn claim(x: f32, z: f32, r: f32) void {
-    if (claim_n >= claims.len) return;
-
-    claims[claim_n] = .{ .x = x, .z = z, .r = r };
-    claim_n += 1;
-}
-
-fn open(x: f32, z: f32, r: f32) bool {
-    for (claims[0..claim_n]) |c| {
-        const dx = c.x - x;
-        const dz = c.z - z;
-
-        if (dx * dx + dz * dz < (c.r + r) * (c.r + r)) return false;
-    }
-
-    return true;
-}
 
 fn splat(x: f32, z: f32, r: f32, strength: f32) void {
     const x0: i32 = @intFromFloat(@floor((x - r + grid_half) / cell));
@@ -118,6 +96,10 @@ const end_front: f32 = api.arena_half - 9.5;
 const pz: f32 = -(api.arena_half - 1 - stand_depth - stand_front);
 const plaza_z: f32 = pz + pitch_z + 5;
 const gate_z: f32 = api.arena_half - 2.5;
+const court_x: f32 = 45;
+const court_z: f32 = 54;
+const stage_x: f32 = -46;
+const stage_z: f32 = gate_z - 16;
 const fence_x: f32 = api.arena_half - 0.4;
 
 fn inBox(x: f32, z: f32, x0: f32, z0: f32, x1: f32, z1: f32) bool {
@@ -185,12 +167,16 @@ fn plaza(x: f32, z: f32) [3]f32 {
 
         c = if (brick < 1) .{ 132, 88, 74 } else .{ 120, 80, 68 };
 
-        if (!walkBand(z) and @abs(@abs(x) - 6.8) < 0.2) c = .{ 190, 186, 176 };
+        if (!walkBand(z) and @abs(@abs(x) - 6.4) < 0.55) c = .{ 214, 168, 70 };
     } else if (joint) {
         c = mix3(c, .{ 110, 106, 100 }, 0.6);
     }
 
     if (walkBand(z) and !fanLane(x) and @abs(@abs(z - (plaza_z + 13)) - 2.4) < 0.2) c = .{ 190, 186, 176 };
+
+    const court = @sqrt((x - court_x) * (x - court_x) + (z - court_z) * (z - court_z));
+
+    if (court < 13) c = if (court < 4.6) .{ 202, 196, 182 } else if (court < 6.4) .{ 214, 168, 70 } else if (court < 10.8) .{ 152, 86, 66 } else .{ 202, 196, 182 };
 
     if (island(x, z, 0.35)) c = .{ 196, 192, 182 };
 
@@ -220,6 +206,10 @@ fn ground(x: f32, z: f32) api.Rgb {
         c = mix3(.{ 176, 82, 60 }, .{ 164, 74, 56 }, t.fbm(x * 0.3, z * 0.3));
     } else if (inBox(x, z, -def.play - 1, plaza_z, def.play + 1, def.play + 1)) {
         c = plaza(x, z);
+    } else if (@abs(x) < end_front and @abs(x) > pitch_x + 3 and @abs(lz) < pitch_z + 3) {
+        const stripe = @mod(@floor(lz / 5), 2) < 1;
+
+        c = if (x < 0) (if (stripe) [3]f32{ 96, 103, 113 } else .{ 112, 120, 131 }) else if (stripe) .{ 164, 76, 58 } else .{ 178, 88, 64 };
     } else if (@abs(x) < def.play + 1 and @abs(z) < def.play + 1) {
         const tile = @mod(@floor(x / 4) + @floor(z / 4), 2);
 
@@ -247,7 +237,6 @@ fn bld(e: K) api.Building {
 fn house(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
     const info = bld(e);
 
-    claim(x, z, @max(info.w, info.d) * 0.5 + 1);
     _ = api.building(b, info, x, z, yaw);
 }
 
@@ -353,8 +342,6 @@ fn standRow(b: *Builder, x0: f32, x1: f32, zf: f32, side: f32, roofed: bool) voi
         b.putAt(kit.of(.gable), vec(gx, y, zc), hp, 1);
         api.box(b, gx - 0.9, y - 1, zc - 5.4, gx + 0.9, y + 9, zc + 5.4);
     }
-
-    claim((x0 + x1) / 2, zc, 0);
 }
 
 fn terraceRow(b: *Builder, xf: f32, side: f32, z0: f32, z1: f32) void {
@@ -383,15 +370,9 @@ fn ad(i: usize) K {
 
 const Spot = struct { e: K, x: f32, z: f32, yaw: f32, s: f32 = 1 };
 
-fn spots(b: *Builder, list: []const Spot, ox: f32, oz: f32, mirror: bool) void {
+fn spots(b: *Builder, list: []const Spot, ox: f32, oz: f32) void {
     for (list) |p| {
         put(b, p.e, ox + p.x, oz + p.z, p.yaw, p.s);
-        claim(ox + p.x, oz + p.z, 1.5);
-
-        if (mirror) {
-            put(b, p.e, ox - p.x, oz - p.z, p.yaw + std.math.pi, p.s);
-            claim(ox - p.x, oz - p.z, 1.5);
-        }
     }
 }
 
@@ -458,13 +439,12 @@ fn bowl(b: *Builder) void {
 
     for ([_][2]f32{ .{ -69, pz - track_in + 1 }, .{ 69, pz - track_in + 1 }, .{ -69, pz + track_in }, .{ 69, pz + track_in } }) |p| {
         put(b, .flood, p[0], p[1], std.math.atan2(-p[0], pz - p[1]), 1);
-        claim(p[0], p[1], 3);
     }
 
-    boardsX(b, -48, 48, pz - pitch_z - 3, 0, 1, &.{ -27, 0, 27 }, 0);
-    boardsX(b, -48, 48, pz + pitch_z + 3, std.math.pi, 1, &.{ -27, 27 }, 1);
-    boardsZ(b, pz - 30, pz + 30, -pitch_x - 4, hp, 1, &.{ pz - 15, pz + 15 }, 2);
-    boardsZ(b, pz - 30, pz + 30, pitch_x + 4, -hp, 1, &.{ pz - 15, pz + 15 }, 0);
+    boardsX(b, -48, 48, pz - pitch_z - 3, 0, 1, &.{ -27, -21, 3, 9, 27, 33 }, 0);
+    boardsX(b, -48, 48, pz + pitch_z + 3, std.math.pi, 1, &.{ -33, -27, -3, 9, 15, 39 }, 1);
+    boardsZ(b, pz - 30, pz + 30, -pitch_x - 4, hp, 1, &.{ pz - 15, pz - 9, pz + 15 }, 2);
+    boardsZ(b, pz - 30, pz + 30, pitch_x + 4, -hp, 1, &.{ pz - 15, pz + 9, pz + 15 }, 0);
 
     put(b, .dugout, -12, pz + pitch_z + 6.5, std.math.pi, 1);
     put(b, .dugout, 12, pz + pitch_z + 6.5, std.math.pi, 1);
@@ -473,82 +453,52 @@ fn bowl(b: *Builder) void {
     put(b, .scoreboard, end_front - 4, pz + 36, -hp - 0.4, 1);
     put(b, .scoreboard, -end_front + 4, pz - 36, hp - 0.4, 1);
 
-    for ([_]f32{ -36, 36 }) |px| {
-        put(b, .crate, px, pz + pitch_z + 6.2, 0, 1);
-        put(b, .crate, px + 0.8, pz + pitch_z + 6.3, 0.3, 1);
-        put(b, .kitbag, px - 1.2, pz + pitch_z + 6.2, 1.2, 1);
-    }
+    for ([_]f32{ -30, -22, -14 }) |hx| put(b, .hurdle, hx, pz - track_in - 1.6, hp, 1);
 
-    for ([_]f32{ track_in + 1.6, track_in + 3.8 }) |lz| {
-        x = -40;
-
-        while (x < 41) : (x += 10) put(b, .hurdle, x, pz - lz, hp, 1);
-    }
+    for ([_][3]f32{ .{ -61, 33, 1.0 }, .{ -61.5, -34, 0.9 }, .{ 61, -33, 1.0 }, .{ 61.5, 34, 0.9 } }) |f| put(b, .flagpole, f[0], pz + f[1], hp, f[2]);
 
     for ([_]f32{ -1, 1 }) |s| {
         house(b, .kiosk, s * 68, zf - 6.5, if (s > 0) -hp else hp);
-        put(b, .bin, s * 65, zf - 2.5, 0, 1);
-        put(b, .pallet, s * 71, zf - 0.5, 0.2, 1);
-        put(b, .crate, s * 71.5, zf - 1.9, 0.5, 1);
         barrierLine(b, .mesh, s * fence_x, zf - 10.5, s * fence_x, pz - 30, 2.4, 1);
         barrierLine(b, .mesh, s * (stand_x + 1.8), zf - 10.8, s * fence_x, zf - 10.8, 2.4, 1);
     }
 }
 
 const pitch_cover = [_]Spot{
-    .{ .e = .ad_red, .x = 18, .z = 8, .yaw = 0, .s = 1.2 },
-    .{ .e = .ad_navy, .x = 22, .z = 12, .yaw = hp, .s = 1.2 },
-    .{ .e = .ad_gold, .x = 36, .z = -14, .yaw = hp, .s = 1.2 },
-    .{ .e = .ad_navy, .x = 6, .z = -24, .yaw = 0, .s = 1.2 },
-    .{ .e = .ad_red, .x = 44, .z = 22, .yaw = 0.3, .s = 1.2 },
-    .{ .e = .medtent, .x = 30, .z = 20, .yaw = 2.6 },
-    .{ .e = .scaffold, .x = 32, .z = 2, .yaw = 0 },
-    .{ .e = .scaffold, .x = 0, .z = 20, .yaw = 0.2 },
-    .{ .e = .tarp, .x = 12, .z = -6, .yaw = 0.3 },
-    .{ .e = .tarp, .x = 13, .z = -3.4, .yaw = 0.3 },
-    .{ .e = .tarp, .x = 24, .z = -24, .yaw = 1.4 },
-    .{ .e = .sled, .x = 26, .z = -5, .yaw = 0.4 },
-    .{ .e = .sled, .x = 8, .z = 14, .yaw = -0.2 },
-    .{ .e = .dummy, .x = 44, .z = -6, .yaw = 0 },
-    .{ .e = .dummy, .x = 45, .z = -3, .yaw = 0 },
-    .{ .e = .dummy, .x = 43.5, .z = 0, .yaw = 0 },
-    .{ .e = .rack, .x = 40, .z = 10, .yaw = 1.2 },
-    .{ .e = .rack, .x = 16, .z = 24, .yaw = 0.1 },
-    .{ .e = .inflatable, .x = 48, .z = -22, .yaw = -hp },
-    .{ .e = .tactics, .x = 20, .z = 5.5, .yaw = 0.5 },
-    .{ .e = .crate, .x = 19, .z = 6.6, .yaw = 0 },
-    .{ .e = .crate, .x = 33, .z = -12.5, .yaw = 0.4 },
-    .{ .e = .kitbag, .x = 34, .z = -15.8, .yaw = 1 },
-    .{ .e = .pallet, .x = 7, .z = -22.4, .yaw = 0 },
-    .{ .e = .pallet, .x = 8.1, .z = -22.5, .yaw = 0.2 },
-    .{ .e = .cones, .x = 28, .z = 12, .yaw = 0.8 },
-    .{ .e = .cones, .x = 4, .z = 6, .yaw = 2.1 },
+    .{ .e = .sled, .x = -30, .z = -13, .yaw = 0.2 },
+    .{ .e = .sled, .x = -26.4, .z = -9.4, .yaw = 0 },
+    .{ .e = .sled, .x = -23, .z = -5.4, .yaw = -0.2 },
+    .{ .e = .dummy, .x = -39, .z = -7, .yaw = 0 },
+    .{ .e = .dummy, .x = -37.4, .z = -3.4, .yaw = 0.7 },
+    .{ .e = .dummy, .x = -34.8, .z = -0.4, .yaw = 2.1 },
+    .{ .e = .ad_navy, .x = -19, .z = 16, .yaw = 0.12, .s = 1.5 },
+    .{ .e = .ad_navy, .x = -14, .z = 19.2, .yaw = hp, .s = 1.5 },
+    .{ .e = .ad_red, .x = 12, .z = -17, .yaw = 0.1, .s = 1.5 },
+    .{ .e = .ad_red, .x = 17, .z = -13.8, .yaw = hp, .s = 1.5 },
+    .{ .e = .inflatable, .x = 41, .z = -17, .yaw = -hp, .s = 1.9 },
+    .{ .e = .ad_gold, .x = 27, .z = 15, .yaw = hp, .s = 2.2 },
+    .{ .e = .generator, .x = 31, .z = 15, .yaw = hp },
 };
 
+fn tower(b: *Builder, x: f32, z: f32) void {
+    const y = t.height(x, z);
+
+    b.putAt(kit.of(.scaffold), vec(x, y, z), 0, 1);
+    b.putAt(kit.of(.scaffold), vec(x, y + 6.2, z), 0, 1);
+    b.putAt(kit.of(.flagpole), vec(x, y + 12.4, z), hp, 0.55);
+}
+
 fn matchDay(b: *Builder) void {
-    spots(b, &pitch_cover, 0, pz, true);
+    spots(b, &pitch_cover, 0, pz);
     put(b, .inflatable, 0, pz - pitch_z - 0.5, 0, 1);
-    put(b, .medtent, -6, pz, 0.3, 1);
-    put(b, .medtent, 6, pz, 0.3 + std.math.pi, 1);
+
+    for ([_]f32{ 7.4, 22.6 }) |tz| tower(b, 27, pz + tz);
 }
 
 fn picnicSet(b: *Builder, x: f32, z: f32, yaw: f32) void {
     put(b, .parasol, x, z, yaw, 1.15);
     put(b, .picnic, x + @cos(yaw) * 0.1, z - @sin(yaw) * 0.1, yaw, 1.1);
     put(b, .bin, x + 2.2, z + 1.4, 0, 1);
-    claim(x, z, 2.5);
-}
-
-fn stallRow(b: *Builder, x0: f32, z: f32, n: usize, yaw: f32) void {
-    var i: usize = 0;
-
-    while (i < n) : (i += 1) {
-        const x = x0 + @as(f32, @floatFromInt(i)) * 4.6;
-
-        put(b, .stall, x, z, yaw, 1.35);
-        put(b, if (i % 2 == 0) .crate else .pallet, x + 2.3, z + 1.2, 0.3, 1);
-        claim(x, z, 2.5);
-    }
 }
 
 fn loos(b: *Builder, x: f32, z: f32, yaw: f32) void {
@@ -556,14 +506,13 @@ fn loos(b: *Builder, x: f32, z: f32, yaw: f32) void {
     const cx = @cos(yaw);
     const sz = -@sin(yaw);
 
-    while (i < 5) : (i += 1) {
+    while (i < 3) : (i += 1) {
         const o = @as(f32, @floatFromInt(i)) * 1.5;
 
         put(b, .ptoilet, x + cx * o, z + sz * o, yaw, 1);
     }
 
-    put(b, .generator, x + cx * 9, z + sz * 9, yaw + hp, 1);
-    claim(x + cx * 3, z + sz * 3, 5);
+    put(b, .generator, x + cx * 6, z + sz * 6, yaw + hp, 1);
 }
 
 fn barrierLine(b: *Builder, e: K, x0: f32, z0: f32, x1: f32, z1: f32, step: f32, s: f32) void {
@@ -598,10 +547,8 @@ fn concourse(b: *Builder) void {
 
     for ([_]f32{ -1, 1 }) |s| {
         barrierLine(b, .rail, s * 9, gate_z - 12, s * 9, gate_z - 4, 2, 1);
-        barrierLine(b, .rail, s * 19, gate_z - 14, s * 19, gate_z - 4, 2, 1);
-        barrierLine(b, .rail, s * 29, gate_z - 12, s * 29, gate_z - 4, 2, 1);
+        barrierLine(b, .rail, s * 19, gate_z - 8, s * 19, gate_z - 4, 2, 1);
         put(b, .banner, s * 34, gate_z - 4, 0, 1);
-        put(b, .banner, s * 4.5, gate_z - 4, 0, 1);
         barrierLine(b, .mesh, s * fence_x, pz + 31, s * fence_x, fence_x - 1, 2.4, 1);
     }
 }
@@ -613,128 +560,107 @@ fn stage(b: *Builder, cx: f32, cz: f32) void {
     b.solid(.{ .ramp = .{ .min = vec(cx - 4, deck_y - 2, cz - 9), .max = vec(cx + 4, deck_y, cz - 5), .rise = .pos_z } });
     b.deco(vec(cx - 4, deck_y - 2, cz - 9), vec(cx + 4, deck_y - 0.4, cz - 5), .concrete);
     b.putAt(kit.of(.ad_navy), vec(cx, deck_y + 3.2, cz + 4.6), std.math.pi, 2.6);
-    b.putAt(kit.of(.scaffold), vec(cx - 10.5, deck_y - 0.9, cz + 4), std.math.pi, 1);
-    b.putAt(kit.of(.scaffold), vec(cx + 10.5, deck_y - 0.9, cz + 4), std.math.pi, 1);
+    b.putAt(kit.of(.ad_gold), vec(cx, deck_y + 6.06, cz + 4.6), std.math.pi, 2.6);
+    b.putAt(kit.of(.scaffold), vec(cx - 8.8, deck_y + 5.3, cz + 4), std.math.pi, 1);
+    b.putAt(kit.of(.scaffold), vec(cx + 8.8, deck_y + 5.3, cz + 4), std.math.pi, 1);
+    b.putAt(kit.of(.scaffold), vec(cx - 8.8, deck_y - 0.9, cz + 4), std.math.pi, 1);
+    b.putAt(kit.of(.scaffold), vec(cx + 8.8, deck_y - 0.9, cz + 4), std.math.pi, 1);
     put(b, .generator, cx - 12, cz - 2, hp, 1);
-    claim(cx, cz, 13);
 }
 
-fn cluster(b: *Builder, x: f32, z: f32, pick: usize, yaw: f32, i: usize) void {
-    const cx = @cos(yaw);
-    const sz = -@sin(yaw);
+const Plant = struct { e: K, x: f32, z: f32, s: f32 };
 
-    switch (pick % 6) {
-        0 => {
-            put(b, ad(i), x, z, yaw, 1.8);
-            put(b, .bin, x + sz * 1.6, z - cx * 1.6, 0, 1);
-            put(b, .planter, x + cx * 6 + sz * 1.2, z + sz * 6 - cx * 1.2, 0, 1.3);
-        },
-        1 => {
-            put(b, .waterbar, x, z, yaw, 1);
-            put(b, .waterbar, x + cx * 3.6 + sz * 1.4, z + sz * 3.6 - cx * 1.4, yaw + 0.6, 1);
-            put(b, .crate, x - cx * 2.6, z - sz * 2.6, 0.2, 1);
-            put(b, .crate, x - cx * 2.0, z - sz * 2.0 + 0.6, 0.9, 1);
-        },
-        2 => {
-            put(b, .tarp, x, z, yaw, 1);
-            put(b, .tarp, x + sz * 2.4, z - cx * 2.4, yaw, 1);
-            put(b, .pallet, x + cx * 2.6, z + sz * 2.6, yaw, 1);
-            put(b, .pallet, x + cx * 3.7, z + sz * 3.7, yaw + 0.2, 1);
-        },
-        3 => {
-            put(b, .jersey, x, z, yaw, 1.3);
-            put(b, .jersey, x + cx * 2.7, z + sz * 2.7, yaw, 1.3);
-            put(b, .jersey, x + cx * 5.4, z + sz * 5.4, yaw, 1.3);
-            put(b, .kitbag, x + sz * 1.2, z - cx * 1.2, 0.4, 1);
-        },
-        4 => {
-            put(b, .medtent, x, z, yaw, 1);
-            put(b, .rack, x + cx * 3.6, z + sz * 3.6, yaw, 1);
-            put(b, .crate, x - cx * 3, z - sz * 3, 0.1, 1);
-        },
-        else => {
-            put(b, .stall, x, z, yaw, 1.35);
-            put(b, .stall, x + cx * 4.4, z + sz * 4.4, yaw, 1.35);
-            put(b, .pallet, x - cx * 2.6, z - sz * 2.6 + 1, yaw, 1);
-        },
-    }
+const planting = [_]Plant{
+    .{ .e = .oak, .x = 22.6, .z = 44.2, .s = 1.0 },
+    .{ .e = .bush, .x = 28.8, .z = 45, .s = 0.9 },
+    .{ .e = .birch, .x = -29.4, .z = 43.2, .s = 1.35 },
+    .{ .e = .birch, .x = -26.2, .z = 45, .s = 1.0 },
+    .{ .e = .birch, .x = -22.8, .z = 43.6, .s = 1.2 },
+    .{ .e = .bush, .x = -31, .z = 45.4, .s = 0.8 },
+    .{ .e = .pine, .x = 57.6, .z = 41.6, .s = 1.1 },
+    .{ .e = .pine, .x = 54.6, .z = 42.8, .s = 0.75 },
+    .{ .e = .bush, .x = 52, .z = 41.2, .s = 1.0 },
+    .{ .e = .oak, .x = 18.2, .z = 62.4, .s = 1.05 },
+    .{ .e = .birch, .x = 23.6, .z = 61, .s = 1.25 },
+};
 
-    claim(x, z, 4);
-}
+const flag_walk = [_][2]f32{ .{ 30, 1.3 }, .{ 44.5, 1.1 }, .{ 58, 0.95 } };
 
 fn fanPlaza(b: *Builder) void {
-    stage(b, -46, gate_z - 16);
+    stage(b, stage_x, stage_z);
 
-    for (islands) |q| {
-        put(b, .oak, q[0], q[1], q[0] * 0.1, 1.2);
-        put(b, .bush, q[0] - 3.6, q[1] + 0.8, 0.3, 0.9);
-        put(b, .bush, q[0] + 3.8, q[1] - 0.6, 1.3, 0.8);
-        put(b, .banner, q[0] + 5.2, q[1] + 2.4, 0, 1);
-        put(b, .bin, q[0] - 6.6, q[1] - 2.2, 0, 1);
-        claim(q[0], q[1], 6);
+    for (planting) |p| put(b, p.e, p.x, p.z, p.x * 0.7, p.s);
+
+    for (flag_walk) |f| {
+        for ([_]f32{ -1, 1 }) |s| {
+            put(b, .flagpole, s * 8.6, f[0], if (s > 0) 0 else std.math.pi, f[1]);
+        }
     }
+
+    for ([_][3]f32{ .{ -53.5, 43.6, 0.18 }, .{ -47.2, 42.2, 0 }, .{ -38.8, 43.4, -0.24 } }) |v| {
+        put(b, .jersey, v[0], v[1], v[2], 1.3);
+    }
+
+    house(b, .snackbox, 66, plaza_z + 8, -hp);
+    house(b, .snackbox, -66, plaza_z + 8, hp);
 
     for ([_]f32{ -1, 1 }) |s| {
-        stallRow(b, if (s > 0) 36 else -49.8, plaza_z + 6, 4, std.math.pi);
-        house(b, .snackbox, s * 66, plaza_z + 8, if (s > 0) -hp else hp);
-        put(b, .ad_red, s * 16, plaza_z + 24, hp, 2);
-        put(b, .bin, s * 10, plaza_z + 3, 0, 1);
+        put(b, .flagpole, stage_x + s * 12.5, stage_z + 1, if (s > 0) 0 else std.math.pi, 1.7);
     }
 
-    picnicSet(b, 34, gate_z - 20, 0.6);
-    picnicSet(b, 46, gate_z - 24, 2.0);
-    picnicSet(b, 40, gate_z - 10, 1.2);
-    picnicSet(b, -22, gate_z - 14, 0.3);
-    put(b, .shelter, 60, gate_z - 18, 0.1, 1);
-    claim(60, gate_z - 18, 5);
-    put(b, .picnic, 59, gate_z - 17, 0.1, 1.1);
-    loos(b, 56, gate_z - 6, 0);
-    loos(b, -70, plaza_z + 16, -hp);
+    put(b, .shelter, court_x, court_z, 0.1, 1.7);
+    put(b, .picnic, court_x - 0.8, court_z + 0.6, 0.1, 1.1);
+
+    for ([_][3]f32{ .{ 33.6, 55.4, -1.45 }, .{ 36.2, 46.6, -2.25 }, .{ 43.4, 42.6, -2.98 } }) |v| {
+        put(b, .stall, v[0], v[1], v[2], 1.35);
+    }
+
+    picnicSet(b, 55.5, 58.8, 2.0);
+    picnicSet(b, 37, 63.4, 1.2);
+    loos(b, 58, gate_z - 6, 0);
     put(b, .flood, 0, plaza_z + 22, 0, 0.8);
-    claim(0, plaza_z + 22, 2);
-
-    var placed: usize = 0;
-    var tries: usize = 0;
-
-    while (placed < 8 and tries < 300) : (tries += 1) {
-        const x = b.rng.range(-def.play + 8, def.play - 8);
-        const z = b.rng.range(plaza_z + 6, gate_z - 6);
-
-        if (fanLane(x) or fanLane(x + 4) or fanLane(x - 4) or walkBand(z) or walkBand(z + 4) or walkBand(z - 4) or island(x, z, 3)) continue;
-
-        if (!open(x, z, 6)) continue;
-
-        cluster(b, x, z, placed + tries, @round(b.rng.range(0, 4)) * hp + jit(b, 0.25), placed);
-        placed += 1;
-    }
 }
 
+const Grove = struct { side: usize, along: f32, n: usize, lead: K };
+
+const groves = [_]Grove{
+    .{ .side = 0, .along = -62, .n = 3, .lead = .pine },
+    .{ .side = 0, .along = -18, .n = 2, .lead = .oak },
+    .{ .side = 0, .along = 27, .n = 4, .lead = .pine },
+    .{ .side = 0, .along = 70, .n = 2, .lead = .birch },
+    .{ .side = 1, .along = -58, .n = 4, .lead = .oak },
+    .{ .side = 1, .along = -20, .n = 2, .lead = .birch },
+    .{ .side = 1, .along = 35, .n = 5, .lead = .birch },
+    .{ .side = 1, .along = 70, .n = 2, .lead = .pine },
+    .{ .side = 2, .along = -50, .n = 2, .lead = .birch },
+    .{ .side = 2, .along = 2, .n = 4, .lead = .pine },
+    .{ .side = 2, .along = 52, .n = 3, .lead = .oak },
+    .{ .side = 3, .along = -64, .n = 2, .lead = .oak },
+    .{ .side = 3, .along = -14, .n = 3, .lead = .birch },
+    .{ .side = 3, .along = 44, .n = 4, .lead = .oak },
+};
+
 fn treeLine(b: *Builder) void {
-    const span = def.play + 6;
-    var side: usize = 0;
-
-    while (side < 4) : (side += 1) {
-        var a: f32 = -span;
-
-        while (a < span) : (a += 9) {
-            const along = a + jit(b, 3);
-            const out = def.play + b.rng.range(4, 10);
-            const x = switch (side) {
+    for (groves) |g| {
+        for (0..g.n) |i| {
+            const along = g.along + (@as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(g.n)) / 2) * 3.6 + jit(b, 2.2);
+            const out = def.play + b.rng.range(4, 12);
+            const x = switch (g.side) {
                 0, 1 => along,
                 2 => -out,
                 else => out,
             };
-            const z = switch (side) {
+            const z = switch (g.side) {
                 0 => -out,
                 1 => out,
                 else => along,
             };
             const roll = b.rng.next();
-            const tree: K = if (roll < 0.45) .oak else if (roll < 0.75) .birch else .pine;
+            const tree: K = if (roll < 0.75) g.lead else if (roll < 0.88) .oak else .pine;
 
-            put(b, tree, x, z, b.rng.range(0, 6), b.rng.range(1.1, 1.8));
+            put(b, tree, x, z, b.rng.range(0, 6), b.rng.range(0.85, 1.95));
 
-            if (b.rng.next() < 0.3) put(b, .bush, x + jit(b, 2), z + jit(b, 2), b.rng.range(0, 6), b.rng.range(0.8, 1.3));
+            if (b.rng.next() < 0.15) put(b, .bush, x + jit(b, 2), z + jit(b, 2), b.rng.range(0, 6), b.rng.range(0.8, 1.4));
         }
     }
 }
@@ -757,7 +683,6 @@ fn shadeProps(b: *Builder) void {
 }
 
 fn build(b: *Builder) void {
-    claim_n = 0;
     @memset(&shade_grid, 0);
 
     bowl(b);

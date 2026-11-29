@@ -42,6 +42,7 @@ pub const def: api.Def = .{
     .backdrop = .{ 34, 112, 150 },
     .floor_y = 0.12,
     .grip = 0.84,
+    .scatter = .{ .flowers = 0, .litter = 0, .pebbles = 0.45 },
 };
 
 const sea_y: f32 = 0.35;
@@ -108,20 +109,6 @@ pub fn coastDistance(x: f32, z: f32) f32 {
     return @min(islandEdge(x, z) - squareNorm(x, z), z - vz0);
 }
 
-fn coastRadius(dx: f32, dz: f32) f32 {
-    var lo: f32 = 0;
-    var hi: f32 = api.arena_half * 1.5;
-    var i: u32 = 0;
-
-    while (i < 18) : (i += 1) {
-        const mid = (lo + hi) * 0.5;
-
-        if (coastDistance(dx * mid, dz * mid) > 0) lo = mid else hi = mid;
-    }
-
-    return lo;
-}
-
 fn dist(x: f32, z: f32, p: [2]f32) f32 {
     return @sqrt((x - p[0]) * (x - p[0]) + (z - p[1]) * (z - p[1]));
 }
@@ -170,54 +157,41 @@ fn natural(x: f32, z: f32) f32 {
     return y0 + @max(0, hill + ridge + bumps);
 }
 
-const Grove = struct { x0: f32, z0: f32, x1: f32, z1: f32, along_z: bool };
-
-const grove_rects = [_]Grove{
-    .{ .x0 = -64, .z0 = 4, .x1 = -36, .z1 = 42, .along_z = false },
-    .{ .x0 = 32, .z0 = 4, .x1 = 62, .z1 = 42, .along_z = false },
-    .{ .x0 = -30, .z0 = 42, .x1 = 30, .z1 = 62, .along_z = true },
+const olives = [_][3]f32{
+    .{ -47.0, 26.0, 2.45 },
+    .{ -52.5, 8.5, 1.15 },
+    .{ -47.5, 6.0, 0.75 },
+    .{ -42.5, 10.0, 1.3 },
+    .{ -53.5, 39.0, 1.2 },
+    .{ -58.5, 34.0, 0.7 },
+    .{ -50.0, 44.0, 0.85 },
+    .{ -34.5, 31.5, 1.05 },
+    .{ -33.0, 37.5, 0.65 },
+    .{ -23.0, 48.5, 1.25 },
+    .{ -28.0, 53.0, 0.75 },
+    .{ -17.5, 53.5, 0.95 },
+    .{ 3.5, 46.0, 1.1 },
+    .{ 8.5, 42.5, 0.7 },
+    .{ 33.0, 12.5, 0.9 },
+    .{ 30.5, 17.5, 1.3 },
+    .{ 46.5, 38.5, 1.05 },
+    .{ 52.0, 43.0, 0.8 },
+    .{ 51.5, 35.0, 0.65 },
+    .{ 29.0, 50.0, 1.15 },
+    .{ 33.5, 55.5, 0.7 },
 };
 
-const band_w: f32 = 6;
-
-fn rectMask(g: Grove, x: f32, z: f32) f32 {
-    const dx = @max(g.x0 - x, x - g.x1, 0);
-    const dz = @max(g.z0 - z, z - g.z1, 0);
-
-    return 1 - tr.smooth(0, 5, @max(dx, dz));
-}
-
 fn groveMask(x: f32, z: f32) f32 {
+    const wobble = (tr.fbm(x * 0.17 + 9, z * 0.17 - 4) - 0.5) * 9;
     var m: f32 = 0;
 
-    for (grove_rects) |g| m = @max(m, rectMask(g, x, z));
+    for (olives) |o| m = @max(m, 1 - tr.smooth(2.2 * o[2], 4.6 * o[2] + 1.5, dist(x, z, .{ o[0], o[1] }) + wobble));
 
     return m;
 }
 
-fn bandRef(g: Grove, v: f32) f32 {
-    const o = if (g.along_z) g.z0 else g.x0;
-
-    return o + (@floor((v - o) / band_w) + 0.5) * band_w;
-}
-
-fn terracedAt(x: f32, z: f32) f32 {
-    for (grove_rects) |g| {
-        const m = rectMask(g, x, z);
-
-        if (m <= 0) continue;
-
-        const t = if (g.along_z) natural(x, bandRef(g, z)) else natural(bandRef(g, x), z);
-        const keep = m * (1 - tr.smooth(1, -1, pathDistance(x, z) - 2.5));
-
-        return natural(x, z) * (1 - keep) + t * keep;
-    }
-
-    return natural(x, z);
-}
-
 fn landHeight(x: f32, z: f32) f32 {
-    var h = terracedAt(x, z);
+    var h = natural(x, z);
 
     for (mills) |m| {
         const md = dist(x, z, .{ m[0], m[1] });
@@ -251,6 +225,15 @@ fn height(x: f32, z: f32) f32 {
     return sea_y + (blended - sea_y) * shore;
 }
 
+pub fn offshore(x: f32, z: f32) f32 {
+    const px = @max(@abs(x - pier_x) - 2.2, 0);
+    const pz = @max(-api.arena_half - z, z - vz0, 0);
+
+    const open = @max(squareNorm(x, z) - islandEdge(x, z), (vz0 - z) * 1.8);
+
+    return @min(open, @sqrt(px * px + pz * pz) * 2.2);
+}
+
 fn water(x: f32, z: f32) bool {
     return coastDistance(x, z) < -0.5;
 }
@@ -263,7 +246,7 @@ fn waterColor(cd: f32, x: f32, z: f32) api.Rgb {
     const deep = [3]f32{ 34, 112, 150 };
     const c = if (d < 10) mix3(shallow, mid, tr.smooth(0, 10, d)) else mix3(mid, deep, tr.smooth(10, 45, d));
 
-    return shade(c, wave);
+    return shade(mix3(.{ 164, 168, 142 }, c, tr.smooth(2, 4, d)), wave);
 }
 
 fn groundColor(x: f32, z: f32) api.Rgb {
@@ -307,8 +290,8 @@ fn groundColor(x: f32, z: f32) api.Rgb {
     const scrub = mix3(.{ 134, 136, 90 }, .{ 168, 154, 108 }, std.math.clamp(dry * 1.6 - 0.4, 0, 1));
     const patchy = mix3(scrub, .{ 86, 102, 64 }, maquis * 0.85);
     const speck = mix3(patchy, .{ 193, 176, 112 }, std.math.clamp((fleck - 0.66) * 4, 0, 0.5));
-    const furrow = 0.5 + 0.5 * @sin((x * 0.6 + z * 0.35) + fleck);
-    const grove = mix3(mix3(.{ 169, 142, 108 }, .{ 151, 126, 94 }, furrow * 0.5), .{ 136, 136, 92 }, std.math.clamp(fleck * 1.5 - 0.45, 0, 0.8));
+    const tilth = tr.smooth(0.4, 0.62, tr.fbm(x * 0.13 - 21, z * 0.13 + 8));
+    const grove = mix3(mix3(.{ 169, 142, 108 }, .{ 151, 126, 94 }, tilth), .{ 136, 136, 92 }, std.math.clamp(fleck * 1.5 - 0.45, 0, 0.8));
     const base = mix3(speck, grove, g * 0.9);
     const verge = mix3(base, .{ 185, 164, 128 }, 1 - tr.smooth(2, 4, pd));
 
@@ -410,6 +393,14 @@ fn loot(b: *Builder, x: f32, y: f32, z: f32) void {
     wd.kit_loot.append(b.gpa, vec(x, y + 0.1, z)) catch {};
 }
 
+fn busy(x: f32, z: f32) bool {
+    return tr.fbm(x * 0.11 + 3.7, z * 0.19 - 11.3) > 0.43;
+}
+
+fn place(b: *Builder, show: bool, kind: Kind, pos: Vec3, yaw: f32, scale: f32) void {
+    if (show) b.putAt(kind, pos, yaw, scale);
+}
+
 fn villageBlock(b: *Builder, c: i32, r: i32, top: f32) void {
     const x = cellX(c);
     const z = cellZ(r);
@@ -491,59 +482,55 @@ fn parapetZ(b: *Builder, x: f32, y: f32, z: f32) void {
     box(b, x - 0.22, y, z - 2.2, x + 0.22, y + 0.95, z + 2.2);
 }
 
-fn laneClutter(b: *Builder, x: f32, y: f32, z: f32, c: i32, k_: i32) void {
+fn laneClutter(b: *Builder, x: f32, y: f32, z: f32) void {
     const wall_z = z + cell * 0.5 - 0.45;
     const roll = rnd(b);
-
-    if (@mod(c + k_, 3) == 0) b.putAt(of(.lamp), vec(x + 1.7, y, wall_z - 0.1), std.math.pi, 1);
+    const show = busy(x, z);
 
     if (roll < 0.3) {
-        b.putAt(of(.geranium), vec(x - 1.4, y, wall_z), 0, 1);
-        b.putAt(of(.basil), vec(x - 0.7, y, wall_z), 0, 1);
-        b.putAt(of(.pot), vec(x + 0.6, y, wall_z), spin(b), 1);
+        place(b, show, of(.geranium), vec(x - 1.4, y, wall_z), 0, 1.1);
+        place(b, show, of(.pot), vec(x + 0.6, y, wall_z), spin(b), 1);
     } else if (roll < 0.5) {
-        b.putAt(of(.bougain), vec(x, y, wall_z + 0.15), 0, 1);
-        b.putAt(of(.geranium), vec(x + 1.2, y, wall_z - 0.1), 0, 1);
+        place(b, show, of(.bougain), vec(x, y, wall_z + 0.15), 0, 1);
     } else if (roll < 0.64) {
-        b.putAt(of(.kafe), vec(x, y, z - 0.6), 0, 1);
-        b.putAt(of(.chair), vec(x - 0.8, y, z - 0.6), half_pi, 1);
-        b.putAt(of(.chair), vec(x + 0.8, y, z - 0.6), -half_pi, 1);
-        b.putAt(of(.basil), vec(x - 1.6, y, wall_z), 0, 1);
+        place(b, show, of(.kafe), vec(x, y, z - 0.6), 0, 1);
+        place(b, show, of(.chair), vec(x - 0.8, y, z - 0.6), half_pi, 1);
+        place(b, show, of(.chair), vec(x + 0.9, y, z - 0.9), -2.2, 1);
     } else if (roll < 0.74) {
-        b.putAt(of(.jar), vec(x - 1.2, y, wall_z), spin(b), 1);
-        b.putAt(of(.jar), vec(x - 0.4, y, wall_z - 0.2), spin(b), 0.8);
-        b.putAt(of(.geranium), vec(x + 1.0, y, wall_z), 0, 1);
+        place(b, show, of(.jar), vec(x - 1.2, y, wall_z), spin(b), 1.15);
+        place(b, show, of(.jar), vec(x - 0.4, y, wall_z - 0.2), spin(b), 0.75);
     } else if (roll < 0.8) {
-        b.putAt(of(.pot), vec(x - 0.5, y, wall_z), spin(b), 1.1);
-        b.putAt(of(.jar), vec(x + 0.5, y, wall_z - 0.1), spin(b), 1);
+        place(b, show, of(.pot), vec(x - 0.5, y, wall_z), spin(b), 1.25);
+        place(b, show, of(.basil), vec(x + 0.6, y, wall_z - 0.1), spin(b), 0.9);
     } else if (roll < 0.86) {
-        b.putAt(of(.sack), vec(x - 0.8, y, wall_z - 0.2), spin(b), 1);
-        b.putAt(of(.sack), vec(x + 0.4, y, wall_z), spin(b), 1);
-        b.putAt(of(.sack), vec(x + 0.9, y, wall_z - 0.1), spin(b), 1);
+        place(b, show, of(.sack), vec(x - 0.8, y, wall_z - 0.2), spin(b), 1.1);
+        place(b, show, of(.sack), vec(x + 0.1, y, wall_z), spin(b), 0.85);
+        _ = spin(b);
     } else if (roll < 0.93) {
         _ = spin(b);
-        b.putAt(of(.pot), vec(x + 1.4, y, wall_z), spin(b), 1.1);
+        place(b, show, of(.pot), vec(x + 1.4, y, wall_z), spin(b), 0.9);
     } else {
-        b.putAt(of(.barrel), vec(x + 1.2, y, wall_z - 0.1), spin(b), 1);
-        b.putAt(of(.basil), vec(x + 0.4, y, wall_z), 0, 1);
+        place(b, show, of(.barrel), vec(x + 1.2, y, wall_z - 0.1), spin(b), 1);
+        place(b, show, of(.basil), vec(x + 0.4, y, wall_z), 0, 1);
     }
 }
 
 fn roofClutter(b: *Builder, x: f32, top: f32, z: f32) void {
     const roll = rnd(b);
+    const show = busy(x + 37, z + 5);
 
     if (roll < 0.22) {
-        b.putAt(of(.parasol), vec(x - 0.4, top, z - 0.2), 0, 0.9);
-        b.putAt(of(.taverna), vec(x - 0.4, top, z - 0.2), half_pi, 1);
+        place(b, show, of(.parasol), vec(x - 0.4, top, z - 0.2), 0, 0.9);
+        place(b, show, of(.taverna), vec(x - 0.4, top, z - 0.2), half_pi, 1);
     } else if (roll < 0.4) {
-        b.putAt(of(.chair), vec(x - 0.8, top, z - 0.8), spin(b), 1);
-        b.putAt(of(.chair), vec(x + 0.6, top, z - 0.9), spin(b), 1);
-        b.putAt(of(.geranium), vec(x + 1.5, top + 0.28, z - 2.0), 0, 1);
+        place(b, show, of(.chair), vec(x - 0.8, top, z - 0.8), spin(b), 1);
+        place(b, show, of(.chair), vec(x + 0.6, top, z - 0.9), spin(b), 1);
+        place(b, show, of(.geranium), vec(x + 1.5, top + 0.28, z - 2.0), 0, 1);
     } else if (roll < 0.55) {
-        b.putAt(of(.laundry), vec(x, top + 0.28, z + 0.6), 0, 1);
+        place(b, show, of(.laundry), vec(x, top + 0.28, z + 0.6), 0, 1);
     } else if (roll < 0.68) {
-        b.putAt(of(.pot), vec(x - 1.4, top + 0.28, z - 1.8), spin(b), 1);
-        b.putAt(of(.basil), vec(x + 1.4, top + 0.28, z - 1.9), 0, 1);
+        place(b, show, of(.pot), vec(x - 1.4, top + 0.28, z - 1.8), spin(b), 1);
+        place(b, show, of(.basil), vec(x + 1.4, top + 0.28, z - 1.9), 0, 1);
     }
 }
 
@@ -596,8 +583,8 @@ fn medVillage(b: *Builder) void {
             villageBlock(b, c, lr, lane_y);
 
             if (garden) {
-                gardenCell(b, x, lane_y, lz);
-                gardenCell(b, x, base, hz);
+                gardenCell(b, false, x, lane_y, lz);
+                gardenCell(b, false, x, base, hz);
 
                 if (c == 0 or c == cols - 1) parapetZ(b, if (c < 12) x - 2.0 else x + 2.0, lane_y, lz);
 
@@ -606,7 +593,10 @@ fn medVillage(b: *Builder) void {
 
             if (c == s0 or c == s1) {
                 villageStair(b, x, hz - cell * 0.5, base);
-                b.putAt(of(.geranium), vec(x - 1.6, lane_y, lz - 1.6), 0, 1);
+
+                if (c == s0) b.putAt(of(.geranium), vec(x - 1.6, lane_y, lz - 1.6), 0, 1);
+
+                if (c == s1 or @mod(t, 2) == 1) b.putAt(of(.lamp), vec(x + 1.7, lane_y, lz + cell * 0.5 - 0.55), std.math.pi, 1);
 
                 continue;
             }
@@ -620,10 +610,10 @@ fn medVillage(b: *Builder) void {
             }
 
             if (rnd(b) < 0.08) {
-                gardenCell(b, x, base, hz);
+                gardenCell(b, true, x, base, hz);
                 b.putAt(of(.bougain), vec(x, base, hz + 1.9), std.math.pi, 1);
                 parapetX(b, x, lane_y, hz + 2.0);
-                laneClutter(b, x, lane_y, lz, c, t);
+                laneClutter(b, x, lane_y, lz);
 
                 continue;
             }
@@ -638,9 +628,9 @@ fn medVillage(b: *Builder) void {
                 if (hk.kind != of(.cube1p)) roofClutter(b, x, lane_y, hz);
             }
 
-            if (c != arch_col and rnd(b) < 0.5) laneClutter(b, x, lane_y, lz, c, t);
+            if (c != arch_col and rnd(b) < 0.5) laneClutter(b, x, lane_y, lz);
 
-            if (t == 1 and rnd(b) < 0.5) b.putAt(b.rng.pick(Kind, &.{ of(.geranium), of(.basil), of(.pot), of(.jar) }), vec(x + b.rng.range(-1.6, 1.6), base, hz - 2.6), spin(b), 1);
+            if (t == 1 and rnd(b) < 0.5) place(b, busy(x - 19, hz), b.rng.pick(Kind, &.{ of(.geranium), of(.basil), of(.pot), of(.jar) }), vec(x + b.rng.range(-1.6, 1.6), base, hz - 2.6), spin(b), 1);
 
             if (@mod(c + t, 4) == 1) loot(b, x, lane_y, lz);
 
@@ -650,8 +640,10 @@ fn medVillage(b: *Builder) void {
 
     const top_y = y0 + @as(f32, @floatFromInt(tiers)) * tier;
 
-    for ([_]f32{ -30, -12, 12, 30 }) |px| {
-        b.put(of(.cypress), px, vz0 + cell * @as(f32, @floatFromInt(rows)) + 3, 0, b.rng.range(0.9, 1.15));
+    flankTerraces(b);
+
+    for ([_][3]f32{ .{ -33, 0.4, 1.15 }, .{ -31.2, 1.3, 0.75 }, .{ 23, 0.6, 0.95 }, .{ 38.5, 0.2, 1.1 }, .{ 40.4, 0.9, 0.85 }, .{ 39.2, 2.2, 0.65 } }) |p| {
+        b.put(of(.cypress), p[0], p[1], p[2] * 5, p[2]);
     }
 
     spawnAt(b, -8, top_y, vz0 + cell * @as(f32, @floatFromInt(rows)) + 6, std.math.pi);
@@ -661,19 +653,74 @@ fn medVillage(b: *Builder) void {
     claimRect(vx0 - 4, vz0 - 4, vx0 + cell * @as(f32, @floatFromInt(cols)) + 4, vz0 + cell * @as(f32, @floatFromInt(rows)) + 4);
 }
 
-fn gardenCell(b: *Builder, x: f32, y: f32, z: f32) void {
+fn gardenCell(b: *Builder, show: bool, x: f32, y: f32, z: f32) void {
     const roll = rnd(b);
 
     if (roll < 0.35) {
-        b.putAt(of(.olive), vec(x + b.rng.range(-0.6, 0.6), y, z + b.rng.range(-0.6, 0.6)), spin(b), b.rng.range(0.7, 0.9));
+        place(b, show, of(.olive), vec(x + b.rng.range(-0.6, 0.6), y, z + b.rng.range(-0.6, 0.6)), spin(b), b.rng.range(0.7, 0.9));
     } else if (roll < 0.55) {
-        b.putAt(of(.lemon), vec(x, y, z), spin(b), 0.85);
+        place(b, show, of(.lemon), vec(x, y, z), spin(b), 0.85);
     } else if (roll < 0.75) {
-        b.putAt(of(.rbush), vec(x - 0.8, y, z), spin(b), 1);
+        place(b, show, of(.rbush), vec(x - 0.8, y, z), spin(b), 1);
         _ = spin(b);
     } else {
-        b.putAt(of(.cypress), vec(x, y, z), 0, b.rng.range(0.7, 0.9));
-        b.putAt(of(.bush), vec(x + 1.2, y, z - 1.0), spin(b), 0.8);
+        place(b, show, of(.cypress), vec(x, y, z), 0, b.rng.range(0.7, 0.9));
+        place(b, show, of(.bush), vec(x + 1.2, y, z - 1.0), spin(b), 0.8);
+    }
+}
+
+const Garden = enum { orchard, elder, kitchen, pair, spires };
+
+fn flankTerraces(b: *Builder) void {
+    const west = [_]Garden{ .orchard, .elder, .kitchen, .pair, .spires };
+    const east = [_]Garden{ .pair, .kitchen, .spires, .orchard, .elder };
+
+    for ([_][5]Garden{ west, east }, 0..) |plan, side| {
+        const inward: f32 = if (side == 0) 1 else -1;
+        const outer = if (side == 0) cellX(0) else cellX(cols - 1);
+
+        for (plan, 0..) |garden, i| {
+            const t: i32 = @intCast(i + 1);
+            const back = y0 + @as(f32, @floatFromInt(t - 1)) * tier;
+            const front = back + tier;
+            const bz = cellZ(1 + t * 2);
+            const fz = cellZ(2 + t * 2);
+            const span = @as(f32, @floatFromInt(1 + @divFloor(t, 2))) * cell;
+
+            switch (garden) {
+                .orchard => {
+                    b.putAt(of(.lemon), vec(outer + inward * span * 0.15, front, fz + 0.3), spin(b), 1.0);
+                    b.putAt(of(.lemon), vec(outer + inward * span * 0.7, back, bz - 0.4), spin(b), 0.75);
+                    b.putAt(of(.rbush), vec(outer + inward * span * 0.95, back, bz + 0.9), spin(b), 0.7);
+                },
+                .elder => {
+                    b.putAt(of(.olive), vec(outer + inward * span * 0.45, front, fz), 0.35, 1.1);
+                    b.putAt(of(.jar), vec(outer + inward * span * 0.45 + 2.2, front, fz + 1.3), spin(b), 1.1);
+                    b.putAt(of(.rbush), vec(outer + inward * span * 0.85, back, bz - 0.7), spin(b), 0.85);
+                },
+                .kitchen => {
+                    const kx = outer + inward * span * 0.75;
+
+                    b.putAt(of(.pot), vec(kx - 1.0, back, bz + 1.4), spin(b), 1.2);
+                    b.putAt(of(.basil), vec(kx, back, bz + 1.6), spin(b), 1.0);
+                    b.putAt(of(.geranium), vec(kx + 0.9, back, bz + 1.5), spin(b), 0.9);
+                    b.putAt(of(.bush), vec(outer + inward * 0.3, front, fz + 0.8), spin(b), 1.1);
+                    b.putAt(of(.lemon), vec(outer + inward * span * 0.2, back, bz - 0.5), spin(b), 0.65);
+                },
+                .pair => {
+                    b.putAt(of(.olive), vec(outer + inward * span * 0.2, back, bz), spin(b), 0.85);
+                    b.putAt(of(.olive), vec(outer + inward * span * 0.8, front, fz - 0.5), spin(b), 0.6);
+                },
+                .spires => {
+                    const sx = outer + inward * span * 0.3;
+
+                    b.putAt(of(.cypress), vec(sx, back, bz + 0.6), 0.4, 0.95);
+                    b.putAt(of(.cypress), vec(sx + 1.5, back, bz - 0.2), 2.1, 0.65);
+                    b.putAt(of(.cypress), vec(sx + 0.5, back, bz - 1.3), 4.0, 0.5);
+                    b.putAt(of(.bush), vec(outer + inward * span * 0.85, front, fz), spin(b), 0.9);
+                },
+            }
+        }
     }
 }
 
@@ -691,11 +738,10 @@ fn harbourRow(b: *Builder, x0: f32, dir: f32) void {
         villageHouse(b, kind, x, z, y0, fl, kind == of(.dome1));
         b.putAt(of(.block), vec(x, y0, z - cell), 0, 1);
 
-        if (i % 2 == 0) {
+        if (i == 2) {
             b.putAt(of(.taverna), vec(x, y0, z - 3.6), half_pi, 1);
             b.putAt(of(.parasol), vec(x, y0, z - 3.6), 0, 0.9);
-        } else {
-            b.putAt(of(.pot), vec(x - 1.4, y0, z - 2.7), 0, 1);
+        } else if (i % 2 == 1) {
             b.putAt(of(.bougain), vec(x + 0.6, y0, z - 2.35), 0, 1);
         }
     }
@@ -756,40 +802,41 @@ fn harbourQuay(b: *Builder) void {
 
         if (px + 2.5 > east) continue;
 
-        if (@mod(i, 3) == 0) b.putAt(of(.bollard), vec(px, y0, front + 0.9), 0, 1);
+        if (@mod(i, 3) == 0 and (i < 8 or i > 24)) b.putAt(of(.bollard), vec(px, y0, front + 0.9), 0, 1);
 
         const roll = rnd(b);
+        const fishing = px < -30;
+        const cargo = px > 24 and px < 44;
 
         if (roll < 0.18) {
-            b.putAt(of(.nets), vec(px + 1.5, y0, front + 2.6), spin(b), 1);
+            place(b, fishing, of(.nets), vec(px + 1.5, y0, front + 2.6), spin(b), 1);
         } else if (roll < 0.3) {
-            b.putAt(of(.nets), vec(px + 1.2, y0, front + 2.2), quarter(b), 1);
-            b.putAt(of(.nets), vec(px + 2.0, y0, front + 2.4), quarter(b), 1);
-            b.putAt(of(.rope), vec(px + 0.4, y0, front + 1.8), spin(b), 1);
+            place(b, fishing, of(.nets), vec(px + 1.2, y0, front + 2.2), quarter(b), 1);
+            place(b, fishing, of(.nets), vec(px + 2.0, y0, front + 2.4), quarter(b), 0.75);
+            place(b, fishing, of(.rope), vec(px + 0.4, y0, front + 1.8), spin(b), 1);
         } else if (roll < 0.4) {
-            b.putAt(of(.barrel), vec(px + 1.5, y0, front + 2.2), spin(b), 1);
-            b.putAt(of(.barrel), vec(px + 2.3, y0, front + 2.5), spin(b), 1);
+            place(b, cargo, of(.barrel), vec(px + 1.5, y0, front + 2.2), spin(b), 1);
+            place(b, cargo, of(.barrel), vec(px + 2.3, y0, front + 2.5), spin(b), 1);
         } else if (roll < 0.48) {
-            b.putAt(of(.rope), vec(px + 1.2, y0, front + 1.6), spin(b), 1);
+            place(b, fishing or cargo, of(.rope), vec(px + 1.2, y0, front + 1.6), spin(b), 1);
         }
     }
 
     const plaza_z = cellZ(2);
 
-    for ([_]f32{ -40, -24, -6, 14, 30, 42 }, 0..) |px, n| {
-        if (n % 2 == 0) {
-            b.putAt(of(.parasol), vec(px, y0, plaza_z), 0, 1);
-            b.putAt(of(.taverna), vec(px - 0.2, y0, plaza_z), half_pi, 1);
-            b.putAt(of(.taverna), vec(px + 2.4, y0, plaza_z + 0.6), 0.3, 1);
-            b.putAt(of(.chair), vec(px + 1.3, y0, plaza_z - 1.4), 2.6, 1);
-        } else {
-            b.putAt(of(.lamp), vec(px, y0, plaza_z - 2), 0, 1);
-            b.putAt(of(.kafe), vec(px + 1.6, y0, plaza_z + 0.4), 0, 1);
-            b.putAt(of(.chair), vec(px + 2.4, y0, plaza_z + 0.4), -half_pi, 1);
-            b.putAt(of(.chair), vec(px + 0.8, y0, plaza_z + 0.4), half_pi, 1);
-            b.putAt(of(.pot), vec(px - 1.6, y0, plaza_z + 1.4), 0, 1.2);
-        }
+    for ([_]f32{ -37, 17 }) |px| {
+        b.putAt(of(.parasol), vec(px, y0, plaza_z), 0, 1);
+        b.putAt(of(.taverna), vec(px - 0.2, y0, plaza_z), half_pi, 1);
+        b.putAt(of(.chair), vec(px + 1.3, y0, plaza_z - 1.4), 2.6, 1);
     }
+
+    b.putAt(of(.taverna), vec(-33.6, y0, plaza_z + 0.7), 0.35, 1);
+    b.putAt(of(.lamp), vec(-6, y0, plaza_z - 2), 0, 1);
+    b.putAt(of(.kafe), vec(-4.4, y0, plaza_z + 0.4), 0, 1);
+    b.putAt(of(.chair), vec(-3.6, y0, plaza_z + 0.4), -half_pi, 1);
+    b.putAt(of(.chair), vec(-5.2, y0, plaza_z + 0.1), 1.2, 1);
+    b.putAt(of(.lamp), vec(34, y0, plaza_z - 2), 0, 1);
+    b.putAt(of(.pot), vec(32.4, y0, plaza_z + 1.4), 0, 1.2);
 
     b.putAt(of(.nets), vec(-31, y0, cellZ(1)), half_pi, 1);
     b.putAt(of(.barrel), vec(20, y0, cellZ(1) + 0.4), 0, 1);
@@ -817,26 +864,8 @@ fn harbourQuay(b: *Builder) void {
     loot(b, 40, y0, cellZ(1));
 }
 
-fn wallRun(b: *Builder, kind: Kind, x0: f32, z0: f32, x1: f32, z1: f32, gap: u32) void {
-    const dx = x1 - x0;
-    const dz = z1 - z0;
-    const len = @sqrt(dx * dx + dz * dz);
-    const n: u32 = @intFromFloat(@max(1, @round(len / 4)));
-    const yaw = std.math.atan2(-dz, dx);
-    var i: u32 = 0;
-
-    while (i < n) : (i += 1) {
-        if (gap > 0 and i % gap == gap - 1) continue;
-
-        const t = (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(n));
-        const px = x0 + dx * t;
-        const pz = z0 + dz * t;
-
-        if (coastDistance(px, pz) < 4 or villageOut(px, pz) < 2) continue;
-
-        wallPiece(b, kind, px, tr.height(px, pz) - 0.12, pz, yaw);
-        claim(px, pz, 1);
-    }
+fn buildable(x: f32, z: f32, margin: f32) bool {
+    return coastDistance(x, z) > margin and villageOut(x, z) > 2 and pathDistance(x, z) > 3 and !taken(x, z, 1);
 }
 
 fn wallPiece(b: *Builder, kind: Kind, x: f32, y: f32, z: f32, yaw: f32) void {
@@ -855,6 +884,66 @@ fn wallPiece(b: *Builder, kind: Kind, x: f32, y: f32, z: f32, yaw: f32) void {
     }
 }
 
+fn terraceWall(b: *Builder, x0: f32, z0: f32, pieces: u32) void {
+    const level = tr.height(x0, z0);
+    var x = x0;
+    var z = z0;
+    var heading: ?f32 = null;
+    var i: u32 = 0;
+
+    while (i < pieces) : (i += 1) {
+        const gx = tr.height(x + 1.5, z) - tr.height(x - 1.5, z);
+        const gz = tr.height(x, z + 1.5) - tr.height(x, z - 1.5);
+        var want = std.math.atan2(gx, -gz);
+
+        if (heading) |h| {
+            const turn = std.math.atan2(@sin(want - h), @cos(want - h));
+
+            want = h + std.math.clamp(turn, -0.24, 0.24);
+        }
+
+        heading = want;
+
+        const tx = @cos(want);
+        const tz = @sin(want);
+        const px = x + tx * 2.1;
+        const pz = z + tz * 2.1;
+
+        if (buildable(px, pz, 4) and buildable(px + tx * 1.8, pz + tz * 1.8, 4) and buildable(px - tx * 1.8, pz - tz * 1.8, 4)) {
+            const low = @min(tr.height(px + tx * 1.6, pz + tz * 1.6), tr.height(px - tx * 1.6, pz - tz * 1.6));
+
+            wallPiece(b, of(.swall), px, @min(low, tr.height(px, pz)) - 0.12, pz, -want);
+        }
+
+        x += tx * 4.2;
+        z += tz * 4.2;
+
+        const sx = tr.height(x + 1.5, z) - tr.height(x - 1.5, z);
+        const sz = tr.height(x, z + 1.5) - tr.height(x, z - 1.5);
+        const steep = (sx * sx + sz * sz) / 9;
+
+        if (steep > 0.004) {
+            const off = std.math.clamp((level - tr.height(x, z)) / steep / 3, -0.5, 0.5);
+
+            x += sx * off;
+            z += sz * off;
+        }
+    }
+}
+
+fn crag(b: *Builder, x: f32, z: f32, yaw: f32, scale: f32) void {
+    const y = wd.lowest(x, z, 1.4 * scale) - 0.1;
+    const parts = [_][4]f32{ .{ 0, -0.15, 1.0, 3.0 }, .{ -1.05, 0.3, 0.7, 1.6 }, .{ 1.05, -0.25, 0.72, 1.35 }, .{ 0.45, 1.05, 0.6, 1.0 }, .{ -0.55, -1.05, 0.62, 1.15 } };
+
+    b.putAt(of(.outcrop), vec(x, y, z), yaw, scale);
+
+    for (parts) |p| {
+        const q = wd.rotPoint(x, z, yaw, p[0] * scale, p[1] * scale);
+
+        b.solid(.{ .cylinder = .{ .base = vec(q[0], y - 0.5, q[1]), .radius = p[2] * scale, .height = p[3] * scale + 0.5 } });
+    }
+}
+
 fn windmills(b: *Builder) void {
     for (mills, 0..) |m, n| {
         const y = wd.lowest(m[0], m[1], 2.8) + 0.4;
@@ -869,204 +958,206 @@ fn windmills(b: *Builder) void {
         b.put(of(.jar), m[0] + 3.6 * c_, m[1] - 3.6 * s, 0, 1);
         b.put(of(.sack), m[0] + 4.2 * c_ + 0.6, m[1] - 4.2 * s, 0.3, 1);
         _ = spin(b);
-        b.put(of(.rbush), m[0] - 3 * c_ + 2, m[1] + 3 * s - 3, spin(b), 1);
+
+        if (n == 0) b.put(of(.rbush), m[0] - 3 * c_ + 2, m[1] + 3 * s - 3, spin(b), 1);
+
         loot(b, m[0] + 4, tr.height(m[0] + 4, m[1] + 4), m[1] + 4);
+        claim(m[0] + 4, m[1] + 4, 2);
 
         if (n == 1) {
             spawnAt(b, m[0] + 6, tr.height(m[0] + 6, m[1] - 6), m[1] - 6, std.math.pi);
+            claim(m[0] + 6, m[1] - 6, 3);
             anchor_list.append(b.gpa, vec(m[0], y + 24, m[1])) catch {};
         }
     }
-
-    wallRun(b, of(.swall), -36, 4, -18, 2, 4);
-    wallRun(b, of(.swall), 4, 10, 24, 10, 3);
-    wallRun(b, of(.swall), -18, 42, 6, 42, 4);
 }
 
-fn terraces(b: *Builder) void {
-    for (grove_rects, 0..) |g, gi| {
-        const lo = if (g.along_z) g.z0 else g.x0;
-        const hi = if (g.along_z) g.z1 else g.x1;
-        const a0 = if (g.along_z) g.x0 else g.z0;
-        const a1 = if (g.along_z) g.x1 else g.z1;
-        var v = lo + band_w;
+const open_spawns = [_][2]f32{ .{ -58, 22 }, .{ 56, 32 }, .{ -8, 58 }, .{ 40, 46 }, .{ -44, 46 }, .{ 30, 4 } };
 
-        while (v < hi) : (v += band_w) {
-            var a = a0 + 2;
+fn landmarks(b: *Builder) void {
+    for ([_]f32{ 0.5, 1.2, 3.55, 4.25, 4.95 }) |a| {
+        const px = olives[0][0] + @cos(a) * 8.2;
+        const pz = olives[0][1] + @sin(a) * 8.2;
 
-            while (a < a1 - 1) : (a += 4) {
-                const x = if (g.along_z) a else v;
-                const z = if (g.along_z) v else a;
+        if (!buildable(px, pz, 4)) continue;
 
-                if (coastDistance(x, z) < 6 or villageOut(x, z) < 3 or pathDistance(x, z) < 3 or taken(x, z, 0.5)) continue;
+        wallPiece(b, of(.swall), px, wd.lowest(px, pz, 1.6) - 0.15, pz, half_pi - a);
+    }
 
-                const e: f32 = 1.1;
-                const ha = if (g.along_z) tr.height(x, z - e) else tr.height(x - e, z);
-                const hb = if (g.along_z) tr.height(x, z + e) else tr.height(x + e, z);
-                const upper = @max(ha, hb);
+    b.put(of(.jar), olives[0][0] + 2.0, olives[0][1] - 1.4, 0.3, 1.3);
+    b.put(of(.sack), olives[0][0] + 2.7, olives[0][1] - 0.6, 1.1, 1.1);
+    b.put(of(.olive), olives[0][0], olives[0][1], -0.98, olives[0][2]);
+    claim(olives[0][0], olives[0][1], 9);
 
-                if (upper - @min(ha, hb) < 0.35) continue;
+    crag(b, 47, 14, 0.4, 2.0);
+    crag(b, 51.5, 9.5, 2.7, 1.15);
+    boulder(b, 42.2, 17.2, 0, 1.5);
+    boulder(b, 44.5, 8.6, half_pi, 0.8);
+    b.put(of(.bush), 41.0, 13.4, 1.7, 1.2);
+    b.put(of(.rbush), 53.0, 15.5, 0.6, 0.9);
+    claim(47, 13, 8);
 
-                wallPiece(b, of(.swall), x, upper + 0.2 - 1.36, z, if (g.along_z) 0 else half_pi);
-            }
-        }
+    b.put(of(.pine), 17.5, 53.5, 0.4, 1.55);
+    b.put(of(.pine), 22.8, 58.0, 2.3, 1.15);
+    b.put(of(.pine), 13.0, 59.5, 4.4, 0.85);
+    boulder(b, 20.4, 50.0, 0, 1.2);
+    b.put(of(.rbush), 15.0, 56.0, 2.0, 1.0);
+    claim(18, 56, 7);
 
-        v = lo + band_w * 0.5;
+    b.put(of(.haystack), 34.0, 36.0, 0.3, 1.35);
+    b.put(of(.haystack), 37.2, 38.6, 2.0, 0.95);
+    b.put(of(.haystack), 31.8, 39.2, 4.1, 0.7);
+    b.put(of(.hay), 36.8, 33.8, 0.7, 1);
+    b.put(of(.hay), 37.9, 34.6, 2.0, 0.9);
+    claim(35, 37, 6);
 
-        var row: u32 = 0;
+    for ([_][3]f32{ .{ -66.0, 41.0, 1.0 }, .{ -62.0, -33.0, 0.7 }, .{ 65.5, 22.0, 0.8 } }) |p| {
+        if (coastDistance(p[0], p[1]) < 2) continue;
 
-        while (v < hi) : (v += band_w) {
-            row += 1;
+        b.put(of(.pine), p[0], p[1], p[2] * 4, p[2]);
+        claim(p[0], p[1], 4);
+    }
 
-            var a = a0 + 3 + @as(f32, @floatFromInt(row % 2)) * 3.5;
+    for (olives[1..]) |o| {
+        if (coastDistance(o[0], o[1]) < 4 or pathDistance(o[0], o[1]) < 3) continue;
 
-            while (a < a1 - 2) : (a += 7) {
-                const j = b.rng.range(-0.6, 0.6);
-                const x = if (g.along_z) a + j else v + j * 0.3;
-                const z = if (g.along_z) v + j * 0.3 else a + j;
+        b.put(of(.olive), o[0], o[1], spin(b), o[2]);
+        claim(o[0], o[1], 2);
+    }
 
-                if (coastDistance(x, z) < 7 or villageOut(x, z) < 5 or pathDistance(x, z) < 3.5 or taken(x, z, 1.5)) continue;
-
-                const roll = rnd(b);
-
-                if (roll < 0.84) {
-                    b.put(of(.olive), x, z, spin(b), b.rng.range(0.85, 1.15));
-                } else if (roll < 0.92 and gi == 2) {
-                    b.put(of(.lemon), x, z, spin(b), b.rng.range(0.8, 1));
-                } else if (roll < 0.95) {
-                    b.put(of(.haystack), x, z, spin(b), 0.8);
-                } else {
-                    b.put(of(.hay), x, z, spin(b), 1);
-                }
-
-                claim(x, z, 1.5);
-
-                if (rnd(b) < 0.3) b.put(of(.rbush), x + b.rng.range(-2.5, 2.5), z + b.rng.range(-2.5, 2.5), spin(b), b.rng.range(0.5, 0.8));
-            }
-        }
+    for ([_][3]f32{ .{ -49.0, 11.0, 0.8 }, .{ -56.0, 37.0, 0.6 }, .{ -25.0, 51.0, 0.7 }, .{ 49.0, 41.5, 0.75 } }) |p| {
+        if (buildable(p[0], p[1], 3)) b.put(of(.rbush), p[0], p[1], spin(b), p[2]);
     }
 }
 
-fn scrubland(b: *Builder) void {
+const Cover = enum { rocks, wall, spires, scrub };
+
+fn routeCover(b: *Builder) void {
+    const spots_ = [_]struct { x: f32, z: f32, yaw: f32, kind: Cover }{
+        .{ .x = -21.5, .z = 1.0, .yaw = 0.3, .kind = .rocks },
+        .{ .x = -12.5, .z = 11.5, .yaw = 0.75, .kind = .wall },
+        .{ .x = -20.5, .z = 26.5, .yaw = 0, .kind = .spires },
+        .{ .x = 8.5, .z = 31.5, .yaw = 1.9, .kind = .rocks },
+        .{ .x = 8.0, .z = 9.0, .yaw = 1.25, .kind = .rocks },
+        .{ .x = 21.5, .z = 5.0, .yaw = 4.0, .kind = .scrub },
+        .{ .x = -35.5, .z = 20.0, .yaw = 0.25, .kind = .wall },
+        .{ .x = -10.5, .z = 5.5, .yaw = 0.7, .kind = .spires },
+        .{ .x = 15.5, .z = 1.0, .yaw = 0.5, .kind = .scrub },
+        .{ .x = -64.0, .z = 1.0, .yaw = 1.4, .kind = .rocks },
+        .{ .x = 61.5, .z = 20.0, .yaw = 1.9, .kind = .scrub },
+        .{ .x = 64.0, .z = -11.0, .yaw = 2.5, .kind = .rocks },
+        .{ .x = 64.5, .z = -33.0, .yaw = 0.3, .kind = .spires },
+        .{ .x = -54.0, .z = 13.0, .yaw = 5.1, .kind = .rocks },
+        .{ .x = -63.5, .z = -9.0, .yaw = 2.2, .kind = .scrub },
+        .{ .x = -64.5, .z = -27.0, .yaw = 0, .kind = .spires },
+        .{ .x = 34.0, .z = 29.5, .yaw = -0.25, .kind = .wall },
+        .{ .x = 46.0, .z = 32.5, .yaw = 1.0, .kind = .spires },
+        .{ .x = 63.5, .z = 3.0, .yaw = 0.9, .kind = .rocks },
+        .{ .x = 63.0, .z = -23.0, .yaw = 3.3, .kind = .scrub },
+        .{ .x = -13.5, .z = 43.0, .yaw = 2.6, .kind = .rocks },
+        .{ .x = -2.0, .z = 52.0, .yaw = 1.35, .kind = .wall },
+    };
+
+    for (spots_) |s| {
+        if (coastDistance(s.x, s.z) < 3 or villageOut(s.x, s.z) < 2.5 or taken(s.x, s.z, 1)) continue;
+
+        const c = @cos(s.yaw);
+        const sn = @sin(s.yaw);
+
+        switch (s.kind) {
+            .rocks => {
+                boulder(b, s.x, s.z, s.yaw, 1.45);
+                boulder(b, s.x + c * 2.3, s.z + sn * 2.3, s.yaw + 2.1, 0.8);
+                b.put(of(.bush), s.x - c * 1.7 - sn * 0.8, s.z - sn * 1.7 + c * 0.8, s.yaw + 1, 0.9);
+            },
+            .wall => wallPiece(b, of(.swall), s.x, wd.lowest(s.x, s.z, 1.6) - 0.15, s.z, -s.yaw),
+            .spires => {
+                b.put(of(.cypress), s.x, s.z, 0.7, 1.15);
+                b.put(of(.cypress), s.x + 1.4, s.z + 0.8, 2.9, 0.8);
+                boulder(b, s.x - 1.6, s.z + 0.6, 0, 0.7);
+            },
+            .scrub => {
+                b.put(of(.bush), s.x, s.z, s.yaw, 1.5);
+                b.put(of(.rbush), s.x + c * 1.8, s.z + sn * 1.8, s.yaw + 2, 0.9);
+                boulder(b, s.x - c * 1.6, s.z - sn * 1.6, s.yaw, 0.75);
+            },
+        }
+
+        claim(s.x, s.z, 3);
+    }
+
+    for ([_][3]f32{ .{ -64.0, 19.0, 3 }, .{ -28.0, 29.0, 3 }, .{ -46.0, 54.0, 3 }, .{ 14.0, 44.0, 2 }, .{ 56.0, 54.0, 3 }, .{ 44.0, 4.0, 2 }, .{ 2.0, 4.0, 2 } }) |w| terraceWall(b, w[0], w[1], @intFromFloat(w[2]));
+}
+
+fn sprig(b: *Builder, kind: Kind, x: f32, z: f32, scale: f32) void {
+    const yaw = spin(b);
+
+    if (coastDistance(x, z) < 1.5 or villageOut(x, z) < 2.5 or pathDistance(x, z) < 2.6 or taken(x, z, 0.5)) return;
+
+    if (z < vz0 + 20 and @abs(x) < quay_end + 2) return;
+
+    if (kind == of(.rock)) boulder(b, x, z, yaw, scale) else b.putAt(kind, vec(x, tr.height(x, z) - 0.05, z), yaw, scale);
+}
+
+fn boulder(b: *Builder, x: f32, z: f32, yaw: f32, scale: f32) void {
+    b.putAt(of(.rock), vec(x, tr.height(x, z) - 0.34 * scale, z), yaw, scale);
+}
+
+fn wildClumps(b: *Builder) void {
     const lim: f32 = api.arena_half;
-    var z: f32 = -lim;
+    var centres: [46][2]f32 = undefined;
+    var n: usize = 0;
+    var tries: u32 = 0;
 
-    while (z < lim) : (z += 3.4) {
-        var x: f32 = -lim;
+    while (n < centres.len and tries < 2400) : (tries += 1) {
+        const x = b.rng.range(-lim, lim);
+        const z = b.rng.range(-lim, lim);
+        const cd = coastDistance(x, z);
 
-        while (x < lim) : (x += 3.4) {
-            const px = x + b.rng.range(-1.5, 1.5);
-            const pz = z + b.rng.range(-1.5, 1.5);
-            const cd = coastDistance(px, pz);
+        if (cd < 2.5 or villageOut(x, z) < 4 or pathDistance(x, z) < 4 or taken(x, z, 3)) continue;
 
-            if (cd < 1.5 or villageOut(px, pz) < 3 or pathDistance(px, pz) < 2.6 or taken(px, pz, 0.6)) continue;
+        if (z < vz0 + 22 and @abs(x) < quay_end + 2) continue;
 
-            if (pz < vz0 + 20 and @abs(px) < quay_end + 2) continue;
+        const gap = b.rng.range(8.5, 14);
+        var crowded = false;
 
-            const g = groveMask(px, pz);
-            const n = tr.normal(px, pz);
-            const roll = rnd(b);
-            const yaw = spin(b);
-
-            if (cd < 9 and tr.height(px, pz) < sea_y + 1.6) {
-                if (roll < 0.06) b.put(of(.pine), px, pz, yaw, b.rng.range(0.8, 1.1)) else if (roll < 0.2) b.put(of(.rbush), px, pz, yaw, b.rng.range(0.6, 0.9));
-
-                continue;
-            }
-
-            if (n.y < 0.8) {
-                if (roll < 0.22) b.put(of(.rock), px, pz, yaw, b.rng.range(0.8, 1.6)) else if (roll < 0.4) b.put(of(.bush), px, pz, yaw, b.rng.range(0.8, 1.2)) else if (roll < 0.5) b.put(of(.shrub), px, pz, yaw, 1) else if (roll < 0.53) b.put(of(.outcrop), px, pz, yaw, b.rng.range(0.7, 1.1));
-
-                continue;
-            }
-
-            if (g > 0.55) {
-                if (roll < 0.08) b.put(of(.rbush), px, pz, yaw, 0.7);
-
-                continue;
-            }
-
-            if (roll < 0.2) {
-                b.put(of(.bush), px, pz, yaw, b.rng.range(0.8, 1.3));
-            } else if (roll < 0.32) {
-                b.put(of(.rbush), px, pz, yaw, b.rng.range(0.8, 1.2));
-            } else if (roll < 0.42) {
-                b.put(of(.shrub), px, pz, yaw, b.rng.range(0.6, 0.9));
-            } else if (roll < 0.47) {
-                b.put(of(.shrub), px, pz, yaw, b.rng.range(0.8, 1.1));
-            } else if (roll < 0.51) {
-                b.put(of(.shrub), px, pz, yaw, b.rng.range(0.8, 1.2));
-            } else if (roll < 0.54) {
-                _ = b.rng.range(0.7, 1.0);
-            } else if (roll < 0.57) {
-                _ = b.rng.range(0.8, 1.1);
-            } else if (roll < 0.6) {
-                b.put(of(.rock), px, pz, yaw, b.rng.range(0.6, 1.2));
-            } else if (roll < 0.615) {
-                b.put(of(.olive), px, pz, yaw, b.rng.range(0.8, 1.0));
-            } else if (roll < 0.625) {
-                b.put(of(.cypress), px, pz, 0, b.rng.range(0.8, 1.1));
-            }
+        for (centres[0..n]) |c| {
+            if (dist(x, z, c) < gap) crowded = true;
         }
-    }
-}
 
-fn pathEdges(b: *Builder) void {
-    for (paths, 0..) |s, n| {
-        const dx = s[2] - s[0];
-        const dz = s[3] - s[1];
-        const len = @sqrt(dx * dx + dz * dz);
-        const nx = -dz / len;
-        const nz = dx / len;
-        var t: f32 = 6;
+        if (crowded) continue;
 
-        while (t < len - 4) : (t += 9) {
-            const px = s[0] + dx / len * t;
-            const pz = s[1] + dz / len * t;
-            const side: f32 = if ((@as(u32, @intFromFloat(t)) + n) % 2 == 0) 1 else -1;
-            const qx = px + nx * 3.6 * side;
-            const qz = pz + nz * 3.6 * side;
+        centres[n] = .{ x, z };
+        n += 1;
 
-            if (coastDistance(qx, qz) < 5 or villageOut(qx, qz) < 3 or taken(qx, qz, 0.5)) continue;
+        const turn = spin(b);
+        const roll = rnd(b);
+        const shore = cd < 9 and tr.height(x, z) < sea_y + 1.8;
+        const steep = tr.normal(x, z).y < 0.8;
+        const grove = groveMask(x, z) > 0.4;
+        const members: u32 = @intFromFloat(b.rng.range(1.6, 5.4));
+        var lead: Kind = of(.bush);
 
-            const roll = rnd(b);
-
-            if (roll < 0.3) {
-                b.put(of(.cypress), qx, qz, 0, b.rng.range(0.85, 1.1));
-                claim(qx, qz, 1);
-            } else if (roll < 0.55) {
-                wallPiece(b, of(.swall), qx, tr.height(qx, qz) - 0.15, qz, std.math.atan2(-dz, dx));
-                claim(qx, qz, 1.5);
-            } else if (roll < 0.7) {
-                _ = spin(b);
-            } else if (roll < 0.8) {
-                b.put(of(.pot), qx, qz, spin(b), 1.2);
-            }
+        if (steep and roll < 0.4) {
+            if (pathDistance(x, z) > 6) crag(b, x, z, turn, b.rng.range(0.65, 1.05));
+        } else if (shore or roll > 0.68) {
+            sprig(b, of(.rock), x, z, b.rng.range(0.85, 1.4));
+            lead = of(.rock);
+        } else if (!grove) {
+            sprig(b, of(.bush), x, z, b.rng.range(1.25, 1.75));
         }
-    }
-}
 
-fn shoreFoam(b: *Builder) void {
-    var a: f32 = 0;
+        var i: u32 = 0;
 
-    while (a < std.math.tau) : (a += 0.035) {
-        const dx = @cos(a);
-        const dz = @sin(a);
-        const rr = coastRadius(dx, dz);
-        const yaw = std.math.atan2(-dx, -dz);
-        const quay_front = dz * rr < vz0 + 3 and @abs(dx * rr) < quay_end + 2;
-        const off: f32 = if (quay_front) 0.6 else 1.6;
+        while (i < members) : (i += 1) {
+            const a = turn + @as(f32, @floatFromInt(i)) * 1.9 + b.rng.range(-0.4, 0.4);
+            const r = b.rng.range(1.5, 3.3);
+            const kind = if (lead == of(.rock) and i == 0) of(.rock) else if (rnd(b) < 0.3) of(.rbush) else of(.bush);
 
-        b.putAt(of(.foam), vec(dx * (rr + off), sea_y + 0.01, dz * (rr + off)), yaw + b.rng.range(-0.1, 0.1), b.rng.range(0.85, 1.15));
+            sprig(b, kind, x + @cos(a) * r, z + @sin(a) * r, b.rng.range(0.5, 1.05));
+        }
 
-        if (@mod(@as(u32, @intFromFloat(a * 100)), 2) == 0) b.putAt(of(.ripple), vec(dx * (rr + 6 + b.rng.range(0, 4)), sea_y + 0.008, dz * (rr + 6 + b.rng.range(0, 4))), yaw, b.rng.range(0.8, 1.2));
-    }
-
-    var z: f32 = vz0 - 2;
-
-    while (z > -(api.arena_half - 6)) : (z -= 6) {
-        b.putAt(of(.foam), vec(pier_x - 2.6, sea_y + 0.01, z), half_pi, 0.9);
-        b.putAt(of(.foam), vec(pier_x + 2.6, sea_y + 0.01, z - 3), half_pi, 0.9);
+        claim(x, z, 2);
     }
 }
 
@@ -1079,13 +1170,18 @@ fn build(b: *Builder) void {
     park_list = .empty;
 
     medVillage(b);
-    windmills(b);
-    pathEdges(b);
-    terraces(b);
-    scrubland(b);
-    shoreFoam(b);
 
-    for ([_][2]f32{ .{ -58, 22 }, .{ 56, 32 }, .{ -8, 58 }, .{ 40, 46 }, .{ -44, 46 }, .{ 30, 4 } }) |p| {
+    for (open_spawns) |p| {
+        claim(p[0], p[1], 3);
+        claim(p[0] + 3, p[1] + 3, 2);
+    }
+
+    windmills(b);
+    landmarks(b);
+    routeCover(b);
+    wildClumps(b);
+
+    for (open_spawns) |p| {
         spawnAt(b, p[0], tr.height(p[0], p[1]), p[1], std.math.atan2(-p[0], -p[1]));
         loot(b, p[0] + 3, tr.height(p[0] + 3, p[1] + 3), p[1] + 3);
     }

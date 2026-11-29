@@ -549,21 +549,6 @@ pub const Game = struct {
         return g.prng.random().float(f32);
     }
 
-    fn rollRarity(g: *Game) Rarity {
-        const r = g.rand() - @min(0.15, @as(f32, @floatFromInt(g.wave)) * 0.01);
-
-        if (r < 0.52) return .common;
-        if (r < 0.76) return .uncommon;
-        if (r < 0.9) return .rare;
-        if (r < 0.97) return .epic;
-
-        return .legendary;
-    }
-
-    fn rollWeapon(g: *Game) u8 {
-        return g.prng.random().uintLessThan(u8, weapons.knife);
-    }
-
     pub fn maxZoom(g: Game) f32 {
         const spec = g.arsenal.spec();
 
@@ -827,7 +812,6 @@ pub const Game = struct {
 
         g.tickMelee(dt);
         g.updateScope(dt, c);
-        g.updateSpots(dt);
         g.findNearDrop();
         var car_c = c;
 
@@ -886,33 +870,6 @@ pub const Game = struct {
 
         g.sway_x += (target_x - g.sway_x) * k;
         g.sway_y += (target_y - g.sway_y) * k;
-    }
-
-    fn updateSpots(g: *Game, dt: f32) void {
-        for (g.spot_timers[0..@min(world.weapon_spots.len, g.spot_timers.len)], 0..) |*t, i| {
-            if (t.* <= 0) continue;
-
-            t.* -= dt;
-
-            if (t.* > 0) continue;
-
-            g.drops.spawn(.{
-                .held = Held.fresh(g.rollWeapon(), g.rollRarity()),
-                .pos = world.weapon_spots[i].add(.{ .y = 0.55 }),
-                .life = 1e9,
-                .phase = g.rand() * tau,
-                .spot = @intCast(i),
-            });
-        }
-
-        for (&g.drops.items) |*d| {
-            if (!d.active) continue;
-
-            d.phase += dt * 1.4;
-            d.life -= dt;
-
-            if (d.life <= 0) d.active = false;
-        }
     }
 
     fn findNearDrop(g: *Game) void {
@@ -1140,7 +1097,7 @@ pub const Game = struct {
         a.kick = 1;
         a.flash = if (spec.class == .bow or spec.class == .crossbow) 0 else 0.05;
         g.recoil += spec.recoil * (1 - 0.4 * g.ads);
-        g.recoil_yaw += (g.rand() - 0.5) * spec.recoil * 0.6;
+        g.recoil_yaw += (g.rand() - 0.5) * spec.recoil * 0.6 * (1 - g.ads);
         g.buzz.add(@min(0.8, spec.recoil * 9), @min(0.9, 0.25 + spec.recoil * 6), @min(0.18, 0.05 + spec.recoil));
 
         switch (spec.fire) {
@@ -1194,7 +1151,7 @@ pub const Game = struct {
                 while (hits < 4) : (hits += 1) {
                     const hit = g.hitBot(v.eye, dir, reach_t, null) orelse break;
 
-                    g.damageBot(hit.index, damage * (if (hit.head) @as(f32, 1.8) else @as(f32, 1)), v.eye.add(dir.scale(hit.t)), hit.head);
+                    g.damageBot(hit.index, g.headKill(hit.index, damage, hit.head), v.eye.add(dir.scale(hit.t)), hit.head);
                     reach_t = wall_t;
 
                     if (g.bots.items[hit.index].alive()) break;
@@ -1225,9 +1182,9 @@ pub const Game = struct {
 
             if (struck) |hit| {
                 const falloff: f32 = if (limit > spec.range * 0.5) 0.7 else 1;
-                const head: f32 = if (hit.head) 1.8 else 1;
+                const head = hit.head and !spec.flame;
 
-                g.damageBot(hit.index, damage * falloff * head, end, hit.head);
+                g.damageBot(hit.index, g.headKill(hit.index, damage * falloff, head), end, head);
             } else if (wall_hit != null and !spec.flame) {
                 if (world.breakGlass(end)) |at| {
                     g.shards.spawn(.{ .pos = at, .life = 1.4, .seed = g.rand() });
@@ -1678,7 +1635,7 @@ pub const Game = struct {
         const limit = if (wall_hit) |h| h.t else spec.range;
 
         if (g.hitBot(v.eye, v.forward, limit, 0.25)) |hit| {
-            g.damageBot(hit.index, spec.damage, v.eye.add(v.forward.scale(hit.t)), hit.head);
+            g.damageBot(hit.index, spec.damage, v.eye.add(v.forward.scale(hit.t)), false);
 
             if (spec.lifesteal > 0) {
                 const heal = spec.damage * spec.lifesteal;
@@ -1704,6 +1661,15 @@ pub const Game = struct {
             .knockback = spec.knockback,
             .gravity = spec.gravity,
         });
+    }
+
+    fn headKill(g: *Game, index: usize, amount: f32, head: bool) f32 {
+        if (!head) return amount;
+
+        const b = g.bots.items[index];
+        const rest = if (b.remote) @min(b.hp, 400) else b.hp;
+
+        return @max(amount, rest);
     }
 
     fn hitBot(g: *Game, origin: Vec3, dir: Vec3, limit: f32, pad: ?f32) ?BotHit {
@@ -1767,8 +1733,6 @@ pub const Game = struct {
 
         const ground = b.body.pos;
 
-        g.drops.spawn(.{ .held = Held.fresh(b.weapon, if (g.rand() < 0.75) .common else .uncommon), .pos = ground.add(.{ .y = 0.55 }), .life = 40, .phase = g.rand() * tau });
-
         if (g.rand() < 0.35) g.pickups.spawn(.{ .kind = if (g.rand() < 0.6) .ammo else .health, .pos = ground.add(.{ .x = 0.8, .y = 0.4 }), .life = 25, .phase = g.rand() * tau });
     }
 
@@ -1783,9 +1747,7 @@ pub const Game = struct {
         const roll = g.rand();
         const ground: Vec3 = .{ .x = at.x, .y = groundBelow(at), .z = at.z };
 
-        if (roll < 0.2) {
-            g.drops.spawn(.{ .held = Held.fresh(g.rollWeapon(), g.rollRarity()), .pos = ground.add(.{ .y = 0.55 }), .life = 40, .phase = g.rand() * tau });
-        } else if (roll < 0.5) {
+        if (roll < 0.5) {
             g.pickups.spawn(.{ .kind = .ammo, .pos = ground.add(.{ .y = 0.4 }), .life = 25, .phase = g.rand() * tau });
         } else if (roll < 0.62) {
             g.pickups.spawn(.{ .kind = .health, .pos = ground.add(.{ .y = 0.4 }), .life = 25, .phase = g.rand() * tau });
@@ -1961,10 +1923,6 @@ pub const Game = struct {
             if (p.life <= 0) {
                 p.active = false;
 
-                if (p.kind == .gun) {
-                    if (p.item) |item| g.drops.spawn(.{ .held = item, .pos = p.pos, .life = 40, .phase = 0 });
-                }
-
                 if (p.kind == .grenade) {
                     announce(p.*, p.pos);
                     g.explode(p.pos, p.splash, p.damage, p.knockback);
@@ -1991,11 +1949,13 @@ pub const Game = struct {
             const wall = movement.raycast(pieces, p.pos, dir, len);
             var limit = if (wall) |h| h.t else len;
             var struck: ?usize = null;
+            var struck_head = false;
 
             if (p.kind != .orb) {
                 if (g.hitBot(p.pos, dir, limit, if (p.kind == .fireball) 0.25 else 0.05)) |hit| {
                     limit = hit.t;
                     struck = hit.index;
+                    struck_head = hit.head;
                 }
             }
 
@@ -2008,12 +1968,8 @@ pub const Game = struct {
                     p.damage = 0;
                 }
 
-                if (wall) |h| {
-                    const rest = p.pos.add(dir.scale(@max(0, h.t - 0.05)));
-
+                if (wall != null) {
                     p.active = false;
-
-                    if (p.item) |item| g.drops.spawn(.{ .held = item, .pos = rest.add(.{ .y = 0.45 }), .life = 40, .phase = g.rand() * tau });
 
                     continue;
                 }
@@ -2074,7 +2030,7 @@ pub const Game = struct {
                 .arrow => {
                     if (struck) |i| {
                         p.active = false;
-                        g.damageBot(i, p.damage, p.pos.add(dir.scale(limit)), false);
+                        g.damageBot(i, g.headKill(i, p.damage, struck_head), p.pos.add(dir.scale(limit)), struck_head);
 
                         continue;
                     }
@@ -2852,6 +2808,12 @@ pub const Game = struct {
         g.recoil_yaw = 0;
         g.hp = max_hp;
         g.dead = 0;
+
+        const kept = g.arsenal;
+
         g.arsenal = .{};
+        g.arsenal.blade = Held.fresh(kept.blade.weapon, kept.blade.rarity);
+
+        for (kept.slots, 0..) |slot, i| g.arsenal.slots[i] = if (slot) |h| Held.fresh(h.weapon, h.rarity) else null;
     }
 };

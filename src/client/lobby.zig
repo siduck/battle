@@ -387,7 +387,6 @@ fn place(v: View) void {
 
     if (label.len == 0) return;
 
-    theme.round(theme.offset(r, 5 * u, 7 * u), h / 2, theme.fade(theme.night, 0.3 * e.a));
     theme.round(r, h / 2, theme.fade(theme.navy, 0.92 * e.a));
     theme.icon(.pin, r.x + 34 * u, r.y + h / 2, 34 * u, theme.fade(theme.coral, e.a));
     theme.write(theme.body, label, r.x + 58 * u, r.y + h / 2, size, theme.fade(theme.cream, e.a));
@@ -436,9 +435,8 @@ fn cards(v: View, options: []const Option, sel: *usize, reserve: f32) bool {
             chosen = true;
         }
 
-        theme.round(tile, 20 * u, theme.fade(o.edge, e.a));
-        theme.round(.{ .x = tile.x, .y = tile.y, .width = tile.width, .height = tile.height - 8 * u }, 20 * u, theme.fade(o.tint, e.a));
-        art(o.art, tile.x + tile.width / 2, tile.y + tile.height / 2 - 4 * u, @min(tile.height * 0.62, 150 * u), theme.fade(theme.cream, e.a), theme.fade(theme.night, 0.22 * e.a));
+        theme.round(tile, 20 * u, theme.fade(o.tint, e.a));
+        art(o.art, tile.x + tile.width / 2, tile.y + tile.height / 2, @min(tile.height * 0.62, 150 * u), theme.fade(theme.cream, e.a), theme.fade(theme.night, 0.22 * e.a));
 
         const room = f.y + f.height - (tile.y + tile.height);
         const name_size = @min(62 * u, room * 0.5);
@@ -457,7 +455,6 @@ fn pill(cx: f32, y: f32, text: [:0]const u8, face: rl.Color, ink: rl.Color, e: t
     const w = theme.measure(theme.body, text, size) + 52 * u;
     const r: rl.Rectangle = .{ .x = cx - w / 2, .y = y + e.dy, .width = w, .height = 52 * u };
 
-    theme.round(theme.offset(r, 4 * u, 6 * u), 26 * u, theme.fade(theme.night, 0.32 * e.a));
     theme.round(r, 26 * u, theme.fade(face, e.a));
     theme.center(theme.body, text, cx, r.y + r.height / 2, size, theme.fade(ink, e.a));
 }
@@ -699,7 +696,6 @@ fn codeScreen(v: View) Code {
         const tile = in.move(.{ .x = tx + (tw + 18 * u) * @as(f32, @floatFromInt(i)), .y = ty, .width = tw, .height = th });
         var one = [2:0]u8{ room[@min(i, room.len - 1)], 0 };
 
-        theme.round(theme.offset(tile, 0, 7 * u), 22 * u, theme.fade(theme.night, in.a));
         theme.round(tile, 22 * u, theme.fade(theme.navy, in.a));
         theme.center(font, one[0..1 :0], tile.x + tw / 2, tile.y + th / 2, th * 0.96, theme.fade(theme.sun, in.a));
     }

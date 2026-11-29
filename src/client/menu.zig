@@ -413,7 +413,6 @@ pub const Menu = struct {
 
                 theme.round(track, track.height / 2, theme.fade(theme.dune, 0.75 * e));
                 theme.round(.{ .x = track.x, .y = track.y, .width = @max(track.height, track.width * f), .height = track.height }, track.height / 2, theme.fade(theme.coral, e));
-                theme.dot(kx, cy + 4 * u, knob, theme.fade(theme.night, 0.3 * e));
                 theme.dot(kx, cy, knob, theme.fade(theme.coral, e));
                 theme.dot(kx, cy, knob - 6 * u, theme.fade(theme.cream, e));
 
@@ -431,9 +430,7 @@ pub const Menu = struct {
                 const tx = c.x + c.width - tw;
                 const kx = tx + th / 2 + (tw - th) * kn;
 
-                theme.round(.{ .x = tx, .y = cy - th / 2 + 4 * u, .width = tw, .height = th }, th / 2, theme.fade(theme.mix(theme.dune, theme.deep, kn), e));
                 theme.round(.{ .x = tx, .y = cy - th / 2, .width = tw, .height = th - 2 * u }, th / 2, theme.fade(theme.mix(.{ .r = 218, .g = 190, .b = 146, .a = 255 }, theme.teal, kn), e));
-                theme.dot(kx, cy + 2 * u, th / 2 - 5 * u, theme.fade(theme.night, 0.28 * e));
                 theme.dot(kx, cy - 1 * u, th / 2 - 6 * u, theme.fade(theme.cream, e));
                 theme.center(theme.heavy, if (kn > 0.5) "ON" else "OFF", tx - 40 * u, cy, 28 * u, theme.fade(if (kn > 0.5) theme.deep else theme.soft, e));
             },
@@ -443,7 +440,6 @@ pub const Menu = struct {
                 const bw = 180 * u;
                 const r: rl.Rectangle = .{ .x = c.x + c.width - bw, .y = cy - row.height * 0.34, .width = bw, .height = row.height * 0.62 };
 
-                theme.round(theme.offset(r, 0, 5 * u), 16 * u, theme.fade(theme.rust, e));
                 theme.round(r, 16 * u, theme.fade(theme.coral, e));
                 theme.center(theme.heavy, if (it.kind == .bench) "RUN" else "RESET", r.x + bw / 2, r.y + r.height / 2, 30 * u, theme.fade(theme.cream, e));
             },
@@ -464,7 +460,6 @@ fn choiceDraw(c: rl.Rectangle, cy: f32, name: [:0]const u8, swatch: ?rl.Color, e
         const r: rl.Rectangle = .{ .x = x, .y = cy - box / 2 - 2 * u, .width = box, .height = box };
         const a = (if (live) @as(f32, 1) else 0.35) * e;
 
-        theme.round(theme.offset(r, 0, 5 * u), 16 * u, theme.fade(theme.deep, a));
         theme.round(r, 16 * u, theme.fade(theme.teal, a));
         theme.icon(if (side == 0) .back else .chevron, r.x + box / 2, r.y + box / 2, box * 0.58, theme.fade(theme.cream, a));
     }

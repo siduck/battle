@@ -250,6 +250,7 @@ const lit_fs_head =
     \\uniform sampler2D groundMap;
     \\uniform sampler2D groundDetail;
     \\uniform vec3 groundXf;
+    \\uniform highp vec4 sea;
     \\out vec4 finalColor;
     \\
 ;
@@ -276,13 +277,44 @@ const lit_fs_ground =
     \\    float steep = 1.0 - smoothstep(0.62, 0.8, n.y);
     \\    vec4 w = vec4(grassW, dirtW, sandW + snowW * 0.4, greyW);
     \\    w = mix(w, vec4(0.0, 0.0, 0.0, 1.0), steep * (1.0 - snowW));
+    \\    float total = max(w.x + w.y + w.z + w.w, 0.001);
     \\    vec2 duv = n.y > 0.7 ? worldPos.xz : (abs(n.x) > abs(n.z) ? worldPos.zy : worldPos.xy);
     \\    vec4 dt = texture(groundDetail, duv * 0.42);
-    \\    float d = dot((dt - 0.5) * vec4(1.0, 0.9, 0.6, 0.8), w) / max(w.x + w.y + w.z + w.w, 0.001);
+    \\    float d = dot((dt - 0.5) * vec4(1.0, 0.9, 0.6, 0.8), w) / total;
     \\    float near = 1.0 - smoothstep(14.0, 70.0, dist);
     \\    float amp = mix(0.32, 1.0, near) * mix(1.0, 0.55, snowW);
     \\    vec3 tip = mix(vec3(1.0), vec3(1.05, 1.07, 0.86), grassW * clamp(d * 2.0, 0.0, 1.0));
     \\    return g * tip * (1.0 + d * 0.95 * amp);
+    \\}
+    \\
+;
+
+const lit_fs_sea =
+    \\vec3 seaSurface(vec3 land, float dist) {
+    \\    highp vec2 p = worldPos.xz;
+    \\    highp vec2 guv = (p + groundXf.x) * groundXf.y;
+    \\    float enc = texture(groundMap, guv).a;
+    \\    float off = enc * 12.5 - 4.0 + max(enc - 0.8, 0.0) * 97.5;
+    \\    if (off < -1.8) return land;
+    \\    highp vec2 slow = p * 0.021 + sea.y * vec2(0.0045, 0.0021);
+    \\    highp vec2 fine = p.yx * 0.063 - sea.y * vec2(0.0075, 0.0042);
+    \\    float u = (texture(groundDetail, slow).b - 0.49) * 3.0;
+    \\    float v = (texture(groundDetail, fine).b - 0.49) * 3.0;
+    \\    float depth = off + u * 5.0;
+    \\    vec3 water = mix(vec3(0.42, 0.84, 0.79), vec3(0.14, 0.65, 0.71), smoothstep(0.0, 12.0, depth));
+    \\    water = mix(water, vec3(0.13, 0.45, 0.61), smoothstep(6.0, 27.0, depth));
+    \\    water = mix(vec3(0.78, 0.76, 0.62), water, smoothstep(-0.6, 3.8, off + v * 0.9));
+    \\    highp float phase = dot(p, vec2(0.21, 0.43)) + u * 4.5 + v * 2.5 - sea.y * 0.9;
+    \\    float crest = smoothstep(0.7, 1.0, sin(phase)) * smoothstep(-0.35, 0.55, v) * smoothstep(1.5, 6.0, off);
+    \\    float calm = 1.0 - smoothstep(55.0, 190.0, dist) * 0.8;
+    \\    water += vec3(0.75, 1.0, 1.0) * ((u * 0.022 + v * 0.03 + crest * 0.085) * calm);
+    \\    highp float tide = sea.y * 0.85 + u * 3.5 + (p.x + p.y) * 0.13;
+    \\    float lap = off - 0.45 - 0.4 * sin(tide);
+    \\    float foam = (1.0 - smoothstep(0.05, 1.05, abs(lap))) * smoothstep(-0.65, 0.35, v + u * 0.4);
+    \\    foam += (1.0 - smoothstep(0.0, 0.75, abs(lap - 2.7))) * smoothstep(0.0, 0.75, v) * 0.4;
+    \\    vec3 wet = mix(land * (1.0 - 0.16 * smoothstep(-1.8, -0.7, off)), vec3(0.68, 0.62, 0.49), smoothstep(-1.1, -0.45, off));
+    \\    vec3 c = mix(wet, water, smoothstep(-0.35, 0.7, off));
+    \\    return mix(c, vec3(0.91, 0.96, 0.94), clamp(foam, 0.0, 1.0) * 0.82);
     \\}
     \\
 ;
@@ -306,6 +338,7 @@ const lit_fs_post =
 
 const lit_fs_grounded =
     \\    if (detail > 0.5 && detail < 1.5 && groundXf.z > 0.5) base = groundSurface(n, dist);
+    \\    if (sea.x > 0.5 && groundXf.z > 0.5 && n.y > 0.7 && worldPos.y < 1.2) base = seaSurface(base, dist);
     \\
 ;
 
@@ -320,7 +353,7 @@ const lit_fs_light =
     \\}
 ;
 
-const lit_fs_pre = lit_fs_fog ++ lit_fs_ground ++ lit_fs_start;
+const lit_fs_pre = lit_fs_fog ++ lit_fs_ground ++ lit_fs_sea ++ lit_fs_start;
 const lit_fs_tail = lit_fs_grounded ++ lit_fs_light;
 
 const lit_fs_body = lit_fs_pre ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_tail;
@@ -474,6 +507,7 @@ var inst_vbos: [3]c_uint = .{ 0, 0, 0 };
 var inst_frame: usize = 0;
 var inst_ring: usize = 0;
 var sway_loc: c_int = -2;
+var sea_locs: [2]c_int = .{ -2, -2 };
 var sheen_loc: c_int = -2;
 var sway_time_loc: c_int = -1;
 var mat_id_loc: c_int = -1;
@@ -726,6 +760,7 @@ pub const Renderer = struct {
     ground_detail: rl.Texture2D = .{ .id = 0, .width = 0, .height = 0, .mipmaps = 0, .format = 0 },
     ground_map: rl.Texture2D = .{ .id = 0, .width = 0, .height = 0, .mipmaps = 0, .format = 0 },
     ground_xf: [3]f32 = .{ 0, 0, 0 },
+    sea_time: f32 = 0,
     shadow_fbo: c_uint,
     shadow_depth: c_uint,
     shadow_fbo_far: c_uint = 0,
@@ -936,6 +971,7 @@ pub const Renderer = struct {
         const sky_at = retype(rl.Matrix, rm.MatrixTranslate(cam.position.x, cam.position.y, cam.position.z));
 
         occlude.ready = false;
+        r.sea_time = time;
         r.cam_fovy = cam.fovy;
         r.ao_done = false;
 
@@ -1155,6 +1191,17 @@ pub const Renderer = struct {
 
         rl.SetShaderValue(r.lit, r.locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+    }
+
+    pub fn setSea(r: *Renderer, on: bool) void {
+        if (r.phase == .shadow or shared.terrain.current != .islands) return;
+
+        const v = [4]f32{ if (on) 1 else 0, r.sea_time, 0, 0 };
+
+        if (sea_locs[0] == -2) sea_locs = .{ rl.GetShaderLocation(r.lit, "sea"), rl.GetShaderLocation(r.lit_solid, "sea") };
+
+        rl.SetShaderValue(r.lit, sea_locs[0], &v, rl.SHADER_UNIFORM_VEC4);
+        rl.SetShaderValue(r.lit_solid, sea_locs[1], &v, rl.SHADER_UNIFORM_VEC4);
     }
 
     pub fn setPropDetail(r: *Renderer, on: bool) void {
@@ -1401,7 +1448,8 @@ pub const Renderer = struct {
 
         const w: f64 = @floatFromInt(@max(1, rlgl.rlGetFramebufferWidth()));
         const h: f64 = @floatFromInt(@max(1, rlgl.rlGetFramebufferHeight()));
-        const aspect = w / h;
+        const scene = rlgl.rlGetMatrixProjection();
+        const aspect: f64 = if (scene.m0 > 0.0001) scene.m5 / scene.m0 else w / h;
         const base: f64 = std.math.degreesToRadians(54.0);
         const hfov = 2 * std.math.atan(@tan(base / 2) * (16.0 / 9.0));
         const fovy = if (aspect < 16.0 / 9.0) 2 * std.math.atan(@tan(hfov / 2) / aspect) else base;

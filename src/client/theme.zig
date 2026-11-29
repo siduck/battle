@@ -711,10 +711,6 @@ pub fn dot(x: f32, y: f32, r: f32, color: rl.Color) void {
 }
 
 pub fn panel(r: rl.Rectangle, radius: f32, face: rl.Color, a: f32) void {
-    const u = view().u;
-
-    round(offset(r, 10 * u, 14 * u), radius, fade(night, 0.34 * a));
-    round(offset(r, 0, 7 * u), radius, fade(mix(face, night, 0.24), a));
     round(r, radius, fade(face, a));
 }
 
@@ -745,24 +741,10 @@ pub fn fit(font: rl.Font, str: [:0]const u8, size: f32, max: f32) f32 {
 }
 
 pub fn shadowed(font: rl.Font, str: [:0]const u8, x: f32, cy: f32, size: f32, color: rl.Color) void {
-    const off = @max(2, size * 0.055);
-    const a = @as(f32, @floatFromInt(color.a)) / 255;
-
-    write(font, str, x + off * 0.8, cy + off, size, fade(night, a * a * 0.85));
     write(font, str, x, cy, size, color);
 }
 
 pub fn extruded(font: rl.Font, str: [:0]const u8, x: f32, cy: f32, size: f32, color: rl.Color, a: f32) void {
-    const depth = size * 0.052;
-    const steps: usize = @intFromFloat(std.math.clamp(@ceil(depth / 2), 3, 12));
-    var i = steps;
-
-    while (i > 0) : (i -= 1) {
-        const k = depth * @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(steps));
-
-        write(font, str, x + k * 0.75, cy + k, size, fade(night, a * a * a));
-    }
-
     write(font, str, x, cy, size, fade(color, a));
 }
 
@@ -796,22 +778,12 @@ pub fn button(key: u32, r: rl.Rectangle, radius: f32, tone: Tone, focused: bool,
     a.hot += ((if (focused) @as(f32, 1) else 0) - a.hot) * @min(1, delta * 18);
     a.press += ((if (held) @as(f32, 1) else 0) - a.press) * @min(1, delta * 34);
 
-    const depth = std.math.clamp(r.height * 0.075, 4 * u, 10 * u);
     const base = e.move(r);
     const shrink = a.press * @min(5 * u, r.height * 0.04);
-    const face = offset(grow(base, -shrink), 0, a.press * depth - a.hot * 4 * u * (1 - a.press));
-    const foot = offset(grow(base, -shrink), 0, depth);
+    const face = grow(base, -shrink);
 
-    round(offset(foot, 7 * u, 9 * u), radius, fade(night, 0.3 * e.a));
+    if (a.hot > 0.02) round(grow(face, 4 * u * a.hot), radius + 4 * u * a.hot, fade(tone.ring, e.a * a.hot));
 
-    if (a.hot > 0.02) {
-        const ring = 6 * u * a.hot;
-        const outer: rl.Rectangle = .{ .x = face.x - ring, .y = face.y - ring, .width = face.width + ring * 2, .height = foot.y + foot.height - face.y + ring * 2 };
-
-        round(outer, radius + ring, fade(tone.ring, e.a * a.hot));
-    }
-
-    round(foot, radius, fade(tone.edge, e.a));
     round(face, radius, fade(tone.face, e.a));
 
     return .{ .click = click, .hot = over and pointer.moved, .face = face };
@@ -856,7 +828,6 @@ pub fn hints(items: []const Hint, x: f32, cy: f32, size: f32, a: f32) void {
         const kw = @max(size * 1.5, tw + size * 0.9);
         const r: rl.Rectangle = .{ .x = at, .y = cy - size * 0.74, .width = kw, .height = size * 1.4 };
 
-        round(offset(r, 0, size * 0.2), size * 0.34, fade(night, a));
         round(r, size * 0.34, fade(cream, a));
         center(heavy, h.key, at + kw / 2, cy - size * 0.04, size, fade(navy, a));
         at += kw + size * 0.45;

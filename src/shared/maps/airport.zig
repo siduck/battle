@@ -75,6 +75,8 @@ const lots = [_][4]f32{
     park,
 };
 
+const pads = [_][3]f32{ .{ 42, 56, 13.5 }, .{ 60, 31, 12.5 }, .{ 30, 29, 6 } };
+
 const apron_lanes = [_][4]f32{
     .{ apron[0], apron[1], apron[2], apron[1] + 3 },
     .{ apron[0], apron[1] + 3, apron[0] + 6, apron[3] },
@@ -146,6 +148,12 @@ fn ground(x: f32, z: f32) api.Rgb {
         if (inRect(x, z, r)) return api.shade(stain(x, z, slab(x, z, .{ 160, 160, 154 }, 5, 0.05)), l);
     }
 
+    for (pads) |p| {
+        const d = @sqrt((x - p[0]) * (x - p[0]) + (z - p[1]) * (z - p[1])) + (t.fbm(x * 0.13, z * 0.13) - 0.5) * 6;
+
+        if (d < p[2]) return api.shade(slab(x, z, .{ 172, 154, 122 }, 2.5, 0.06), l);
+    }
+
     return api.shade(mown(x, z), l);
 }
 
@@ -154,7 +162,7 @@ fn place(b: *Builder, e: K, x: f32, z: f32, yaw: f32) void {
 
     b.putAt(kit.of(e), vec(x, y, z), yaw, 1);
 
-    for (k.solids[@intFromEnum(e)]) |s| {
+    for (k.solids[@backingInt(e)]) |s| {
         const r = wd.rotBox(x, z, yaw, s[0], s[1], s[2], s[3]);
 
         b.solid(.{ .box = .{ .min = vec(r[0], y + s[4], r[1]), .max = vec(r[2], y + s[5], r[3]) } });
@@ -170,7 +178,15 @@ fn scaled(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
 }
 
 fn paint(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, tone: api.Tone) void {
-    b.deco(vec(x0, 0.012, z0), vec(x1, 0.04, z1), tone);
+    const top: f32 = switch (tone) {
+        .scuff_soft => 0.026,
+        .marking => 0.036,
+        .cloth_red => 0.058,
+        .f_hazard => 0.068,
+        else => 0.047,
+    };
+
+    b.deco(vec(x0, 0.012, z0), vec(x1, top, z1), tone);
 }
 
 fn kerb(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
@@ -201,8 +217,9 @@ fn build(b: *Builder) void {
     roofAccess(b);
     gates(b);
     maintenance(b);
-    fillApron(b);
+    apronClusters(b);
     landside(b);
+    fuelFarm(b);
     perimeter(b);
 }
 
@@ -348,26 +365,24 @@ fn terminal(b: *Builder) void {
     for ([_]f32{ x0 + 14, x0 + 46 }) |cx| {
         var dz: f32 = 0;
 
-        while (dz < 3) : (dz += 1) {
+        while (dz < 2) : (dz += 1) {
             put(b, .checkin, cx, z0 + 21 + dz * 2.5, hp);
             put(b, .checkin, cx + 3, z0 + 21 + dz * 2.5, -hp);
         }
 
         b.mass(vec(cx - 0.6, 0, z0 + 19.2), vec(cx + 3.6, 2.6, z0 + 19.8), .f_grey);
         put(b, .trolley, cx + 8, z0 + 23, b.rng.range(0, 6));
-        put(b, .trolley, cx + 8.7, z0 + 23.6, b.rng.range(0, 6));
         put(b, .trolley, cx - 5, z0 + 26, b.rng.range(0, 6));
     }
 
-    var sx: f32 = x0 + 6;
-
-    while (sx < x1 - 8) : (sx += 10) {
+    for ([_]f32{ x0 + 6, x0 + 19, x0 + 49 }, 0..) |sx, g| {
         put(b, .seats, sx, z0 + 5, 0);
         put(b, .seats, sx + 2.6, z0 + 5, 0);
-        put(b, .seats, sx, z0 + 8, pi);
-        put(b, .seats, sx + 2.6, z0 + 8, pi);
+        put(b, .seats, sx + jitter(b, 0.8), z0 + 8.4, pi);
 
-        if (@mod(sx, 20) < 10) put(b, .depboard, sx + 7, z0 + 2.5, pi) else put(b, .trolley, sx + 7, z0 + 11, b.rng.range(0, 6));
+        if (g != 1) put(b, .seats, sx + 2.8, z0 + 8.2, pi);
+
+        if (g == 1) put(b, .depboard, sx + 7, z0 + 2.5, pi) else put(b, .trolley, sx + 6.4, z0 + 10, b.rng.range(0, 6));
     }
 
     var cx: f32 = x0 + 4;
@@ -380,7 +395,7 @@ fn terminal(b: *Builder) void {
 
     var bx: f32 = x0 + 4;
 
-    while (bx < x1) : (bx += 12) put(b, .bollards, bx, road[3] + 4, 0);
+    while (bx < x1) : (bx += 19) put(b, .bollards, bx, road[3] + 4, 0);
 
     var mx: f32 = road[0] + 4;
 
@@ -454,7 +469,6 @@ const stands = [_]Stand{
     .{ .x = -6, .nose = -18, .len = 12, .span = 24 },
 };
 const box_h: f32 = 2.808;
-const pallet_h: f32 = 0.144;
 
 const Frame = struct {
     x: f32,
@@ -502,10 +516,6 @@ fn boxAt(b: *Builder, f: Frame, lx: f32, lz: f32, level: f32, grey: bool) void {
     lup(b, f, if (grey) .boxgrey else .box, lx, lz, jitter(b, 0.015), level * box_h);
 }
 
-fn palletStack(b: *Builder, f: Frame, lx: f32, lz: f32, n: usize) void {
-    for (0..n) |i| lup(b, f, .pallet, lx + jitter(b, 0.04), lz + jitter(b, 0.04), jitter(b, 0.08), @as(f32, @floatFromInt(i)) * pallet_h);
-}
-
 fn stairAt(b: *Builder, f: Frame, lx: f32, lz: f32, turn: f32) void {
     const p = f.at(lx, lz);
     const yaw = f.yaw + turn;
@@ -533,274 +543,111 @@ fn cones(b: *Builder, f: Frame, x0: f32, z0: f32, x1: f32, z1: f32, n: usize) vo
     }
 }
 
-fn cargoStack(b: *Builder, f: Frame) void {
-    const g = b.rng.next() < 0.5;
-
-    boxAt(b, f, 0, 0, 0, g);
-    boxAt(b, f, 2.5, 0, 0, !g);
-    boxAt(b, f, 5.0, 0.4, 0, g);
-    boxAt(b, f, 0, 0, 1, !g);
-
-    if (b.rng.next() < 0.6) boxAt(b, f, 2.5, 0, 1, g);
-
-    if (b.rng.next() < 0.35) boxAt(b, f, 0, 0, 2, g);
-
-    for (0..3) |i| {
-        const fi: f32 = @floatFromInt(i);
-
-        lput(b, f, .wrapped, 8 + fi * 1.2, -1.8, jitter(b, 0.1));
-
-        if (i < 2) lput(b, f, .wrapped, 8.4 + fi * 1.3, -0.6, jitter(b, 0.1));
-    }
-
-    lput(b, f, .ibc, 8.2, 1.4, jitter(b, 0.1));
-    lput(b, f, .ibc, 9.5, 1.5, jitter(b, 0.1));
-    palletStack(b, f, 8.8, 3.4, 6);
-    palletStack(b, f, 10.3, 3.2, 3);
-    lput(b, f, .drum, -2.2, -2.0, 0);
-    lput(b, f, .drum, -2.8, -1.3, 0);
-    lput(b, f, .drum, -2.1, -0.6, 0);
-    lput(b, f, .cone, -3.2, 3.4, 0);
-    lput(b, f, .cone, 11.4, -3.4, 0);
-    lpaint(b, f, -3.6, -3.6, 11.8, -3.3, .f_hazard);
-}
-
 fn maintBay(b: *Builder, f: Frame) void {
     lput(b, f, .engine, 0, 0, 0);
     stairAt(b, f, 2.5, 0.6, pi);
     lput(b, f, .vault, -3.6, 2.8, hp);
     lput(b, f, .genset, -3.8, -2.4, hp);
-    lput(b, f, .cable, 3.8, 4.2, 0.4);
     lput(b, f, .lighttower, 5.8, -3.8, 0.5);
-    lput(b, f, .drum, -5.2, 0.2, 0);
-    lput(b, f, .drum, -5.7, 0.9, 0);
-    lput(b, f, .drum, -5.0, 1.0, 0);
-    lput(b, f, .wrapped, 4.6, -1.4, 0.1);
-    lput(b, f, .ibc, 4.6, 1.0, -0.1);
 
-    for (0..4) |i| lput(b, f, .rail, -3 + @as(f32, @floatFromInt(i)) * 2.05, -5.4, 0);
+    for (0..3) |i| lput(b, f, .rail, -3 + @as(f32, @floatFromInt(i)) * 2.05, -5.4, 0);
 
-    for (0..3) |i| lput(b, f, .rail, -6.6, -3.6 + @as(f32, @floatFromInt(i)) * 2.05, hp);
-
-    lput(b, f, .cone, 6.6, 5.4, 0);
-    lput(b, f, .cone, -6.6, 5.4, 0);
     lpaint(b, f, -7, -6, 7, -5.7, .f_hazard);
     lpaint(b, f, -7, 5.7, 7, 6, .f_hazard);
-    lpaint(b, f, -7, -6, -6.7, 6, .f_hazard);
-    lpaint(b, f, 6.7, -6, 7, 6, .f_hazard);
+    lpaint(b, f, -7, -5.7, -6.7, 5.7, .f_hazard);
+    lpaint(b, f, 6.7, -5.7, 7, 5.7, .f_hazard);
 }
 
-fn uldBlock(b: *Builder, f: Frame) void {
-    for (0..5) |i| {
-        const fi: f32 = @floatFromInt(i);
-
-        lput(b, f, .uld, fi * 2.15, 0, jitter(b, 0.03));
-
-        if (i != 2) lput(b, f, .uld, fi * 2.15, 1.75, pi + jitter(b, 0.03));
-    }
-
-    palletStack(b, f, -2.4, 0.8, 4);
-    lput(b, f, .wrapped, 11.4, 0.2, 0.05);
-    lput(b, f, .wrapped, 11.6, 1.5, -0.08);
-    lput(b, f, .crashbar, 4.3, -2.2, 0);
-    lput(b, f, .cone, -2.8, -2.4, 0);
-    lput(b, f, .cone, 12.6, 3.0, 0);
-}
-
-fn boxWall(b: *Builder, f: Frame, n: usize) void {
-    for (0..n) |i| {
-        const fi: f32 = @floatFromInt(i);
-        const g = i % 3 == 1;
-
-        boxAt(b, f, 0, fi * 5.6, 0, g);
-
-        if (i % 2 == 0) boxAt(b, f, 0, fi * 5.6, 1, !g);
-    }
-
-    lput(b, f, .drum, 1.9, -2.2, 0);
-    lput(b, f, .drum, 2.3, -1.5, 0);
-    lput(b, f, .wrapped, -2.0, @as(f32, @floatFromInt(n)) * 5.6 - 2.4, 0.1);
-}
-
-fn standKit(b: *Builder, s: Stand) void {
+fn standKit(b: *Builder, s: Stand, cargo: bool) void {
     const tail = s.nose - s.len;
     const w = s.span / 2;
     const f = fr(s.x, s.nose, 0);
 
     paint(b, s.x - 0.18, apron[1], s.x + 0.18, s.nose + 6, .paint_line);
     paint(b, s.x - 3, s.nose + 5.8, s.x + 3, s.nose + 6.2, .paint_line);
-    paint(b, s.x - w - 2.2, tail - 3, s.x - w - 1.8, s.nose + 4, .cloth_red);
-    paint(b, s.x + w + 1.8, tail - 3, s.x + w + 2.2, s.nose + 4, .cloth_red);
+    paint(b, s.x - w - 2.2, tail - 3, s.x - w - 1.8, s.nose + 3.8, .cloth_red);
+    paint(b, s.x + w + 1.8, tail - 3, s.x + w + 2.2, s.nose + 3.8, .cloth_red);
     paint(b, s.x - w - 2.2, s.nose + 3.8, s.x + w + 2.2, s.nose + 4.2, .cloth_red);
-    b.deco(vec(s.x - 2.2, 0.008, tail + 3), vec(s.x + 2.2, 0.03, s.nose - 2), .blob_soft);
+    b.deco(vec(s.x - 2.2, 0.004, tail + 3), vec(s.x + 2.2, 0.017, s.nose - 2), .blob_soft);
 
     lput(b, f, .vdgs, 0, 6.6, pi);
     lput(b, f, .chock, -1.2, -3.5, 0);
-    lput(b, f, .chock, 1.2, -3.5, 0);
-    lput(b, f, .genset, 4, 2.2, 0);
-    lput(b, f, .cable, 6, 2.4, 0.3);
-    lput(b, f, .lighttower, w + 4, 1, 0.3);
-    stairAt(b, f, -6, -6, hp);
-    cones(b, f, -w + 1, -s.len * 0.45, -w + 1, -s.len * 0.45 - 4, 2);
-    cones(b, f, w - 1, -s.len * 0.45, w - 1, -s.len * 0.45 - 4, 2);
-    lput(b, f, .cone, 0, -s.len - 2.5, 0);
-    uldBlock(b, f.sub(-12, -s.len + 2, 0));
-    palletStack(b, f, w - 4, -s.len + 1, 5);
-    lput(b, f, .wrapped, w - 5.4, -s.len + 1, 0.1);
-    lput(b, f, .ibc, w - 4, -s.len - 0.8, 0.1);
+    lput(b, f, .chock, 1.2, -3.5, 0.2);
+
+    if (cargo) {
+        const train = [_][3]f32{ .{ -9.5, -8.2, 0.22 }, .{ -7.0, -9.0, 0.16 }, .{ -4.5, -9.4, 0.05 }, .{ -2.0, -9.5, -0.03 } };
+
+        for (train) |q| lput(b, f, .uld, q[0], q[1], q[2]);
+
+        lput(b, f, .genset, 5, 1.6, 0.18);
+    } else {
+        stairAt(b, f, -4, -7, hp);
+        lput(b, f, .genset, 1.2, -9.4, 0.1);
+        scaled(b, .lighttower, s.x + 9.4, s.nose - 8.4, -0.6, 1.35);
+        cones(b, f, -w + 2, -3.5, -w + 1, -8, 3);
+    }
 }
 
 fn hangarFill(b: *Builder, hx: f32, hz: f32, yaw: f32) void {
     const f = fr(hx, hz, yaw);
 
     maintBay(b, f.sub(-12, 4, 0));
-    maintBay(b, f.sub(12, 6, hp));
-    stairAt(b, f, -2, -4, 0);
+    lput(b, f, .engine, 13, 7, hp + 0.15);
+    lput(b, f, .vault, 9.4, 9.6, 0.2);
+    stairAt(b, f, 14, 2.6, hp);
 
-    for ([_]f32{ -22, -18, -10, 6, 14, 20 }) |vx| lput(b, f, .vault, vx, -12.6, 0);
+    for ([_][2]f32{ .{ -21, -12.6 }, .{ -18.6, -12.4 } }) |v| lput(b, f, .vault, v[0], v[1], jitter(b, 0.06));
 
-    boxAt(b, f, -24.2, -9.5, 0, true);
-    boxAt(b, f, 24.2, -9.5, 0, false);
-    boxAt(b, f, 24.2, -9.5, 1, true);
-
-    for (0..4) |i| {
-        const fi: f32 = @floatFromInt(i);
-
-        lput(b, f, .wrapped, -25, 2 + fi * 1.3, jitter(b, 0.1));
-        lput(b, f, .ibc, 25, 3 + fi * 1.4, jitter(b, 0.1));
-    }
-
-    palletStack(b, f, -25, 9, 7);
-    palletStack(b, f, -23.6, 9.2, 4);
-    lput(b, f, .lighttower, 0, -10, 0);
-    lput(b, f, .genset, 3.5, -10.5, 0);
-    lput(b, f, .cable, -4, -11, 0);
+    boxAt(b, f, 23.8, -9.5, 0, false);
     lput(b, f, .cabin, -21, 15.5, hp);
-    lput(b, f, .uld, 18, 17, 0.1);
-    lput(b, f, .drum, 22, 16, 0);
-    lput(b, f, .drum, 22.7, 16.6, 0);
-    uldBlock(b, f.sub(-8, 15, 0));
-    smallKit(b, f.sub(6, 16, 0));
-    smallKit(b, f.sub(-19, -4, hp));
+
+    for ([_][3]f32{ .{ -4, 14.6, 0.08 }, .{ -1.7, 14.2, -0.1 }, .{ 0.6, 14.4, 0.14 } }) |u| lput(b, f, .uld, u[0], u[1], u[2]);
+
     lpaint(b, f, -26, 20, 26, 20.4, .f_hazard);
 }
 
 fn gates(b: *Builder) void {
-    for (stands) |s| {
-        standKit(b, s);
+    for (stands, 0..) |s, i| {
+        standKit(b, s, i == 0);
         place(b, .lounge, s.x - 9, term[1] - 8.5, 0);
-        put(b, .seats, s.x - 14, term[1] - 6, hp);
-    }
-}
-
-fn smallKit(b: *Builder, f: Frame) void {
-    palletStack(b, f, 0, 0, 3 + @as(usize, @intFromFloat(b.rng.range(0, 4))));
-    lput(b, f, .wrapped, 1.4, 0.1, jitter(b, 0.1));
-    lput(b, f, .wrapped, 1.5, 1.3, jitter(b, 0.1));
-    lput(b, f, .ibc, -0.1, 1.5, jitter(b, 0.1));
-    lput(b, f, .drum, -1.4, -0.6, 0);
-    lput(b, f, .drum, -1.6, 0.2, 0);
-    lput(b, f, .cone, 2.6, -1.6, 0);
-}
-
-fn boxPair(b: *Builder, f: Frame) void {
-    const g = b.rng.next() < 0.5;
-
-    boxAt(b, f, 0, 0, 0, g);
-    boxAt(b, f, 2.5, 0, 0, !g);
-
-    if (b.rng.next() < 0.7) boxAt(b, f, 0, 0, 1, !g);
-
-    lput(b, f, .drum, 4.4, -2, 0);
-    lput(b, f, .drum, 4.9, -1.3, 0);
-}
-
-fn cabinSet(b: *Builder, f: Frame) void {
-    lput(b, f, .cabin, 0, 0, 0);
-    lput(b, f, .cabin, 4.6, 0, 0);
-    lput(b, f, .cabin, -4.6, 0.4, pi);
-    lput(b, f, .genset, 2.3, -5.6, 0);
-    lput(b, f, .vault, 7.6, -2, hp);
-}
-
-const Fill = struct { x0: f32, z0: f32, x1: f32, z1: f32 };
-
-const fills = [_]Fill{
-    .{ .x0 = -3.6, .z0 = -3.6, .x1 = 11.8, .z1 = 4.2 },
-    .{ .x0 = -7, .z0 = -6, .x1 = 7, .z1 = 6 },
-    .{ .x0 = -7, .z0 = -6.4, .x1 = 9.6, .z1 = 4.4 },
-    .{ .x0 = -3, .z0 = -2.6, .x1 = 13, .z1 = 3 },
-    .{ .x0 = -1.4, .z0 = -2.9, .x1 = 5.4, .z1 = 2.9 },
-    .{ .x0 = -2.2, .z0 = -2.2, .x1 = 3, .z1 = 2.2 },
-};
-
-fn openApron(x: f32, z: f32) bool {
-    if (!inRect(x, z, .{ apron[0] + 2, apron[1] + 9, apron[2] - 2, apron[3] - 6 })) return false;
-
-    for (apron_lanes) |r| {
-        if (inRect(x, z, .{ r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1 })) return false;
     }
 
-    for (stands) |s| {
-        if (@abs(x - s.x) < 4 and z < s.nose + 8 and z > s.nose - s.len) return false;
-    }
-
-    return true;
+    put(b, .seats, -60, term[1] - 6, hp);
 }
 
-fn fits(b: *Builder, f: Frame, r: Fill) bool {
-    var i: usize = 0;
+fn containerYard(b: *Builder) void {
+    const f = fr(-61.5, -23.5, 0);
 
-    while (i <= 4) : (i += 1) {
-        var j: usize = 0;
-
-        while (j <= 4) : (j += 1) {
-            const lx = r.x0 + (r.x1 - r.x0) * @as(f32, @floatFromInt(i)) / 4;
-            const lz = r.z0 + (r.z1 - r.z0) * @as(f32, @floatFromInt(j)) / 4;
-            const p = f.at(lx, lz);
-
-            if (!openApron(p[0], p[1])) return false;
-
-            if (wd.covered(b, p[0], p[1], 1.6)) return false;
-        }
-    }
-
-    return true;
+    boxAt(b, f, 0, 0, 0, false);
+    boxAt(b, f, 0, 0, 1, true);
+    boxAt(b, f, 0, 0, 2, false);
+    boxAt(b, f, 0, 0, 3, false);
+    boxAt(b, f, 2.7, -0.9, 0, true);
+    boxAt(b, f, 2.7, -0.9, 1, false);
 }
 
-fn fillApron(b: *Builder) void {
-    var z: f32 = apron[1] + 14;
-    var line: usize = 0;
+fn apronClusters(b: *Builder) void {
+    containerYard(b);
 
-    while (z < apron[3] - 8) : (z += 9.5) {
-        defer line += 1;
+    for ([_][3]f32{ .{ -33.8, -9.4, 0.1 }, .{ -31.5, -9.1, -0.08 }, .{ 4.2, -26.4, hp + 0.12 }, .{ 4.6, -28.8, hp - 0.06 } }) |u| put(b, .uld, u[0], u[1], u[2]);
 
-        var x: f32 = apron[0] + 6 + @as(f32, @floatFromInt(line % 2)) * 5.5;
+    put(b, .crashbar, -31, -27.5, -0.2);
+    put(b, .crashbar, -34.8, -26.4, -0.35);
+}
 
-        while (x < apron[2] - 6) : (x += 11) {
-            if (b.rng.next() < 0.35) continue;
+fn fuelFarm(b: *Builder) void {
+    place(b, .tank, 42, 56, 0);
+    place(b, .tank, 60, 31, pi);
+    place(b, .radar, 22, 62, -hp);
 
-            const f = fr(x + jitter(b, 2), z + jitter(b, 2), if (b.rng.next() < 0.5) 0 else pi);
-            const start: usize = @intFromFloat(b.rng.range(0, 3.99));
+    for ([_][3]f32{ .{ 30, 43.4, 0.18 }, .{ 53.5, 44.5, -0.8 } }) |c| put(b, .crashbar, c[0], c[1], c[2]);
 
-            for (0..fills.len) |n| {
-                const pick = if (n < 4) (start + n) % 4 else n;
+    put(b, .genset, 31, 28, 0.2);
+    put(b, .ibc, 33.6, 28.8, 0.1);
 
-                if (!fits(b, f, fills[pick])) continue;
+    for ([_][3]f32{ .{ 28, 70, 1.15 }, .{ 33, 72, 0.85 }, .{ 57, 70, 1.25 }, .{ 72, 20, 0.9 } }) |p| scaled(b, .pine, p[0], p[1], b.rng.range(0, 6), p[2]);
 
-                switch (pick) {
-                    0 => cargoStack(b, f),
-                    1 => maintBay(b, f),
-                    2 => cabinSet(b, f),
-                    3 => uldBlock(b, f),
-                    4 => boxPair(b, f),
-                    else => smallKit(b, f),
-                }
-
-                break;
-            }
-        }
-    }
+    put(b, .windsock, 68, 48, 0);
 }
 
 fn maintenance(b: *Builder) void {
@@ -816,18 +663,11 @@ fn landside(b: *Builder) void {
         for ([_]f32{ park[1] + 0.5, park[3] - 5.5 }) |lz| paint(b, bay, lz, bay + 0.12, lz + 5, .marking);
     }
 
-    var lx: f32 = park[0] + 3;
+    for ([_][3]f32{ .{ -57.3, 60, 0.04 }, .{ -34, 69, pi - 0.05 }, .{ -25.3, 60.2, -0.03 } }) |g| put(b, .barrier, g[0], g[1], g[2]);
 
-    while (lx < park[2] - 2) : (lx += 2.9) {
-        for ([_]f32{ park[1] + 3, park[3] - 3 }, 0..) |lz, ri| {
-            if (b.rng.next() < 0.8) continue;
-
-            put(b, .barrier, lx + jitter(b, 0.15), lz + jitter(b, 0.25), (if (ri == 0) @as(f32, 0) else pi) + jitter(b, 0.06));
-        }
-    }
-
-    row(b, .hedge, park[0] + 4, (park[1] + park[3]) / 2, park[0] + 18, (park[1] + park[3]) / 2, 5, 0);
-    row(b, .hedge, park[2] - 18, (park[1] + park[3]) / 2, park[2] - 4, (park[1] + park[3]) / 2, 5, 0);
+    row(b, .hedge, park[0] + 5, (park[1] + park[3]) / 2, park[0] + 14, (park[1] + park[3]) / 2, 4.5, 0);
+    row(b, .hedge, park[2] - 15, (park[1] + park[3]) / 2, park[2] - 11, (park[1] + park[3]) / 2, 4.2, 0);
+    scaled(b, .shrub, park[2] - 5, (park[1] + park[3]) / 2, 0.4, 1.2);
     kerb(b, park[0], park[1], park[2], park[1] + 0.3);
     kerb(b, park[0], park[3] - 0.3, park[2], park[3]);
 
@@ -837,24 +677,35 @@ fn landside(b: *Builder) void {
     }
 
     place(b, .tower, 3, 64, 0);
-    b.deco(vec(-4, 0.008, 57), vec(10, 0.03, 71), .blob_soft);
+    b.deco(vec(-4, 0.004, 57), vec(10, 0.017, 71), .blob_soft);
 
-    for ([_][2]f32{ .{ -6, 56 }, .{ 12, 56 }, .{ 12, 72 } }) |p| put(b, .tree, p[0], p[1], b.rng.range(0, 6));
+    for ([_][3]f32{ .{ -9.5, 56.5, 1.1 }, .{ -11.5, 61, 0.75 }, .{ -7.5, 71.5, 0.9 }, .{ 13.5, 71, 1.2 } }) |p| scaled(b, .tree, p[0], p[1], b.rng.range(0, 6), p[2]);
 
+    scaled(b, .shrub, -5, 58, 0, 0.9);
+    scaled(b, .shrub, -13.5, 57.5, 1.2, 0.7);
     put(b, .barrier, -2, 55, 0.3);
     put(b, .barrier, 8, 55, -0.2);
-    put(b, .windsock, 66, 32, 0);
-
-    for ([_][2]f32{ .{ 24, 60 }, .{ 66, 60 } }) |p| {
-        put(b, .tree, p[0], p[1], b.rng.range(0, 6));
-        put(b, .shrub, p[0] + 3, p[1] - 2, 0);
-    }
-
-    for ([_]f32{ 26, 38, 50, 62 }) |ux| put(b, .uld, ux, 33, hp);
-
-    put(b, .crashbar, 22, 30, 0);
-    put(b, .crashbar, 26, 30, 0);
 }
+
+const Grove = struct { side: f32, along: f32, n: usize, pine: bool, east: bool };
+
+const groves = [_]Grove{
+    .{ .side = 1, .along = -68, .n = 4, .pine = true, .east = false },
+    .{ .side = 1, .along = -37, .n = 2, .pine = false, .east = false },
+    .{ .side = 1, .along = -4, .n = 5, .pine = false, .east = false },
+    .{ .side = 1, .along = 38, .n = 6, .pine = true, .east = false },
+    .{ .side = 1, .along = 72, .n = 2, .pine = true, .east = false },
+    .{ .side = -1, .along = -55, .n = 3, .pine = true, .east = false },
+    .{ .side = -1, .along = -14, .n = 2, .pine = false, .east = false },
+    .{ .side = -1, .along = 26, .n = 5, .pine = true, .east = false },
+    .{ .side = -1, .along = 66, .n = 2, .pine = false, .east = false },
+    .{ .side = 1, .along = -34, .n = 2, .pine = false, .east = true },
+    .{ .side = 1, .along = 8, .n = 4, .pine = true, .east = true },
+    .{ .side = 1, .along = 55, .n = 3, .pine = false, .east = true },
+    .{ .side = -1, .along = -22, .n = 3, .pine = true, .east = true },
+    .{ .side = -1, .along = 30, .n = 2, .pine = false, .east = true },
+    .{ .side = -1, .along = 68, .n = 4, .pine = true, .east = true },
+};
 
 fn perimeter(b: *Builder) void {
     const e = t.play - 1;
@@ -864,15 +715,13 @@ fn perimeter(b: *Builder) void {
     row(b, .fence, -e, -e, -e, e, 5, hp);
     row(b, .fence, e, -e, e, e, 5, hp);
 
-    const reach = t.play + 8;
-    var a: f32 = -reach;
+    for (groves) |g| {
+        for (0..g.n) |i| {
+            const along = g.along + (@as(f32, @floatFromInt(i)) - @as(f32, @floatFromInt(g.n)) / 2) * 2.9 + jitter(b, 2);
+            const off = g.side * (t.play + 5 + b.rng.range(0, 9));
+            const kind: K = if ((b.rng.next() < 0.8) == g.pine) .pine else .tree;
 
-    while (a < reach) : (a += 8) {
-        for ([_]f32{ -1, 1 }) |s| {
-            const off = t.play + 5 + b.rng.range(0, 6);
-
-            put(b, if (b.rng.next() < 0.65) .pine else .tree, a + jitter(b, 3), s * off, b.rng.range(0, 6));
-            put(b, if (b.rng.next() < 0.65) .pine else .tree, s * off, a + jitter(b, 3), b.rng.range(0, 6));
+            scaled(b, kind, if (g.east) off else along, if (g.east) along else off, b.rng.range(0, 6), b.rng.range(0.7, 1.4));
         }
     }
 }
