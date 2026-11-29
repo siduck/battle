@@ -28,7 +28,7 @@ jobs:
       - name: Build
         run: |
           if ! zig build -Drelease -Dtarget=aarch64-macos > build.log 2>&1; then
-            echo "::error title=build failed::$(grep -v '^ *$' build.log | head -c 6000 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
+            echo "::error title=build failed::$(grep -v '^ *$' build.log | tail -c 6000 | tr -d '%' | awk '{printf "%s%%0A", $0}')"
             exit 1
           fi
 
