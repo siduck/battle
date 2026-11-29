@@ -67,56 +67,22 @@ pub fn build(b: *std.Build) void {
     }
 
     b.installArtifact(exe);
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/ui"),
+
+    const mode = packMode(b, true);
+    const clean = assetTool(b);
+
+    clean.addArg("clean");
+    clean.addDirectoryArg(b.graph.path(.install_prefix, "share/dronefire"));
+    clean.has_side_effects = true;
+
+    const install_assets = b.addInstallDirectory(.{
+        .source_dir = packAssets(b, "desktop", mode),
         .install_dir = .prefix,
-        .install_subdir = "share/dronefire/ui",
+        .install_subdir = "share/dronefire",
     });
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/guns"),
-        .install_dir = .prefix,
-        .install_subdir = "share/dronefire/guns",
-    });
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/sky"),
-        .install_dir = .prefix,
-        .install_subdir = "share/dronefire/sky",
-    });
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/props"),
-        .install_dir = .prefix,
-        .install_subdir = "share/dronefire/props",
-    });
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/air"),
-        .install_dir = .prefix,
-        .install_subdir = "share/dronefire/air",
-    });
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/cars"),
-        .install_dir = .prefix,
-        .install_subdir = "share/dronefire/cars",
-    });
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/pvs"),
-        .install_dir = .prefix,
-        .install_subdir = "share/dronefire/pvs",
-    });
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/sounds"),
-        .install_dir = .prefix,
-        .install_subdir = "share/dronefire/sounds",
-    });
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/characters"),
-        .install_dir = .prefix,
-        .install_subdir = "share/dronefire/characters",
-    });
-    b.installDirectory(.{
-        .source_dir = b.path("src/client/assets/textures"),
-        .install_dir = .prefix,
-        .install_subdir = "share/dronefire/textures",
-    });
+
+    install_assets.step.dependOn(&clean.step);
+    b.getInstallStep().dependOn(&install_assets.step);
 
     const run = b.addRunArtifact(exe);
 
@@ -159,6 +125,46 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     }) });
 
     b.step("test-net", "Run netcode tests").dependOn(&b.addRunArtifact(shared_tests).step);
+}
+
+const game_assets = [_][]const u8{ "guns", "sky", "props", "cars", "characters", "sounds", "ui", "textures", "air", "pvs" };
+
+fn packMode(b: *std.Build, default: bool) []const u8 {
+    const pack = b.option(bool, "pack", "Pack props kits and guns into .tar.zst archives (needs zstd on PATH)") orelse default;
+
+    return if (pack) "pack" else "loose";
+}
+
+fn assetTool(b: *std.Build) *std.Build.Step.Run {
+    const tool = b.addExecutable(.{
+        .name = "assetpack",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/assetpack/main.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseFast,
+        }),
+    });
+
+    return b.addRunArtifact(tool);
+}
+
+fn packAssets(b: *std.Build, platform: []const u8, mode: []const u8) std.Build.LazyPath {
+    const staged = b.addWriteFiles();
+
+    for (game_assets) |name| {
+        _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), name, .{});
+    }
+
+    const run = assetTool(b);
+
+    run.addArg(platform);
+    run.addDirectoryArg(staged.getDirectory());
+
+    const out = run.addOutputDirectoryArg("assets");
+
+    run.addArg(mode);
+
+    return out;
 }
 
 const manifest_xml =
@@ -268,12 +274,6 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     raylib_dep.artifact("raylib").setLibCFile(libc_txt);
 
     const manifest = b.addWriteFiles().add("AndroidManifest.xml", manifest_xml);
-    const staged = b.addWriteFiles();
-
-    for ([_][]const u8{ "guns", "sky", "props", "cars", "characters", "sounds", "ui", "textures", "air", "pvs" }) |name| {
-        _ = staged.addCopyDirectory(b.path(b.fmt("src/client/assets/{s}", .{name})), b.fmt("assets/{s}", .{name}), .{});
-    }
-
     const tool = b.addExecutable(.{
         .name = "apk",
         .root_module = b.createModule(.{
@@ -287,7 +287,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     pack.addArg(sdk);
     pack.addFileArg(manifest);
     pack.addArtifactArg(lib);
-    pack.addDirectoryArg(staged.getDirectory().path(b, "assets"));
+    pack.addDirectoryArg(packAssets(b, "android", packMode(b, false)));
     pack.addDirectoryArg(b.path("src/client/android/res"));
 
     const apk = pack.addOutputFileArg("dronefire.apk");

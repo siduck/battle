@@ -53,8 +53,8 @@ pub fn main(init: std.process.Init) !void {
     const zipalign = try std.fs.path.join(arena, &.{ tools, "zipalign" });
 
     _ = try exec(ctx, &.{ aapt2, "compile", "--dir", res, "-o", res_zip });
-    _ = try exec(ctx, &.{ aapt2, "link", "-o", base, "--manifest", manifest, "-I", android_jar, "-A", assets, res_zip });
-    try appendStored(ctx, base, lib, lib_name);
+    _ = try exec(ctx, &.{ aapt2, "link", "-o", base, "--manifest", manifest, "-I", android_jar, "-A", assets, "-0", "zst", res_zip });
+    try appendDeflated(ctx, base, lib, lib_name);
     _ = try exec(ctx, &.{ zipalign, "-f", "-p", "4", base, aligned });
     try sign(ctx, aligned, out, key, cert);
 }
@@ -151,13 +151,26 @@ fn findEocd(apk: []const u8) Eocd {
     return .{ .pos = pos, .cd_size = u32At(apk, pos + 12), .cd_off = u32At(apk, pos + 16) };
 }
 
-fn appendStored(ctx: Ctx, apk_path: []const u8, file_path: []const u8, name: []const u8) !void {
+fn deflate(gpa: Allocator, data: []const u8) ![]u8 {
+    var out: Io.Writer.Allocating = try .initCapacity(gpa, data.len + 64);
+    const window = try gpa.alloc(u8, std.compress.flate.max_window_len);
+    var c: std.compress.flate.Compress = try .init(&out.writer, window, .raw, .best);
+
+    try c.writer.writeAll(data);
+    try c.finish();
+
+    return out.written();
+}
+
+fn appendDeflated(ctx: Ctx, apk_path: []const u8, file_path: []const u8, name: []const u8) !void {
     const gpa = ctx.gpa;
     const apk = try readAll(ctx, apk_path);
     const data = try readAll(ctx, file_path);
     const eocd = findEocd(apk);
     const crc = std.hash.Crc32.hash(data);
     const size: u32 = @intCast(data.len);
+    const packed_data = try deflate(gpa, data);
+    const packed_size: u32 = @intCast(packed_data.len);
     var out: std.ArrayList(u8) = .empty;
 
     try out.appendSlice(gpa, apk[0..eocd.cd_off]);
@@ -165,31 +178,31 @@ fn appendStored(ctx: Ctx, apk_path: []const u8, file_path: []const u8, name: []c
     const local_off: u32 = @intCast(out.items.len);
 
     try put32(&out, gpa, 0x04034b50);
-    try put16(&out, gpa, 10);
+    try put16(&out, gpa, 20);
     try put16(&out, gpa, 0);
-    try put16(&out, gpa, 0);
+    try put16(&out, gpa, 8);
     try put16(&out, gpa, 0);
     try put16(&out, gpa, 0x21);
     try put32(&out, gpa, crc);
-    try put32(&out, gpa, size);
+    try put32(&out, gpa, packed_size);
     try put32(&out, gpa, size);
     try put16(&out, gpa, @intCast(name.len));
     try put16(&out, gpa, 0);
     try out.appendSlice(gpa, name);
-    try out.appendSlice(gpa, data);
+    try out.appendSlice(gpa, packed_data);
 
     const cd_off: u32 = @intCast(out.items.len);
 
     try out.appendSlice(gpa, apk[eocd.cd_off .. eocd.cd_off + eocd.cd_size]);
     try put32(&out, gpa, 0x02014b50);
     try put16(&out, gpa, 0x0314);
-    try put16(&out, gpa, 10);
+    try put16(&out, gpa, 20);
     try put16(&out, gpa, 0);
-    try put16(&out, gpa, 0);
+    try put16(&out, gpa, 8);
     try put16(&out, gpa, 0);
     try put16(&out, gpa, 0x21);
     try put32(&out, gpa, crc);
-    try put32(&out, gpa, size);
+    try put32(&out, gpa, packed_size);
     try put32(&out, gpa, size);
     try put16(&out, gpa, @intCast(name.len));
     try put16(&out, gpa, 0);

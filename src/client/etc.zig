@@ -19,8 +19,6 @@ pub fn apply(model: rl.Model, path: []const u8) void {
     for (1..@intCast(model.materialCount)) |j| {
         const map = &model.materials[j].maps[rl.MATERIAL_MAP_ALBEDO];
 
-        if (map.texture.id <= 1) continue;
-
         var buf: [512]u8 = undefined;
         const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}.etc", .{ stem, j }, 0) catch continue;
 
@@ -28,7 +26,8 @@ pub fn apply(model: rl.Model, path: []const u8) void {
 
         const texture = load(file) orelse continue;
 
-        rl.UnloadTexture(map.texture);
+        if (map.texture.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(map.texture);
+
         map.texture = texture;
     }
 }

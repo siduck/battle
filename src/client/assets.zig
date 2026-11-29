@@ -1,13 +1,9 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const rl = @import("raylib");
+const pack = @import("pack.zig");
 
 pub const mobile = builtin.abi.isAndroid();
-
-const File = opaque {};
-
-extern fn __wrap_fopen(name: [*:0]const u8, mode: [*:0]const u8) ?*File;
-extern fn fclose(handle: *File) c_int;
 
 pub fn dir(buf: []u8, sub: []const u8) []const u8 {
     if (mobile) return sub;
@@ -26,11 +22,5 @@ pub fn file(buf: []u8, sub: []const u8) [:0]const u8 {
 }
 
 pub fn exists(path: [:0]const u8) bool {
-    if (!mobile) return rl.FileExists(path.ptr);
-
-    const handle = __wrap_fopen(path.ptr, "rb") orelse return false;
-
-    _ = fclose(handle);
-
-    return true;
+    return pack.exists(path);
 }

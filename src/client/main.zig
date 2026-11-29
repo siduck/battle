@@ -18,6 +18,7 @@ const driving = @import("driving.zig");
 const air = @import("air.zig");
 const shared = @import("shared");
 const assets = @import("assets.zig");
+const pack = @import("pack.zig");
 const touch_mod = @import("touch.zig");
 const mapselect = @import("mapselect.zig");
 
@@ -858,6 +859,7 @@ fn releaseHeap() void {
 }
 
 pub fn main() void {
+    pack.install();
     theme.keepImmersive();
 
     if (std.c.getenv("DF_SKIP")) |t| render.skip = std.fmt.parseInt(u32, std.mem.sliceTo(t, 0), 10) catch 0;
@@ -1123,6 +1125,7 @@ fn session(ui_dir: []const u8) bool {
     const props_dir = assets.dir(&props_buf, "props");
     loadStep("Loading props", 0.65);
     scenery_store.load(std.heap.page_allocator, props_dir);
+    pack.release();
 
     if (std.c.getenv("DF_SEENGEN")) |out| {
         scenery_store.bakeSeen(std.mem.sliceTo(out, 0));

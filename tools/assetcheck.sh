@@ -17,6 +17,10 @@ done
 
 "${lock[@]}" "$zig" build-exe -O ReleaseFast --dep shared -Mroot="$root/tools/mapaudit.zig" -Mshared="$root/src/shared/root.zig" --cache-dir "$HOME/.cache/dfassetcheck" -femit-bin="$work/mapaudit"
 
+if [ $# -gt 0 ]; then
+	"${lock[@]}" "$zig" build-exe -O ReleaseFast -Mroot="$root/tools/assetpack/main.zig" --cache-dir "$HOME/.cache/dfassetcheck" -femit-bin="$work/assetpack"
+fi
+
 maps=$(sed -n 's/^ *pub const \([a-z0-9_]*\) = @import("\1\.zig");$/\1/p' "$root/src/shared/maps/registry.zig")
 
 [ -n "$maps" ] || { echo "assetcheck: no maps in registry.zig" >&2; exit 1; }
@@ -34,6 +38,10 @@ import struct
 import sys
 import zipfile
 import zlib
+import io
+import tarfile
+import subprocess
+import compression.zstd
 
 root, work, maps = sys.argv[1], sys.argv[2], sys.argv[3].split()
 targets = sys.argv[4:]
@@ -209,26 +217,53 @@ def crc(path):
         return zlib.crc32(f.read())
 
 
+def packaged(read, names):
+    sums = {}
+
+    for name in names:
+        data = read(name)
+
+        if name.endswith(".tar.zst"):
+            with tarfile.open(fileobj=io.BytesIO(compression.zstd.decompress(data))) as t:
+                for m in t.getmembers():
+                    if m.isfile():
+                        sums[name[: -len(".tar.zst")] + "/" + m.name] = zlib.crc32(t.extractfile(m).read())
+        else:
+            sums[name] = zlib.crc32(data)
+
+    return sums
+
+
+def expected(platform):
+    out = os.path.join(work, platform)
+
+    if not os.path.isdir(out):
+        subprocess.run([os.path.join(work, "assetpack"), platform, assets, out, "loose"], check=True, stdout=subprocess.DEVNULL)
+
+    return lambda rel: crc(os.path.join(out, rel))
+
+
 for target in targets:
     if target.endswith(".apk"):
-        with zipfile.ZipFile(target) as z:
-            sums = {i.filename: i.CRC for i in z.infolist()}
-
-        found = lambda rel: sums.get("assets/" + rel)
+        z = zipfile.ZipFile(target)
+        names = [i.filename[len("assets/"):] for i in z.infolist() if i.filename.startswith("assets/")]
+        sums = packaged(lambda name: z.read("assets/" + name), names)
+        want_crc = expected("android")
     else:
         base = os.path.join(target, "share", "dronefire")
-
-        found = lambda rel, base=base: crc(os.path.join(base, rel)) if os.path.isfile(os.path.join(base, rel)) else None
+        names = [os.path.relpath(os.path.join(d, f), base) for d, _, fs in os.walk(base) for f in fs]
+        sums = packaged(lambda name: open(os.path.join(base, name), "rb").read(), names)
+        want_crc = expected("desktop")
 
     for rel in sorted(need):
-        if not has(rel):
+        if not has(rel) or (rel.endswith(".etc") and not target.endswith(".apk")):
             continue
 
-        got = found(rel)
+        got = sums.get(rel)
 
         if got is None:
             errors.append(f"{target}: missing {rel}")
-        elif got != crc(os.path.join(assets, rel)):
+        elif got != want_crc(rel):
             errors.append(f"{target}: stale {rel}")
 
 for e in errors:

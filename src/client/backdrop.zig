@@ -6,6 +6,7 @@ const models = @import("models.zig");
 const propart = @import("propart.zig");
 const render = @import("render.zig");
 const assets = @import("assets.zig");
+const pack = @import("pack.zig");
 const theme = @import("theme.zig");
 const mesh = @import("mesh.zig");
 const game = @import("main.zig");
@@ -106,6 +107,7 @@ pub fn step() void {
             var dir: [1024]u8 = undefined;
 
             props.load(std.heap.page_allocator, assets.dir(&dir, "props"));
+            pack.release();
             mesh.releaseScratch();
             stage = .ready;
         },
