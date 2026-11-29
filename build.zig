@@ -64,6 +64,7 @@ pub fn build(b: *std.Build) void {
             b.installFile("src/client/assets/icon/icon-256.png", "share/icons/hicolor/256x256/apps/dronefire.png");
             b.installFile("src/client/assets/icon/icon-512.png", "share/icons/hicolor/512x512/apps/dronefire.png");
         },
+        .macos => for ([_][]const u8{ "Cocoa", "IOKit", "CoreVideo", "CoreAudio", "AudioToolbox", "OpenGL" }) |name| client.linkFramework(name, .{}),
         else => {},
     }
 

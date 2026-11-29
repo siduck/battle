@@ -930,7 +930,7 @@ pub fn main() void {
     theme.init();
 
     var ui_buf: [1024]u8 = undefined;
-    const ui_dir = if (assets.mobile) assets.dir(&ui_buf, "ui") else std.fmt.bufPrint(&ui_buf, "{s}../share/dronefire/ui", .{std.mem.span(rl.GetApplicationDirectory())}) catch "share/dronefire/ui";
+    const ui_dir = assets.dir(&ui_buf, "ui");
 
     bench.relaunch = &benchRelaunch;
     jobs.start(@min(jobs.max_workers, (std.Thread.getCpuCount() catch 1) -| 1));
