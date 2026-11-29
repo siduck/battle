@@ -72,6 +72,21 @@ jobs:
           zig build -Dandroid -Drelease -Dandroid_sdk="$ANDROID_SDK_DIR"
           cp zig-out/dronefire.apk dronefire.apk
 
+      - name: Server build
+        run: zig build server -Drelease
+
+      - name: Deploy server to Oracle
+        env:
+          DEPLOY_KEY: ${{ secrets.ORACLE_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes alpine@144.24.200.37 < zig-out/server/battle-server
+          rm -f ~/.ssh/deploy
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
