@@ -846,7 +846,7 @@ extern fn malloc_trim(pad: usize) callconv(.c) c_int;
 
 fn releaseHeap() void {
     if (!assets.mobile) {
-        _ = malloc_trim(0);
+        if (builtin.os.tag == .linux) _ = malloc_trim(0);
 
         return;
     }

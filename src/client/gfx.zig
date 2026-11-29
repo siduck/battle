@@ -46,8 +46,8 @@ extern fn glBindRenderbuffer(target: c_uint, id: c_uint) callconv(.c) void;
 extern fn glRenderbufferStorageMultisample(target: c_uint, samples: c_int, format: c_uint, w: c_int, h: c_int) callconv(.c) void;
 extern fn glFramebufferRenderbuffer(target: c_uint, attachment: c_uint, rb_target: c_uint, rb: c_uint) callconv(.c) void;
 extern fn glUniformMatrix4fv(location: c_int, count: c_int, transpose: u8, value: [*]const f32) callconv(.c) void;
-extern fn glBindBuffer(target: c_uint, id: c_uint) callconv(.c) void;
-extern fn glBufferData(target: c_uint, size: isize, data: ?*const anyopaque, usage: c_uint) callconv(.c) void;
+const glBindBuffer = @import("glproc.zig").bindBuffer;
+const glBufferData = @import("glproc.zig").bufferData;
 extern fn glBlitFramebuffer(sx0: c_int, sy0: c_int, sx1: c_int, sy1: c_int, dx0: c_int, dy0: c_int, dx1: c_int, dy1: c_int, mask: c_uint, filt: c_uint) callconv(.c) void;
 extern fn glCheckFramebufferStatus(target: c_uint) callconv(.c) c_uint;
 extern fn glGetError() callconv(.c) c_uint;
@@ -55,8 +55,8 @@ extern fn glTexImage2D(target: c_uint, level: c_int, internal: c_int, w: c_int, 
 extern fn glGenTextures(n: c_int, ids: *c_uint) callconv(.c) void;
 extern fn glBindTexture(target: c_uint, id: c_uint) callconv(.c) void;
 extern fn glTexParameteri(target: c_uint, name: c_uint, v: c_int) callconv(.c) void;
-extern fn glTexImage3D(target: c_uint, level: c_int, internal: c_int, w: c_int, h: c_int, d: c_int, border: c_int, format: c_uint, kind: c_uint, data: ?*const anyopaque) callconv(.c) void;
-extern fn glGenerateMipmap(target: c_uint) callconv(.c) void;
+const glTexImage3D = @import("glproc.zig").texImage3D;
+const glGenerateMipmap = @import("glproc.zig").generateMipmap;
 extern fn glFramebufferTexture2D(target: c_uint, attachment: c_uint, tex_target: c_uint, tex: c_uint, level: c_int) callconv(.c) void;
 
 const gl_framebuffer: c_uint = 0x8D40;

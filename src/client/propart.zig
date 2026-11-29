@@ -14,10 +14,10 @@ const pvs = @import("pvs.zig");
 const assets = @import("assets.zig");
 const occlude = @import("occlude.zig");
 
-extern fn glGenQueries(n: c_int, ids: [*]c_uint) void;
-extern fn glBeginQuery(target: c_uint, id: c_uint) void;
-extern fn glEndQuery(target: c_uint) void;
-extern fn glGetQueryObjectuiv(id: c_uint, pname: c_uint, out: *c_uint) void;
+const glGenQueries = @import("glproc.zig").genQueries;
+const glBeginQuery = @import("glproc.zig").beginQuery;
+const glEndQuery = @import("glproc.zig").endQuery;
+const glGetQueryObjectuiv = @import("glproc.zig").getQueryObjectuiv;
 extern fn glColorMask(r: u8, g: u8, b: u8, a: u8) void;
 extern fn glDepthMask(f: u8) void;
 

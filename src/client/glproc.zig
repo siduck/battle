@@ -1,0 +1,41 @@
+const builtin = @import("builtin");
+
+const windows = builtin.os.tag == .windows;
+
+fn proc(comptime name: []const u8, comptime T: type) *const T {
+    if (windows) return @extern(*const *const T, .{ .name = "glad_" ++ name }).*;
+
+    return @extern(*const T, .{ .name = name });
+}
+
+pub fn genQueries(n: c_int, ids: [*]c_uint) void {
+    proc("glGenQueries", fn (c_int, [*]c_uint) callconv(.c) void)(n, ids);
+}
+
+pub fn beginQuery(target: c_uint, id: c_uint) void {
+    proc("glBeginQuery", fn (c_uint, c_uint) callconv(.c) void)(target, id);
+}
+
+pub fn endQuery(target: c_uint) void {
+    proc("glEndQuery", fn (c_uint) callconv(.c) void)(target);
+}
+
+pub fn getQueryObjectuiv(id: c_uint, pname: c_uint, out: *c_uint) void {
+    proc("glGetQueryObjectuiv", fn (c_uint, c_uint, *c_uint) callconv(.c) void)(id, pname, out);
+}
+
+pub fn bindBuffer(target: c_uint, id: c_uint) void {
+    proc("glBindBuffer", fn (c_uint, c_uint) callconv(.c) void)(target, id);
+}
+
+pub fn bufferData(target: c_uint, size: isize, data: ?*const anyopaque, usage: c_uint) void {
+    proc("glBufferData", fn (c_uint, isize, ?*const anyopaque, c_uint) callconv(.c) void)(target, size, data, usage);
+}
+
+pub fn texImage3D(target: c_uint, level: c_int, internal: c_int, w: c_int, h: c_int, d: c_int, border: c_int, format: c_uint, kind: c_uint, data: ?*const anyopaque) void {
+    proc("glTexImage3D", fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, ?*const anyopaque) callconv(.c) void)(target, level, internal, w, h, d, border, format, kind, data);
+}
+
+pub fn generateMipmap(target: c_uint) void {
+    proc("glGenerateMipmap", fn (c_uint) callconv(.c) void)(target);
+}
