@@ -26,7 +26,11 @@ jobs:
           restore-keys: zig-cache-macos-${{ hashFiles('build.zig', 'build.zig.zon') }}-
 
       - name: Build
-        run: zig build -Drelease -Dtarget=aarch64-macos
+        run: |
+          if ! zig build -Drelease -Dtarget=aarch64-macos > build.log 2>&1; then
+            echo "::error title=build failed::$(grep -v '^ *$' build.log | head -c 6000 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
+            exit 1
+          fi
 
       - name: Package app
         run: tools/macos/package.sh
