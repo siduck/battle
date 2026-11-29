@@ -22,6 +22,8 @@ done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/dronefire.icns"
 rm -rf "$icons"
 
+vtool -set-build-version macos 11.0 15.0 -replace -output "$app/Contents/MacOS/dronefire" "$app/Contents/MacOS/dronefire"
+
 codesign --force --deep --sign - "$app"
 
 ditto -c -k --keepParent "$app" "$root/dronefire-macos-arm64.zip"
