@@ -10,15 +10,18 @@ const theme = @import("theme.zig");
 const backdrop = @import("backdrop.zig");
 const menu_mod = @import("menu.zig");
 const app = @import("main.zig");
+const profile = @import("profile.zig");
+const profileview = @import("profileview.zig");
+const leaderboardview = @import("leaderboardview.zig");
 
 const Map = shared.terrain.Map;
 const net_shared = shared.net;
 const View = theme.View;
 const tones = theme.tones;
 
-const Screen = enum { home, difficulty, name, online, join, connecting, code };
+const Screen = enum { home, difficulty, name, online, join, connecting, code, profile, leaderboard };
 
-const Home = enum { play, online, settings, exit };
+const Home = enum { play, online, settings, profile, leaderboard, exit };
 
 const Option = struct {
     name: [:0]const u8,
@@ -80,59 +83,89 @@ const keyboard = blk: {
 
 const done_key = keyboard.len - 1;
 
+const pass_cap = 32;
+
 const NameEntry = struct {
     text: [net_shared.name_len]u8 = @splat(0),
     len: usize = 0,
+    pass: [pass_cap]u8 = @splat(0),
+    pass_len: usize = 0,
+    field: u8 = 0,
     upper: bool = true,
     focus: usize = 0,
     age: f32 = 0,
 
+    const Slot = struct { buf: []u8, len: *usize };
+
+    fn slot(e: *NameEntry) Slot {
+        return if (e.field == 0) .{ .buf = &e.text, .len = &e.len } else .{ .buf = &e.pass, .len = &e.pass_len };
+    }
+
     fn load(e: *NameEntry) void {
         const n = net.defaultName();
+        const p = net.passwordText();
 
         e.text = n;
         e.len = net_shared.nameSlice(&n).len;
-        e.upper = e.len == 0;
+        e.pass = @splat(0);
+        e.pass_len = @min(p.len, pass_cap);
+        @memcpy(e.pass[0..e.pass_len], p[0..e.pass_len]);
         e.focus = done_key;
         e.age = 0;
+        e.select(if (e.len >= 2 and e.pass_len == 0) 1 else 0);
+    }
+
+    fn select(e: *NameEntry, field: u8) void {
+        e.field = field;
+        e.upper = field == 0 and e.len == 0;
     }
 
     fn put(e: *NameEntry, ch: u8) void {
-        if (e.len >= e.text.len or ch < 32 or ch >= 127) return;
+        const s = e.slot();
 
-        if (ch == ' ' and e.len == 0) return;
+        if (s.len.* >= s.buf.len or ch < 32 or ch >= 127) return;
+
+        if (e.field == 0 and ch == ' ' and e.len == 0) return;
 
         var c = ch;
 
         if (std.ascii.isAlphabetic(c)) c = if (e.upper) std.ascii.toUpper(c) else std.ascii.toLower(c);
 
-        e.text[e.len] = c;
-        e.len += 1;
+        s.buf[s.len.*] = c;
+        s.len.* += 1;
 
         if (std.ascii.isAlphabetic(c)) e.upper = false;
     }
 
     fn typed(e: *NameEntry, ch: u8) void {
-        if (e.len >= e.text.len or ch < 32 or ch >= 127) return;
+        const s = e.slot();
 
-        if (ch == ' ' and e.len == 0) return;
+        if (s.len.* >= s.buf.len or ch < 32 or ch >= 127) return;
 
-        e.text[e.len] = ch;
-        e.len += 1;
+        if (e.field == 0 and ch == ' ' and e.len == 0) return;
+
+        s.buf[s.len.*] = ch;
+        s.len.* += 1;
         e.upper = false;
     }
 
     fn erase(e: *NameEntry) void {
-        if (e.len == 0) return;
+        const s = e.slot();
 
-        e.len -= 1;
-        e.text[e.len] = 0;
+        if (s.len.* == 0) return;
 
-        if (e.len == 0) e.upper = true;
+        s.len.* -= 1;
+        s.buf[s.len.*] = 0;
+
+        if (e.len == 0 and e.field == 0) e.upper = true;
+    }
+
+    fn nameOk(e: NameEntry) bool {
+        return std.mem.trim(u8, e.text[0..e.len], " ").len >= 2;
     }
 
     fn ready(e: NameEntry) bool {
-        return std.mem.trim(u8, e.text[0..e.len], " ").len > 0;
+        return e.nameOk() and e.pass_len >= shared.login.pass_min;
     }
 
     fn move(e: *NameEntry, dx: i32, dy: i32) void {
@@ -175,7 +208,11 @@ const NameEntry = struct {
             .shift => e.upper = !e.upper,
             .space => e.put(' '),
             .erase => e.erase(),
-            .done => return e.ready(),
+            .done => {
+                if (e.ready()) return true;
+
+                e.select(if (e.nameOk()) 1 else 0);
+            },
         }
 
         return false;
@@ -260,6 +297,11 @@ fn reasonText(r: shared.net.Reason) [:0]const u8 {
         .bad_version => "Server runs a different game version",
         .bad_map => "Server does not know this map",
         .busy => "Server is busy, try again",
+        .bad_login => "Wrong password for that name",
+        .locked => "Too many tries, wait a few minutes",
+        .bad_name => "Name needs 2 to 12 letters or digits",
+        .bad_pass => "Password needs at least 6 characters",
+        .no_login => "Sign in again",
         _ => "Server refused",
     };
 }
@@ -350,7 +392,7 @@ fn home(v: View, sel: *usize) ?Home {
     y += online_h + gap + 6 * u;
 
     const half = if (exits) (bw - 18 * u) / 2 else bw;
-    const gear = wide(theme.tag("home", 2), .{ .x = x, .y = y, .width = half, .height = row_h }, tones.cream_tone, sel.* == 2, theme.reveal(5), .gear, "SETTINGS", "", 36 * u);
+    const gear = wide(theme.tag("home", 2), .{ .x = x, .y = y, .width = half, .height = row_h }, tones.navy_tone, sel.* == 2, theme.reveal(5), .gear, "SETTINGS", "", 36 * u);
 
     if (play.hot) sel.* = 0;
     if (online.hot) sel.* = 1;
@@ -360,11 +402,21 @@ fn home(v: View, sel: *usize) ?Home {
     if (gear.click) chosen = .settings;
 
     if (exits) {
-        const leave = wide(theme.tag("home", 3), .{ .x = x + half + 18 * u, .y = y, .width = half, .height = row_h }, tones.sand_tone, sel.* == 3, theme.reveal(5.6), .exit, "EXIT", "", 36 * u);
+        const leave = wide(theme.tag("home", 3), .{ .x = x + half + 18 * u, .y = y, .width = half, .height = row_h }, tones.navy_tone, sel.* == 5, theme.reveal(5.6), .exit, "EXIT", "", 36 * u);
 
-        if (leave.hot) sel.* = 3;
+        if (leave.hot) sel.* = 5;
         if (leave.click) chosen = .exit;
     }
+
+    const who = account(v, sel.* == 3);
+
+    if (who.hot) sel.* = 3;
+    if (who.click) chosen = .profile;
+
+    const best = ranking(v, sel.* == 4);
+
+    if (best.hot) sel.* = 4;
+    if (best.click) chosen = .leaderboard;
 
     if (v.keyed()) {
         const items: []const theme.Hint = if (theme.pad_live) &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "Y", .label = "Settings" } } else &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "TAB", .label = "Settings" } };
@@ -375,6 +427,27 @@ fn home(v: View, sel: *usize) ?Home {
     place(v);
 
     return chosen;
+}
+
+var who_buf: [40]u8 = undefined;
+
+fn account(v: View, focused: bool) theme.Hit {
+    const u = v.u;
+    const h = v.tap(76);
+    const w = @min(380 * u, v.width() * 0.4);
+    const c = &profile.card;
+    const known = profile.state == .ready and std.ascii.eqlIgnoreCase(net_shared.nameSlice(&c.name), net.nameText());
+    const sub: [:0]const u8 = if (!profile.signedIn()) "Log in for stats" else if (known) std.fmt.bufPrintSentinel(&who_buf, "{s}   LV {d}", .{ net.nameText(), shared.profile.progress(c.totals.xp()).level }, 0) catch "" else std.fmt.bufPrintSentinel(&who_buf, "{s}", .{net.nameText()}, 0) catch "";
+
+    return wide(theme.tag("home", 4), .{ .x = v.right - w, .y = v.top, .width = w, .height = h }, tones.navy_tone, focused, theme.reveal(5.3), .rank, "PROFILE", sub, 36 * u);
+}
+
+fn ranking(v: View, focused: bool) theme.Hit {
+    const u = v.u;
+    const h = v.tap(76);
+    const w = @min(380 * u, v.width() * 0.4);
+
+    return wide(theme.tag("home", 6), .{ .x = v.right - w, .y = v.top + h + 14 * u, .width = w, .height = h }, tones.navy_tone, focused, theme.reveal(5.5), .trophy, "LEADERBOARD", "Top 50 players", 36 * u);
 }
 
 fn place(v: View) void {
@@ -460,7 +533,44 @@ fn pill(cx: f32, y: f32, text: [:0]const u8, face: rl.Color, ink: rl.Color, e: t
     theme.center(theme.body, text, cx, r.y + r.height / 2, size, theme.fade(ink, e.a));
 }
 
-fn nameScreen(v: View, entry: *NameEntry, back: *bool) ?usize {
+fn drawField(f: rl.Rectangle, u: f32, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8) void {
+    const size = @min(44 * u, f.height * 0.5);
+    const mid = f.y + f.height / 2;
+    const tx = f.x + 24 * u;
+
+    theme.panel(f, 22 * u, theme.cream, a);
+
+    if (text.len == 0) theme.write(theme.body, hint, tx, mid, size * 0.8, theme.fade(theme.soft, 0.7 * a));
+
+    var end = tx;
+
+    if (secret) {
+        const d = size * 0.34;
+        const shown = @min(text.len, 14);
+
+        for (0..shown) |i| {
+            const x = tx + @as(f32, @floatFromInt(i)) * (d + 7 * u);
+
+            theme.round(.{ .x = x, .y = mid - d / 2, .width = d, .height = d }, d / 2, theme.fade(theme.navy, a));
+        }
+
+        end = tx + @as(f32, @floatFromInt(shown)) * (d + 7 * u);
+    } else {
+        theme.write(theme.heavy, text, tx, mid, size, theme.fade(theme.navy, a));
+
+        end = tx + theme.measure(theme.heavy, text, size);
+    }
+
+    if (focused and @mod(rl.GetTime(), 1.0) < 0.55) theme.round(.{ .x = end + 4 * u, .y = mid - size * 0.38, .width = 5 * u, .height = size * 0.76 }, 2 * u, theme.fade(theme.coral, a));
+
+    if (focused) theme.write(theme.body, cap_text, f.x + f.width - 20 * u - theme.measure(theme.body, cap_text, 22 * u), mid, 22 * u, theme.fade(theme.soft, a));
+}
+
+var pass_draw: [40]u8 = undefined;
+var count_draw: [16]u8 = undefined;
+var pass_draw_count: [8]u8 = undefined;
+
+fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usize {
     const u = v.u;
     const compact = v.cramped();
     const gap = 12 * u;
@@ -475,34 +585,32 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool) ?usize {
     const kx = v.cx() - span / 2;
     var press: ?usize = null;
 
-    back.* = theme.header(if (compact) "" else "YOUR NAME", if (compact) "" else "Shown on the scoreboard and kill feed");
+    back.* = theme.header(if (compact) "" else "ACCOUNT", err orelse (if (compact) "" else "A new name creates your account"));
 
-    const title_w = theme.measure(theme.heavy, "YOUR NAME", 66 * u);
+    const title_w = theme.measure(theme.heavy, "ACCOUNT", 66 * u);
     const field_x = if (compact) v.left + v.tap(72) + 30 * u + title_w + 36 * u else kx;
     const field_w = if (compact) v.right - field_x else span;
     const field: rl.Rectangle = .{ .x = field_x, .y = if (compact) v.top else bodyTop(v), .width = field_w, .height = field_h - 8 * u };
     const e = theme.reveal(1);
     const f = e.move(field);
-    const size = @min(56 * u, field.height * 0.62);
+    const name_w = f.width * 0.52;
+    const name_box: rl.Rectangle = .{ .x = f.x, .y = f.y, .width = name_w, .height = f.height };
+    const pass_box: rl.Rectangle = .{ .x = f.x + name_w + 12 * u, .y = f.y, .width = f.width - name_w - 12 * u, .height = f.height };
     const shown = std.fmt.bufPrintSentinel(&name_draw, "{s}", .{entry.text[0..entry.len]}, 0) catch "";
-    const tw = theme.measure(theme.heavy, shown, size);
-    const mid = f.y + f.height / 2;
-    const tx = f.x + 30 * u;
+    const hidden = std.fmt.bufPrintSentinel(&pass_draw, "{s}", .{entry.pass[0..entry.pass_len]}, 0) catch "";
+    const name_count = std.fmt.bufPrintSentinel(&count_draw, "{d} / {d}", .{ entry.len, entry.text.len }, 0) catch "";
+    const pass_count = std.fmt.bufPrintSentinel(&pass_draw_count, "{d}+", .{shared.login.pass_min}, 0) catch "";
 
-    if (compact) theme.extruded(theme.heavy, "YOUR NAME", v.left + v.tap(72) + 30 * u, v.top + head / 2 + e.dy, 66 * u, theme.cream, e.a);
+    if (compact) theme.extruded(theme.heavy, "ACCOUNT", v.left + v.tap(72) + 30 * u, v.top + head / 2 + e.dy, 66 * u, theme.cream, e.a);
 
-    theme.panel(f, 22 * u, theme.cream, e.a);
+    if (theme.pointer.pressed and theme.settled()) {
+        if (theme.pointer.over(name_box) and entry.field != 0) entry.select(0);
 
-    if (entry.len == 0) theme.write(theme.body, "Type your name", tx + 12 * u, mid, size * 0.82, theme.fade(theme.soft, 0.7 * e.a));
+        if (theme.pointer.over(pass_box) and entry.field != 1) entry.select(1);
+    }
 
-    theme.write(theme.heavy, shown, tx, mid, size, theme.fade(theme.navy, e.a));
-
-    if (@mod(rl.GetTime(), 1.0) < 0.55) theme.round(.{ .x = tx + tw + 4 * u, .y = mid - size * 0.38, .width = 5 * u, .height = size * 0.76 }, 2 * u, theme.fade(theme.coral, e.a));
-
-    var count_buf: [16]u8 = undefined;
-    const count = std.fmt.bufPrintSentinel(&count_buf, "{d} / {d}", .{ entry.len, entry.text.len }, 0) catch "";
-
-    theme.write(theme.body, count, f.x + f.width - 28 * u - theme.measure(theme.body, count, 26 * u), mid, 26 * u, theme.fade(theme.soft, e.a));
+    drawField(name_box, u, e.a, entry.field == 0, "Name", shown, false, name_count);
+    drawField(pass_box, u, e.a, entry.field == 1, "Password", hidden, true, pass_count);
 
     for (keyboard, 0..) |k, i| {
         const r: rl.Rectangle = .{
@@ -728,6 +836,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var entry: NameEntry = .{};
     var menu: menu_mod.Menu = .{};
     var maps_first = false;
+    var name_return: Screen = .online;
 
     menu.touch_enabled = theme.view().touch;
 
@@ -744,6 +853,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         }
 
         if (screen == .code) net.map = @backingInt(Map.coast);
+
+        if (screen == .profile) profile.fetch();
+
+        if (screen == .leaderboard) leaderboardview.open();
     }
 
     backdrop.begin();
@@ -778,11 +891,11 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         const v = theme.view();
 
-        theme.dim(if (screen == .home) 0 else 0.58);
+        theme.dim(if (screen == .home) 0.3 else 0.58);
 
         switch (screen) {
             .home => {
-                const count: i32 = if (builtin.abi.isAndroid()) 3 else 4;
+                const count: i32 = if (builtin.abi.isAndroid()) 5 else 6;
 
                 sel = @intCast(@mod(@as(i32, @intCast(sel)) + in.dx + in.dy, count));
 
@@ -800,9 +913,18 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         .play => next = .difficulty,
                         .online => {
                             next = .name;
+                            name_return = .online;
                             entry.load();
                         },
                         .settings => menu.show(),
+                        .profile => {
+                            next = .profile;
+                            profile.fetch();
+                        },
+                        .leaderboard => {
+                            next = .leaderboard;
+                            leaderboardview.open();
+                        },
                         .exit => quit = true,
                     }
                 }
@@ -846,6 +968,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                 if (in.back or back or chip.click) {
                     next = .name;
+                    name_return = .online;
                     entry.load();
                 } else if (click or in.ok) {
                     audio.ui(.toast);
@@ -867,10 +990,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                 if (in.dx != 0 or in.dy != 0) entry.move(in.dx, in.dy);
 
-                var press = nameScreen(v, &entry, &leave);
+                var press = nameScreen(v, &entry, &leave, err);
 
                 if (in.back or leave) {
-                    next = .home;
+                    next = if (name_return == .profile) .profile else .home;
                 } else {
                     var ch = rl.GetCharPressed();
 
@@ -881,6 +1004,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     if (in.erase) entry.erase();
 
                     if (in.shift) entry.upper = !entry.upper;
+
+                    if (rl.IsKeyPressed(rl.KEY_TAB)) entry.select(1 - entry.field);
+
+                    if (in.enter and entry.field == 0 and entry.nameOk() and !entry.ready()) entry.select(1);
 
                     var finish = (in.enter or in.start) and entry.ready();
 
@@ -894,8 +1021,11 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                     if (finish) {
                         net.setName(entry.text[0..entry.len]);
-                        next = .online;
+                        net.setPassword(entry.pass[0..entry.pass_len]);
+                        next = name_return;
                         err = null;
+
+                        if (name_return == .profile) profile.retry();
                     }
                 }
             },
@@ -952,6 +1082,12 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     net.cancel();
                     next = if (joining) .join else .online;
                     err = null;
+                } else if (net.status == .rejected and net.loginFailure(net.reason)) {
+                    err = reasonText(net.reason);
+                    net.status = .idle;
+                    entry.load();
+                    entry.select(1);
+                    next = .name;
                 } else if (net.status == .rejected and joining) {
                     err = reasonText(net.reason);
                     typed = 0;
@@ -975,6 +1111,31 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     }
                 }
             },
+            .profile => {
+                var action = profileview.draw(v);
+
+                if (in.ok and action == .none) action = profileview.primary();
+
+                if (in.back) action = .back;
+
+                switch (action) {
+                    .back => next = .home,
+                    .login => {
+                        audio.ui(.toast);
+                        next = .name;
+                        name_return = .profile;
+                        entry.load();
+                    },
+                    .retry => {
+                        audio.ui(.toast);
+                        profile.retry();
+                    },
+                    .none => {},
+                }
+            },
+            .leaderboard => {
+                if (leaderboardview.draw(v, in.dx, in.dy) == .back or in.back) next = .home;
+            },
             .code => {
                 const action = codeScreen(v);
 
@@ -993,6 +1154,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         theme.pointer = live;
         menu.draw(theme.pad_live);
+
         backdrop.close(dt);
         screen = next;
 

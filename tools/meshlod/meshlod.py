@@ -112,7 +112,7 @@ def node_matrix(node):
     return m
 
 
-def gather(doc, blob):
+def gather(doc, blob, texel=None):
     pos, nrm, col, idx = [], [], [], []
     base = 0
     roots = doc["scenes"][doc.get("scene", 0)]["nodes"]
@@ -145,6 +145,10 @@ def gather(doc, blob):
             mat = doc["materials"][prim["material"]] if "material" in prim and "materials" in doc else {}
             factor = np.array(mat.get("pbrMetallicRoughness", {}).get("baseColorFactor", [1, 1, 1, 1]), dtype=np.float32)
             c = c * factor
+
+            if texel is not None:
+                c = c * texel(doc, blob, prim, mat)
+
             pw = (world @ np.hstack([p, np.ones((count, 1))]).T).T[:, :3]
             nw = (np.linalg.inv(world[:3, :3]).T @ n.T).T
             length = np.linalg.norm(nw, axis=1, keepdims=True)
@@ -362,5 +366,6 @@ def process(path):
     print(" ".join(report) + (" flat" if flat else " smooth"))
 
 
-for p in sys.argv[1:]:
-    process(p)
+if __name__ == "__main__":
+    for p in sys.argv[1:]:
+        process(p)

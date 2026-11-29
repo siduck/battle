@@ -6,6 +6,8 @@ const mesh = @import("mesh.zig");
 const shared = @import("shared");
 const assets = @import("assets.zig");
 const etc = @import("etc.zig");
+const merge = @import("merge.zig");
+const gunmag = @import("gunmag.zig");
 
 const weapons = shared.weapons;
 const Vec3 = shared.math.Vec3;
@@ -17,13 +19,15 @@ pub const Part = struct {
 
 pub const Art = struct {
     body: ?rl.Model = null,
+    bare: ?rl.Model = null,
+    lods: [2]?rl.Model = .{ null, null },
     extra: ?Part = null,
     top: f32 = 0.03,
     bottom: f32 = -0.03,
     blade: bool = false,
     box: ?rl.BoundingBox = null,
-    tips: ?[2]f32 = null,
     optic: ?Mount = null,
+    mag: ?gunmag.Mag = null,
 };
 
 pub const Mount = struct {
@@ -54,6 +58,11 @@ const optic_info = [_]OpticInfo{
 
 pub var optic_models: [optic_info.len]?rl.Model = @splat(null);
 pub var optic_open: [optic_info.len]?rl.Model = @splat(null);
+pub var optic_bare: [optic_info.len]?rl.Model = @splat(null);
+pub var optic_lods: [optic_info.len][2]?rl.Model = @splat(.{ null, null });
+
+pub var full_pixels: f32 = 32;
+pub var optic_pixels: f32 = 16;
 var open_meshes: [optic_info.len][48]rl.Mesh = undefined;
 var open_mats: [optic_info.len][48]c_int = undefined;
 
@@ -237,34 +246,16 @@ const Plan = struct {
     file: []const u8,
     extra: ?[]const u8 = null,
     flip: bool = false,
-    exact: bool = false,
-    tips: ?[2]f32 = null,
 };
 
-pub var arrow: ?rl.Model = null;
-pub var bolt: ?rl.Model = null;
-pub var string: ?rl.Model = null;
-
 const plans = [_]Plan{
-    .{ .weapon = "Pocket", .file = "Mid_Pocket" },
     .{ .weapon = "Nine", .file = "Mid_Nine" },
-    .{ .weapon = "Torch", .file = "Mid_Torch" },
-    .{ .weapon = "Recurve", .file = "Bow_Recurve", .exact = true, .tips = .{ 0.36, 0.05 } },
-    .{ .weapon = "Longbow", .file = "Bow_Longbow", .exact = true, .tips = .{ 0.44, 0.073 } },
-    .{ .weapon = "Crossbow", .file = "Bow_Crossbow", .exact = true },
-    .{ .weapon = "Rapid Bolt", .file = "Bow_Rapid", .exact = true },
     .{ .weapon = "Hand Cannon", .file = "Mid_HandCannon" },
-    .{ .weapon = "Twin Tap", .file = "Mid_TwinTap" },
-    .{ .weapon = "Buzzer", .file = "Mid_Buzzer" },
-    .{ .weapon = "Six Shooter", .file = "Mid_SixShooter" },
     .{ .weapon = "Buzz", .file = "Mid_Buzz", .flip = true },
     .{ .weapon = "Hornet", .file = "Mid_Hornet" },
     .{ .weapon = "Whip", .file = "Mid_Whip" },
     .{ .weapon = "Stinger", .file = "Mid_Stinger" },
-    .{ .weapon = "Drum Kid", .file = "Mid_DrumKid" },
-    .{ .weapon = "Burst Box", .file = "Mid_BurstBox" },
     .{ .weapon = "Liner", .file = "Mid_Liner" },
-    .{ .weapon = "Ranger", .file = "Mid_Ranger" },
     .{ .weapon = "Brick", .file = "Mid_Brick" },
     .{ .weapon = "Tri-Shot", .file = "Mid_TriShot" },
     .{ .weapon = "Bullpup", .file = "Mid_Bullpup", .flip = true },
@@ -278,42 +269,34 @@ const plans = [_]Plan{
     .{ .weapon = "Needle", .file = "Mid_Needle" },
     .{ .weapon = "Longshot", .file = "Mid_Longshot" },
     .{ .weapon = "Whisper", .file = "Mid_Whisper" },
-    .{ .weapon = "Elephant", .file = "Mid_Elephant" },
     .{ .weapon = "Hailstone", .file = "Mid_Hailstone" },
     .{ .weapon = "Scatter", .file = "Mid_Scatter" },
     .{ .weapon = "Twins", .file = "Mid_Twins" },
     .{ .weapon = "Rattler", .file = "Mid_Rattler" },
-    .{ .weapon = "Thumper", .file = "Mid_Thumper" },
     .{ .weapon = "Barrel Roll", .file = "Mid_BarrelRoll" },
     .{ .weapon = "Chatter", .file = "Mid_Chatter" },
-    .{ .weapon = "Drum Line", .file = "Mid_DrumLine" },
     .{ .weapon = "Anchor", .file = "Mid_Anchor" },
     .{ .weapon = "Spinner", .file = "Mid_Spinner" },
     .{ .weapon = "Boomer", .file = "Mid_Boomer" },
-    .{ .weapon = "Lobber", .file = "Mid_Lobber" },
-    .{ .weapon = "Rail", .file = "Mid_Rail" },
     .{ .weapon = "Edge", .file = "Bayonet" },
 };
 
 const blades = [_]Plan{
-    .{ .weapon = "Katana", .file = "Blade_Katana" },
-    .{ .weapon = "Longsword", .file = "Blade_Longsword" },
     .{ .weapon = "Scimitar", .file = "Blade_Scimitar" },
     .{ .weapon = "Machete", .file = "Blade_Machete" },
-    .{ .weapon = "Vampire Blade", .file = "Blade_Vampire" },
 };
 
 fn targetLength(class: weapons.Class) f32 {
     return switch (class) {
         .pistol => 0.24,
-        .smg => 0.46,
-        .rifle => 0.72,
-        .dmr => 0.8,
-        .sniper => 0.98,
-        .shotgun => 0.78,
-        .lmg => 0.82,
+        .smg => 0.68,
+        .rifle => 1.04,
+        .dmr => 1.12,
+        .sniper => 1.3,
+        .shotgun => 1.1,
+        .lmg => 1.15,
         .melee => 0.3,
-        else => 0.7,
+        else => 1.15,
     };
 }
 
@@ -324,16 +307,36 @@ fn toDisplay(c: u8) u8 {
     return @intFromFloat(@min(255, gamma * 255 * 1.1));
 }
 
-const Shape = struct {
+const Fit = struct {
+    center: Vec3,
+    sign: f32,
+    scale: f32,
+    shift: f32,
     top: f32,
     bottom: f32,
 };
 
-fn normalize(model: *rl.Model, length: f32, forward_shift: f32) Shape {
+fn normalize(model: *rl.Model, length: f32, forward_shift: f32) Fit {
     return normalizeEx(model, length, forward_shift, true, null);
 }
 
-fn normalizeEx(model: *rl.Model, length: f32, forward_shift: f32, regamma: bool, force_sign: ?f32) Shape {
+fn normalizeEx(model: *rl.Model, length: f32, forward_shift: f32, regamma: bool, force_sign: ?f32) Fit {
+    const fit = measure(model.*, length, forward_shift, force_sign);
+
+    place(model.*, fit);
+
+    if (regamma) {
+        for (model.materials[0..@intCast(model.materialCount)]) |*mat| {
+            const c = mat.maps[0].color;
+
+            mat.maps[0].color = .{ .r = toDisplay(c.r), .g = toDisplay(c.g), .b = toDisplay(c.b), .a = 255 };
+        }
+    }
+
+    return fit;
+}
+
+fn measure(model: rl.Model, length: f32, forward_shift: f32, force_sign: ?f32) Fit {
     var min: Vec3 = .{ .x = 1e9, .y = 1e9, .z = 1e9 };
     var max: Vec3 = .{ .x = -1e9, .y = -1e9, .z = -1e9 };
     const meshes = model.meshes[0..@intCast(model.meshCount)];
@@ -377,7 +380,16 @@ fn normalizeEx(model: *rl.Model, length: f32, forward_shift: f32, regamma: bool,
     const center = min.add(max).scale(0.5);
     const s = length / @max(span, 1e-4);
 
-    for (meshes) |*m| {
+    return .{ .center = center, .sign = sign, .scale = s, .shift = forward_shift, .top = (max.y - center.y) * s, .bottom = (min.y - center.y) * s };
+}
+
+fn place(model: rl.Model, fit: Fit) void {
+    const center = fit.center;
+    const sign = fit.sign;
+    const s = fit.scale;
+    const forward_shift = fit.shift;
+
+    for (model.meshes[0..@intCast(model.meshCount)]) |*m| {
         const count: usize = @intCast(m.vertexCount);
         const v = m.vertices[0 .. count * 3];
         var i: usize = 0;
@@ -409,16 +421,6 @@ fn normalizeEx(model: *rl.Model, length: f32, forward_shift: f32, regamma: bool,
             rl.UpdateMeshBuffer(m.*, 2, m.normals, @intCast(count * 3 * @sizeOf(f32)), 0);
         }
     }
-
-    if (regamma) {
-        for (model.materials[0..@intCast(model.materialCount)]) |*mat| {
-            const c = mat.maps[0].color;
-
-            mat.maps[0].color = .{ .r = toDisplay(c.r), .g = toDisplay(c.g), .b = toDisplay(c.b), .a = 255 };
-        }
-    }
-
-    return .{ .top = (max.y - center.y) * s, .bottom = (min.y - center.y) * s };
 }
 
 fn load(dir: []const u8, file: []const u8) ?rl.Model {
@@ -448,6 +450,32 @@ fn loadGlb(dir: []const u8, file: []const u8) ?rl.Model {
     return model;
 }
 
+fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit) [2]?rl.Model {
+    var lods: [2]?rl.Model = .{ null, null };
+
+    for (&lods, 1..) |*lod, k| {
+        var buf: [256]u8 = undefined;
+        const name = std.fmt.bufPrint(&buf, "{s}.lod{d}", .{ file, k }) catch continue;
+        const model = loadGlb(dir, name) orelse continue;
+
+        if (fit) |f| place(model, f);
+
+        mesh.dropCpu(model);
+        lod.* = model;
+    }
+
+    return lods;
+}
+
+fn addBare(art: *Art, dir: []const u8, file: []const u8) void {
+    const body = art.body orelse return;
+    var buf: [512]u8 = undefined;
+    const stem = std.fmt.bufPrint(&buf, "{s}/{s}", .{ dir, file }) catch return;
+
+    mesh.smoothModel(body, 38);
+    art.bare = merge.one(body, stem);
+}
+
 pub fn loadAll(dir: []const u8) [weapons.count]Art {
     var arts: [weapons.count]Art = @splat(.{});
 
@@ -458,19 +486,13 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
         const spec = weapons.specs[index];
         var model = load(dir, plan.file) orelse continue;
 
-        if (plan.exact) {
-            const b = rl.GetModelBoundingBox(model);
-
-            arts[index] = .{ .body = model, .top = b.max.y, .bottom = b.min.y, .tips = plan.tips };
-
-            continue;
-        }
-
         const length = targetLength(spec.class);
         const mid = std.mem.startsWith(u8, plan.file, "Mid_");
         const shape = if (mid) normalizeEx(&model, length * 0.85, length * 0.42, false, if (plan.flip) -1 else 1) else normalize(&model, length * 0.85, length * 0.42);
 
-        arts[index] = .{ .body = model, .top = shape.top, .bottom = shape.bottom };
+        arts[index] = .{ .body = model, .top = shape.top, .bottom = shape.bottom, .lods = if (mid) loadLods(dir, plan.file, shape) else .{ null, null } };
+        arts[index].mag = gunmag.split(model, dir, plan.file, index);
+        addBare(&arts[index], dir, plan.file);
 
         const extra_file = plan.extra orelse continue;
         var extra = load(dir, extra_file) orelse continue;
@@ -490,37 +512,33 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
 
         if (loadGlb(dir, plan.file)) |model| {
             arts[index] = .{ .body = model, .top = 0.03, .bottom = -0.03, .blade = true };
+            addBare(&arts[index], dir, plan.file);
 
             continue;
         }
 
         const model = load(dir, plan.file) orelse continue;
 
-        arts[index] = .{ .body = model, .top = 0.03, .bottom = -0.03, .blade = true };
-
         for (model.materials[0..@intCast(model.materialCount)]) |*mat| {
             const c = mat.maps[0].color;
 
             mat.maps[0].color = .{ .r = toDisplay(c.r), .g = toDisplay(c.g), .b = toDisplay(c.b), .a = 255 };
         }
-    }
 
-    arrow = load(dir, "Bow_Arrow");
-    bolt = load(dir, "Bow_Bolt");
-    string = load(dir, "Bow_String");
-
-    for ([_]?rl.Model{ arrow, bolt, string }) |extra| {
-        const m = extra orelse continue;
-
-        mesh.smoothModel(m, 38);
-        mesh.dropCpu(m);
+        arts[index] = .{ .body = model, .top = 0.03, .bottom = -0.03, .blade = true };
+        addBare(&arts[index], dir, plan.file);
     }
 
     for (optic_info, 0..) |info, i| {
         if (load(dir, info.file)) |m| {
+            const bare = merge.one(m, "");
+
             mesh.dropCpu(m);
+            mesh.dropCpu(bare);
             optic_models[i] = m;
             optic_open[i] = lensFree(i, m);
+            optic_bare[i] = bare;
+            optic_lods[i] = loadLods(dir, info.file, null);
         }
     }
 
@@ -529,7 +547,7 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
             art.box = rl.GetModelBoundingBox(body);
 
             const spec = weapons.specs[wi];
-            const skip = art.blade or art.tips != null or spec.class == .bow or spec.class == .crossbow or spec.class == .melee or spec.flame;
+            const skip = art.blade or spec.class == .melee;
 
             if (!skip and art.box != null) art.optic = fitOptic(body, art.box.?, spec) orelse fallbackOptic(art.box.?, spec);
 
@@ -537,8 +555,9 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
                 for (&o.risers, 0..) |*lift, step| lift.* = riser(body, o.*, step);
             }
 
-            mesh.smoothModel(body, 38);
             mesh.dropCpu(body);
+
+            if (art.bare) |bare| mesh.dropCpu(bare);
         }
 
         if (art.extra) |extra| mesh.dropCpu(extra.model);

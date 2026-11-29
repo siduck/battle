@@ -20,7 +20,7 @@ const Group = struct {
 };
 
 const groups = [_]Group{
-    .{ .name = "All", .classes = &.{ .pistol, .smg, .rifle, .dmr, .sniper, .shotgun, .lmg, .launcher, .special, .bow, .crossbow } },
+    .{ .name = "All", .classes = &.{ .pistol, .smg, .rifle, .dmr, .sniper, .shotgun, .lmg, .launcher, .special } },
     .{ .name = "Pistols", .classes = &.{.pistol} },
     .{ .name = "SMGs", .classes = &.{.smg} },
     .{ .name = "Assault Rifles", .classes = &.{.rifle} },
@@ -29,7 +29,6 @@ const groups = [_]Group{
     .{ .name = "Shotguns", .classes = &.{.shotgun} },
     .{ .name = "Machine Guns", .classes = &.{.lmg} },
     .{ .name = "Heavy", .classes = &.{ .launcher, .special } },
-    .{ .name = "Bows", .classes = &.{ .bow, .crossbow } },
     .{ .name = "Knives", .classes = &.{.melee} },
 };
 
@@ -376,7 +375,6 @@ pub const Loadout = struct {
         a.reloading = 0;
         a.cooldown = 0;
         a.swing = 0;
-        a.charge = 0;
         a.spin = 0;
         a.burst_left = 0;
         a.switching = 0.32;

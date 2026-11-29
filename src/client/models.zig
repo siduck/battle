@@ -93,7 +93,6 @@ pub const Models = struct {
     guns: [weapons.count]rl.Mesh,
     bands: [5]rl.Mesh,
     beams: [5]rl.Mesh,
-    arrow: rl.Mesh,
     drone_body: rl.Mesh,
     drone_rotor: rl.Mesh,
     rocket: rl.Mesh,
@@ -129,7 +128,6 @@ pub const Models = struct {
             beam.* = buildBeam(p);
         }
 
-        models.arrow = buildArrow();
         models.drone_body = buildDroneBody();
         models.drone_rotor = buildDroneRotor();
         models.rocket = buildRocket();
@@ -1220,7 +1218,6 @@ fn classPaint(c: weapons.Class) Paint {
         .lmg => .yellow,
         .launcher => .orange,
         .special => .purple,
-        .bow, .crossbow => .wood,
         .melee => .red,
     };
 }
@@ -1383,26 +1380,6 @@ fn firearm(b: *Builder, s: weapons.Spec) void {
         b.cylinder(vec(0, h * 0.1 + h * 0.9, -body), vec(0, h * 0.1 + h * 0.9, -body - l.barrel * 0.55), 0.006, 8, true);
     }
 
-    if (s.charge > 0 and s.fire == .hitscan) {
-        var k: u32 = 0;
-
-        while (k < 4) : (k += 1) {
-            const z = -body - 0.04 - @as(f32, @floatFromInt(k)) * 0.07;
-
-            b.glowing(.blue, 200);
-            b.cylinder(vec(0, h * 0.25, z), vec(0, h * 0.25, z - 0.025), 0.027, 20, true);
-        }
-    }
-
-    if (s.flame) {
-        b.paint(.orange);
-        b.cylinder(vec(0, -h - 0.05, 0.05), vec(0, -h - 0.05, -0.14), 0.04, 20, true);
-        b.sphere(vec(0, -h - 0.05, 0.05), 0.04, 8, 16);
-        b.sphere(vec(0, -h - 0.05, -0.14), 0.04, 8, 16);
-        b.glowing(.red, 160);
-        b.cylinder(vec(0, h * 0.25, -body - l.barrel), vec(0, h * 0.25, -body - l.barrel - 0.03), 0.022, 16, true);
-    }
-
     if (l.stock > 0) {
         const st = l.stock;
 
@@ -1414,56 +1391,10 @@ fn firearm(b: *Builder, s: weapons.Spec) void {
     optic(b, l.optic, h, body);
 }
 
-fn bow(b: *Builder, s: weapons.Spec) void {
-    const reach: f32 = if (s.charge > 1) 0.44 else 0.36;
-    const steps = 6;
-    var prev = vec(0, -reach, 0.07);
-    var i: u32 = 1;
-
-    while (i <= steps * 2) : (i += 1) {
-        const t = -1 + @as(f32, @floatFromInt(i)) / steps;
-        const next = vec(0, t * reach, 0.07 * t * t - 0.02 * (1 - t * t));
-        const p: Paint = if (@abs(t) < 0.2) .dark else if (@abs(t) > 0.85) .mint else .wood;
-
-        rod(b, p, prev, next, 0.012);
-        prev = next;
-    }
-
-    rod(b, .white, vec(0, reach, 0.07), vec(0, -reach, 0.07), 0.0025);
-    part(b, .dark, 0, 0, -0.02, 0.014, 0.05, 0.016);
-}
-
-fn crossbow(b: *Builder, s: weapons.Spec) void {
-    const l = s.look;
-
-    shape(b, .wood, 0.02, &.{ .{ -l.body, -0.015 }, .{ l.body, -0.025 }, .{ l.body, 0.02 }, .{ -l.body * 0.9, 0.025 }, .{ -l.body, 0.015 } });
-    part(b, .dark, 0, 0.026, -0.02, 0.006, 0.004, l.body * 0.9);
-    trigger(b, l.body * 0.4, -0.02);
-    rod(b, metal, vec(0, 0.01, -l.body), vec(0.22, 0.01, -l.body + 0.08), 0.012);
-    rod(b, metal, vec(0, 0.01, -l.body), vec(-0.22, 0.01, -l.body + 0.08), 0.012);
-    rod(b, .white, vec(0.22, 0.01, -l.body + 0.08), vec(-0.22, 0.01, -l.body + 0.08), 0.0025);
-    grip(b, .dark, l.body * 0.4, -0.01);
-
-    if (l.stock > 0) shape(b, .wood, 0.016, &.{ .{ l.body - 0.005, 0.02 }, .{ l.body + l.stock, 0.012 }, .{ l.body + l.stock, -0.06 }, .{ l.body + l.stock * 0.6, -0.065 }, .{ l.body - 0.005, -0.02 } });
-
-    magazine(b, l.mag, 0.025, l.body, .wood);
-    optic(b, l.optic, 0.025, l.body);
-}
-
 fn knife(b: *Builder) void {
     shape(b, .white, 0.004, &.{ .{ -0.015, 0.018 }, .{ -0.2, 0.018 }, .{ -0.27, 0.0 }, .{ -0.22, -0.016 }, .{ -0.015, -0.022 } });
     shape(b, .dark, 0.02, &.{ .{ -0.02, 0.032 }, .{ -0.008, 0.032 }, .{ -0.008, -0.034 }, .{ -0.02, -0.034 } });
     shape(b, .red, 0.013, &.{ .{ -0.008, 0.016 }, .{ 0.09, 0.012 }, .{ 0.1, 0.0 }, .{ 0.09, -0.018 }, .{ -0.008, -0.02 } });
-}
-
-fn sword(b: *Builder) void {
-    shape(b, .steel, 0.006, &.{ .{ -0.06, 0.022 }, .{ -0.62, 0.016 }, .{ -0.72, 0.0 }, .{ -0.62, -0.016 }, .{ -0.06, -0.022 } });
-    b.glowing(.red, 200);
-    b.box(vec(0, 0, -0.36), Basis.world, vec(0.0065, 0.004, 0.27));
-    shape(b, .dark, 0.03, &.{ .{ -0.075, 0.07 }, .{ -0.05, 0.07 }, .{ -0.05, -0.07 }, .{ -0.075, -0.07 } });
-    shape(b, .red, 0.016, &.{ .{ -0.05, 0.018 }, .{ 0.08, 0.016 }, .{ 0.08, -0.016 }, .{ -0.05, -0.018 } });
-    b.paint(.dark);
-    b.sphere(vec(0, 0, 0.095), 0.024, 5, 8);
 }
 
 fn launcher(b: *Builder, s: weapons.Spec) void {
@@ -1490,9 +1421,7 @@ fn buildGun(s: weapons.Spec) rl.Mesh {
     var b: Builder = .{};
 
     switch (s.class) {
-        .melee => if (s.lifesteal > 0) sword(&b) else knife(&b),
-        .bow => bow(&b, s),
-        .crossbow => crossbow(&b, s),
+        .melee => knife(&b),
         .launcher => launcher(&b, s),
         else => firearm(&b, s),
     }
@@ -1528,20 +1457,6 @@ fn buildBeam(p: Paint) rl.Mesh {
 
     b.glowing(p, 25);
     b.cylinder(vec(0, -0.47, 0), vec(0, -0.05, 0), 0.006, 5, false);
-
-    return b.finish();
-}
-
-fn buildArrow() rl.Mesh {
-    var b: Builder = .{};
-
-    rod(&b, .wood, vec(0, 0, 0.3), vec(0, 0, -0.25), 0.006);
-    b.paint(.steel);
-    b.cone(vec(0, 0, -0.25), vec(0, 0, -0.31), 0.014, 8);
-    b.paint(.red);
-    b.flat(vec(0, 0, 0.22), vec(0, 0.035, 0.3), vec(0, 0, 0.3), vec(1, 0, 0));
-    b.flat(vec(0, 0, 0.22), vec(0, -0.035, 0.3), vec(0, 0, 0.3), vec(-1, 0, 0));
-    b.flat(vec(0, 0, 0.22), vec(0.035, 0, 0.3), vec(0, 0, 0.3), vec(0, 1, 0));
 
     return b.finish();
 }

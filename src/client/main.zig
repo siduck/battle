@@ -38,6 +38,7 @@ const pvs = @import("pvs.zig");
 const gputime = @import("gputime.zig");
 const net = @import("net.zig");
 const bench = @import("bench.zig");
+const jobs = @import("jobs.zig");
 
 const Game = game_mod.Game;
 const Controls = game_mod.Controls;
@@ -574,7 +575,7 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
     if (stat_t < 2) return;
 
     var buf: [128]u8 = undefined;
-    const line = std.fmt.bufPrintSentinel(&buf, "frame fps {d:.0} cpu {d:.1} sim {d:.1} scene {d:.1} swap {d:.1} ms scale {d:.2}", .{ stat_n / stat_t, stat_cpu / stat_n * 1000, stat_sim / stat_n * 1000, stat_scene / stat_n * 1000, stat_swap / stat_n * 1000, sceneScale() }, 0) catch return;
+    const line = std.fmt.bufPrintSentinel(&buf, "frame fps {d:.0} cpu {d:.1} sim {d:.1} scene {d:.1} swap {d:.1} ms scale {d:.2} threads {d}", .{ stat_n / stat_t, stat_cpu / stat_n * 1000, stat_sim / stat_n * 1000, stat_scene / stat_n * 1000, stat_swap / stat_n * 1000, sceneScale(), jobs.threads() }, 0) catch return;
 
     rl.TraceLog(rl.LOG_INFO, "%s", line.ptr);
 
@@ -601,6 +602,9 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
 
         scale_override = if (__system_property_get("debug.df.scale", &scale) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&scale, 0)) catch 0 else 0;
 
+        jobs.enabled = threadsWanted();
+        pinMain();
+
         var tol: [92]u8 = @splat(0);
 
         propart.lod_tolerance = if (__system_property_get("debug.df.lodtol", &tol) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&tol, 0)) catch 1 else 1;
@@ -611,6 +615,12 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
 
         propart.far_tolerance = if (__system_property_get("debug.df.ftol", &ftol) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&ftol, 0)) catch 8 else 8;
         propart.chain_min_pixels = if (__system_property_get("debug.df.minpx", &minpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&minpx, 0)) catch 24 else 24;
+
+        var gunpx: [92]u8 = @splat(0);
+        var opticpx: [92]u8 = @splat(0);
+
+        gunart.full_pixels = if (__system_property_get("debug.df.gunpx", &gunpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&gunpx, 0)) catch 32 else 32;
+        gunart.optic_pixels = if (__system_property_get("debug.df.opticpx", &opticpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&opticpx, 0)) catch 16 else 16;
     }
     render.part_ms = @splat(0);
     stat_t = 0;
@@ -696,9 +706,9 @@ fn benchRelaunch() void {
 }
 
 fn sceneScale() f32 {
-    if (bench.active) return bench.scale;
-
     if (scale_override > 0) return scale_override;
+
+    if (bench.active) return bench.scale;
 
     return settings.render_scale * auto_scale;
 }
@@ -888,10 +898,12 @@ pub fn main() void {
         const msaa: c_uint = if (settings.msaa) rl.FLAG_MSAA_4X_HINT else 0;
         const vsync: c_uint = if (settings.vsync) rl.FLAG_VSYNC_HINT else 0;
 
-        rl.SetConfigFlags(@intCast(vsync | rl.FLAG_WINDOW_RESIZABLE | msaa));
+        const unfocused: c_uint = if (std.c.getenv("DF_TEST") != null) rl.FLAG_WINDOW_UNFOCUSED else 0;
+
+        rl.SetConfigFlags(@intCast(vsync | rl.FLAG_WINDOW_RESIZABLE | msaa | unfocused));
         openSessionLog();
         defer logLine("exit normal", .{});
-        rl.InitWindow(winSize(0, 1280), winSize(1, 720), "dronefire");
+        rl.InitWindow(winSize(0, 1280), winSize(1, 720), if (std.c.getenv("DF_TEST") != null) "dronefire-test" else "dronefire");
         vsync_on = settings.vsync;
 
         const icon = rl.LoadImageFromMemory(".png", icon_png, icon_png.len);
@@ -921,8 +933,40 @@ pub fn main() void {
     const ui_dir = if (assets.mobile) assets.dir(&ui_buf, "ui") else std.fmt.bufPrint(&ui_buf, "{s}../share/dronefire/ui", .{std.mem.span(rl.GetApplicationDirectory())}) catch "share/dronefire/ui";
 
     bench.relaunch = &benchRelaunch;
+    jobs.start(@min(jobs.max_workers, (std.Thread.getCpuCount() catch 1) -| 1));
+    jobs.enabled = threadsWanted();
+
+    if (assets.mobile) pinMain();
 
     while (session(ui_dir)) {}
+}
+
+var pinned: ?u16 = null;
+var fast_cores: ?u16 = null;
+
+fn pinMain() void {
+    var prop: [92]u8 = @splat(0);
+    const forced: u16 = if (__system_property_get("debug.df.pin", &prop) > 0) std.fmt.parseInt(u16, std.mem.sliceTo(&prop, 0), 16) catch 0 else 0;
+    if (fast_cores == null) fast_cores = jobs.fastCores();
+
+    const mask = if (forced != 0) forced else fast_cores.?;
+
+    if (pinned == mask) return;
+
+    jobs.pin(mask);
+    pinned = mask;
+}
+
+fn threadsWanted() bool {
+    if (assets.mobile) {
+        var prop: [92]u8 = @splat(0);
+
+        return !(__system_property_get("debug.df.threads", &prop) > 0 and prop[0] == '0');
+    }
+
+    const env = std.c.getenv("DF_THREADS") orelse return true;
+
+    return env[0] != '0';
 }
 
 fn session(ui_dir: []const u8) bool {
@@ -1664,3 +1708,4 @@ fn session(ui_dir: []const u8) bool {
 
     return go_home;
 }
+

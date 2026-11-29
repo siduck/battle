@@ -8,6 +8,7 @@ fn buildInfo(b: *std.Build) *std.Build.Module {
     };
 
     options.addOption([]const u8, "commit", commit);
+    options.addOption(bool, "threads", b.option(bool, "threads", "Run culling, soldier poses and bot movement on worker threads (false: everything on the main thread)") orelse true);
 
     return options.createModule();
 }
@@ -97,7 +98,7 @@ fn serverExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
         .optimize = optimize,
     });
 
-    return b.addExecutable(.{
+    const exe = b.addExecutable(.{
         .name = "battle-server",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/server/main.zig"),
@@ -108,6 +109,18 @@ fn serverExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
             .imports = &.{.{ .name = "shared", .module = shared }},
         }),
         .linkage = .static,
+    });
+
+    addSqlite(b, exe.root_module);
+
+    return exe;
+}
+
+fn addSqlite(b: *std.Build, m: *std.Build.Module) void {
+    m.addIncludePath(b.path("third_party/sqlite"));
+    m.addCSourceFile(.{
+        .file = b.path("third_party/sqlite/sqlite3.c"),
+        .flags = &.{ "-O2", "-fno-sanitize=undefined", "-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_DQS=0", "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DSQLITE_OMIT_DEPRECATED", "-DSQLITE_OMIT_SHARED_CACHE", "-DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1", "-DSQLITE_USE_URI=0" },
     });
 }
 
@@ -124,7 +137,41 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .optimize = .debug,
     }) });
 
-    b.step("test-net", "Run netcode tests").dependOn(&b.addRunArtifact(shared_tests).step);
+    const login_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/login.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const profile_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/profile.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const shared_mod = b.createModule(.{
+        .root_source_file = b.path("src/shared/root.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    });
+
+    const server_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/tests.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shared", .module = shared_mod }},
+    });
+
+    addSqlite(b, server_mod);
+
+    const server_tests = b.addTest(.{ .root_module = server_mod });
+    const test_net = b.step("test-net", "Run netcode tests");
+
+    test_net.dependOn(&b.addRunArtifact(shared_tests).step);
+    test_net.dependOn(&b.addRunArtifact(login_tests).step);
+    test_net.dependOn(&b.addRunArtifact(profile_tests).step);
+    test_net.dependOn(&b.addRunArtifact(server_tests).step);
 }
 
 const game_assets = [_][]const u8{ "guns", "sky", "props", "cars", "characters", "sounds", "ui", "textures", "air", "pvs" };

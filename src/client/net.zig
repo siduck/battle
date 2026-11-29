@@ -9,9 +9,12 @@ const settings = @import("settings.zig");
 const touch = @import("touch.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const profile = @import("profile.zig");
+const leaderboard = @import("leaderboard.zig");
 
 const c = std.c;
 const net = shared.net;
+const login = shared.login;
 const math = shared.math;
 const Vec3 = math.Vec3;
 const Game = game_mod.Game;
@@ -69,6 +72,8 @@ pub const Status = enum { idle, waiting, joined, rejected, timeout };
 
 const Ask = enum { create, join };
 
+const Phase = enum { hello, login };
+
 const Claim = struct {
     hit: net.Hit,
     sent: u8 = 0,
@@ -104,6 +109,11 @@ var ask_map: u8 = 0;
 var asked_at: f64 = 0;
 var first_ask: f64 = 0;
 var my_name: [net.name_len]u8 = @splat(0);
+var pass: [login.pass_max]u8 = @splat(0);
+var pass_len: usize = 0;
+var phase: Phase = .hello;
+var keys: std.crypto.dh.X25519.KeyPair = undefined;
+var sealed: [login.sealed_len]u8 = undefined;
 var epoch: f64 = 0;
 var last_recv: f64 = 0;
 var send_at: f64 = 0;
@@ -245,7 +255,15 @@ pub fn open() bool {
     resolve();
     pickName();
 
+    if (pass_len == 0) {
+        if (c.getenv("DF_PASS")) |p| setPassword(std.mem.sliceTo(p, 0));
+    }
+
     return true;
+}
+
+pub fn sendRaw(data: []const u8) void {
+    sendBytes(data);
 }
 
 fn sendBytes(data: []const u8) void {
@@ -260,26 +278,70 @@ fn sendBytes(data: []const u8) void {
     _ = c.sendto(fd, data.ptr, data.len, 0, @ptrCast(&server), @sizeOf(Addr));
 }
 
+pub fn loginFailure(why: net.Reason) bool {
+    return switch (why) {
+        .bad_login, .locked, .bad_name, .bad_pass, .no_login => true,
+        else => false,
+    };
+}
+
+pub fn setPassword(text: []const u8) void {
+    std.crypto.secureZero(u8, &pass);
+
+    pass_len = @min(text.len, pass.len);
+    @memcpy(pass[0..pass_len], text[0..pass_len]);
+}
+
+pub fn passwordText() []const u8 {
+    return pass[0..pass_len];
+}
+
 fn sendAsk() void {
     var w: net.Writer = .{};
 
     asked_at = now();
 
-    switch (ask) {
-        .create => {
-            w.start(.{ .kind = .create });
-            w.u8v(ask_map);
+    switch (phase) {
+        .hello => {
+            w.start(.{ .kind = .hello });
             w.u32v(nonce);
             w.name(my_name);
+
+            for (keys.public_key) |b| w.u8v(b);
         },
-        .join => {
-            w.start(.{ .kind = .join, .code = code });
-            w.name(my_name);
+        .login => {
+            w.start(.{ .kind = .login });
             w.u32v(nonce);
+
+            for (sealed) |b| w.u8v(b);
         },
     }
 
     sendBytes(w.bytes());
+}
+
+fn onChallenge(r: *net.Reader) void {
+    const n = r.u32v();
+    var spub: [login.key_len]u8 = undefined;
+    var chal: [login.challenge_len]u8 = undefined;
+
+    for (&spub) |*b| b.* = r.u8v();
+
+    for (&chal) |*b| b.* = r.u8v();
+
+    if (!r.ok or status != .waiting or phase != .hello or n != nonce) return;
+
+    var session = login.clientKey(keys, spub, chal, nonce, my_name) orelse return;
+    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .pass_len = @intCast(pass_len) };
+
+    @memcpy(req.pass[0..pass_len], pass[0..pass_len]);
+
+    sealed = login.seal(session, nonce, my_name, req);
+    req.wipe();
+    session.wipe();
+    std.crypto.secureZero(u8, &keys.secret_key);
+    phase = .login;
+    sendAsk();
 }
 
 fn begin(kind: Ask) void {
@@ -290,7 +352,17 @@ fn begin(kind: Ask) void {
     }
 
     ask = kind;
+
+    if (!login.validPassword(passwordText())) {
+        status = .rejected;
+        reason = .bad_pass;
+
+        return;
+    }
+
     nonce = prng.random().int(u32) | 1;
+    keys = login.newKeyPair();
+    phase = .hello;
     status = .waiting;
     first_ask = now();
     sendAsk();
@@ -500,9 +572,12 @@ pub fn pump() void {
         var r: net.Reader = .{ .data = buf[0..@intCast(n)] };
         const h = r.header() orelse continue;
 
+        if (profile.claim(h.kind, r) or leaderboard.claim(h.kind, r)) continue;
+
         switch (h.kind) {
             .joined => onJoined(&r, h),
             .reject => onReject(&r),
+            .challenge => onChallenge(&r),
             .snapshot => onSnapshot(&r, h),
             .roster => onRoster(&r, h),
             else => {},
@@ -510,6 +585,9 @@ pub fn pump() void {
     }
 
     const t = now();
+
+    profile.tick();
+    leaderboard.tick();
 
     if (status == .waiting) {
         if (t - first_ask > give_up) {
@@ -1143,6 +1221,8 @@ fn reconnect(t: f64) void {
     if (t < rejoin_at) return;
 
     rejoin_at = t + 1;
+
+    if (status == .rejected and loginFailure(reason)) return;
 
     if (status == .rejected and reason == .no_room) {
         create(map);

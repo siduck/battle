@@ -1,6 +1,8 @@
 const std = @import("std");
 const shared = @import("shared");
 const room_mod = @import("room.zig");
+const auth_mod = @import("auth.zig");
+const gate_mod = @import("gate.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -23,6 +25,8 @@ pub fn now() f64 {
 }
 
 pub fn log(comptime fmt: []const u8, args: anytype) void {
+    if (@import("builtin").is_test) return;
+
     var buf: [512]u8 = undefined;
     const line = std.fmt.bufPrint(&buf, fmt ++ "\n", args) catch return;
 
@@ -55,7 +59,10 @@ var routes: [1000]Route = @splat(.{});
 var workers: [map_count]?Worker = @splat(null);
 var udp: c_int = -1;
 var fill: u8 = 6;
+var data_path: [:0]const u8 = "battle.db";
 var prng: std.Random.DefaultPrng = undefined;
+var gate: gate_mod.Gate = undefined;
+var accounts: *auth_mod.Auth = undefined;
 
 fn reject(addr: Addr, code: u16, reason: net.Reason, nonce: u32) void {
     var w: net.Writer = .{};
@@ -127,7 +134,93 @@ fn freeCode() ?u16 {
     return null;
 }
 
+fn wallTime() i64 {
+    var ts: c.timespec = undefined;
+
+    _ = c.clock_gettime(c.CLOCK.REALTIME, &ts);
+
+    return @intCast(ts.sec);
+}
+
+fn sendProfile(addr: Addr, go: gate_mod.Go) void {
+    var card = accounts.card(go.account) orelse return reject(addr, 0, .busy, go.nonce);
+    var w: net.Writer = .{};
+
+    card.now = shared.profile.clamp32(wallTime());
+
+    w.start(.{ .kind = .profile });
+    card.write(&w, go.nonce);
+    sendTo(udp, addr, w.bytes());
+}
+
+fn sendBoard(addr: Addr, r: *net.Reader, len: usize) void {
+    if (len < shared.profile.board_request_len) return;
+
+    const nonce = r.u32v();
+    const sort = r.u8v();
+    const name = r.name();
+
+    if (!r.ok or sort > @backingInt(shared.profile.Sort.streak)) return;
+
+    const b = accounts.board(@fromBackingInt(sort), name, now());
+    var w: net.Writer = .{};
+
+    w.start(.{ .kind = .board });
+    b.write(&w, nonce);
+    sendTo(udp, addr, w.bytes());
+}
+
+fn admit(addr: Addr, go: gate_mod.Go) void {
+    var w: net.Writer = .{};
+
+    switch (go.intent) {
+        .profile => return sendProfile(addr, go),
+        .create => {
+            w.start(.{ .kind = .create });
+            w.u8v(go.map);
+            w.u32v(go.nonce);
+            w.name(go.name);
+        },
+        .join => {
+            if (go.code >= routes.len) return reject(addr, go.code, .no_room, go.nonce);
+
+            w.start(.{ .kind = .join, .code = go.code });
+            w.name(go.name);
+            w.u32v(go.nonce);
+        },
+    }
+
+    w.u32v(go.account);
+    deliver(addr, w.buf[0..w.len]);
+}
+
 fn handle(addr: Addr, data: []u8) void {
+    var r: net.Reader = .{ .data = data };
+    const h = r.header() orelse return;
+
+    if (h.kind == .reject and h.token == 0xFFFF_FFFF) return reject(addr, h.code, .bad_version, 0);
+
+    const now_s = now();
+    var out: net.Writer = .{};
+
+    switch (h.kind) {
+        .hello => if (gate.hello(addr.addr, addr.port, &r, now_s, &out) == .reply) sendTo(udp, addr, out.bytes()),
+        .login => switch (gate.login_(addr.addr, addr.port, &r, now_s, wallTime(), &out)) {
+            .reply => sendTo(udp, addr, out.bytes()),
+            .go => |go| admit(addr, go),
+            .none => {},
+        },
+        .board => sendBoard(addr, &r, data.len),
+        .create, .join => {
+            if (h.kind == .create) _ = r.u8v() else _ = r.name();
+
+            reject(addr, h.code, .no_login, r.u32v());
+        },
+        else => deliver(addr, data),
+    }
+}
+
+fn deliver(addr: Addr, data: []u8) void {
     var r: net.Reader = .{ .data = data };
     const h = r.header() orelse return;
 
@@ -215,6 +308,14 @@ fn workerMessage(map: u8) void {
 
         if (n < 0) return;
 
+        if (auth_mod.Session.decode(buf[0..@intCast(n)])) |m| {
+            const s = m.session;
+
+            if (!accounts.addStats(m.account, s)) log("stats lost for account {d}: kills {d} deaths {d} headshots {d} streak {d} seconds {d}", .{ m.account, s.kills, s.deaths, s.headshots, s.best_streak, s.seconds });
+
+            continue;
+        }
+
         if (n >= 3 and buf[0] == 'x') {
             const code = std.mem.readInt(u16, buf[1..3], .little);
 
@@ -290,10 +391,37 @@ pub fn main(init: std.process.Init.Minimal) void {
 
         if (std.mem.eql(u8, arg, "--fill")) fill = std.fmt.parseInt(u8, args.next() orelse "", 10) catch fill;
 
+        if (std.mem.eql(u8, arg, "--data")) data_path = args.next() orelse data_path;
+
+        if (std.mem.eql(u8, arg, "--hashbench")) return auth_mod.benchHash();
+
+        if (std.mem.eql(u8, arg, "--backup")) {
+            const target = args.next() orelse return log("usage: --data DB --backup OUT", .{});
+
+            if (!auth_mod.backup(data_path, target)) {
+                log("backup failed", .{});
+                c._exit(1);
+            }
+
+            return log("backup written to {s}", .{target});
+        }
+
         if (std.mem.eql(u8, arg, "--probe")) return probe(args.next() orelse "127.0.0.1", port);
     }
 
     prng = std.Random.DefaultPrng.init(@intFromFloat(now() * 1e6));
+
+    if (c.getenv("BATTLE_DATA")) |env| {
+        if (std.mem.eql(u8, data_path, "battle.db")) data_path = std.mem.sliceTo(env, 0);
+    }
+
+    accounts = auth_mod.Auth.open(data_path) catch {
+        log("cannot open account database {s}", .{data_path});
+        c._exit(1);
+    };
+    gate = .{ .auth = accounts };
+    log("accounts in {s}", .{data_path});
+
     _ = signal(17, @ptrFromInt(1));
     _ = signal(13, @ptrFromInt(1));
 

@@ -13,6 +13,7 @@ const Vec3 = shared.math.Vec3;
 const pvs = @import("pvs.zig");
 const assets = @import("assets.zig");
 const occlude = @import("occlude.zig");
+const jobs = @import("jobs.zig");
 
 const glGenQueries = @import("glproc.zig").genQueries;
 const glBeginQuery = @import("glproc.zig").beginQuery;
@@ -68,8 +69,41 @@ var stage: [][16]f32 = &.{};
 var stream: [3][2]c_uint = @splat(@splat(0));
 var stream_frame: usize = 0;
 var batches: [kind_count * level_count]Batch = undefined;
-var pick_index: [4096]u32 = undefined;
-var pick_level: [4096]u8 = undefined;
+const Picks = struct {
+    index: []u32 = &.{},
+    level: []u8 = &.{},
+
+    fn alloc(gpa: std.mem.Allocator, total: usize) Picks {
+        const index = gpa.alloc(u32, total) catch return .{};
+        const level = gpa.alloc(u8, total) catch {
+            gpa.free(index);
+
+            return .{};
+        };
+
+        return .{ .index = index, .level = level };
+    }
+
+    fn free(list: *Picks, gpa: std.mem.Allocator) void {
+        gpa.free(list.index);
+        gpa.free(list.level);
+        list.* = .{};
+    }
+};
+
+const Pass = struct {
+    p: *Props,
+    eye: Vec3,
+    late: bool,
+    seen: ?usize,
+    occluder_reach: f32,
+};
+
+var picks: Picks = .{};
+var occluders: Picks = .{};
+var picked: [kind_count]u32 = @splat(0);
+var occluder_count: [kind_count]u32 = @splat(0);
+var level_counts: [kind_count][level_count]u32 = undefined;
 const max_cells = 256;
 var chosen: [kind_count][max_cells]u8 = undefined;
 
@@ -557,6 +591,8 @@ pub const Props = struct {
 
         gpa.free(stage);
         stage = &.{};
+        picks.free(gpa);
+        occluders.free(gpa);
 
         for (&stream) |*pair| {
             for (pair) |*vbo| {
@@ -669,6 +705,8 @@ pub const Props = struct {
         for (bounds) |b| total += b.spheres.len;
 
         stage = gpa.alloc([16]f32, total) catch &.{};
+        picks = Picks.alloc(gpa, total);
+        occluders = Picks.alloc(gpa, total);
 
         var next: u32 = 0;
 
@@ -897,50 +935,124 @@ pub const Props = struct {
         p.drawWhere(r, eye, forward, false, true);
     }
 
-    fn pickCells(p: *Props, eye: Vec3, occluder_reach: f32) void {
-        for (&p.slots, 0..) |*slot, i| {
-            const model = slot.model orelse continue;
-            const info = props.info(@fromBackingInt(@intCast(i)));
-            const bound = &bounds[i];
+    fn pickCells(pass: *const Pass, i: usize) void {
+        const slot = &pass.p.slots[i];
+        const bound = &bounds[i];
 
-            if (glassy(i) or bound.spheres.len == 0) continue;
+        occluder_count[i] = 0;
 
-            const limit = reach(info.group, false) * settings.view_dist;
-            const pixel_limit = gfx.pixelAngle() * min_pixels;
-            const lod_from = if (slot.lod != null) slot.size / (gfx.pixelAngle() * lod_pixels) else 1e9;
-            const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
+        const model = slot.model orelse return;
+        const info = props.info(@fromBackingInt(@intCast(i)));
 
-            for (cells, 0..) |c, ci| {
-                const d = c.center.sub(eye);
-                const flat = @sqrt(d.x * d.x + d.z * d.z) - c.radius;
+        if (glassy(i) or bound.spheres.len == 0) return;
 
-                chosen[i][ci] = 255;
+        const eye = pass.eye;
+        const limit = reach(info.group, false) * settings.view_dist;
+        const pixel_limit = gfx.pixelAngle() * min_pixels;
+        const lod_from = if (slot.lod != null) slot.size / (gfx.pixelAngle() * lod_pixels) else 1e9;
+        const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
+        const out_index = occluders.index[first_id[i]..][0..bound.spheres.len];
+        const out_level = occluders.level[first_id[i]..][0..bound.spheres.len];
+        var found: u32 = 0;
 
-                if (!(flat < limit and slot.size > pixel_limit * @max(flat, 1) and gfx.sphereVisible(c.bound, c.bound_radius) and pvs.visible(eye, c.bound, c.bound_radius))) continue;
+        for (cells, 0..) |c, ci| {
+            const d = c.center.sub(eye);
+            const flat = @sqrt(d.x * d.x + d.z * d.z) - c.radius;
 
-                const level = pickLevel(slot, flat, lod_from);
+            chosen[i][ci] = 255;
 
-                if (levelModel(slot, model, level) == null) continue;
+            if (!(flat < limit and slot.size > pixel_limit * @max(flat, 1) and gfx.sphereVisible(c.bound, c.bound_radius) and pvs.visible(eye, c.bound, c.bound_radius))) continue;
 
-                chosen[i][ci] = @intCast(level);
+            const level = pickLevel(slot, flat, lod_from);
 
-                if (bound.rects[level].len == 0) continue;
+            if (levelModel(slot, model, level) == null) continue;
 
-                for (c.start..c.start + c.count) |k| {
-                    const s = bound.spheres[k];
-                    const to = s.center.sub(eye);
+            chosen[i][ci] = @intCast(level);
 
-                    if (to.dot(to) > @min(s.radius * s.radius * 900, occluder_reach * occluder_reach) or !gfx.sphereVisible(s.center, s.radius)) continue;
+            if (bound.rects[level].len == 0) continue;
 
-                    occlude.add(bound.rects[level], &bound.flat[k]);
-                }
+            for (c.start..c.start + c.count) |k| {
+                const sp = bound.spheres[k];
+                const to = sp.center.sub(eye);
+
+                if (to.dot(to) > @min(sp.radius * sp.radius * 900, pass.occluder_reach * pass.occluder_reach) or !gfx.sphereVisible(sp.center, sp.radius)) continue;
+
+                out_index[found] = @intCast(k);
+                out_level[found] = @intCast(level);
+                found += 1;
             }
         }
+
+        occluder_count[i] = found;
+    }
+
+    fn pickInstances(pass: *const Pass, i: usize) void {
+        const slot = &pass.p.slots[i];
+        const bound = &bounds[i];
+
+        picked[i] = 0;
+        level_counts[i] = @splat(0);
+
+        const model = slot.model orelse return;
+        const info = props.info(@fromBackingInt(@intCast(i)));
+
+        if (glassy(i) or drawnLate(i) != pass.late or bound.spheres.len == 0) return;
+
+        const eye = pass.eye;
+        const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
+        const sway: f32 = switch (info.group) {
+            .tree => 1.0,
+            .bush => 0.8,
+            .ground => 0.6,
+            else => 0,
+        };
+        const bend = sway * @max(bound.max.y, 0) * 0.015;
+        const low = Vec3{ .x = bound.min.x - bend, .y = bound.min.y, .z = bound.min.z - bend };
+        const high = Vec3{ .x = bound.max.x + bend, .y = bound.max.y, .z = bound.max.z + bend };
+        const lod_from = if (slot.lod != null) slot.size / (gfx.pixelAngle() * lod_pixels) else 1e9;
+        const out_index = picks.index[first_id[i]..][0..bound.spheres.len];
+        const out_level = picks.level[first_id[i]..][0..bound.spheres.len];
+        var found: u32 = 0;
+
+        for (cells, 0..) |c, ci| {
+            if (chosen[i][ci] == 255) continue;
+
+            for (c.start..c.start + c.count) |k| {
+                const sp = bound.spheres[k];
+                var level: usize = chosen[i][ci];
+
+                if (slot.chain) {
+                    const d = sp.center.sub(eye);
+                    const flat = @sqrt(d.x * d.x + d.z * d.z) - sp.radius;
+
+                    if (flat > keep_near and slot.size < chain_min_pixels * gfx.pixelAngle() * flat) continue;
+
+                    level = pickLevel(slot, flat, lod_from);
+                }
+
+                if (levelModel(slot, model, level) == null or !gfx.sphereVisible(sp.center, sp.radius)) continue;
+
+                if (pass.seen) |sc| {
+                    if (!Seen.has(sc, first_id[i] + k)) continue;
+                }
+
+                if (occlude.hidden(low, high, &bound.flat[k])) continue;
+
+                out_index[found] = @intCast(k);
+                out_level[found] = @intCast(level);
+                level_counts[i][level] += 1;
+                found += 1;
+            }
+        }
+
+        picked[i] = found;
     }
 
     fn drawCulled(p: *Props, r: *gfx.Renderer, eye: Vec3, late: bool) void {
         var batch_n: usize = 0;
         var n: usize = 0;
+
+        if (picks.index.len < stage.len) return;
 
         if (!late) {
             const w: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferWidth()));
@@ -949,71 +1061,45 @@ pub const Props = struct {
             seen_cell = Seen.at(eye);
 
             occlude.begin(r.viewProjection(), eye, w / h);
-            p.pickCells(eye, if (seen_cell == null) 1e9 else near_occluders);
+
+            const cells_pass = Pass{ .p = p, .eye = eye, .late = late, .seen = seen_cell, .occluder_reach = if (seen_cell == null) 1e9 else near_occluders };
+
+            jobs.each(kind_count, &cells_pass, pickCells);
+
+            for (0..kind_count) |i| {
+                const base = first_id[i];
+
+                for (occluders.index[base..][0..occluder_count[i]], occluders.level[base..][0..occluder_count[i]]) |k, level| {
+                    occlude.push(bounds[i].rects[level], &bounds[i].flat[k]);
+                }
+            }
+
+            occlude.flush();
         }
+
+        const pass = Pass{ .p = p, .eye = eye, .late = late, .seen = seen_cell, .occluder_reach = 0 };
+
+        jobs.each(kind_count, &pass, pickInstances);
 
         for (&p.slots, 0..) |*slot, i| {
             const model = slot.model orelse continue;
-            const info = props.info(@fromBackingInt(@intCast(i)));
             const bound = &bounds[i];
 
             if (glassy(i) or drawnLate(i) != late or bound.spheres.len == 0) continue;
 
-            const cells = slot.cells[0..@min(slot.cells.len, max_cells)];
-            const sway: f32 = switch (info.group) {
-                .tree => 1.0,
-                .bush => 0.8,
-                .ground => 0.6,
-                else => 0,
-            };
-            const bend = sway * @max(bound.max.y, 0) * 0.015;
-            const low = Vec3{ .x = bound.min.x - bend, .y = bound.min.y, .z = bound.min.z - bend };
-            const high = Vec3{ .x = bound.max.x + bend, .y = bound.max.y, .z = bound.max.z + bend };
-
             tri_count[i] = 0;
 
-            const lod_from = if (slot.lod != null) slot.size / (gfx.pixelAngle() * lod_pixels) else 1e9;
-            var counts: [level_count]u32 = @splat(0);
-            var picked: usize = 0;
-
-            for (cells, 0..) |c, ci| {
-                if (chosen[i][ci] == 255) continue;
-
-                for (c.start..c.start + c.count) |k| {
-                    const s = bound.spheres[k];
-                    var level: usize = chosen[i][ci];
-
-                    if (slot.chain) {
-                        const d = s.center.sub(eye);
-                        const flat = @sqrt(d.x * d.x + d.z * d.z) - s.radius;
-
-                        if (flat > keep_near and slot.size < chain_min_pixels * gfx.pixelAngle() * flat) continue;
-
-                        level = pickLevel(slot, flat, lod_from);
-                    }
-
-                    if (picked >= pick_index.len or levelModel(slot, model, level) == null or !gfx.sphereVisible(s.center, s.radius)) continue;
-
-                    if (seen_cell) |sc| {
-                        if (!Seen.has(sc, first_id[i] + k)) continue;
-                    }
-
-                    if (occlude.hidden(low, high, &bound.flat[k])) continue;
-
-                    pick_index[picked] = @intCast(k);
-                    pick_level[picked] = @intCast(level);
-                    counts[level] += 1;
-                    picked += 1;
-                }
-            }
+            const base = first_id[i];
+            const kind_index = picks.index[base..][0..picked[i]];
+            const kind_level = picks.level[base..][0..picked[i]];
 
             for (0..level_count) |level| {
-                if (counts[level] == 0) continue;
+                if (level_counts[i][level] == 0) continue;
 
                 const m = levelModel(slot, model, level) orelse continue;
                 const start = n;
 
-                for (pick_index[0..picked], pick_level[0..picked]) |k, l| {
+                for (kind_index, kind_level) |k, l| {
                     if (l != level or n >= stage.len) continue;
 
                     stage[n] = bound.flat[k];

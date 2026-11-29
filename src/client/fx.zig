@@ -341,25 +341,13 @@ fn streak(fx: Fx, v: View, a: Vec3, b: Vec3, width: f32, col: [3]f32, alpha: f32
 }
 
 fn tracer(fx: Fx, v: View, t: game_mod.Tracer) void {
-    const total: f32 = if (t.flame) 0.12 else 0.07;
-    const k = 1 - std.math.clamp(t.life / total, 0, 1);
+    const k = 1 - std.math.clamp(t.life / 0.07, 0, 1);
     const d = t.to.sub(t.from);
     const len = d.length();
 
     if (len < 0.01) return;
 
     const way = d.scale(1 / len);
-
-    if (t.flame) {
-        for (0..6) |i| {
-            const fi: f32 = @floatFromInt(i);
-            const at = t.from.add(way.scale(len * (0.1 + fi * 0.15) * (0.4 + k)));
-
-            sprite(fx, v, at, 0.5 + fi * 0.18, ramp(0.15 + fi * 0.12), (1 - k) * 0.8);
-        }
-
-        return;
-    }
 
     const head = @min(len, len * (k * 1.6 + 0.05));
     const tail = @max(0, head - @min(3.5, len * 0.5));

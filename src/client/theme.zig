@@ -26,6 +26,8 @@ pub const leaf = rgba(86, 160, 82, 255);
 pub const moss = rgba(48, 104, 56, 255);
 pub const brick = rgba(206, 64, 52, 255);
 pub const clay = rgba(138, 36, 34, 255);
+pub const silver = rgba(196, 204, 214, 255);
+pub const bronze = rgba(204, 132, 74, 255);
 
 pub const Tone = struct {
     face: rl.Color,
@@ -45,7 +47,8 @@ pub const tones = struct {
 };
 
 const semi_data = @embedFile("assets/BarlowCondensed-SemiBold.ttf");
-const bold_data = @embedFile("assets/BarlowCondensed-Bold.ttf");
+const display_data = @embedFile("assets/RussoOne-Regular.ttf");
+const logo_data = @embedFile("assets/BlackOpsOne-Regular.ttf");
 const display_set = blk: {
     var set: [37]c_int = undefined;
 
@@ -57,7 +60,7 @@ const display_set = blk: {
 const cell: usize = 128;
 const sheet_cols: usize = 4;
 
-pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron };
+pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh };
 
 const icon_count = @typeInfo(Icon).@"enum".field_names.len;
 const sheet_rows = (icon_count + sheet_cols - 1) / sheet_cols;
@@ -236,6 +239,63 @@ fn glyph(which: Icon, p: P) f32 {
             return @max(@min(roof, walls), -box(p, 52, 76, 76, 116, 4));
         },
         .check => return @min(line(p, 28, 66, 52, 92, 11), line(p, 52, 92, 102, 38, 11)),
+        .rank => {
+            const shield = poly(p, &.{ .{ 22, 16 }, .{ 106, 16 }, .{ 106, 60 }, .{ 96, 84 }, .{ 64, 114 }, .{ 32, 84 }, .{ 22, 60 } }, 4);
+            const upper = @min(line(p, 42, 42, 64, 60, 8), line(p, 64, 60, 86, 42, 8));
+            const lower = @min(line(p, 42, 68, 64, 86, 8), line(p, 64, 86, 86, 68, 8));
+
+            return @max(shield, -@min(upper, lower));
+        },
+        .shield => return poly(p, &.{ .{ 16, 12 }, .{ 112, 12 }, .{ 112, 62 }, .{ 101, 88 }, .{ 64, 118 }, .{ 27, 88 }, .{ 16, 62 } }, 6),
+        .crosshair => {
+            var d = @abs(circle(p, 64, 64, 38)) - 8;
+
+            d = @min(d, line(p, 64, 10, 64, 38, 7));
+            d = @min(d, line(p, 64, 90, 64, 118, 7));
+            d = @min(d, line(p, 10, 64, 38, 64, 7));
+            d = @min(d, line(p, 90, 64, 118, 64, 7));
+
+            return @min(d, circle(p, 64, 64, 9));
+        },
+        .target => return @min(@min(@abs(circle(p, 64, 64, 48)) - 8, @abs(circle(p, 64, 64, 26)) - 8), circle(p, 64, 64, 9)),
+        .ratio => return @min(@min(circle(p, 38, 38, 15), circle(p, 90, 90, 15)), line(p, 96, 22, 32, 106, 8)),
+        .heart => {
+            const shape = @min(@min(circle(p, 44, 50, 27), circle(p, 84, 50, 27)), poly(p, &.{ .{ 20, 62 }, .{ 108, 62 }, .{ 64, 108 } }, 4));
+            const crack = @min(@min(line(p, 66, 26, 56, 56, 4), line(p, 56, 56, 72, 72, 4)), line(p, 72, 72, 62, 100, 4));
+
+            return @max(shape, -crack);
+        },
+        .clock => return @min(@min(@abs(circle(p, 64, 64, 46)) - 9, line(p, 64, 64, 64, 34, 7)), line(p, 64, 64, 86, 76, 7)),
+        .flame => {
+            const outer = @min(circle(p, 64, 82, 32), poly(p, &.{ .{ 33, 80 }, .{ 58, 10 }, .{ 76, 44 }, .{ 88, 30 }, .{ 95, 80 } }, 2));
+
+            return @max(outer, -@min(circle(p, 64, 92, 13), poly(p, &.{ .{ 52, 92 }, .{ 64, 60 }, .{ 76, 92 } }, 0)));
+        },
+        .star => return poly(p, &.{ .{ 64, 10 }, .{ 78, 49 }, .{ 119, 50 }, .{ 87, 75 }, .{ 98, 115 }, .{ 64, 92 }, .{ 30, 115 }, .{ 41, 75 }, .{ 9, 50 }, .{ 50, 49 } }, 3),
+        .trophy => {
+            const cup = @max(circle(p, 64, 30, 38), 14 - p.y);
+            const handles = @max(@min(@abs(circle(p, 30, 38, 15)) - 6, @abs(circle(p, 98, 38, 15)) - 6), -@abs(p.x - 64) + 26);
+            const stem = box(p, 56, 64, 72, 96, 2);
+            const base = box(p, 36, 94, 92, 114, 6);
+
+            return @min(@min(cup, handles), @min(stem, base));
+        },
+        .calendar => {
+            const frame = @max(box(p, 16, 26, 112, 112, 12), -box(p, 30, 54, 98, 98, 4));
+            const rings = @min(line(p, 42, 14, 42, 34, 7), line(p, 86, 14, 86, 34, 7));
+
+            return @min(@min(frame, rings), box(p, 40, 64, 60, 84, 3));
+        },
+        .refresh => {
+            const dx = p.x - 64;
+            const dy = p.y - 64;
+            const ring = @abs(@sqrt(dx * dx + dy * dy) - 40) - 9;
+            const gap = @max(4 - dx, dy);
+            const head = poly(p, &.{ .{ 60, 6 }, .{ 92, 24 }, .{ 60, 42 } }, 3);
+
+            return @min(@max(ring, -gap), head);
+        },
+        .hexagon => return poly(p, &.{ .{ 64, 10 }, .{ 113, 37 }, .{ 113, 91 }, .{ 64, 118 }, .{ 15, 91 }, .{ 15, 37 } }, 6),
     }
 }
 
@@ -272,7 +332,7 @@ pub fn init() void {
 
     ready = true;
     body = load(semi_data, 96, null);
-    heavy = load(bold_data, 144, null);
+    heavy = load(display_data, 144, null);
     disc = makeCorner(false);
     hollow = makeCorner(true);
     sheet = makeSheet();
@@ -287,7 +347,7 @@ pub fn displayFont(px: f32) rl.Font {
         rl.UnloadFont(f);
     }
 
-    display = load(bold_data, want, &display_set);
+    display = load(logo_data, want, &display_set);
     display_px = want;
 
     return display.?;
@@ -678,7 +738,7 @@ pub fn round(r: rl.Rectangle, radius: f32, color: rl.Color) void {
     const y0 = @round(r.y);
     const x3 = @round(r.x + r.width);
     const y3 = @round(r.y + r.height);
-    const k = @round(@max(0, @min(radius, @min(x3 - x0, y3 - y0) / 2)));
+    const k = @max(0, @min(@round(radius), @floor(@min(x3 - x0, y3 - y0) / 2)));
     const x1 = x0 + k;
     const x2 = x3 - k;
     const y1 = y0 + k;

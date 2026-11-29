@@ -277,7 +277,9 @@ fn crowded() bool {
 fn free(x: f32, z: f32) bool {
     const y = shared.terrain.height(x, z);
 
-    for (shared.world.pieces) |p| {
+    var near = shared.grid.rect(shared.world.pieces, shared.geom.Rect.around(.{ .x = x, .z = z }, 0.5));
+
+    while (near.next()) |p| {
         const b = p.shape.bounds();
 
         if (x > b.min.x - 0.5 and x < b.max.x + 0.5 and z > b.min.z - 0.5 and z < b.max.z + 0.5 and y + 1.7 > b.min.y and y + 0.4 < b.max.y) return false;

@@ -1,6 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
+const jobs = @import("jobs.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -546,7 +547,41 @@ fn hull(points: [][2]f32, out: *[40][2]f32) usize {
     return n - 1;
 }
 
+const Rows = struct { first: usize, last: usize };
+
+const Queued = struct { boxes: []const Box, m: *const [16]f32 };
+
+const max_queued = 2048;
+var queued: [max_queued]Queued = undefined;
+var queued_n: usize = 0;
+
 pub fn add(boxes: []const Box, m: *const [16]f32) void {
+    draw(boxes, m, .{ .first = 0, .last = height });
+}
+
+pub fn push(boxes: []const Box, m: *const [16]f32) void {
+    if (queued_n == max_queued) return add(boxes, m);
+
+    queued[queued_n] = .{ .boxes = boxes, .m = m };
+    queued_n += 1;
+}
+
+pub fn flush() void {
+    if (queued_n == 0) return;
+
+    const bands = jobs.threads() * 3;
+
+    jobs.each(bands, &bands, drawBand);
+    queued_n = 0;
+}
+
+fn drawBand(bands: *const usize, band: usize) void {
+    const rows = Rows{ .first = height * band / bands.*, .last = height * (band + 1) / bands.* };
+
+    for (queued[0..queued_n]) |q| draw(q.boxes, q.m, rows);
+}
+
+fn draw(boxes: []const Box, m: *const [16]f32, rows: Rows) void {
     const w2: f32 = @as(f32, width) / 2;
     const h2: f32 = @as(f32, @floatFromInt(height)) / 2;
 
@@ -603,11 +638,11 @@ pub fn add(boxes: []const Box, m: *const [16]f32) void {
         var ring: [40][2]f32 = undefined;
         const n = hull(points[0..used], &ring);
 
-        fill(ring[0..n], far);
+        fill(ring[0..n], far, rows);
     }
 }
 
-fn fill(poly: []const [2]f32, value: f32) void {
+fn fill(poly: []const [2]f32, value: f32, rows: Rows) void {
     const n = poly.len;
 
     if (n < 3) return;
@@ -629,7 +664,12 @@ fn fill(poly: []const [2]f32, value: f32) void {
 
     if (x1 - x0 < 2 or y1 < y0 + 2) return;
 
-    for (y0..y1) |y| {
+    const top = @max(y0, rows.first);
+    const bottom = @min(y1, rows.last);
+
+    if (bottom <= top) return;
+
+    for (top..bottom) |y| {
         var from = x0;
         var to = x1;
         const fy: f32 = @floatFromInt(y);

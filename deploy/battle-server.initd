@@ -17,5 +17,6 @@ depend() {
 }
 
 start_pre() {
+	checkpath --directory --owner battle:battle --mode 0750 /var/lib/battle
 	checkpath --file --owner battle:battle --mode 0644 /var/log/battle-server.log
 }

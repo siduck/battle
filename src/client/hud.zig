@@ -261,12 +261,6 @@ fn crosshair(g: Game, cx: f32, cy: f32, u: f32) void {
         }
     }
 
-    if (spec.charge > 0 and a.charge > 0) {
-        const f = a.charge / spec.charge;
-
-        rl.DrawRing(v2(cx, cy), 24 * u, 29 * u, -90, -90 + 360 * f, 48, if (f >= 1) ui.yellow else ui.white);
-    }
-
     if (spec.spinup > 0 and a.spin > 0 and a.spin < spec.spinup) {
         rl.DrawRing(v2(cx, cy), 24 * u, 28 * u, -90, -90 + 360 * a.spin / spec.spinup, 48, ui.orange);
     }
@@ -300,7 +294,7 @@ pub fn dockBase(w: f32, h: f32, u: f32) f32 {
 fn dock(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     const l = touch.layout(w, h);
     const hp = print(buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
-    const health = ui.width(font, hp, 44 * u) + 222 * u;
+    const health = ui.width(theme.heavy, hp, 44 * u) + 222 * u;
     const ammo_w = if (l.armed) compactWidth(g, font, u, buf) + 28 * u else 0;
     const space = if (l.armed) 8 * u else 0;
     const left = w / 2 - (health + space + ammo_w) / 2;
@@ -322,7 +316,7 @@ fn vitals(g: Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8) void {
     const low = frac < 0.3;
     const hp = print(buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
     const size = 44 * u;
-    const nw = ui.width(font, hp, size);
+    const nw = ui.width(theme.heavy, hp, size);
     const bar_x = x + nw + 14 * u;
     const bar_w = 180 * u;
     const bar_h = 5 * u;
@@ -334,7 +328,7 @@ fn vitals(g: Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8) void {
     var i: f32 = 0;
 
     ui.card(x - 14 * u, base - size - 8 * u, nw + bar_w + 42 * u, size + 18 * u, 0.85);
-    ui.text(font, hp, x, base - size + 2 * u, size, fill_color);
+    ui.text(theme.heavy, hp, x, base - size + 2 * u, size, fill_color);
 
     while (i < segs) : (i += 1) {
         const sx = bar_x + i * (seg_w + gap);
@@ -423,7 +417,7 @@ fn compactWidth(g: Game, font: rl.Font, u: f32, buf: []u8) f32 {
     if (spec.mag == 0) return ui.capsWidth(font, print(buf, "{s}", .{spec.name}), 14 * u) + 12 * u;
 
     const reserve = ui.width(font, print(buf, "{d}", .{cur.reserve}), 22 * u);
-    const mag = ui.width(font, print(buf, "{d}", .{cur.mag}), 48 * u);
+    const mag = ui.width(theme.heavy, print(buf, "{d}", .{cur.mag}), 48 * u);
 
     return reserve + mag + 20 * u;
 }
@@ -452,9 +446,9 @@ fn ammoCompact(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8)
     rl.DrawRectangleRec(.{ .x = sep_x, .y = middle - 13 * u, .width = 1.5 * u, .height = 26 * u }, ui.fade(ui.white, 0.3));
 
     const mag = print(buf, "{d}", .{cur.mag});
-    const mw = ui.width(font, mag, 48 * u);
+    const mw = ui.width(theme.heavy, mag, 48 * u);
 
-    ui.text(font, mag, sep_x - 10 * u - mw, middle - 25 * u, 48 * u, if (cur.mag == 0) ui.red else ui.white);
+    ui.text(theme.heavy, mag, sep_x - 10 * u - mw, middle - 25 * u, 48 * u, if (cur.mag == 0) ui.red else ui.white);
 }
 
 fn ammoWidth(g: Game, font: rl.Font, u: f32, buf: []u8) f32 {
@@ -494,9 +488,9 @@ fn ammo(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
 
         const mag = print(buf, "{d}", .{cur.mag});
         const msize = 48 * u;
-        const mw = ui.width(font, mag, msize);
+        const mw = ui.width(theme.heavy, mag, msize);
 
-        ui.text(font, mag, sep_x - 10 * u - mw, base - msize - 2 * u, msize, if (cur.mag == 0) ui.red else ui.white);
+        ui.text(theme.heavy, mag, sep_x - 10 * u - mw, base - msize - 2 * u, msize, if (cur.mag == 0) ui.red else ui.white);
     }
 
     const name = print(buf, "{s}", .{spec.name});

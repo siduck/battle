@@ -9,6 +9,7 @@ const game_mod = @import("game.zig");
 const render = @import("render.zig");
 const models_mod = @import("models.zig");
 const gunart = @import("gunart.zig");
+const jobs = @import("jobs.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
@@ -331,13 +332,56 @@ fn pick(b: game_mod.Bot) Clip {
     return .idle;
 }
 
+const max_bones = 56;
+
+const Pose = struct {
+    bones: [max_bones]rl.Matrix,
+    current: [max_bones]rl.Transform,
+};
+
+var poses: [16]Pose = undefined;
+
+const Posing = struct {
+    rig: *const Rig,
+    tracks: []const Track,
+};
+
+fn gpuSkinned(rig: *const Rig) bool {
+    if (rig.model.skeleton.boneCount > max_bones) return false;
+
+    for (rig.model.materials[0..@intCast(rig.model.materialCount)]) |m| {
+        if (m.shader.locs == null or m.shader.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEIDS)] == -1) return false;
+    }
+
+    return true;
+}
+
+fn posedModel(rig: *const Rig, n: usize) rl.Model {
+    var model = rig.model;
+
+    model.boneMatrices = &poses[n].bones;
+    model.currentPose = &poses[n].current;
+
+    return model;
+}
+
+fn pose(job: *const Posing, n: usize) void {
+    const rig = job.rig;
+    const track = job.tracks[n];
+
+    rl.UpdateModelAnimationEx(posedModel(rig, n), rig.anim(track.prev), rig.frame(track.prev, track.prev_time), rig.anim(track.clip), rig.frame(track.clip, track.time), track.blend);
+}
+
 pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, g: game_mod.Game, alpha: f32, dt: f32) void {
     if (!rig.ok) return;
 
     const eye = g.view().eye;
+    var shown: [poses.len]usize = undefined;
+    var shown_tracks: [poses.len]Track = undefined;
+    var count: usize = 0;
 
     for (g.bots.items, 0..) |b, i| {
-        if (!b.active or b.riding) continue;
+        if (!b.active or b.riding or count == poses.len) continue;
 
         if (r.phase == .main and b.body.pos.sub(eye).length() > 4) {
             const mid = b.body.pos.add(.{ .y = 1 });
@@ -363,21 +407,36 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             track.blend = @min(1, track.blend + dt / blend_time);
         }
 
+        shown[count] = i;
+        shown_tracks[count] = track.*;
+        count += 1;
+    }
+
+    const parallel = gpuSkinned(rig);
+
+    if (parallel) jobs.each(count, &Posing{ .rig = rig, .tracks = shown_tracks[0..count] }, pose);
+
+    for (shown[0..count], shown_tracks[0..count], 0..) |i, track, n| {
+        const b = g.bots.items[i];
         const pos = b.prev.lerp(b.body.pos, alpha).add(.{ .y = if (b.dead > 4) -(b.dead - 4) * 0.6 else 0 });
         const basis = Basis.yawed(b.yaw);
         const world = mesh.transform(pos, basis, scale);
 
-        rl.UpdateModelAnimationEx(rig.model, rig.anim(track.prev), rig.frame(track.prev, track.prev_time), rig.anim(track.clip), rig.frame(track.clip, track.time), track.blend);
-        r.drawModel(rig.model, world);
+        if (parallel) {
+            r.drawModel(posedModel(rig, n), world);
+        } else {
+            rl.UpdateModelAnimationEx(rig.model, rig.anim(track.prev), rig.frame(track.prev, track.prev_time), rig.anim(track.clip), rig.frame(track.clip, track.time), track.blend);
+            r.drawModel(rig.model, world);
+        }
 
         const place = struct {
             fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
                 return p.add(bs.x.scale(local.x * scale)).add(bs.y.scale(local.y * scale)).add(bs.z.scale(local.z * scale));
             }
         }.at;
-        const head = place(pos, basis, rig.posed(track.*, rig.bones.head));
-        const chest = place(pos, basis, rig.posed(track.*, rig.bones.chest));
-        const hand = place(pos, basis, rig.posed(track.*, rig.bones.hand));
+        const head = place(pos, basis, rig.posed(track, rig.bones.head));
+        const chest = place(pos, basis, rig.posed(track, rig.bones.chest));
+        const hand = place(pos, basis, rig.posed(track, rig.bones.hand));
 
         if (!rig.gear) {
             r.draw(kit.helmet, mesh.transform(head.add(.{ .y = 0.06 }), basis, 1), true);
@@ -395,7 +454,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                 continue;
             }
 
-            render.drawGunBare(r, models, arts, b.weapon, hand.add(aim.scale(0.12)), gun_basis, 1);
+            render.drawGunBare(r, models, arts, b.weapon, hand.sub(aim.scale(render.gripDepth(arts, b.weapon))), gun_basis, 1);
         }
     }
 }
@@ -589,5 +648,5 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
 
     const point = toWorld(basis, qrot(qmul(qaxis(0, 1, 0, rig.aim_yaw), qaxis(1, 0, 0, -rig.aim_pitch)), .{ .x = 0, .y = 0, .z = 1 })).normalize();
 
-    render.drawGunBare(r, models, arts, weapon, hand.add(point.scale(0.12)), Basis.facing(point), 1);
+    render.drawGunBare(r, models, arts, weapon, hand.sub(point.scale(render.gripDepth(arts, weapon))), Basis.facing(point), 1);
 }

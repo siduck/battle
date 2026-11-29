@@ -667,6 +667,12 @@ pub fn pixelAngle() f32 {
     return pixel_angle;
 }
 
+pub fn pixelSize(c: Vec3, size: f32) f32 {
+    const d = c.sub(cull_eye).length();
+
+    return size / (@max(d, 0.01) * pixel_angle);
+}
+
 pub fn cullOff() void {
     cull_on = false;
 }

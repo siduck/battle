@@ -25,6 +25,7 @@ pub var stick_sens: f32 = 1;
 pub var aim_assist: f32 = 1;
 pub var deadzone: f32 = 0.12;
 pub var vibration = true;
+pub var head_bob = false;
 
 pub var preset: Preset = .high;
 pub var shadows: u8 = if (assets.mobile) 0 else 0;
@@ -115,6 +116,7 @@ pub fn reset() void {
     aim_assist = 1;
     deadzone = 0.12;
     vibration = true;
+    head_bob = false;
     msaa = true;
     vsync = true;
     fullscreen = false;
@@ -173,7 +175,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, s: *[16]u8 },
 };
 
-fn fields() [28]Field {
+fn fields() [29]Field {
     return .{
         .{ .name = "master", .ptr = .{ .f = &master } },
         .{ .name = "sfx", .ptr = .{ .f = &sfx } },
@@ -189,6 +191,7 @@ fn fields() [28]Field {
         .{ .name = "aim_assist", .ptr = .{ .f = &aim_assist } },
         .{ .name = "deadzone", .ptr = .{ .f = &deadzone } },
         .{ .name = "vibration", .ptr = .{ .b = &vibration } },
+        .{ .name = "head_bob", .ptr = .{ .b = &head_bob } },
         .{ .name = "shadows", .ptr = .{ .u = &shadows } },
         .{ .name = "effects", .ptr = .{ .u = &effects } },
         .{ .name = "msaa", .ptr = .{ .b = &msaa } },

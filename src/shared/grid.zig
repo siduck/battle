@@ -18,9 +18,17 @@ var nz: usize = 0;
 var starts: []u32 = &.{};
 var items: []u32 = &.{};
 var big: []u32 = &.{};
-var stamp: []u32 = &.{};
-var query_id: u32 = 0;
-var out: [cap]u32 = undefined;
+var piece_count: usize = 0;
+var generation: u32 = 0;
+
+const Scratch = struct {
+    stamp: []u32 = &.{},
+    out: []u32 = &.{},
+    query_id: u32 = 0,
+    generation: u32 = 0,
+};
+
+threadlocal var scratch: Scratch = .{};
 
 const gpa = std.heap.page_allocator;
 
@@ -36,11 +44,9 @@ fn release() void {
     gpa.free(starts);
     gpa.free(items);
     gpa.free(big);
-    gpa.free(stamp);
     starts = &.{};
     items = &.{};
     big = &.{};
-    stamp = &.{};
 }
 
 pub fn reset() void {
@@ -55,6 +61,7 @@ fn build(pieces: []const map.Piece) void {
     built_ptr = @intFromPtr(pieces.ptr);
     built_len = pieces.len;
     usable = false;
+    generation +%= 1;
 
     if (pieces.len < 64) return;
 
@@ -103,8 +110,7 @@ fn build(pieces: []const map.Piece) void {
 
     items = gpa.alloc(u32, counts[counts.len - 1]) catch return gpa.free(counts);
     big = gpa.alloc(u32, big_count) catch return gpa.free(counts);
-    stamp = gpa.alloc(u32, pieces.len) catch return gpa.free(counts);
-    @memset(stamp, 0);
+    piece_count = pieces.len;
     starts = counts;
 
     const fill = gpa.alloc(u32, nx * nz) catch return;
@@ -140,7 +146,28 @@ fn build(pieces: []const map.Piece) void {
 fn ready(pieces: []const map.Piece) bool {
     if (@intFromPtr(pieces.ptr) != built_ptr or pieces.len != built_len) build(pieces);
 
-    return usable;
+    return usable and own();
+}
+
+pub fn prepare(pieces: []const map.Piece) void {
+    _ = ready(pieces);
+}
+
+fn own() bool {
+    const s = &scratch;
+
+    if (s.generation == generation and s.stamp.len == piece_count and s.out.len == cap) return true;
+
+    gpa.free(s.stamp);
+    s.stamp = gpa.alloc(u32, piece_count) catch &.{};
+
+    if (s.out.len != cap) s.out = gpa.alloc(u32, cap) catch &.{};
+
+    @memset(s.stamp, 0);
+    s.query_id = 0;
+    s.generation = generation;
+
+    return s.stamp.len == piece_count and s.out.len == cap;
 }
 
 const Gather = struct {
@@ -148,7 +175,9 @@ const Gather = struct {
     full: bool = false,
 
     fn add(g: *Gather, i: u32) void {
-        if (stamp[i] == query_id) return;
+        const s = &scratch;
+
+        if (s.stamp[i] == s.query_id) return;
 
         if (g.n == cap) {
             g.full = true;
@@ -156,8 +185,8 @@ const Gather = struct {
             return;
         }
 
-        stamp[i] = query_id;
-        out[g.n] = i;
+        s.stamp[i] = s.query_id;
+        s.out[g.n] = i;
         g.n += 1;
     }
 
@@ -176,11 +205,13 @@ const Gather = struct {
 };
 
 fn begin() Gather {
-    query_id +%= 1;
+    const s = &scratch;
 
-    if (query_id == 0) {
-        @memset(stamp, 0);
-        query_id = 1;
+    s.query_id +%= 1;
+
+    if (s.query_id == 0) {
+        @memset(s.stamp, 0);
+        s.query_id = 1;
     }
 
     var g: Gather = .{};
@@ -221,7 +252,7 @@ pub fn rect(pieces: []const map.Piece, f: geom.Rect) Near {
 
     if (g.full) return .{ .pieces = pieces, .idx = null };
 
-    return .{ .pieces = pieces, .idx = out[0..g.n] };
+    return .{ .pieces = pieces, .idx = scratch.out[0..g.n] };
 }
 
 pub fn ray(pieces: []const map.Piece, origin: Vec3, dir: Vec3, len: f32) Near {
@@ -240,5 +271,5 @@ pub fn ray(pieces: []const map.Piece, origin: Vec3, dir: Vec3, len: f32) Near {
         if (g.full) return .{ .pieces = pieces, .idx = null };
     }
 
-    return .{ .pieces = pieces, .idx = out[0..g.n] };
+    return .{ .pieces = pieces, .idx = scratch.out[0..g.n] };
 }

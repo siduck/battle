@@ -1,6 +1,7 @@
 const std = @import("std");
 const shared = @import("shared");
 const server = @import("main.zig");
+const auth = @import("auth.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -36,6 +37,7 @@ const Ent = struct {
     bot: bool = false,
     spawned: bool = false,
     name: [net.name_len]u8 = @splat(0),
+    acct: u32 = 0,
     addr: Addr = undefined,
     token: u32 = 0,
     nonce: u32 = 0,
@@ -51,10 +53,14 @@ const Ent = struct {
     alive: bool = true,
     dead_t: f32 = 0,
     since_hurt: f32 = 10,
-    kills: u8 = 0,
-    deaths: u8 = 0,
+    kills: u32 = 0,
+    deaths: u32 = 0,
+    headshots: u32 = 0,
+    streak: u32 = 0,
+    best_streak: u32 = 0,
     attacker: u8 = net.none,
     warp: u8 = 0,
+    joined_at: f64 = 0,
     seen_at: f64 = 0,
     input_at: f64 = 0,
     echo: u32 = 0,
@@ -258,7 +264,7 @@ const Room = struct {
         return a.pos.lerp(b.pos, k);
     }
 
-    fn damage(r: *Room, slot: usize, amount: f32, from: u8) void {
+    fn damage(r: *Room, slot: usize, amount: f32, from: u8, head: bool) void {
         const e = &r.ents[slot];
 
         if (!e.used or !e.alive or !e.spawned) return;
@@ -274,9 +280,18 @@ const Room = struct {
         e.hp = 0;
         e.alive = false;
         e.dead_t = if (e.bot) 4 else net.respawn_s;
-        e.deaths +%= 1;
+        e.deaths +|= 1;
+        e.streak = 0;
 
-        if (from < r.ents.len and from != slot and r.ents[from].used) r.ents[from].kills +%= 1;
+        if (from < r.ents.len and from != slot and r.ents[from].used) {
+            const k = &r.ents[from];
+
+            k.kills +|= 1;
+            k.streak +|= 1;
+            k.best_streak = @max(k.best_streak, k.streak);
+
+            if (head) k.headshots +|= 1;
+        }
 
         var a: [net.name_len]u8 = @splat(0);
 
@@ -336,7 +351,9 @@ const Room = struct {
 
             if (r.validHit(slot, h)) {
                 r.hits_ok += 1;
-                r.damage(h.target, if (h.head and !h.splash) @max(h.amount, r.ents[h.target].hp) else h.amount, @intCast(slot));
+                const head = h.head and !h.splash;
+
+                r.damage(h.target, if (head) @max(h.amount, r.ents[h.target].hp) else h.amount, @intCast(slot), head);
             } else {
                 r.hits_bad += 1;
             }
@@ -397,17 +414,19 @@ const Room = struct {
         e.shots = in.shots;
     }
 
-    fn join(r: *Room, addr: Addr, name: [net.name_len]u8, nonce: u32, now: f64) ?usize {
+    fn join(r: *Room, addr: Addr, name: [net.name_len]u8, acct: u32, nonce: u32, now: f64) ?usize {
         for (r.ents, 0..) |e, i| {
             if (e.used and !e.bot and e.nonce == nonce and e.addr.addr == addr.addr and e.addr.port == addr.port) return i;
         }
+
+        if (acct != 0) evict(acct);
 
         if (r.humans() >= net.max_humans) return null;
 
         if (r.free() == null) r.removeBot();
 
         const slot = r.free() orelse return null;
-        var e: Ent = .{ .used = true, .addr = addr, .nonce = nonce, .seen_at = now, .input_at = now, .name = name, .token = r.prng.random().int(u32) | 1 };
+        var e: Ent = .{ .used = true, .addr = addr, .nonce = nonce, .acct = acct, .joined_at = now, .seen_at = now, .input_at = now, .name = name, .token = r.prng.random().int(u32) | 1 };
 
         if (e.name[0] == 0) e.name = net.nameOf("Player");
 
@@ -445,6 +464,7 @@ const Room = struct {
 
             if (!e.bot and now - e.seen_at > human_timeout) {
                 server.log("room {d}: {s} timed out", .{ r.code, net.nameSlice(&e.name) });
+                reportStats(e.*);
                 e.* = .{};
                 r.balance();
 
@@ -573,7 +593,7 @@ const Room = struct {
         b.grounded = b.body.grounded;
 
         if (b.pos.y < movement.kill_y) {
-            r.damage(slot, 1e6, @intCast(slot));
+            r.damage(slot, 1e6, @intCast(slot), false);
 
             return;
         }
@@ -619,7 +639,7 @@ const Room = struct {
             const along = std.math.clamp(aim_at.sub(eye).dot(shot_dir), 0, reach);
             const closest = eye.add(shot_dir.scale(along));
 
-            if (closest.distance(aim_at) < 0.5 and along < reach) r.damage(t, spec.damage * 0.3, @intCast(slot));
+            if (closest.distance(aim_at) < 0.5 and along < reach) r.damage(t, spec.damage * 0.3, @intCast(slot), false);
         }
     }
 
@@ -647,8 +667,8 @@ const Room = struct {
                 .hp = @intFromFloat(@ceil(std.math.clamp(e.hp, 0, 255))),
                 .weapon = e.weapon,
                 .shots = e.shots,
-                .kills = e.kills,
-                .deaths = e.deaths,
+                .kills = @truncate(e.kills),
+                .deaths = @truncate(e.deaths),
                 .attacker = e.attacker,
                 .warp = e.warp,
                 .ride = e.ride,
@@ -756,7 +776,7 @@ fn botWeapon(r: *Room) u8 {
         const i = r.prng.random().uintLessThan(u8, @intCast(weapons.specs.len));
         const s = weapons.specs[i];
 
-        if (s.fire == .hitscan and !s.flame and !weapons.isMelee(s) and s.charge == 0 and s.spinup == 0) return i;
+        if (s.fire == .hitscan and !weapons.isMelee(s) and s.spinup == 0) return i;
     }
 
     return 0;
@@ -801,6 +821,38 @@ fn closeRoom(code: u16) void {
     server.log("room {d} expired", .{code});
 }
 
+fn reportStats(e: Ent) void {
+    if (e.bot or e.acct == 0) return;
+
+    const msg = sessionOf(e).encode(e.acct);
+
+    _ = send(master_fd, &msg, msg.len, c.MSG.DONTWAIT);
+}
+
+fn evict(acct: u32) void {
+    for (rooms) |maybe| {
+        const r = maybe orelse continue;
+        var gone = false;
+
+        for (&r.ents) |*e| {
+            if (!e.used or e.bot or e.acct != acct) continue;
+
+            server.log("room {d}: {s} replaced by a new login", .{ r.code, net.nameSlice(&e.name) });
+            reportStats(e.*);
+            e.* = .{};
+            gone = true;
+        }
+
+        if (gone) r.balance();
+    }
+}
+
+fn sessionOf(e: Ent) auth.Session {
+    const played = std.math.clamp(e.seen_at - e.joined_at, 0, 30 * 24 * 3600);
+
+    return .{ .kills = e.kills, .deaths = e.deaths, .headshots = e.headshots, .best_streak = e.best_streak, .seconds = @intFromFloat(played) };
+}
+
 fn findByToken(r: *Room, token: u32) ?usize {
     for (r.ents, 0..) |e, i| {
         if (e.used and !e.bot and e.token == token) return i;
@@ -821,6 +873,7 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
 
             const nonce = rd.u32v();
             const name = rd.name();
+            const acct = rd.u32v();
 
             if (rooms[h.code] == null) {
                 const r = std.heap.page_allocator.create(Room) catch return refuse(addr, 0, .busy, nonce);
@@ -830,15 +883,16 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             }
 
             const r = rooms[h.code].?;
-            const slot = r.join(addr, name, nonce, now) orelse return refuse(addr, h.code, .full, nonce);
+            const slot = r.join(addr, name, acct, nonce, now) orelse return refuse(addr, h.code, .full, nonce);
 
             joined(addr, r, slot, nonce);
         },
         .join => {
             const name = rd.name();
             const nonce = rd.u32v();
+            const acct = rd.u32v();
             const r = rooms[h.code] orelse return refuse(addr, h.code, .no_room, nonce);
-            const slot = r.join(addr, name, nonce, now) orelse return refuse(addr, h.code, .full, nonce);
+            const slot = r.join(addr, name, acct, nonce, now) orelse return refuse(addr, h.code, .full, nonce);
 
             joined(addr, r, slot, nonce);
         },
@@ -856,6 +910,7 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const slot = findByToken(r, h.token) orelse return;
 
             server.log("room {d}: {s} left", .{ r.code, net.nameSlice(&r.ents[slot].name) });
+            reportStats(r.ents[slot]);
             r.ents[slot] = .{};
             r.balance();
         },
@@ -940,4 +995,71 @@ test "rewind" {
     const p = r.rewind(0, r.time() - 100);
 
     try std.testing.expect(@abs(p.x - 23) < 0.2);
+}
+
+test "session counters do not wrap and streaks reset on death" {
+    var r: Room = .{ .code = 1, .empty_since = 0, .prng = std.Random.DefaultPrng.init(1), .fill = 0 };
+
+    r.ents[0] = .{ .used = true, .spawned = true, .acct = 9, .joined_at = 100, .seen_at = 400 };
+    r.ents[1] = .{ .used = true, .spawned = true, .bot = true };
+
+    var i: u32 = 0;
+
+    while (i < 300) : (i += 1) {
+        r.ents[1].alive = true;
+        r.ents[1].hp = max_hp;
+        r.damage(1, 500, 0, i % 3 == 0);
+    }
+
+    r.damage(0, 500, 1, false);
+    r.ents[0].alive = true;
+    r.ents[0].hp = max_hp;
+    r.ents[1].alive = true;
+    r.ents[1].hp = max_hp;
+    r.damage(1, 500, 0, false);
+
+    const s = sessionOf(r.ents[0]);
+
+    try std.testing.expectEqual(@as(u32, 301), s.kills);
+    try std.testing.expectEqual(@as(u32, 1), s.deaths);
+    try std.testing.expectEqual(@as(u32, 100), s.headshots);
+    try std.testing.expectEqual(@as(u32, 300), s.best_streak);
+    try std.testing.expectEqual(@as(u32, 1), r.ents[0].streak);
+    try std.testing.expectEqual(@as(u32, 300), s.seconds);
+}
+
+test "a second login of the same account replaces the old slot" {
+    const r = try std.testing.allocator.create(Room);
+
+    defer std.testing.allocator.destroy(r);
+
+    r.* = .{ .code = 5, .empty_since = 0, .prng = std.Random.DefaultPrng.init(2), .fill = 0 };
+    rooms[5] = r;
+
+    defer rooms[5] = null;
+
+    const a: Addr = .{ .port = 1000, .addr = 0x0100007f };
+    const b: Addr = .{ .port = 2000, .addr = 0x0100007f };
+    const first = r.join(a, net.nameOf("Alpha"), 7, 11, 1).?;
+
+    try std.testing.expectEqual(first, r.join(a, net.nameOf("Alpha"), 7, 11, 2).?);
+
+    const other = r.join(a, net.nameOf("Bravo"), 8, 12, 3).?;
+
+    r.ents[first].kills = 3;
+
+    const second = r.join(b, net.nameOf("Alpha"), 7, 13, 4).?;
+
+    try std.testing.expectEqual(@as(u8, 2), r.humans());
+    try std.testing.expect(r.ents[other].used);
+    try std.testing.expectEqualStrings("Alpha", net.nameSlice(&r.ents[second].name));
+    try std.testing.expectEqual(@as(u32, 0), r.ents[second].kills);
+
+    var alphas: u32 = 0;
+
+    for (r.ents) |e| {
+        if (e.used and e.acct == 7) alphas += 1;
+    }
+
+    try std.testing.expectEqual(@as(u32, 1), alphas);
 }

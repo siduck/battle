@@ -14,8 +14,11 @@ const vehicle = shared.vehicle;
 const driving = @import("driving.zig");
 const vehicleart = @import("vehicleart.zig");
 const air = @import("air.zig");
+const jobs = @import("jobs.zig");
+const feel = @import("feel.zig");
 
 var pieces: []const map.Piece = &.{};
+var bot_clear: [16]bool = @splat(false);
 const tau: f32 = std.math.pi * 2;
 
 pub const max_hp: f32 = 100;
@@ -140,7 +143,6 @@ pub const Tracer = struct {
     from: Vec3 = .{},
     to: Vec3 = .{},
     life: f32 = 0,
-    flame: bool = false,
 };
 
 pub const Impact = struct {
@@ -166,7 +168,7 @@ pub const Popup = struct {
     life: f32 = 0,
 };
 
-pub const ProjectileKind = enum { rocket, grenade, orb, arrow, gun, fireball };
+pub const ProjectileKind = enum { rocket, grenade, orb, gun, fireball };
 
 pub const Projectile = struct {
     active: bool = false,
@@ -179,7 +181,6 @@ pub const Projectile = struct {
     knockback: f32 = 0,
     gravity: f32 = 0,
     spin: f32 = 0,
-    stuck: bool = false,
     heading: Vec3 = .{ .z = -1 },
     item: ?Held = null,
     owner: u8 = local_owner,
@@ -401,7 +402,7 @@ pub const View = struct {
 };
 
 pub const Arsenal = struct {
-    slots: [gun_slots]?Held = .{ Held.fresh(weapons.indexOf("Liner"), .common), Held.fresh(weapons.indexOf("Pocket"), .common), null, null },
+    slots: [gun_slots]?Held = .{ Held.fresh(weapons.indexOf("Liner"), .common), Held.fresh(weapons.indexOf("Nine"), .common), null, null },
     blade: Held = Held.fresh(weapons.knife, .common),
     active: u8 = 0,
     previous: u8 = 1,
@@ -413,7 +414,6 @@ pub const Arsenal = struct {
     kick: f32 = 0,
     swing: f32 = 0,
     flash: f32 = 0,
-    charge: f32 = 0,
     spin: f32 = 0,
     burst_left: u8 = 0,
     burst_timer: f32 = 0,
@@ -448,7 +448,6 @@ pub const Arsenal = struct {
         a.switching = switch_time;
         a.cooldown = 0;
         a.swing = 0;
-        a.charge = 0;
         a.spin = 0;
         a.burst_left = 0;
         a.shown = 2.5;
@@ -531,6 +530,7 @@ pub const Game = struct {
     sway_x: f32 = 0,
     sway_y: f32 = 0,
     shots: u8 = 0,
+    feel: feel.State = .{},
 
     pub fn init(seed: u64) Game {
         const start = world.spawns[0];
@@ -551,8 +551,6 @@ pub const Game = struct {
 
     pub fn maxZoom(g: Game) f32 {
         const spec = g.arsenal.spec();
-
-        if (spec.flame) return 0;
 
         return switch (spec.class) {
             .pistol, .smg, .shotgun, .launcher => 2,
@@ -728,13 +726,8 @@ pub const Game = struct {
 
             if (!driving.driving()) driving.tick(g, .{});
 
-            for (&g.bots.items) |*b| {
-                if (!b.active) continue;
-
-                b.prev = b.body.pos;
-
-                if (b.dead < 0 and !b.remote) movement.step(&b.body, b.input, pieces);
-            }
+            shared.grid.prepare(pieces);
+            jobs.each(g.bots.items.len, g, stepBot);
 
             driving.solid(g);
 
@@ -746,6 +739,25 @@ pub const Game = struct {
         }
 
         if (g.player.pos.y < movement.kill_y) g.respawn();
+    }
+
+    fn stepBot(g: *Game, i: usize) void {
+        const b = &g.bots.items[i];
+
+        if (!b.active) return;
+
+        b.prev = b.body.pos;
+
+        if (b.dead < 0 and !b.remote) movement.step(&b.body, b.input, pieces);
+    }
+
+    fn lookBot(g: *Game, i: usize) void {
+        const b = g.bots.items[i];
+        const eye = b.body.eye();
+        const to = g.player.center().sub(eye);
+        const dist = @max(to.length(), 0.01);
+
+        bot_clear[i] = b.active and !b.remote and b.dead < 0 and dist < 70 and movement.raycast(pieces, eye, to.scale(1 / dist), dist - 0.5) == null;
     }
 
     fn walk(g: *Game, input: movement.Input) void {
@@ -836,6 +848,16 @@ pub const Game = struct {
         const speed = g.player.vel.flatLength();
 
         if (g.player.grounded and speed > 0.5) g.bob += dt * speed * 1.5;
+
+        g.feel.update(.{
+            .yaw = g.yaw,
+            .pitch = g.pitch,
+            .vel = g.player.vel,
+            .grounded = g.player.grounded,
+            .ads = g.ads,
+            .reloading = g.arsenal.reloading,
+            .mag = g.arsenal.current().mag,
+        }, dt);
 
         g.updateProjectiles(dt);
         g.updateBots(dt);
@@ -940,8 +962,7 @@ pub const Game = struct {
         if (c.cycle != 0) a.cycle(c.cycle);
 
         const spec = a.spec();
-        const charging = spec.charge > 0 and a.charge > 0;
-        const aim_target: f32 = if ((c.aim or (charging and spec.class == .bow)) and spec.fire != .melee and a.switching <= 0 and a.reloading <= 0) 1 else 0;
+        const aim_target: f32 = if (c.aim and spec.fire != .melee and a.switching <= 0 and a.reloading <= 0) 1 else 0;
 
         g.ads = math.approach(g.ads, aim_target, dt * 9);
 
@@ -969,7 +990,6 @@ pub const Game = struct {
 
         if (c.reload and spec.mag > 0 and held.mag < spec.mag and held.reserve > 0 and a.reloading <= 0) {
             a.reloading = reload_time;
-            a.charge = 0;
             a.burst_left = 0;
         }
 
@@ -1028,36 +1048,7 @@ pub const Game = struct {
             if (a.spin < spec.spinup) return;
         }
 
-        if (a.reloading > 0 or a.cooldown > 0) {
-            a.charge = 0;
-
-            return;
-        }
-
-        if (spec.charge > 0) {
-            if (held.mag == 0) {
-                if (c.fire_pressed and held.reserve > 0) a.reloading = reload_time;
-
-                return;
-            }
-
-            if (c.fire_down) {
-                a.charge = @min(spec.charge, a.charge + dt);
-
-                if (spec.fire == .hitscan and a.charge >= spec.charge) {
-                    a.charge = 0;
-                    g.shoot(v, spec, held, 1);
-                }
-
-                return;
-            }
-
-            if (a.charge > 0 and spec.fire != .hitscan) g.shoot(v, spec, held, std.math.clamp(a.charge / spec.charge, 0.2, 1));
-
-            a.charge = 0;
-
-            return;
-        }
+        if (a.reloading > 0 or a.cooldown > 0) return;
 
         const wants = if (spec.auto) c.fire_down else c.fire_pressed;
 
@@ -1095,7 +1086,7 @@ pub const Game = struct {
         g.shots +%= 1;
         a.cooldown = weapons.rearm(a.cooldown, spec.interval);
         a.kick = 1;
-        a.flash = if (spec.class == .bow or spec.class == .crossbow) 0 else 0.05;
+        a.flash = 0.05;
         g.recoil += spec.recoil * (1 - 0.4 * g.ads);
         g.recoil_yaw += (g.rand() - 0.5) * spec.recoil * 0.6 * (1 - g.ads);
         g.buzz.add(@min(0.8, spec.recoil * 9), @min(0.9, 0.25 + spec.recoil * 6), @min(0.18, 0.05 + spec.recoil));
@@ -1113,15 +1104,6 @@ pub const Game = struct {
                 .heading = v.forward,
             }),
             .grenade => g.throwGrenade(v, spec, 3, damage / spec.damage),
-            .arrow, .bolt => g.projectiles.spawn(.{
-                .kind = .arrow,
-                .pos = v.eye.add(v.forward.scale(0.4)),
-                .vel = v.forward.scale(spec.speed * (0.35 + 0.65 * power)),
-                .life = 8,
-                .damage = damage,
-                .gravity = spec.gravity,
-                .heading = v.forward,
-            }),
             .melee => {},
         }
 
@@ -1144,26 +1126,6 @@ pub const Game = struct {
             const wall_hit = movement.raycast(pieces, v.eye, dir, spec.range);
             const wall_t = if (wall_hit) |h| h.t else spec.range;
 
-            if (spec.pierce) {
-                var reach_t = wall_t;
-                var hits: u8 = 0;
-
-                while (hits < 4) : (hits += 1) {
-                    const hit = g.hitBot(v.eye, dir, reach_t, null) orelse break;
-
-                    g.damageBot(hit.index, g.headKill(hit.index, damage, hit.head), v.eye.add(dir.scale(hit.t)), hit.head);
-                    reach_t = wall_t;
-
-                    if (g.bots.items[hit.index].alive()) break;
-                }
-
-                g.tracers.spawn(.{ .from = v.muzzle, .to = v.eye.add(dir.scale(wall_t)), .life = 0.25 });
-
-                if (wall_hit != null) g.impacts.spawn(.{ .pos = v.eye.add(dir.scale(wall_t)), .life = 2, .seed = g.rand() });
-
-                continue;
-            }
-
             const car_hit = driving.hitVehicle(g, v.eye, dir, wall_t);
             const struck = g.hitBot(v.eye, dir, if (car_hit) |h| h.t else wall_t, null);
             const limit = if (struck) |hit| hit.t else if (car_hit) |h| h.t else wall_t;
@@ -1174,18 +1136,12 @@ pub const Game = struct {
 
             const end = v.eye.add(dir.scale(limit));
 
-            if (spec.flame) {
-                g.tracers.spawn(.{ .from = v.muzzle, .to = end, .life = 0.12, .flame = true });
-            } else if (pellet < 3 or g.rand() < 0.4) {
-                g.tracers.spawn(.{ .from = v.muzzle, .to = end, .life = 0.07 });
-            }
+            if (pellet < 3 or g.rand() < 0.4) g.tracers.spawn(.{ .from = v.muzzle, .to = end, .life = 0.07 });
 
             if (struck) |hit| {
                 const falloff: f32 = if (limit > spec.range * 0.5) 0.7 else 1;
-                const head = hit.head and !spec.flame;
-
-                g.damageBot(hit.index, g.headKill(hit.index, damage * falloff, head), end, head);
-            } else if (wall_hit != null and !spec.flame) {
+                g.damageBot(hit.index, g.headKill(hit.index, damage * falloff, hit.head), end, hit.head);
+            } else if (wall_hit != null) {
                 if (world.breakGlass(end)) |at| {
                     g.shards.spawn(.{ .pos = at, .life = 1.4, .seed = g.rand() });
                 } else {
@@ -1443,7 +1399,6 @@ pub const Game = struct {
         }
 
         var hits: u8 = 0;
-        var healed: f32 = 0;
 
         for (&g.bots.items, 0..) |*b, i| {
             if (!b.alive()) continue;
@@ -1496,7 +1451,6 @@ pub const Game = struct {
             b.body.grounded = false;
             b.stagger = @max(b.stagger, if (heavy) @as(f32, 0.55) else 0.22);
             b.swing = -1;
-            healed += dealt * spec.lifesteal;
             hits += 1;
             g.sparks(contact, 2);
 
@@ -1507,11 +1461,6 @@ pub const Game = struct {
             m.hitstop = if (heavy) 0.11 else 0.055;
             m.shake = @max(m.shake, if (heavy) @as(f32, 0.45) else 0.22);
             g.buzz.add(if (heavy) 0.6 else 0.3, 0.5, 0.1);
-
-            if (healed > 0) {
-                g.hp = @min(max_hp, g.hp + healed);
-                g.feed.spawn(.{ .kind = .health, .value = @intFromFloat(healed), .life = 1.5 });
-            }
 
             return;
         }
@@ -1636,13 +1585,6 @@ pub const Game = struct {
 
         if (g.hitBot(v.eye, v.forward, limit, 0.25)) |hit| {
             g.damageBot(hit.index, spec.damage, v.eye.add(v.forward.scale(hit.t)), false);
-
-            if (spec.lifesteal > 0) {
-                const heal = spec.damage * spec.lifesteal;
-
-                g.hp = @min(max_hp, g.hp + heal);
-                g.feed.spawn(.{ .kind = .health, .value = @intFromFloat(heal), .life = 1.5 });
-            }
 
             return;
         }
@@ -1936,8 +1878,6 @@ pub const Game = struct {
                 continue;
             }
 
-            if (p.stuck) continue;
-
             p.vel.y -= p.gravity * dt;
 
             const travel = p.vel.scale(dt);
@@ -1949,17 +1889,13 @@ pub const Game = struct {
             const wall = movement.raycast(pieces, p.pos, dir, len);
             var limit = if (wall) |h| h.t else len;
             var struck: ?usize = null;
-            var struck_head = false;
 
             if (p.kind != .orb) {
                 if (g.hitBot(p.pos, dir, limit, if (p.kind == .fireball) 0.25 else 0.05)) |hit| {
                     limit = hit.t;
                     struck = hit.index;
-                    struck_head = hit.head;
                 }
             }
-
-            if (p.kind == .arrow) p.heading = dir;
 
             if (p.kind == .gun) {
                 if (struck) |i| {
@@ -2026,24 +1962,6 @@ pub const Game = struct {
                     } else {
                         p.pos = p.pos.add(travel);
                     }
-                },
-                .arrow => {
-                    if (struck) |i| {
-                        p.active = false;
-                        g.damageBot(i, g.headKill(i, p.damage, struck_head), p.pos.add(dir.scale(limit)), struck_head);
-
-                        continue;
-                    }
-
-                    if (wall != null) {
-                        p.pos = p.pos.add(dir.scale(limit - 0.1));
-                        p.stuck = true;
-                        p.life = 6;
-
-                        continue;
-                    }
-
-                    p.pos = p.pos.add(travel);
                 },
                 .orb => {
                     if (g.dead <= 0) {
@@ -2263,7 +2181,7 @@ pub const Game = struct {
             const pick = g.prng.random().uintLessThan(u8, weapons.knife);
             const spec = weapons.specs[pick];
 
-            if (spec.fire != .hitscan or spec.charge > 0 or spec.spinup > 0 or spec.flame) continue;
+            if (spec.fire != .hitscan or spec.spinup > 0) continue;
 
             switch (spec.class) {
                 .pistol, .smg, .rifle, .shotgun, .dmr, .lmg => return pick,
@@ -2300,7 +2218,10 @@ pub const Game = struct {
         const wave_f: f32 = @floatFromInt(g.wave);
         const target = g.player.center();
 
-        for (&g.bots.items) |*b| {
+        shared.grid.prepare(pieces);
+        jobs.each(g.bots.items.len, g, lookBot);
+
+        for (&g.bots.items, 0..) |*b, bot_i| {
             if (!b.active) continue;
 
             if (b.remote) continue;
@@ -2358,7 +2279,7 @@ pub const Game = struct {
             const to = target.sub(eye);
             const dist = @max(to.length(), 0.01);
             const dir = to.scale(1 / dist);
-            const los = g.dead <= 0 and dist < 70 and movement.raycast(pieces, eye, dir, dist - 0.5) == null;
+            const los = g.dead <= 0 and dist < 70 and bot_clear[bot_i];
 
             b.seen = if (los) b.seen + dt else @max(0, b.seen - dt * 0.5);
             b.retarget -= dt;

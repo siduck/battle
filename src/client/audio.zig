@@ -25,10 +25,6 @@ pub const Clip = enum {
     nitro,
     launcher,
     rocket,
-    rail,
-    torch,
-    bow,
-    crossbow,
     swing1,
     swing2,
     swing3,
@@ -150,7 +146,7 @@ fn fileName(c: Clip) []const u8 {
 
 fn polyphony(c: Clip) u8 {
     return switch (c) {
-        .pistol, .magnum, .smg, .rifle, .lmg, .spinner, .dmr, .shotgun, .torch => voices,
+        .pistol, .magnum, .smg, .rifle, .lmg, .spinner, .dmr, .shotgun => voices,
         .step_sand_L1, .step_sand_L2, .step_sand_L3, .step_sand_R1, .step_sand_R2, .step_sand_R3 => 2,
         .step_stone_L1, .step_stone_L2, .step_stone_L3, .step_stone_R1, .step_stone_R2, .step_stone_R3 => 2,
         .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .reload_small, .reload_rifle, .pump, .swap, .door_open, .door_close => 1,
@@ -285,10 +281,6 @@ fn gunClip(weapon: u8) Clip {
 
     if (std.mem.eql(u8, s.name, "Spinner")) return .spinner;
 
-    if (std.mem.eql(u8, s.name, "Rail")) return .rail;
-
-    if (s.flame) return .torch;
-
     return switch (s.class) {
         .pistol => if (s.damage >= 45) .magnum else .pistol,
         .smg => .smg,
@@ -298,18 +290,14 @@ fn gunClip(weapon: u8) Clip {
         .shotgun => .shotgun,
         .lmg => .lmg,
         .launcher => if (s.fire == .rocket) .rocket else .launcher,
-        .bow => .bow,
-        .crossbow => .crossbow,
-        .special => .rail,
+        .special => .spinner,
         .melee => .swing1,
     };
 }
 
 fn gunVolume(c: Clip) f32 {
     return switch (c) {
-        .torch => 0.35,
         .spinner => 0.6,
-        .bow, .crossbow => 0.8,
         .pistol, .smg => 0.85,
         else => 1,
     };
@@ -321,7 +309,7 @@ fn reloadClip(weapon: u8) ?Clip {
     return switch (s.class) {
         .pistol, .smg => .reload_small,
         .shotgun => .pump,
-        .bow, .crossbow, .melee => null,
+        .melee => null,
         else => .reload_rifle,
     };
 }

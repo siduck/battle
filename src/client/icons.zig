@@ -170,10 +170,6 @@ pub const Icons = struct {
             icons.drawLit(body, mesh.identity);
 
             if (art.extra) |extra| icons.drawLit(extra.model, mesh.transform(extra.offset, mesh.Basis.world, 1));
-
-            if (art.tips) |t| {
-                if (gunart.string) |sm| icons.drawLit(sm, mesh.segment(.{ .y = t[0], .z = t[1] }, .{ .y = -t[0], .z = t[1] }, 0.0022));
-            }
         } else {
             var m = rl.LoadMaterialDefault();
 

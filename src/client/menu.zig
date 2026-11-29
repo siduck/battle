@@ -46,6 +46,7 @@ const gameplay = [_]Item{
     .{ .label = "Field of view", .kind = .{ .slider = .{ .ptr = &settings.fov, .min = 70, .max = 110, .step = 1, .fmt = .degrees } } },
     .{ .label = "Crosshair", .kind = .{ .choice = .{ .ptr = &settings.crosshair_style, .names = &settings.crosshair_styles } } },
     .{ .label = "Crosshair colour", .kind = .{ .choice = .{ .ptr = &settings.crosshair_color, .names = &settings.crosshair_names, .swatch = true } } },
+    .{ .label = "Head bob", .kind = .{ .toggle = &settings.head_bob }, .note = "Camera sways while walking" },
     .{ .label = "Show FPS", .kind = .{ .toggle = &settings.show_fps } },
 };
 
@@ -345,9 +346,9 @@ pub const Menu = struct {
 
         theme.dot(mid.x + 30 * u, mid.y + mid.height / 2, 30 * u, theme.fade(theme.coral, e));
         theme.icon(.gear, mid.x + 30 * u, mid.y + mid.height / 2, 40 * u, theme.fade(theme.cream, e));
-        theme.write(theme.heavy, "SETTINGS", mid.x + 76 * u, mid.y + mid.height / 2, size, theme.fade(theme.navy, e));
-
         const bar = shift(l.tabs, lift);
+
+        theme.write(theme.heavy, "SETTINGS", mid.x + 76 * u, mid.y + mid.height / 2, theme.fit(theme.heavy, "SETTINGS", size, bar.x - mid.x - 92 * u), theme.fade(theme.navy, e));
 
         theme.round(bar, 22 * u, theme.fade(theme.navy, e));
 

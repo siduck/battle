@@ -1,6 +1,6 @@
-pub const Class = enum { pistol, smg, rifle, dmr, sniper, shotgun, lmg, launcher, bow, crossbow, special, melee };
+pub const Class = enum { pistol, smg, rifle, dmr, sniper, shotgun, lmg, launcher, special, melee };
 
-pub const Fire = enum { hitscan, rocket, grenade, arrow, bolt, melee };
+pub const Fire = enum { hitscan, rocket, grenade, melee };
 
 pub const Mag = enum { none, box, curved, drum, tube, belt };
 
@@ -38,10 +38,6 @@ pub const Spec = struct {
     gravity: f32 = 0,
     knockback: f32 = 0,
     spinup: f32 = 0,
-    charge: f32 = 0,
-    pierce: bool = false,
-    flame: bool = false,
-    lifesteal: f32 = 0,
     look: Look,
 
     pub fn reach(s: Spec) f32 {
@@ -56,8 +52,8 @@ pub const rarity_accent = [_]u8{ 0, 2, 3, 6, 5 };
 pub const rarity_damage = [_]f32{ 1, 1.08, 1.16, 1.25, 1.35 };
 pub const rarity_reload = [_]f32{ 1, 0.95, 0.9, 0.85, 0.8 };
 
-fn blade(name: [:0]const u8, damage: f32, interval: f32, range: f32, knockback: f32, lifesteal: f32, length: f32) Spec {
-    return .{ .name = name, .class = .melee, .fire = .melee, .damage = damage, .interval = interval, .mag = 0, .reserve = 0, .reload = 0, .spread = 0, .ads_spread = 0, .ads_zoom = 1, .range = range, .recoil = 0, .knockback = knockback, .lifesteal = lifesteal, .look = .{ .body = 0.1, .barrel = length - 0.1, .mag = .none } };
+fn blade(name: [:0]const u8, damage: f32, interval: f32, range: f32, knockback: f32, length: f32) Spec {
+    return .{ .name = name, .class = .melee, .fire = .melee, .damage = damage, .interval = interval, .mag = 0, .reserve = 0, .reload = 0, .spread = 0, .ads_spread = 0, .ads_zoom = 1, .range = range, .recoil = 0, .knockback = knockback, .look = .{ .body = 0.1, .barrel = length - 0.1, .mag = .none } };
 }
 
 pub fn isMelee(s: Spec) bool {
@@ -115,28 +111,15 @@ fn burst(s: Spec, shots: u8) Spec {
 pub const specs = outfit(&raw_specs);
 
 const raw_specs = [_]Spec{
-    hand("Pocket", 24, 0.16, 12, 1.1, 0.012, 0.012, .{ .body = 0.09, .barrel = 0.03, .mag = .none }),
     hand("Nine", 20, 0.12, 17, 1.2, 0.014, 0.01, .{ .body = 0.1, .barrel = 0.03, .mag = .none, .optic = .dot }),
     hand("Hand Cannon", 55, 0.38, 7, 1.6, 0.016, 0.055, .{ .body = 0.12, .height = 0.034, .barrel = 0.06, .mag = .none }),
-    burst(hand("Twin Tap", 18, 0.24, 16, 1.2, 0.012, 0.012, .{ .body = 0.1, .barrel = 0.04, .mag = .none }), 2),
-    blk: {
-        var s = hand("Buzzer", 14, 0.07, 20, 1.3, 0.035, 0.008, .{ .body = 0.1, .barrel = 0.03, .mag = .box });
-
-        s.auto = true;
-
-        break :blk s;
-    },
-    hand("Six Shooter", 45, 0.3, 6, 2.2, 0.01, 0.045, .{ .body = 0.11, .height = 0.032, .barrel = 0.08, .mag = .drum }),
 
     smg("Buzz", 13, 0.06, 36, 0.03, 0.005, .{ .body = 0.12, .barrel = 0.08, .stock = 0.06 }),
     smg("Hornet", 11, 0.05, 40, 0.04, 0.004, .{ .body = 0.11, .barrel = 0.06, .stock = 0.05, .mag = .curved }),
     smg("Whip", 12, 0.045, 33, 0.036, 0.0045, .{ .body = 0.1, .barrel = 0.05, .stock = 0.07, .optic = .dot }),
     smg("Stinger", 16, 0.085, 30, 0.02, 0.006, .{ .body = 0.13, .barrel = 0.1, .stock = 0.08, .optic = .holo }),
-    smg("Drum Kid", 12, 0.065, 50, 0.034, 0.005, .{ .body = 0.13, .barrel = 0.07, .stock = 0.06, .mag = .drum }),
-    burst(smg("Burst Box", 17, 0.2, 30, 0.022, 0.006, .{ .body = 0.12, .barrel = 0.08, .stock = 0.07, .optic = .dot }), 3),
 
     rifle("Liner", 19, 0.095, 30, 0.018, 0.007, .{ .body = 0.16, .barrel = 0.18, .stock = 0.12, .guard = true }),
-    rifle("Ranger", 21, 0.105, 30, 0.014, 0.0065, .{ .body = 0.17, .barrel = 0.2, .stock = 0.13, .guard = true, .optic = .scope2 }),
     rifle("Brick", 25, 0.12, 30, 0.022, 0.011, .{ .body = 0.17, .height = 0.034, .barrel = 0.17, .stock = 0.14, .mag = .curved }),
     burst(rifle("Tri-Shot", 22, 0.3, 30, 0.014, 0.008, .{ .body = 0.16, .barrel = 0.2, .stock = 0.12, .guard = true, .optic = .dot }), 3),
     rifle("Bullpup", 18, 0.085, 30, 0.016, 0.006, .{ .body = 0.2, .barrel = 0.1, .stock = 0, .optic = .holo }),
@@ -152,7 +135,6 @@ const raw_specs = [_]Spec{
 
     sniper("Longshot", 115, 1.2, 5, 2.5, 0.06, .{ .body = 0.2, .barrel = 0.4, .stock = 0.18, .optic = .scope8 }),
     sniper("Whisper", 92, 1.0, 5, 2.3, 0.045, .{ .body = 0.2, .barrel = 0.42, .stock = 0.17, .optic = .scope4 }),
-    sniper("Elephant", 160, 1.7, 3, 3.0, 0.09, .{ .body = 0.22, .height = 0.04, .barrel = 0.46, .stock = 0.19, .optic = .scope8, .mag = .none }),
     sniper("Hailstone", 72, 0.45, 10, 2.6, 0.04, .{ .body = 0.21, .barrel = 0.36, .stock = 0.17, .optic = .scope4, .mag = .curved }),
 
     shotgun("Scatter", 9, 11, 0.75, 6, 2.2, 0.085, .{ .body = 0.13, .barrel = 0.3, .stock = 0.12, .mag = .tube }),
@@ -164,7 +146,6 @@ const raw_specs = [_]Spec{
 
         break :blk s;
     },
-    shotgun("Thumper", 1, 85, 0.8, 6, 2.2, 0.01, .{ .body = 0.14, .barrel = 0.34, .stock = 0.12, .mag = .tube, .optic = .dot }),
     blk: {
         var s = shotgun("Barrel Roll", 6, 9, 0.3, 20, 3.0, 0.09, .{ .body = 0.16, .barrel = 0.2, .stock = 0.1, .mag = .drum });
 
@@ -174,7 +155,6 @@ const raw_specs = [_]Spec{
     },
 
     lmg("Chatter", 20, 0.085, 100, 4.2, 0.03, .{ .body = 0.22, .height = 0.04, .barrel = 0.24, .stock = 0.14, .mag = .belt }),
-    lmg("Drum Line", 22, 0.1, 75, 3.6, 0.028, .{ .body = 0.2, .height = 0.038, .barrel = 0.22, .stock = 0.14, .mag = .drum, .optic = .holo }),
     blk: {
         var s = lmg("Spinner", 14, 0.04, 200, 5, 0.04, .{ .body = 0.2, .height = 0.05, .barrel = 0.3, .mag = .belt });
 
@@ -186,20 +166,10 @@ const raw_specs = [_]Spec{
     lmg("Anchor", 27, 0.12, 60, 3.4, 0.024, .{ .body = 0.22, .height = 0.04, .barrel = 0.26, .stock = 0.15, .mag = .box, .optic = .scope2, .guard = true }),
 
     .{ .name = "Boomer", .class = .launcher, .fire = .rocket, .damage = 120, .interval = 0.9, .mag = 1, .reserve = 12, .reload = 1.3, .spread = 0, .ads_spread = 0, .recoil = 0.04, .splash = 4, .speed = 32, .knockback = 13, .look = .{ .body = 0.36, .barrel = 0.06, .mag = .none } },
-    .{ .name = "Lobber", .class = .launcher, .fire = .grenade, .damage = 100, .interval = 0.6, .mag = 4, .reserve = 24, .reload = 2, .spread = 0, .ads_spread = 0, .recoil = 0.03, .splash = 4.5, .speed = 20, .gravity = 18, .knockback = 10, .look = .{ .body = 0.16, .barrel = 0.12, .mag = .drum } },
-    .{ .name = "Rail", .class = .special, .damage = 140, .interval = 1.1, .mag = 4, .reserve = 20, .reload = 2.6, .spread = 0.004, .ads_spread = 0, .ads_zoom = 2.5, .recoil = 0.05, .range = 900, .charge = 0.7, .pierce = true, .look = .{ .body = 0.2, .height = 0.038, .barrel = 0.34, .stock = 0.14, .optic = .scope2 } },
-    .{ .name = "Torch", .class = .special, .auto = true, .damage = 5, .pellets = 5, .interval = 0.05, .mag = 80, .reserve = 240, .reload = 2.8, .spread = 0.12, .ads_spread = 0.1, .ads_zoom = 1.1, .range = 10, .recoil = 0.001, .flame = true, .look = .{ .body = 0.16, .height = 0.04, .barrel = 0.2, .mag = .drum } },
 
-    .{ .name = "Recurve", .class = .bow, .fire = .arrow, .damage = 95, .interval = 0.2, .mag = 1, .reserve = 30, .reload = 0.45, .spread = 0.01, .ads_spread = 0, .ads_zoom = 2, .recoil = 0.01, .speed = 55, .gravity = 9, .charge = 0.8, .look = .{ .body = 0.05, .barrel = 0.3, .mag = .none } },
-    .{ .name = "Longbow", .class = .bow, .fire = .arrow, .damage = 135, .interval = 0.25, .mag = 1, .reserve = 24, .reload = 0.55, .spread = 0.01, .ads_spread = 0, .ads_zoom = 2.2, .recoil = 0.012, .speed = 70, .gravity = 7, .charge = 1.15, .look = .{ .body = 0.05, .barrel = 0.36, .mag = .none } },
-    .{ .name = "Crossbow", .class = .crossbow, .fire = .bolt, .damage = 120, .interval = 0.3, .mag = 1, .reserve = 20, .reload = 1.6, .spread = 0.008, .ads_spread = 0, .ads_zoom = 2.5, .recoil = 0.02, .speed = 90, .gravity = 4, .look = .{ .body = 0.18, .barrel = 0.08, .stock = 0.12, .mag = .none, .optic = .scope2 } },
-    .{ .name = "Rapid Bolt", .class = .crossbow, .fire = .bolt, .damage = 55, .interval = 0.35, .mag = 6, .reserve = 36, .reload = 2.2, .spread = 0.012, .ads_spread = 0.002, .ads_zoom = 2, .recoil = 0.015, .speed = 80, .gravity = 5, .look = .{ .body = 0.16, .barrel = 0.08, .stock = 0.1, .mag = .box, .optic = .dot } },
 
-    blade("Katana", 46, 0.42, 2.7, 4, 0, 1.02),
-    blade("Longsword", 62, 0.6, 3.0, 7, 0, 1.12),
-    blade("Scimitar", 52, 0.5, 2.8, 5, 0, 0.95),
-    blade("Machete", 38, 0.34, 2.3, 3, 0, 0.66),
-    blade("Vampire Blade", 54, 0.5, 2.9, 5, 0.3, 1.08),
+    blade("Scimitar", 52, 0.5, 2.8, 5, 0.95),
+    blade("Machete", 38, 0.34, 2.3, 3, 0.66),
 
     .{ .name = "Edge", .class = .melee, .fire = .melee, .auto = true, .damage = 34, .interval = 0.3, .knockback = 2, .mag = 0, .reserve = 0, .reload = 0, .spread = 0, .ads_spread = 0, .ads_zoom = 1, .range = 2.4, .recoil = 0, .look = .{ .body = 0.1, .barrel = 0.15, .mag = .none } },
 };
@@ -237,8 +207,6 @@ pub fn rearm(left: f32, interval: f32) f32 {
 const sight_zoom: f32 = 1.31;
 
 fn defaultOptic(s: Spec) ?Optic {
-    if (s.flame) return null;
-
     const o = s.look.optic;
 
     return switch (s.class) {
@@ -289,7 +257,7 @@ fn std_eql(a: []const u8, b: []const u8) bool {
 
 pub const knife = indexOf("Edge");
 
-pub const swords = [_]u8{ indexOf("Katana"), indexOf("Longsword"), indexOf("Scimitar"), indexOf("Machete") };
+pub const swords = [_]u8{ indexOf("Scimitar"), indexOf("Machete") };
 
 pub const grenade = Spec{
     .name = "Grenade",
