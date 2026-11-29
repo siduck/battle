@@ -385,6 +385,25 @@ def finish(name, parts, budget=None, gradient=(0.9, 1.03), grime=(0.45, 0.8), cu
     return ob
 
 
+def mottle(ob, amount=0.08, scale=1.6, sun=0.06, seed=3.0):
+    me = ob.data
+    col = me.color_attributes["Col"]
+    sd = (0.45, -0.35, 0.82)
+
+    for poly in me.polygons:
+        n = poly.normal
+        lit = 1 + sun * (n.x * sd[0] + n.y * sd[1] + n.z * sd[2])
+
+        for li in poly.loop_indices:
+            p = me.vertices[me.loops[li].vertex_index].co
+            w = math.sin(p.x * scale + seed) * math.sin(p.y * scale * 1.3 - seed) + 0.5 * math.sin((p.x + p.y + p.z) * scale * 2.1 + seed * 2)
+            f = lit * (1 + amount * w / 1.5)
+            cc = col.data[li].color
+            col.data[li].color = (min(cc[0] * f, 1), min(cc[1] * f, 1), min(cc[2] * f * (1 - 0.15 * amount * w), 1), 1.0)
+
+    return ob
+
+
 def export(ob, out_dir, name):
     path = os.path.join(out_dir, name + ".glb")
     k.export(ob, path)

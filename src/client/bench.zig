@@ -18,7 +18,6 @@ const Entry = struct { map: Map, name: [:0]const u8 };
 const list = [_]Entry{
     .{ .map = .desert, .name = "Frontier Town" },
     .{ .map = .islands, .name = "Islands" },
-    .{ .map = .airport, .name = "Airport" },
     .{ .map = .alpine, .name = "Alpine" },
     .{ .map = .coast, .name = "Boardwalk" },
     .{ .map = .construction, .name = "Construction" },
@@ -26,7 +25,7 @@ const list = [_]Entry{
     .{ .map = .forest, .name = "Forest Camp" },
     .{ .map = .racing, .name = "Highway" },
     .{ .map = .lab, .name = "Research Lab" },
-    .{ .map = .stadium, .name = "Stadium" },
+    .{ .map = .scifi, .name = "Spaceport" },
 };
 
 pub const seed: u64 = 4242;
@@ -91,6 +90,7 @@ pub var relaunch: *const fn () void = undefined;
 var state: State = .{};
 var frame: u32 = 0;
 var load_time: f32 = 0;
+var booted: f64 = 0;
 var times: [run_frames]f32 = undefined;
 var count: u32 = 0;
 var sums: Stats = .{};
@@ -219,6 +219,11 @@ pub fn boot() ?Map {
     state.armed = 0;
     store();
     active = true;
+    screen = false;
+    frame = 0;
+    clock = 0;
+    booted = rl.GetTime();
+    clear();
 
     return list[state.next].map;
 }
@@ -262,7 +267,7 @@ pub fn configure() void {
     settings.show_fps = false;
     settings.vibration = false;
     game_mod.god_mode = true;
-    load_time = @floatCast(rl.GetTime());
+    load_time = @floatCast(rl.GetTime() - booted);
 }
 
 fn crowded() bool {

@@ -36,6 +36,8 @@ pub const def: api.Def = .{
     .ground = groundColor,
     .road = roadDist,
     .flat = flatMask,
+    .water = poolWater,
+    .sea = .{ .offshore = offshore, .top = pool_y + 0.9, .tone = 0.75, .calm = 0.7 },
     .build = frontier,
     .spots = setSpots,
     .props = &dk.table,
@@ -52,7 +54,11 @@ pub const def: api.Def = .{
         .zenith = .{ 0.05, 0.2, 0.58 },
     },
     .backdrop = .{ 206, 186, 146 },
+    .floor_y = -3.5,
     .grip = 0.72,
+    .scatter = .{ .flowers = 0, .litter = 0.15, .pebbles = 0.6 },
+    .layers = true,
+    .uv_scale = 64,
 };
 
 const HouseSite = struct { first: usize, count: usize, variant: usize, x: f32, z: f32, yaw: f32 };
@@ -72,8 +78,11 @@ fn frontier(b: *Builder) void {
 
 fn house(b: *Builder, x: f32, z: f32, front: [2]f32, v: usize) void {
     const first = b.solids.items.len;
+    const placed = b.placed.items.len;
 
     kitHouse(b, x, z, front, v);
+
+    if (b.placed.items.len > placed + 1 and site_count % 3 != 0) _ = b.placed.pop();
 
     if (site_count == house_sites.len) return;
 
@@ -155,7 +164,9 @@ fn seatMesas(b: *Builder) void {
         if (@abs(@abs(p.pos.x) - inner) < 0.1) p.pos.x = std.math.sign(p.pos.x) * outer;
         if (@abs(@abs(p.pos.z) - inner) < 0.1) p.pos.z = std.math.sign(p.pos.z) * outer;
 
-        p.pos.y = terrain.height(p.pos.x, p.pos.z) - 3;
+        const info = dk.table[@intFromEnum(dk.K.mesa_0) + @as(usize, @intFromEnum(p.kind)) - @intFromEnum(Kind.kd_mesa_0)];
+
+        p.pos.y = lowest(p.pos.x, p.pos.z, @max(info.max[0], info.max[2]) * p.scale) - 3;
     }
 }
 
@@ -229,8 +240,45 @@ fn flatMask(x: f32, z: f32) f32 {
     return 1 - terrain.smooth(terrain.road_half + 1, terrain.road_half + 10, terrain.roadDistance(x, z));
 }
 
-fn waterLevel() f32 {
-    return terrain.rawHeight(terrain.oasis[0] + 12, terrain.oasis[1]) - 0.6;
+const pool_y: f32 = -1.25;
+
+pub fn offshore(x: f32, z: f32) f32 {
+    const dx = x - terrain.oasis[0];
+    const dz = z - terrain.oasis[1];
+    const a = std.math.atan2(dz, dx);
+    const r = 10.5 + 1.8 * @sin(2 * a + 0.6) + 1.1 * @sin(3 * a - 1.0);
+
+    return r - @sqrt(dx * dx + dz * dz);
+}
+
+fn poolWater(x: f32, z: f32) bool {
+    return offshore(x, z) > 0.5;
+}
+
+const wash_pts = [_][2]f32{ .{ -50, 44 }, .{ -60, 26 }, .{ -68, 10 }, .{ -61, -10 }, .{ -69, -28 }, .{ -63, -48 }, .{ -72, -70 } };
+
+fn washDist(x: f32, z: f32) f32 {
+    var best: f32 = 1e9;
+
+    for (wash_pts[0 .. wash_pts.len - 1], wash_pts[1..]) |a, b| {
+        const ex = b[0] - a[0];
+        const ez = b[1] - a[1];
+        const t = std.math.clamp(((x - a[0]) * ex + (z - a[1]) * ez) / (ex * ex + ez * ez), 0, 1);
+        const qx = x - a[0] - ex * t;
+        const qz = z - a[1] - ez * t;
+
+        best = @min(best, @sqrt(qx * qx + qz * qz));
+    }
+
+    return best + (terrain.fbm(x * 0.06 + 3, z * 0.06 - 8) - 0.5) * 2.4;
+}
+
+fn mineSite() [2]f32 {
+    return .{ terrain.roadLine(-60) + 16, -60 };
+}
+
+fn ranchSite() [2]f32 {
+    return .{ terrain.town_center[0] + 48, terrain.town_center[1] - 36 };
 }
 
 fn setSpots(gpa: std.mem.Allocator) void {
@@ -287,8 +335,14 @@ fn height(x: f32, z: f32) f32 {
     const open = terrain.smooth(8, 18, od);
 
     const inside = terrain.townMask(x, z);
+    const wd2 = washDist(x, z);
+    const bed = (1 - terrain.smooth(2.5, 7, wd2)) * 0.9;
+    const land = (dunes + @max(rolling, -0.15)) * (1 - flat) * open * (1 - inside) * (1 - bed * 0.7) + ridge - pool - bed * (1 - inside);
+    const off = offshore(x, z);
 
-    return (dunes + @max(rolling, -0.15)) * (1 - flat) * open * (1 - inside) + ridge - pool;
+    if (off > 0) return pool_y - 0.02;
+
+    return pool_y + (@max(land, pool_y + 0.25) - pool_y) * terrain.smooth(0, 5, -off);
 }
 
 fn groundColor(x: f32, z: f32) api.Rgb {
@@ -297,51 +351,92 @@ fn groundColor(x: f32, z: f32) api.Rgb {
     const slope = 1 - n.y;
     const h = t.height(x, z);
     const vary = 0.93 + t.fbm(x * 0.09, z * 0.09) * 0.14;
-    const od = t.oasisDistance(x, z);
     const light = vary + n.x * 0.05 - n.z * 0.03;
+    const fleck = t.fbm(x * 0.45 + 3, z * 0.45 - 1);
+    const sand = [3]f32{ 206, 186, 146 };
+    const off = offshore(x, z);
+
+    if (off > -1.5) return shade(mix3(.{ 132, 116, 88 }, .{ 150, 132, 100 }, fleck), light);
+
+    if (off > -11) {
+        const k = t.smooth(-11, -2.5, off);
+        const tuft = t.smooth(0.42, 0.6, t.fbm(x * 0.21 - 4, z * 0.21 + 6));
+        const grass = mix3(.{ 132, 140, 84 }, .{ 112, 126, 72 }, tuft);
+        const damp = mix3(.{ 176, 152, 112 }, .{ 158, 138, 104 }, fleck);
+
+        return shade(mix3(mix3(sand, damp, k * 0.8), grass, k * (0.45 + 0.55 * tuft)), light);
+    }
 
     const town = t.townMask(x, z);
     const md = @sqrt((x - t.market[0]) * (x - t.market[0]) + (z - t.market[1]) * (z - t.market[1]));
-
-    if (town > 0.5 and md < t.market[2]) {
-        const cell = @mod(@floor(x / t.facet) + @floor(z / t.facet), 2);
-
-        return shade(if (cell < 1) .{ 214, 186, 132 } else .{ 194, 164, 112 }, vary);
-    }
-
-    if (town > 0.5 and t.roadDistance(x, z) < t.road_half - 0.5) return shade(.{ 172, 146, 108 }, vary);
-
     const rd = t.roadDistance(x, z);
 
-    if (rd < t.road_half + 2) {
-        const k = t.smooth(t.road_half - 3, t.road_half + 2, rd);
-        const dirt = [3]f32{ 172, 150, 112 };
-        const sand = [3]f32{ 206, 186, 146 };
+    if (town > 0.5 and md < t.market[2]) {
+        const worn = 1 - t.smooth(0.6, 1.6, @abs(md - 4.2));
+        const clay = mix3(.{ 164, 136, 100 }, .{ 152, 124, 92 }, fleck);
+        const edge = t.smooth(t.market[2] - 2.5, t.market[2], md);
 
-        return shade(.{ dirt[0] + (sand[0] - dirt[0]) * k, dirt[1] + (sand[1] - dirt[1]) * k, dirt[2] + (sand[2] - dirt[2]) * k }, vary);
+        return shade(mix3(mix3(clay, .{ 132, 106, 80 }, worn * 0.7), .{ 196, 160, 108 }, edge), vary);
     }
 
-    const sand = [3]f32{ 206, 186, 146 };
+    if (rd < t.road_half + 2) {
+        const o = @abs(x - t.roadLine(z));
+        const rut = @max(1 - t.smooth(0.2, 0.55, @abs(o - 1.3)), 1 - t.smooth(0.2, 0.55, @abs(o - 3.7)));
+        const packed_ = mix3(.{ 184, 158, 118 }, .{ 172, 146, 108 }, fleck);
+        const k = t.smooth(t.road_half - 2.5, t.road_half + 2, rd);
+        const road = mix3(packed_, .{ 146, 120, 88 }, rut * 0.75);
+
+        return shade(sandPatches(mix3(road, sand, k), x, z, k * 0.6), vary);
+    }
+
     const tc = t.town_center;
     const lane = @min(@min(@abs(z - (tc[1] - 28)), @abs(z - (tc[1] + 30))), @min(@abs(x - (tc[0] - 34)), @abs(x - (tc[0] + 42))));
     const town_k = t.smooth(0.3, 0.7, town);
 
     if (town_k > 0) {
-        const street = mix3(.{ 200, 180, 140 }, .{ 196, 160, 108 }, t.smooth(4.5, 2.0, lane));
+        const street = mix3(.{ 200, 180, 140 }, .{ 184, 152, 108 }, t.smooth(4.5, 2.0, lane));
 
         if (town_k >= 1) return shade(sandPatches(street, x, z, 0.6), light);
 
         return shade(sandPatches(mix3(sand, street, town_k), x, z, 0.8), light);
     }
 
-    if (od < 13 and h > waterLevel() - 0.2) return shade(.{ 150, 156, 104 }, light);
+    const mine = mineSite();
+    const mdx = x - (mine[0] + 7);
+    const mdz = z - (mine[1] - 4);
+    const mr = @sqrt(mdx * mdx + mdz * mdz) + (t.fbm(x * 0.08, z * 0.08) - 0.5) * 7;
+
+    if (mr < 14) {
+        const spill = t.smooth(0.55, 0.7, t.fbm(x * 0.13 + std.math.atan2(mdz, mdx) * 2, z * 0.02));
+        const tail = mix3(mix3(.{ 158, 140, 120 }, .{ 142, 126, 110 }, fleck), .{ 118, 102, 92 }, spill * 0.6);
+
+        return shade(mix3(tail, sand, t.smooth(8, 14, mr)), light);
+    }
+
+    const ranch = ranchSite();
+
+    if (x > ranch[0] + 3 and x < ranch[0] + 15.5 and z > ranch[1] - 5 and z < ranch[1] + 6) {
+        const hoof = t.smooth(0.4, 0.65, t.fbm(x * 0.4, z * 0.4));
+
+        return shade(mix3(.{ 172, 140, 102 }, .{ 154, 124, 90 }, hoof), light);
+    }
+
+    const wd2 = washDist(x, z);
+
+    if (wd2 < 6.5) {
+        const crack = 1 - t.smooth(0.0, 0.035, @abs(t.fbm(x * 0.7 + 2, z * 0.7 - 6) - 0.5));
+        const clay = mix3(mix3(.{ 226, 210, 176 }, .{ 214, 196, 160 }, fleck), .{ 178, 158, 124 }, crack * 0.6);
+        const bank = mix3(.{ 182, 150, 110 }, sand, t.smooth(5, 6.5, wd2));
+
+        return shade(mix3(clay, bank, t.smooth(3, 4.5, wd2)), light);
+    }
 
     const strata = [_][3]f32{ .{ 142, 110, 85 }, .{ 158, 124, 96 }, .{ 176, 142, 110 }, .{ 192, 162, 126 }, .{ 206, 182, 144 } };
     const level: usize = @intFromFloat(std.math.clamp(@floor(@max(h, 0) / 4.5), 0, @as(f32, @floatFromInt(strata.len - 1))));
     const rock = strata[level];
     const ground = mix3(sand, rock, t.smooth(0.4, 0.62, slope));
 
-    return shade(sandPatches(mix3(.{ 206, 150, 92 }, ground, t.smooth(13, 24, od)), x, z, 1 - t.smooth(0.3, 0.55, slope)), light);
+    return shade(sandPatches(ground, x, z, 1 - t.smooth(0.3, 0.55, slope)), light);
 }
 
 fn sandPatches(c: [3]f32, x: f32, z: f32, amount: f32) [3]f32 {
@@ -396,31 +491,27 @@ fn facing(x: f32, z: f32) [2]f32 {
     return dir;
 }
 
-fn bazaar(b: *Builder) void {
+fn plaza(b: *Builder) void {
     const mx = terrain.market[0];
     const mz = terrain.market[1];
-    var i: u32 = 0;
 
-    while (i < 7) : (i += 1) {
-        const a = @as(f32, @floatFromInt(i)) * 0.8976 + 0.3;
-        const r = terrain.market[2] - 3.2;
-        const sx = mx + @cos(a) * r;
-        const sz = mz + @sin(a) * r;
-        const y = terrain.height(sx, sz);
-        const stalls = [_]Kind{ .kd_box, .kd_crate, .kd_box };
+    b.putAt(.kd_fountain, vec(mx, lowest(mx, mz, 1.8) + 0.4, mz), 0.3, 1);
 
-        b.putAt(stalls[i % stalls.len], vec(sx, y, sz), std.math.atan2(mx - sx, mz - sz), 1);
-        b.put(b.rng.pick(Kind, &.{ .kd_box, .kd_chest, .kd_crate }), sx + @sin(a) * 1.6, sz - @cos(a) * 1.6, b.rng.range(0, 6.28), 1);
+    for ([_][2]f32{ .{ 2.2, 7.6 }, .{ 5.4, 7.8 } }) |s| {
+        const sx = mx + @cos(s[0]) * s[1];
+        const sz = mz + @sin(s[0]) * s[1];
+
+        b.put(.kd_bench, sx, sz, std.math.atan2(mx - sx, mz - sz) + std.math.pi / 2.0, 1);
     }
 
-    for ([_][2]f32{ .{ -6, -5 }, .{ 6, 5 }, .{ -5, 6 } }) |o| coverNode(b, mx + o[0], mz + o[1], b.rng.range(0, 6.28));
+    const ux = mx + @cos(0.5) * 9;
+    const uz = mz + @sin(0.5) * 9;
 
-    b.put(.kd_lantern, mx - 3, mz, 0, 1);
-    b.put(.kd_lantern, mx + 3, mz, 0, 1);
-    b.put(.kd_palm_0, mx, mz, 0.4, 1.1);
-    b.put(.kd_chest, mx + 1.5, mz + 2.5, 0.6, 1);
-    b.put(.kd_lantern, mx - 6, mz - 6, 0.8, 1);
-    b.put(.kd_lantern, mx + 6, mz + 6, 3.9, 1);
+    b.put(.kd_crate, ux, uz, 0.5, 1);
+    b.put(.kd_box, ux + 1.3, uz - 1.1, 0.7, 1);
+    b.put(.kd_barrel, ux - 0.9, uz + 1.2, 0.2, 1);
+    b.put(.kd_lantern, mx + @cos(1.5) * 10.5, mz + @sin(1.5) * 10.5, 0, 1);
+    b.put(.kd_lantern, mx + @cos(4.4) * 10.5, mz + @sin(4.4) * 10.5, 3.1, 1);
 }
 
 fn rowFree(built: []const [4]f32, cx: f32, cz: f32, hx: f32, hz: f32) bool {
@@ -444,26 +535,28 @@ fn rowFree(built: []const [4]f32, cx: f32, cz: f32, hx: f32, hz: f32) bool {
     return true;
 }
 
-fn streetDress(b: *Builder, along_x: bool, line: f32, a0: f32, a1: f32) void {
+const Street = struct { along_x: bool, line: f32 };
+
+fn streets() [4]Street {
     const tc = terrain.town_center;
+
+    return .{
+        .{ .along_x = true, .line = tc[1] - 28 },
+        .{ .along_x = true, .line = tc[1] + 30 },
+        .{ .along_x = false, .line = tc[0] - 34 },
+        .{ .along_x = false, .line = tc[0] + 42 },
+    };
+}
+
+fn streetDress(b: *Builder, r: *Rng, along_x: bool, line: f32, a0: f32, a1: f32) void {
     var t = a0;
-    var i: u32 = 0;
 
     while (t < a1) : (t += 4) {
-        for ([_]f32{ -2, 2 }) |o| {
-            const x = if (along_x) t + 2 else line + o;
-            const z = if (along_x) line + o else t + 2;
-
-            if (terrain.roadDistance(x, z) < terrain.road_half + 2) continue;
-
-            if (b.rng.next() < 0.12) b.putAt(.kd_patch_1, vec(x, terrain.height(x, z), z), b.rng.range(0, 6.28), 1);
-        }
-
         for ([_]f32{ -1, 1 }) |side| {
             const x = if (along_x) t + 2 else line + side * 4.05;
             const z = if (along_x) line + side * 4.05 else t + 2;
 
-            if (terrain.roadDistance(x, z) < terrain.road_half + 2) continue;
+            if (terrain.roadDistance(x, z) < terrain.road_half + 2 or !nearHouse(x, z, 0.9)) continue;
 
             for ([_]f32{ -1, 1 }) |h| {
                 const wx = if (along_x) x + h else x;
@@ -472,52 +565,36 @@ fn streetDress(b: *Builder, along_x: bool, line: f32, a0: f32, a1: f32) void {
                 b.putAt(.kd_walk, vec(wx, terrain.height(wx, wz) - 0.12, wz), if (along_x) 0 else std.math.pi / 2.0, 1);
             }
 
-            if (i % 4 == 1 and side > 0) {
+            const roll = r.next();
+
+            if (roll < 0.07) {
                 const lx = if (along_x) x else x - side * 0.4;
                 const lz = if (along_x) z - side * 0.4 else z;
 
                 b.putAt(.kd_lantern, vec(lx, terrain.height(lx, lz), lz), if (along_x) -side * std.math.pi / 2.0 else (if (side > 0) std.math.pi else 0), 1);
+            } else if (roll < 0.1) {
+                const px = if (along_x) x + r.range(-1, 1) else line + side * 2.4;
+                const pz = if (along_x) line + side * 2.4 else z + r.range(-1, 1);
+                const yaw: f32 = if (along_x) 0 else std.math.pi / 2.0;
+
+                b.putAt(.kd_bench, vec(px, terrain.height(px, pz), pz), yaw, 1);
+            } else if (roll < 0.14) {
+                const px = if (along_x) x else line + side * 2.6;
+                const pz = if (along_x) line + side * 2.6 else z;
+
+                b.putAt(r.pick(Kind, &.{ .kd_barrel, .kd_crate, .kd_barrel }), vec(px, terrain.height(px, pz), pz), r.range(0, 6.28), r.range(0.9, 1.1));
+
+                if (r.next() < 0.35) b.putAt(.kd_barrel, vec(px + 0.7, terrain.height(px + 0.7, pz + 0.5), pz + 0.5), r.range(0, 6.28), 0.9);
             }
         }
-
-        if (i % 4 == 0 and b.rng.next() < 0.75) {
-            const cx = if (along_x) t + 2 else line - 3.4;
-            const cz = if (along_x) line - 3.4 else t + 2;
-
-            if (terrain.roadDistance(cx, cz) > terrain.road_half + 3) {
-                b.putAt(.kd_flag, vec(cx, terrain.height(cx, cz), cz), if (along_x) 0 else std.math.pi / 2.0, 1);
-            }
-        }
-
-        if (i % 5 == 2) {
-            const side: f32 = if (b.rng.next() < 0.5) -1 else 1;
-            const px = if (along_x) t + 2 else line + side * 2.6;
-            const pz = if (along_x) line + side * 2.6 else t + 2;
-
-            if (terrain.roadDistance(px, pz) > terrain.road_half + 2) {
-                const pick = b.rng.pick(Kind, &.{ .kd_barrel, .kd_bench, .kd_crate, .kd_chest });
-
-                b.putAt(pick, vec(px, terrain.height(px, pz), pz), if (along_x) 0 else std.math.pi / 2.0, 1);
-            }
-        }
-
-        i += 1;
     }
-
-    _ = tc;
 }
 
 fn rowHouses(b: *Builder, built: *std.ArrayList([4]f32)) void {
     const tc = terrain.town_center;
     const th = terrain.town_half;
-    const lines = [_]struct { along_x: bool, line: f32 }{
-        .{ .along_x = true, .line = tc[1] - 28 },
-        .{ .along_x = true, .line = tc[1] + 30 },
-        .{ .along_x = false, .line = tc[0] - 34 },
-        .{ .along_x = false, .line = tc[0] + 42 },
-    };
 
-    for (lines) |l| {
+    for (streets()) |l| {
         const a0 = if (l.along_x) tc[0] - th[0] + 1 else tc[1] - th[1] + 1;
         const a1 = if (l.along_x) tc[0] + th[0] - 1 else tc[1] + th[1] - 1;
 
@@ -552,8 +629,6 @@ fn rowHouses(b: *Builder, built: *std.ArrayList([4]f32)) void {
                 }
             }
         }
-
-        streetDress(b, l.along_x, l.line, a0, a1);
     }
 }
 
@@ -563,23 +638,13 @@ fn desertTown(b: *Builder) void {
     const tc = terrain.town_center;
     const th = terrain.town_half;
 
-    const landmarks = [_]struct { kind: Kind, x: f32, z: f32, r: f32 }{
-        .{ .kind = .kd_fountain, .x = -17, .z = 4, .r = 3.2 },
-        .{ .kind = .kd_obelisk, .x = -17, .z = 17, .r = 3.0 },
-        .{ .kind = .kd_stall_2, .x = 52, .z = -44, .r = 2.4 },
-    };
+    const ranch = ranchSite();
 
-    for (landmarks) |l| {
-        const lx = tc[0] - 4 + l.x;
-        const lz = tc[1] + 8 + l.z;
-
-        b.putAt(l.kind, vec(lx, lowest(lx, lz, l.r) + 0.4, lz), std.math.pi / 2.0, 1);
-        built.append(b.gpa, .{ lx, lz, l.r + 1, l.r + 1 }) catch {};
-    }
+    built.append(b.gpa, .{ ranch[0] + 4, ranch[1], 6, 6 }) catch {};
 
     rowHouses(b, &built);
 
-    while (tries < 900 and built.items.len < 56) : (tries += 1) {
+    while (tries < 900 and built.items.len < 50) : (tries += 1) {
         const cx = tc[0] + b.rng.range(-th[0] + 4, th[0] - 4);
         const cz = tc[1] + b.rng.range(-th[1] + 4, th[1] - 4);
         const front = facing(cx, cz);
@@ -602,256 +667,253 @@ fn desertTown(b: *Builder) void {
 
         built.append(b.gpa, .{ cx, cz, hx, hz }) catch {};
         house(b, cx, cz, front, variant);
-
-        if (b.rng.next() < 0.3) b.put(.kd_palm_2, cx + hx + 0.3, cz - hz + 0.8, b.rng.range(0, 6.28), 1);
     }
 
-    bazaar(b);
+    var r: Rng = .{ .state = 5531 };
 
-    for ([_][2]f32{ .{ -1, -1 }, .{ 1, -1 }, .{ -1, 1 }, .{ 1, 1 } }) |k| {
-        b.put(.kd_pillar, tc[0] + k[0] * (th[0] + 3), tc[1] + k[1] * (th[1] + 3), b.rng.range(0, 6.28), 1);
-        b.put(.kd_flag, tc[0] + k[0] * (th[0] + 6), tc[1] + k[1] * (th[1] + 1), 0, 1);
+    for (streets()) |l| {
+        const a0 = if (l.along_x) tc[0] - th[0] + 1 else tc[1] - th[1] + 1;
+        const a1 = if (l.along_x) tc[0] + th[0] - 1 else tc[1] + th[1] - 1;
+
+        streetDress(b, &r, l.along_x, l.line, a0, a1);
+    }
+
+    plaza(b);
+
+    b.put(.kd_pillar, tc[0] - th[0] - 3, tc[1] + th[1] + 4, 0.7, 1.1);
+    b.put(.kd_pillar, tc[0] + th[0] + 4, tc[1] - th[1] - 2, 2.3, 0.85);
+}
+
+fn telegraph(b: *Builder) void {
+    var z: f32 = -terrain.play + 6;
+
+    while (z < terrain.play - 4) : (z += 24) {
+        const x = terrain.roadLine(z) - terrain.road_half - 1.8;
+
+        if (terrain.townMask(x, z) > 0.1 or nearHouse(x, z, 1.5) or covered(b, x, z, 0.8)) continue;
+
+        b.put(.kd_flag, x, z, 0, 1);
     }
 }
 
+fn openDesert(x: f32, z: f32, pad: f32) bool {
+    if (!api.inArena(x, z, 5)) return false;
 
-fn kdScatter(b: *Builder) void {
-    var x: f32 = -terrain.play + 6;
+    if (terrain.townMask(x, z) > 0.02 or terrain.roadDistance(x, z) < terrain.road_half + pad or offshore(x, z) > -14) return false;
 
-    while (x < terrain.play - 6) : (x += 7) {
-        var z: f32 = -terrain.play + 6;
+    return 1 - terrain.normal(x, z).y < 0.18;
+}
 
-        while (z < terrain.play - 6) : (z += 7) {
-            const px = x + b.rng.range(-3, 3);
-            const pz = z + b.rng.range(-3, 3);
+fn boulder(b: *Builder, kind: Kind, x: f32, z: f32, yaw: f32, k: f32) void {
+    b.putAt(kind, vec(x, lowest(x, z, k) + 0.2, z), yaw, k);
+}
 
-            if (terrain.roadDistance(px, pz) < terrain.road_half + 0.5 or terrain.oasisDistance(px, pz) < 13) continue;
+const Part = struct { kind: Kind, dx: f32, dz: f32, s: f32 };
 
-            if (1 - terrain.normal(px, pz).y > 0.08) continue;
+fn group(b: *Builder, cx: f32, cz: f32, turn: f32, parts: []const Part) void {
+    const c = @cos(turn);
+    const sn = @sin(turn);
 
-            if (covered(b, px, pz, 1.5)) continue;
+    for (parts, 0..) |q, i| {
+        const x = cx + q.dx * c - q.dz * sn;
+        const z = cz + q.dx * sn + q.dz * c;
+        const yaw = turn * 1.7 + @as(f32, @floatFromInt(i)) * 2.1;
 
-            const roll = b.rng.next();
-            const in_town = terrain.townMask(px, pz) > 0.3;
-
-            if (!in_town and roll < 0.1) {
-                b.putAt(if (b.rng.next() < 0.7) .kd_patch_0 else .kd_patch_1, vec(px, lowest(px, pz, 3) + 0.38, pz), b.rng.range(0, 6.28), b.rng.range(0.7, 1.3));
-            } else if (!in_town and roll < 0.22) {
-                b.put(.kd_scrub, px, pz, b.rng.range(0, 6.28), b.rng.range(0.8, 1.5));
-            } else if (!in_town and roll < 0.26) {
-                b.putAt(b.rng.pick(Kind, &.{ .kd_rock_0, .kd_rock_4 }), vec(px, lowest(px, pz, 1) + 0.3, pz), b.rng.range(0, 6.28), b.rng.range(0.5, 1.0));
-            }
+        switch (q.kind) {
+            .kd_rock_0, .kd_rock_1, .kd_rock_2, .kd_rock_3, .kd_rock_4 => boulder(b, q.kind, x, z, yaw, q.s),
+            else => b.put(q.kind, x, z, yaw, q.s),
         }
+    }
+}
+
+const butte = [_]Part{ .{ .kind = .kd_rock_3, .dx = 0, .dz = 0, .s = 1.15 }, .{ .kind = .kd_rock_1, .dx = 2.6, .dz = 1.2, .s = 1.1 }, .{ .kind = .kd_rock_4, .dx = -1.9, .dz = 2.0, .s = 1.0 }, .{ .kind = .kd_scrub, .dx = 1.0, .dz = -2.6, .s = 1.2 } };
+const split = [_]Part{ .{ .kind = .kd_rock_2, .dx = 0, .dz = 0, .s = 1.2 }, .{ .kind = .kd_rock_0, .dx = -2.8, .dz = -0.6, .s = 1.0 }, .{ .kind = .kd_scrub, .dx = 2.2, .dz = 1.6, .s = 1.0 } };
+const ledge = [_]Part{ .{ .kind = .kd_rock_1, .dx = 0, .dz = 0, .s = 1.35 }, .{ .kind = .kd_rock_0, .dx = 2.7, .dz = -0.8, .s = 0.9 }, .{ .kind = .kd_rock_4, .dx = 1.2, .dz = 2.3, .s = 1.1 } };
+const stand = [_]Part{ .{ .kind = .kd_palm_2, .dx = 0, .dz = 0, .s = 1.25 }, .{ .kind = .kd_palm_2, .dx = 3.4, .dz = 1.4, .s = 0.8 }, .{ .kind = .kd_cactus_0, .dx = -2.2, .dz = 1.8, .s = 0.85 }, .{ .kind = .kd_scrub, .dx = 1.4, .dz = -2.2, .s = 1.1 } };
+const pears = [_]Part{ .{ .kind = .kd_cactus_1, .dx = 0, .dz = 0, .s = 1.15 }, .{ .kind = .kd_cactus_1, .dx = 1.7, .dz = 0.5, .s = 0.8 }, .{ .kind = .kd_rock_4, .dx = -1.3, .dz = 1.4, .s = 1.2 } };
+const snag = [_]Part{ .{ .kind = .kd_palm_0, .dx = 0, .dz = 0, .s = 1.0 }, .{ .kind = .kd_rock_0, .dx = 2.4, .dz = 0.8, .s = 0.85 }, .{ .kind = .kd_patch_1, .dx = -1.8, .dz = -1.6, .s = 1.0 } };
+
+fn wash(b: *Builder) void {
+    const spots = [_]struct { x: f32, z: f32, turn: f32, parts: []const Part }{
+        .{ .x = -56, .z = 32, .turn = 0.4, .parts = &ledge },
+        .{ .x = -72, .z = 15, .turn = 2.2, .parts = &butte },
+        .{ .x = -54, .z = -5, .turn = 4.1, .parts = &split },
+        .{ .x = -72, .z = -22, .turn = 1.3, .parts = &ledge },
+        .{ .x = -56, .z = -45, .turn = 5.0, .parts = &butte },
+        .{ .x = -68, .z = -60, .turn = 3.0, .parts = &snag },
+    };
+
+    for (spots) |sp| group(b, sp.x, sp.z, sp.turn, sp.parts);
+}
+
+fn outland(b: *Builder) void {
+    const spots = [_]struct { x: f32, z: f32, turn: f32, parts: []const Part }{
+        .{ .x = 58, .z = 64, .turn = 0.9, .parts = &stand },
+        .{ .x = 66, .z = 44, .turn = 2.6, .parts = &pears },
+        .{ .x = 64, .z = 14, .turn = 1.8, .parts = &split },
+        .{ .x = 62, .z = -58, .turn = 3.3, .parts = &stand },
+        .{ .x = -30, .z = -64, .turn = 5.6, .parts = &ledge },
+    };
+
+    for (spots) |sp| {
+        if (!openDesert(sp.x, sp.z, 3)) continue;
+
+        group(b, sp.x, sp.z, sp.turn, sp.parts);
     }
 }
 
 fn desertNature(b: *Builder) void {
     desertTown(b);
-
-    const edge = terrain.play - 3;
-    var x: f32 = -edge;
-
-    while (x < edge) : (x += 8) {
-        var z: f32 = -edge;
-
-        while (z < edge) : (z += 8) {
-            const px = x + b.rng.range(-3.5, 3.5);
-            const pz = z + b.rng.range(-3.5, 3.5);
-            const od = terrain.oasisDistance(px, pz);
-
-            if (terrain.roadDistance(px, pz) < terrain.road_half + 2 or od < 13) continue;
-
-            if (terrain.townMask(px, pz) > 0.05) continue;
-
-            if (1 - terrain.normal(px, pz).y > 0.3) continue;
-
-            const roll = b.rng.next();
-
-            if (roll < 0.12) {
-                b.put(b.rng.pick(Kind, &.{ .kd_cactus_0, .kd_cactus_1, .kd_cactus_1 }), px, pz, b.rng.range(0, 6.28), b.rng.range(0.8, 1.2));
-            } else if (roll < 0.15) {
-                b.put(.kd_cactus_0, px, pz, b.rng.range(0, 6.28), b.rng.range(0.8, 1.2));
-            } else if (roll < 0.21) {
-                const kind = b.rng.pick(Kind, &.{ .kd_rock_0, .kd_rock_1, .kd_rock_2, .kd_rock_3, .kd_rock_4, .kd_rock_1 });
-                const k = b.rng.range(0.6, 1.5);
-
-                b.putAt(kind, vec(px, lowest(px, pz, 1.5 * k) + 0.2, pz), b.rng.range(0, 6.28), k);
-            }
-        }
-    }
-
-    var a: f32 = 0;
-
-    while (a < 6.28) : (a += 0.42) {
-        const r = b.rng.range(13.5, 17);
-
-        b.put(if (b.rng.next() < 0.6) .kd_palm_0 else .kd_palm_2, terrain.oasis[0] + @cos(a) * r, terrain.oasis[1] + @sin(a) * r, b.rng.range(0, 6.28), b.rng.range(0.85, 1.2));
-    }
-
-    oasisCamp(b);
-    b.put(.kd_obelisk, terrain.roadLine(-60) + 16, -60, 0.3, 1);
-    kdScatter(b);
+    oasis(b);
+    mineCamp(b);
+    ranchYard(b);
+    telegraph(b);
     compounds(b);
-    camps(b);
-    coverClusters(b);
+    roadCover(b);
+    wash(b);
+    outland(b);
     edgeRocks(b);
 }
 
-fn oasisCamp(b: *Builder) void {
+fn oasis(b: *Builder) void {
     const ox = terrain.oasis[0];
     const oz = terrain.oasis[1];
 
-    for ([_][3]f32{ .{ 20, 0, 1.57 }, .{ 20, -0.6, 4.2 } }) |t| {
-        const x = ox + @cos(t[1]) * t[0];
-        const z = oz + @sin(t[1]) * t[0];
-
-        b.putAt(.kd_tent_0, vec(x, terrain.height(x, z), z), t[2], 1);
+    for ([_][4]f32{
+        .{ 1.45, 13.5, 2, 1.25 },
+        .{ 1.75, 15.8, 2, 0.8 },
+        .{ 2.35, 14.6, 0, 1.1 },
+        .{ 3.05, 13.8, 2, 1.05 },
+        .{ 3.3, 16.4, 0, 0.8 },
+        .{ 0.55, 15.5, 0, 0.9 },
+    }) |t| {
+        b.put(if (t[2] > 1) .kd_palm_2 else .kd_palm_0, ox + @cos(t[0]) * t[1], oz + @sin(t[0]) * t[1], t[0] * 2.3, t[3]);
     }
 
-    coverNode(b, ox + 26, oz - 6, 0.6);
+    for ([_][4]f32{ .{ 2.0, 15.2, 0, 1.1 }, .{ 3.75, 14.0, 1, 1.0 }, .{ 3.95, 15.8, 1, 0.75 }, .{ 1.1, 14.2, 0, 0.9 } }) |t| {
+        b.put(if (t[2] > 0.5) .kd_cactus_1 else .kd_scrub, ox + @cos(t[0]) * t[1], oz + @sin(t[0]) * t[1], t[0] * 3.1, t[3]);
+    }
+
+    const a: f32 = -0.55;
+    const cx = ox + @cos(a) * 17;
+    const cz = oz + @sin(a) * 17;
+
+    b.put(.kd_bench, cx, cz, 1.2, 1);
+    b.put(.kd_barrel, cx + 1.8, cz - 0.9, 0.4, 1);
+    b.put(.kd_crate, cx + 1.2, cz + 2.2, 0.3, 1);
+}
+
+fn mineCamp(b: *Builder) void {
+    const hx = terrain.roadLine(-60) + 16;
+    const hz: f32 = -60;
+
+    b.put(.kd_obelisk, hx, hz, 0.3, 1);
+    b.putAt(.kd_tent_0, vec(hx + 7, terrain.height(hx + 7, hz + 3), hz + 3), 1.9, 1);
+    b.putAt(.dk_truck_wreck, vec(hx + 2, terrain.height(hx + 2, hz - 8) - 0.05, hz - 8), 0.5, 1);
+    b.putAt(.dk_drift_0, vec(hx + 6.5, lowest(hx + 6.5, hz - 6, 3) + 0.15, hz - 6), 2.2, 1);
+    b.putAt(.kd_patch_0, vec(hx - 3.5, lowest(hx - 3.5, hz - 4, 3) + 0.38, hz - 4), 0.7, 1.1);
+    b.putAt(.kd_patch_0, vec(hx + 10, lowest(hx + 10, hz - 2, 3) + 0.38, hz - 2), 2.6, 0.8);
+    b.put(.kd_barrel, hx + 4.2, hz + 4.8, 0.2, 1);
+    b.put(.kd_barrel, hx + 4.9, hz + 5.5, 1.3, 0.9);
+    b.put(.kd_crate, hx - 2.6, hz + 3.4, 0.4, 1);
+    b.put(.kd_box, hx - 3.6, hz + 5.0, 1.9, 1);
+    boulder(b, .kd_rock_3, hx + 12, hz - 9, 0.8, 1.6);
+    boulder(b, .kd_rock_0, hx + 10.5, hz - 11, 2.0, 0.9);
+    b.putAt(.kd_fence, vec(hx - 6, lowest(hx - 6, hz - 1, 3) + 0.3, hz - 1), 1.57, 1.1);
+    b.putAt(.kd_fence, vec(hx - 6, lowest(hx - 6, hz - 3.6, 3) + 0.3, hz - 3.6), 1.62, 1.1);
+}
+
+fn ranchYard(b: *Builder) void {
+    const r = ranchSite();
+    const wx = r[0];
+    const wz = r[1];
+
+    b.putAt(.kd_stall_2, vec(wx, lowest(wx, wz, 2.4) + 0.4, wz), std.math.pi / 2.0, 1);
+
+    const x0 = wx + 4;
+    const x1 = wx + 14.8;
+    const z0 = wz - 4.4;
+    const z1 = wz + 5.2;
+    var x = x0 + 1.2;
+
+    while (x < x1) : (x += 2.4) {
+        for ([_]f32{ z0, z1 }) |fz| {
+            if (fz == z0 and @abs(x - (x0 + 6)) < 1.3) continue;
+
+            b.putAt(.kd_fence, vec(x, lowest(x, fz, 1.2) + 0.3, fz), 0, 1);
+        }
+    }
+
+    var z = z0 + 1.2;
+
+    while (z < z1) : (z += 2.4) {
+        b.putAt(.kd_fence, vec(x1 + 0.2, lowest(x1 + 0.2, z, 1.2) + 0.3, z), std.math.pi / 2.0, 1);
+    }
+
+    b.put(.kd_barrel, wx + 1.6, wz - 2.4, 0.6, 1);
+    b.put(.kd_chest, wx + 2.2, wz + 2.6, 2.8, 1);
 }
 
 fn compounds(b: *Builder) void {
-    const c = terrain.play - 14;
-    const sites = [_][3]f32{ .{ -c, -c, 0 }, .{ c, -c, 1 }, .{ c, c, 0 } };
+    const c = terrain.play - 13;
+    const sites = [_][4]f32{ .{ -c, -c, 0, 0.36 }, .{ c, -c, 1, 0.3 }, .{ c, c, 2, 0.34 } };
+    const mesas = [_]Kind{ .kd_mesa_0, .kd_mesa_1, .kd_mesa_2 };
 
-    for (sites) |o| {
-        compound(b, o[0], o[1], 16, o[2] > 0.5);
-        b.put(.kd_box, o[0] + 3, o[1] + 2, 0.3, 1);
-        b.put(.kd_crate, o[0] - 2, o[1] + 4, 1.1, 1);
-        b.put(b.rng.pick(Kind, &.{ .kd_barrel, .kd_barrel, .kd_chest }), o[0] - 4, o[1] - 3, 0, 1);
+    for (sites, 0..) |o, i| {
+        const kind = mesas[@intFromFloat(o[2])];
+        const sx: f32 = if (o[0] > 0) 1 else -1;
+        const sz: f32 = if (o[1] > 0) 1 else -1;
+        const ax = o[0] - sx * 2;
+        const az = o[1] - sz * 2;
+
+        b.putAt(kind, vec(ax, lowest(ax, az, 4) - 1.5, az), @as(f32, @floatFromInt(i)) * 2.2 + 0.7, o[3]);
     }
 }
 
-fn camps(b: *Builder) void {
-    const edge = terrain.play - 8;
-    var gx: f32 = -edge;
-
-    while (gx <= edge) : (gx += 30) {
-        var gz: f32 = -edge;
-
-        while (gz <= edge) : (gz += 30) {
-            const ox = gx + b.rng.range(-9, 9);
-            const oz = gz + b.rng.range(-9, 9);
-            const rx = @abs(ox - terrain.town_center[0]) - terrain.town_half[0];
-            const rz = @abs(oz - terrain.town_center[1]) - terrain.town_half[1];
-
-            if (@max(rx, rz) < 10 or !api.inArena(ox, oz, 6)) continue;
-
-            if (terrain.roadDistance(ox, oz) < terrain.road_half + 6 or terrain.oasisDistance(ox, oz) < 22 or covered(b, ox, oz, 8)) continue;
-
-            if (1 - terrain.normal(ox, oz).y > 0.12) continue;
-
-            const yaw = b.rng.range(0, 6.28);
-            const roll = b.rng.next();
-            const g = terrain.height(ox, oz);
-
-            if (roll < 0.35) {
-                b.putAt(.kd_tent_0, vec(ox, g, oz), yaw, 1);
-                b.put(.kd_crate, ox + @sin(yaw) * 3.5, oz + @cos(yaw) * 3.5, yaw, 1);
-                b.put(.kd_box, ox + @sin(yaw) * 3.8 + 1.2, oz + @cos(yaw) * 3.8, yaw, 1);
-                b.put(.kd_barrel, ox - @sin(yaw) * 3.5, oz - @cos(yaw) * 3.5, yaw, 1);
-                b.put(.kd_palm_2, ox - 5, oz + 4, yaw, 1);
-            } else if (roll < 0.65) {
-                b.putAt(.dk_truck_wreck, vec(ox, g - 0.05, oz), yaw, 1);
-                b.putAt(.dk_drift_0, vec(ox + @sin(yaw) * 2, lowest(ox, oz, 3) + 0.15, oz + @cos(yaw) * 2), yaw + 1.4, 0.9);
-                b.put(.kd_barrel, ox + @cos(yaw) * 3.4, oz - @sin(yaw) * 3.4, yaw, 1);
-                b.put(.kd_scrub, ox - 3, oz + 2, yaw, 1);
-            } else {
-                b.putAt(.kd_fence, vec(ox, lowest(ox, oz, 3) + 0.3, oz), yaw, 1.1);
-                b.putAt(.kd_fence, vec(ox + @sin(yaw) * 4.5, lowest(ox + @sin(yaw) * 4.5, oz + @cos(yaw) * 4.5, 3) + 0.3, oz + @cos(yaw) * 4.5), yaw + 1.57, 0.9);
-                b.putAt(b.rng.pick(Kind, &.{ .kd_rock_1, .kd_rock_3 }), vec(ox - 3, lowest(ox - 3, oz - 3, 2) + 0.2, oz - 3), yaw, 1);
-                b.put(.kd_palm_2, ox + 3, oz - 4, yaw, 1);
-            }
-        }
-    }
-}
-
-fn coverCluster(b: *Builder, cx: f32, cz: f32) void {
-    const n = 3 + @as(u32, @intFromFloat(b.rng.next() * 3.99));
-    const yaw = b.rng.range(0, 6.28);
-    var i: u32 = 0;
-
-    while (i < n) : (i += 1) {
-        const a = yaw + @as(f32, @floatFromInt(i)) * 1.1 + b.rng.range(-0.2, 0.2);
-        const d = if (i == 0) 0 else b.rng.range(1.6, 3.4);
-        const px = cx + @sin(a) * d;
-        const pz = cz + @cos(a) * d;
-        const roll = b.rng.next();
-
-        if (roll < 0.4) {
-            const k = b.rng.range(0.7, 1.05);
-
-            b.putAt(.kd_rock_0, vec(px, lowest(px, pz, k) + 0.15, pz), b.rng.range(0, 6.28), k);
-        } else if (roll < 0.65) {
-            const k = b.rng.range(1.0, 1.3);
-
-            b.putAt(.kd_rock_4, vec(px, lowest(px, pz, 0.6 * k) + 0.1, pz), b.rng.range(0, 6.28), k);
-        } else if (roll < 0.8) {
-            b.putAt(.kd_box, vec(px, terrain.height(px, pz), pz), a, 1);
-        } else {
-            b.putAt(.kd_crate, vec(px, terrain.height(px, pz), pz), a, 1.2);
-        }
-    }
-
-    b.put(.kd_scrub, cx + @cos(yaw) * 4, cz - @sin(yaw) * 4, yaw, 1.1);
-    b.put(.kd_scrub, cx - @cos(yaw) * 3.5, cz + @sin(yaw) * 3.5, yaw + 1, 0.9);
-}
-
-fn coverClusters(b: *Builder) void {
+fn roadCover(b: *Builder) void {
     const tc = terrain.town_center;
     const th = terrain.town_half;
-    const p = terrain.play;
-    const x0 = (tc[0] - th[0] - p) / 2;
-    const x1 = (tc[0] + th[0] + p) / 2;
-    const z0 = (tc[1] - th[1] - p) / 2;
-    const z1 = (tc[1] + th[1] + p) / 2;
-    const ring = [_][4]f32{ .{ x0, z0, x1, z0 }, .{ x1, z0, x1, z1 }, .{ x1, z1, x0, z1 }, .{ x0, z1, x0, z0 } };
+    const sets = [_]struct { z: f32, side: f32, parts: []const Part, turn: f32 }{
+        .{ .z = tc[1] + th[1] + 14, .side = 1, .parts = &split, .turn = 0.6 },
+        .{ .z = tc[1] + th[1] + 34, .side = -1, .parts = &ledge, .turn = 2.0 },
+        .{ .z = tc[1] - th[1] - 30, .side = -1, .parts = &split, .turn = 4.2 },
+        .{ .z = tc[1] - th[1] - 46, .side = 1, .parts = &ledge, .turn = 1.1 },
+    };
 
-    for (ring) |r| {
-        const len = @abs(r[2] - r[0]) + @abs(r[3] - r[1]);
-        var d: f32 = b.rng.range(4, 12);
+    for (sets) |c| {
+        const cx = terrain.roadLine(c.z) + c.side * (terrain.road_half + 6);
 
-        while (d < len) : (d += b.rng.range(25, 34)) {
-            const k = d / len;
-            const cx = r[0] + (r[2] - r[0]) * k + b.rng.range(-5, 5);
-            const cz = r[1] + (r[3] - r[1]) * k + b.rng.range(-5, 5);
+        if (covered(b, cx, c.z, 4)) continue;
 
-            if (terrain.roadDistance(cx, cz) < terrain.road_half + 3 or terrain.oasisDistance(cx, cz) < 18 or covered(b, cx, cz, 6)) continue;
-
-            coverCluster(b, cx, cz);
-        }
-    }
-
-    for ([_]f32{ -1, 1 }) |side| {
-        const start = if (side > 0) tc[1] + th[1] + 12 else tc[1] - th[1] - 12;
-        var z = start;
-
-        while (@abs(z) < p - 8) : (z += side * 14) {
-            for ([_]f32{ -1, 1 }) |sx| {
-                const cx = terrain.roadLine(z) + sx * (terrain.road_half + 5);
-
-                if (covered(b, cx, z, 5)) continue;
-
-                coverCluster(b, cx, z + sx * 4);
-            }
-        }
+        group(b, cx, c.z, c.turn, c.parts);
     }
 }
 
 fn edgeRocks(b: *Builder) void {
-    const ring = terrain.play + 9;
-    var a: f32 = -ring + 8;
-    var i: u32 = 0;
+    const mesas = [_]Kind{ .kd_mesa_0, .kd_mesa_1, .kd_mesa_2 };
+    const ring = [_][4]f32{
+        .{ -70, 90, 1, 0.62 },
+        .{ -58, 86, 0, 0.48 },
+        .{ -24, 92, 2, 0.66 },
+        .{ -14, 87, 0, 0.44 },
+        .{ 30, 89, 1, 0.6 },
+        .{ 66, 86, 2, 0.55 },
+        .{ 90, 42, 0, 0.64 },
+        .{ 86, 30, 2, 0.47 },
+        .{ 89, -30, 1, 0.6 },
+        .{ 60, -90, 2, 0.66 },
+        .{ 48, -86, 0, 0.5 },
+        .{ -28, -90, 1, 0.62 },
+        .{ -46, -87, 0, 0.55 },
+        .{ -57, -91, 2, 0.45 },
+        .{ -88, -20, 1, 0.6 },
+        .{ -91, 8, 0, 0.66 },
+        .{ -86, 20, 2, 0.5 },
+        .{ -90, 64, 1, 0.58 },
+    };
 
-    while (a < ring) : (a += 24) {
-        for ([_][2]f32{ .{ a, -ring }, .{ a, ring }, .{ -ring, a }, .{ ring, a } }) |m| {
-            const mesas = [_]Kind{ .kd_mesa_0, .kd_mesa_1, .kd_mesa_2 };
-            const kind = mesas[i % 3];
-
-            b.putAt(kind, vec(m[0], terrain.height(m[0], m[1]) - 3, m[1]), @as(f32, @floatFromInt(i)) * 1.7, b.rng.range(0.5, 0.65));
-            i += 1;
-        }
+    for (ring, 0..) |m, i| {
+        b.putAt(mesas[@intFromFloat(m[2])], vec(m[0], terrain.height(m[0], m[1]) - 3, m[1]), @as(f32, @floatFromInt(i)) * 1.7 + 0.4, m[3]);
     }
 
     for ([_]f32{ -1, 1 }) |side| {

@@ -8,17 +8,32 @@ from mathutils.bvhtree import BVHTree
 from mathutils.geometry import tessellate_polygon
 
 import palette
+import roles
 
 LOD = 0
 SIZE_CUT = (0.0, 0.045, 0.16)
 SIDE_SCALE = (1.0, 0.62, 0.45)
 
 
+class Col(tuple):
+    name = None
+
+
+def named(vals, name):
+    out = Col(vals)
+    out.name = name
+
+    return out
+
+
 def rgb(c):
     if isinstance(c, str):
         h = palette.COLORS[c].lstrip("#")
 
-        return tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+        return named((int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)), c)
+
+    if isinstance(c, Col):
+        return c
 
     return tuple(c)
 
@@ -26,14 +41,15 @@ def rgb(c):
 def shade(c, k):
     c = rgb(c)
 
-    return tuple(max(0.0, min(1.0, v * k)) for v in c)
+    return named((max(0.0, min(1.0, v * k)) for v in c), getattr(c, "name", None))
 
 
 def mix(a, b, t):
     a = rgb(a)
     b = rgb(b)
+    name = getattr(a if t < 0.5 else b, "name", None)
 
-    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+    return named((a[i] + (b[i] - a[i]) * t for i in range(3)), name)
 
 
 def hash01(*vals):
@@ -779,9 +795,67 @@ def inset_point(p, c):
     return p + d * (min(ln * 0.3, 0.22) / ln)
 
 
+def vnoise(p, scale):
+    x, y, z = p.x / scale, p.y / scale, p.z / scale
+    ix, iy, iz = math.floor(x), math.floor(y), math.floor(z)
+    fx, fy, fz = x - ix, y - iy, z - iz
+    fx, fy, fz = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy), fz * fz * (3 - 2 * fz)
+    total = 0.0
+
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = (fx if dx else 1 - fx) * (fy if dy else 1 - fy) * (fz if dz else 1 - fz)
+                total += w * hash01(ix + dx, iy + dy, iz + dz, 91.0)
+
+    return total
+
+
+SUN = Vector((0.5, -0.6, 0.62)).normalized()
+
+
+def surface(f, n, model):
+    role = roles.role_of(model, getattr(f.col, "name", None))
+
+    if role is None:
+        STATS["plain"] = STATS.get("plain", 0) + 1
+        STATS.setdefault("which", {})
+        STATS["which"][getattr(f.col, "name", None) or tuple(round(v, 2) for v in f.col)] = STATS["which"].get(getattr(f.col, "name", None) or tuple(round(v, 2) for v in f.col), 0) + 1
+
+        return 255, [(0.0, 0.0)] * len(f.pts)
+
+    STATS["layered"] = STATS.get("layered", 0) + 1
+    ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+
+    if az >= ax and az >= ay:
+        flat = [(p.x, p.y) for p in f.pts]
+    elif ax >= ay:
+        flat = [(p.y, p.z) for p in f.pts]
+    else:
+        flat = [(p.x, p.z) for p in f.pts]
+
+    tile = roles.TILE[role]
+
+    if tile == 0.0:
+        us = [a for a, _ in flat]
+        vs = [b for _, b in flat]
+        du = max(max(us) - min(us), 1e-4)
+        dv = max(max(vs) - min(vs), 1e-4)
+        flat = [((a - min(us)) / du, (b - min(vs)) / dv) for a, b in flat]
+        tile = 1.0
+
+    return int(round(roles.LAYER[role] * 255 / 32.0)), [(round(a / tile, 4), round(b / tile, 4)) for a, b in flat]
+
+
+STATS = {}
+
+
 def render_mesh(polys, baker, opts):
     speckle = opts.get("speckle", 0.025)
     top = opts.get("top", 1.0)
+    patch = opts.get("patch", 0.0)
+    patch_scale = opts.get("patch_scale", 0.7)
+    sun = opts.get("sun", 0.0)
     zs = [p.z for f in polys for p in f.pts]
     lo, hi = min(zs), max(zs)
     smooth_normals = {}
@@ -807,6 +881,7 @@ def render_mesh(polys, baker, opts):
 
         corner = []
         floor_k = 0.0
+        layer, uvs = surface(f, n, opts.get("model"))
 
         if not f.smooth:
             size = max((p - c).length for p in f.pts)
@@ -816,7 +891,7 @@ def render_mesh(polys, baker, opts):
                 lifted = c + n * 0.0
                 floor_k = baker.factor(lifted, n, f.ao) - spread
 
-        for p in f.pts:
+        for p, uv in zip(f.pts, uvs):
             vn = n
 
             if f.smooth:
@@ -836,10 +911,20 @@ def render_mesh(polys, baker, opts):
             if top != 1.0:
                 k *= 0.95 + (top - 0.95) * (p.z - lo) / max(hi - lo, 1e-4)
 
+            if patch > 0:
+                k *= 1 + patch * (vnoise(p, patch_scale) * 0.7 + vnoise(p, patch_scale * 0.37) * 0.3 - 0.5) * 2
+
+            if sun > 0:
+                k *= 1 + sun * max(vn.dot(SUN), 0.0) - sun * 0.4
+
+            if layer < 255:
+                lum = f.col[0] * 0.3 + f.col[1] * 0.59 + f.col[2] * 0.11
+                k *= 1 + (opts.get("gain", 1.0) - 1) * min(1.0, (1 - lum) * 2.2)
+
             col = tuple(max(0, min(255, int(round(f.col[i] * k * 255 / 2.0)) * 2)) for i in range(3))
             gp = (round(p.x, 4), round(p.z, 4), round(-p.y, 4))
             gn = (round(vn.x, 2), round(vn.z, 2), round(-vn.y, 2))
-            key = (gp, gn, col)
+            key = (gp, gn, col, uv, layer)
             j = verts.get(key)
 
             if j is None:
@@ -889,12 +974,13 @@ def write_glb(path, data, index):
     step = max(reach, 1e-3) / 32767.0
     pos = b"".join(struct.pack("<4h", *[int(round(c / step)) for c in v[0]], 0) for v in data)
     nrm = b"".join(struct.pack("<4b", *[max(-127, min(127, int(round(c * 127)))) for c in v[1]], 0) for v in data)
-    col = b"".join(struct.pack("<4B", v[2][0], v[2][1], v[2][2], 255) for v in data)
+    col = b"".join(struct.pack("<4B", v[2][0], v[2][1], v[2][2], v[4]) for v in data)
+    tex = b"".join(struct.pack("<2H", *[max(0, min(65535, int(round((c / roles.UV_SCALE + 0.5) * 65535)))) for c in v[3]]) for v in data)
     ind = struct.pack("<%dH" % len(index), *index)
     blob_ = bytearray()
     views = []
 
-    for i, chunk in enumerate((pos, nrm, col, ind)):
+    for i, chunk in enumerate((pos, nrm, col, ind, tex)):
         while len(blob_) % 4:
             blob_.append(0)
 
@@ -920,7 +1006,7 @@ def write_glb(path, data, index):
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0, "scale": [step, step, step]}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "COLOR_0": 2}, "indices": 3, "material": 0}]}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "COLOR_0": 2, "TEXCOORD_0": 4}, "indices": 3, "material": 0}]}],
         "materials": [{"name": "kit", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0, "roughnessFactor": 1}}],
         "buffers": [{"byteLength": len(blob_)}],
         "bufferViews": views,
@@ -929,6 +1015,7 @@ def write_glb(path, data, index):
             {"bufferView": 1, "componentType": 5120, "normalized": True, "count": len(data), "type": "VEC3"},
             {"bufferView": 2, "componentType": 5121, "normalized": True, "count": len(data), "type": "VEC4"},
             {"bufferView": 3, "componentType": 5123, "count": len(index), "type": "SCALAR"},
+            {"bufferView": 4, "componentType": 5123, "normalized": True, "count": len(data), "type": "VEC2"},
         ],
     }
     js = json.dumps(doc, separators=(",", ":")).encode()

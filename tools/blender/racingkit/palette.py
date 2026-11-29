@@ -20,7 +20,7 @@ COLORS = {
     "rubber": "#35343a", "rubber_lt": "#46454c", "rubber_dk": "#222126", "dust_rubber": "#8f7d6a",
     "conc": "#bfbaaf", "conc_lt": "#cdc8bd", "conc_dk": "#99948b", "footing": "#9d948a",
     "paver": "#cbb997", "paver_lt": "#cfbd9a", "paver_dk": "#c4b08e", "joint": "#8e8070",
-    "rock": "#a96b42", "rock_lt": "#bd7e4c", "rock_dk": "#895536", "rock_deep": "#6e432b", "rock_band": "#c8a980", "rock_sand": "#bc8a55", "rock_cap": "#9a5c39",
+    "rock": "#a96b42", "rock_lt": "#bd7e4c", "rock_dk": "#895536", "rock_deep": "#6e432b", "rock_band": "#bf9c74", "rock_sand": "#bc8a55", "rock_cap": "#9a5c39",
     "cactus": "#61897f", "cactus_lt": "#74998a", "cactus_dk": "#4a6c66",
     "leaf": "#5a8263", "leaf_lt": "#719668", "leaf_dk": "#456350", "josh": "#5e8478", "josh_lt": "#7a9a80", "josh_dk": "#476a63", "dry": "#9a8a68",
     "bark": "#7d6452", "bark_lt": "#927863", "bark_dk": "#5b4a3f", "bloom": "#d09a5c",
@@ -30,3 +30,32 @@ COLORS = {
     "drum": "#486d89", "drum_dk": "#355166", "drum_band": "#b86a2a",
     "lens_red": "#9c2f28", "lens_amber": "#b57a24", "lens_green": "#2d6e54",
 }
+
+DUST = (0.70, 0.61, 0.50)
+WEATHER = {
+    "brick": 0.5, "brick_lt": 0.48, "brick_dk": 0.5, "brick_deep": 0.48, "tile": 0.5, "rust": 0.52, "rust_dk": 0.5,
+    "rock": 0.58, "rock_lt": 0.56, "rock_dk": 0.58, "rock_deep": 0.56, "rock_sand": 0.52, "rock_cap": 0.58, "rock_band": 0.42,
+    "wood_trim": 0.42, "shingle": 0.38, "shingle_lt": 0.4, "ranch_red": 0.56, "ranch_red_dk": 0.56, "wood": 0.32, "wood_lt": 0.3, "plank": 0.32,
+    "pump": 0.55, "pump_dk": 0.55, "soda": 0.56, "soda_dk": 0.56, "awn_rust": 0.52, "tan": 0.32, "tan_dk": 0.36, "letter_brown": 0.5,
+}
+PAINT = {
+    "red": 0.68, "red_dk": 0.68, "seat": 0.52, "seat_dk": 0.54, "cam_blue": 0.62, "cam_blue_dk": 0.62, "orange": 0.64, "drum_band": 0.64,
+    "phone": 0.64, "phone_lt": 0.62, "phone_dk": 0.66, "awn_red": 0.64, "awn_green": 0.48, "lens_amber": 0.72, "lens_red": 0.7,
+}
+
+
+def _settle():
+    import colorsys
+
+    for name, cap in list(WEATHER.items()) + list(PAINT.items()):
+        h = COLORS[name].lstrip("#")
+        r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+        amount = 0.08 if name in WEATHER else 0.03
+        r, g, b = (v + (d - v) * amount for v, d in zip((r, g, b), DUST))
+        hue, sat, val = colorsys.rgb_to_hsv(r, g, b)
+        _, _, val0 = colorsys.rgb_to_hsv(*(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)))
+        r, g, b = colorsys.hsv_to_rgb(hue, min(sat, cap), val0)
+        COLORS[name] = "#%02x%02x%02x" % tuple(int(round(v * 255)) for v in (r, g, b))
+
+
+_settle()

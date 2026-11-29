@@ -632,7 +632,157 @@ def seawall():
     return out
 
 
+def armour(at, size, tones, seed):
+    r = random.Random(seed)
+    sx, sy, sz = size
+    part = ck.box(-sx, -sy, -sz, sx, sy, sz, tones[1], c=min(sx, sy, sz) * 0.32)
+    m = ck.Matrix.Translation(at) @ ck.Matrix.Rotation(r.uniform(0, 6.28), 4, "Z") @ ck.Matrix.Rotation(r.uniform(-0.16, 0.16), 4, "X") @ ck.Matrix.Rotation(r.uniform(-0.16, 0.16), 4, "Y")
+    reach = min(sx, sy, sz) * 0.2
+
+    for f in part:
+        f.pts = [p + ck.Vector(((ck.hash01(p.x, p.y, p.z, seed) - 0.5) * reach, (ck.hash01(p.y, p.z, p.x, seed) - 0.5) * reach, (ck.hash01(p.z, p.x, p.y, seed) - 0.5) * reach * 0.6)) for p in f.pts]
+
+    part.xform(m)
+
+    for k, f in enumerate(part):
+        n = f.normal()
+        tone = tones[0] if n.z > 0.5 else tones[1] if n.z > -0.2 else tones[2]
+
+        if ck.hash01(seed, k, 5.3) > 0.82:
+            tone = tones[1] if tone == tones[0] else tones[2]
+
+        f.col = ck.rgb(tone)
+
+    return part
+
+
+def revet():
+    out = ck.Part()
+    stones = ((-1.5, -0.5, 0.26, 0.6, 0.44, 0.28), (-0.45, -0.56, 0.24, 0.56, 0.42, 0.26), (0.6, -0.48, 0.26, 0.6, 0.44, 0.28), (1.55, -0.52, 0.24, 0.52, 0.42, 0.26), (-1.05, 0.44, 0.28, 0.64, 0.48, 0.3), (0.15, 0.48, 0.3, 0.62, 0.46, 0.3), (1.3, 0.42, 0.26, 0.6, 0.46, 0.28), (-0.95, -0.02, 0.64, 0.56, 0.42, 0.24), (0.3, 0.0, 0.68, 0.58, 0.44, 0.24), (1.4, -0.04, 0.6, 0.46, 0.4, 0.22), (-0.3, 0.06, 0.88, 0.46, 0.36, 0.18))
+    tones = (("stone", "rock", "stone_dk"), ("stone_lt", "stone", "rock"), ("rock", "stone_dk", "stone_dk"))
+
+    for i, (x, y, z, sx, sy, sz) in enumerate(stones):
+        out += armour((x, y, z), (sx, sy, sz), tones[i % 3], i * 5 + 3)
+
+    return out
+
+
+def shedwalls(w, y0, y1, floor, top, apex, wall, front_ops, side_ops=()):
+    out = ck.Part()
+    walls = (((-w, y0), (w, y0), 1.0, front_ops), ((w, y0), (w, y1), 1.05, side_ops), ((w, y1), (-w, y1), 0.94, ()), ((-w, y1), (-w, y0), 1.05, side_ops))
+
+    for p, q, k, ops in walls:
+        tone = ck.shade(wall, k)
+
+        if ck.LOD:
+            out += a.facade(p, q, floor, top, tone, ops)
+            continue
+
+        holes = [(o["x"] - o["w"] / 2, o["x"] + o["w"] / 2, o["z"], o["z"] + o["h"]) for o in ops]
+        part = weatherboards(0.0, math.hypot(q[0] - p[0], q[1] - p[1]), floor, top, tone, holes)
+
+        for o in ops:
+            part += a.fill(o, tone)
+
+        out += a.onto(p, q, part)
+
+    for p, q in (((-w, y0), (w, y0)), ((w, y1), (-w, y1))):
+        if ck.LOD:
+            tri = ck.Part([ck.Poly([(0.0, 0.0, top), (2 * w, 0.0, top), (w, 0.0, apex)], wall)])
+        else:
+            tri = weatherboards(0.0, 2 * w, top, apex, wall, apex=apex)
+
+        out += a.onto(p, q, tri)
+
+    for px in (-w, w):
+        for py in (y0, y1):
+            out += ck.box(px - 0.085, py - 0.085, floor, px + 0.085, py + 0.085, top, "trim", c=0.022, d=1, skip="d")
+
+    return out
+
+
+def boatshed():
+    out = ck.Part()
+    wall = ck.mix("slate_dk", "wood_dk", 0.55)
+    w, y0, y1 = 3.95, -2.95, 3.95
+    top, apex = 4.3, 7.25
+
+    out += ck.box(-4.1, -3.1, -1.5, 4.1, 4.1, 0.14, "stone_dk", skip="d")
+    doors = a.win(w, 0.14, 4.6, 3.6, depth=0.3, reveal=ck.shade("wood_dk", 0.7))
+    doors["kind"] = "void"
+    loft = a.win(w, 5.0, 1.1, 1.0, n=1, lintel="none", sill=False, depth=0.12)
+    side = a.win(3.45, 1.7, 1.2, 1.0, n=2, lintel="none", sill=True, depth=0.12)
+    out += shedwalls(w, y0, y1, 0.14, top, apex, wall, (doors, loft), (side,))
+
+    front = ck.Part()
+
+    for u in (w - 2.4, w - 0.04, w + 2.32):
+        front += ck.box(u, -0.09, 0.14, u + 0.12, 0.02, 3.78, "trim", c=0.02, d=1, skip="b")
+
+    front += ck.box(w - 2.45, -0.1, 3.74, w + 2.45, 0.02, 3.9, "trim", c=0.025, d=1, skip="b")
+
+    for k in range(2):
+        u = w - 2.28 + k * 2.32
+        front += ck.box(u, 0.12, 0.2, u + 2.2, 0.2, 3.7, ck.shade("trim_dk", 0.75), c=0.02, d=1)
+
+        if ck.LOD == 0:
+            front += ck.box(u + 0.1, 0.1, 1.2, u + 2.1, 0.13, 1.32, "wood_dk", d=0)
+            front += ck.box(u + 0.1, 0.1, 2.9, u + 2.1, 0.13, 3.02, "wood_dk", d=0, skip="b")
+            front += ck.bar((u + 0.22, 0.105, 1.32), (u + 1.98, 0.105, 2.9), 0.05, "wood_dk", sides=4, caps=(False, False), d=0)
+
+    out += a.onto((-w, y0), (w, y0), front)
+    out += a.gable(-w, w, -3.35, 4.35, top, 2.95, ck.mix("slate", "tile_dk", 0.3), None, axis="y", over=0.18, rows=7, trim="trim", ridge=ck.mix("iron", "wood_dk", 0.4), thick=0.1)
+    out += ck.box(-1.0, -3.95, -0.4, 1.0, -2.95, 0.12, "stone", c=0.03, d=1)
+
+    return out
+
+
+def hmhut():
+    out = ck.Part()
+    wall = "trim"
+    w, y0, y1 = 1.9, -1.9, 1.9
+    top, apex = 2.55, 3.75
+
+    out += ck.box(-2.0, -2.0, -1.5, 2.0, 2.0, 0.12, "stone_dk", skip="d")
+    window = a.win(w - 0.75, 1.0, 1.0, 0.95, n=1, lintel="none", sill=True, depth=0.12)
+    entry = a.win(w + 0.85, 0.12, 0.95, 2.0, depth=0.16, reveal=ck.shade("blue_dk", 0.8))
+    entry["kind"] = "void"
+    side = a.win(1.9, 1.0, 0.9, 0.9, n=1, lintel="none", sill=True, depth=0.12)
+    out += shedwalls(w, y0, y1, 0.12, top, apex, wall, (window, entry), (side,))
+    out += a.gable(-w, w, -2.1, 2.1, top, 1.2, "blue_dk", None, axis="y", over=0.12, rows=4, trim="blue", ridge="slate_dk", thick=0.08)
+
+    if ck.LOD < 2:
+        out += ck.box(-0.5, y0 - 0.06, 2.0, 0.5, y0, 2.4, "blue", c=0.015, d=1)
+
+    return out
+
+
+def slipway():
+    out = ck.Part()
+    n = 8 if ck.LOD == 0 else 3
+    rise = 1.62
+
+    for i in range(n):
+        ya, yb = -4.0 + 8.0 * i / n, -4.0 + 8.0 * (i + 1) / n
+        za, zb = rise * (1 - (ya + 4) / 8), rise * (1 - (yb + 4) / 8)
+        col = ("stone", "stone_lt", "stone_dk")[i % 3] if i < n - 2 else ck.mix("stone_dk", "sage_dk", 0.4)
+        out.append(ck.Poly([(-1.85, ya, za), (1.85, ya, za), (1.85, yb, zb), (-1.85, yb, zb)], ck.shade(col, 1.0)))
+        out.append(ck.Poly([(-1.85, ya, -0.6), (-1.85, ya, za), (-1.85, yb, zb), (-1.85, yb, -0.6)], ck.shade("stone_dk", 0.9)))
+        out.append(ck.Poly([(1.85, ya, za), (1.85, ya, -0.6), (1.85, yb, -0.6), (1.85, yb, zb)], ck.shade("stone_dk", 0.9)))
+
+    for x in (-2.0, 1.85):
+        out += ck.box(x, -4.0, -0.6, x + 0.15, 4.0, 0.0, "pier_dk", d=2).xform(ck.Matrix(((1, 0, 0, 0), (0, 1, 0, 0), (0, -rise / 8, 1, rise / 2 + 0.06), (0, 0, 0, 1))))
+
+    out.append(ck.Poly([(-1.85, -4.0, -0.6), (1.85, -4.0, -0.6), (1.85, -4.0, rise), (-1.85, -4.0, rise)], "stone_dk"))
+
+    return out
+
+
 ALL = {
+    "boatshed": (boatshed, {"reach": 1.4, "ao": 0.5, "patch": 0.08, "patch_scale": 0.9}),
+    "hmhut": (hmhut, {"reach": 0.9, "ao": 0.45, "patch": 0.06}),
+    "slipway": (slipway, {"reach": 0.6, "ao": 0.35, "grime": 0.25, "grime_h": 0.6, "patch": 0.12, "patch_scale": 0.5, "lods": False}),
+    "revet": (revet, {"reach": 0.9, "ao": 0.5, "grime": 0.2, "grime_h": 0.5, "patch": 0.12, "patch_scale": 0.6, "sun": 0.14}),
     "hut": (hut, {"reach": 0.7, "ao": 0.45}),
     "tower": (tower, {}),
     "cubicles": (cubicles, {}),

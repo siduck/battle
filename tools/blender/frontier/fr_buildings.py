@@ -133,6 +133,10 @@ def bank():
 
     p.chimney(m, 2.6, 3.0, 6.14, 7.4, 0.6, "rust")
     roof_clutter(m, -1.8, 2.2, 6.14)
+
+    for s in (-1, 1):
+        p.downspout(m, s * (hw - 0.3), yb + 0.08, 0.12, 6.2)
+
     m.block(-hw, yf, hw, yb, 6.4)
 
     return m
@@ -304,6 +308,7 @@ def jail():
     p.bench(m, 2.8, yf - 0.35, 0.0, 1.3, "gray")
     roof_clutter(m, 1.9, 2.8, 4.14)
     p.stovepipe(m, -2.2, 2.0, 4.1, 5.55)
+    p.downspout(m, hw - 0.3, yb + 0.08, 0.12, 4.2)
     m.block(-hw, yf, hw, yb, 4.45)
 
     return m

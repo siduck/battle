@@ -6,6 +6,7 @@ const rm = @import("raymath");
 const shared = @import("shared");
 const occlude = @import("occlude.zig");
 const assets = @import("assets.zig");
+const matlib = @import("matlib.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -23,7 +24,15 @@ var cloud_tex: c_uint = 0;
 var cloud_loc: c_int = -2;
 const mat_slot: c_int = 7;
 const ground_detail_slot: c_int = 5;
+const matlib_slot: c_int = 4;
+var matlib_tex: c_uint = 0;
+var layered_loc: c_int = -2;
+var uv_scale_loc: c_int = -2;
+var contrast_loc: c_int = -2;
+var matlib_loc: c_int = -2;
+var solid_matlib_loc: c_int = -2;
 const ground_map_slot: c_int = 6;
+const static_res: c_int = 2048;
 const shadow_span: f32 = if (assets.mobile) 60 else 40;
 const shadow_span_far: f32 = 160;
 
@@ -37,6 +46,8 @@ extern fn glBindRenderbuffer(target: c_uint, id: c_uint) callconv(.c) void;
 extern fn glRenderbufferStorageMultisample(target: c_uint, samples: c_int, format: c_uint, w: c_int, h: c_int) callconv(.c) void;
 extern fn glFramebufferRenderbuffer(target: c_uint, attachment: c_uint, rb_target: c_uint, rb: c_uint) callconv(.c) void;
 extern fn glUniformMatrix4fv(location: c_int, count: c_int, transpose: u8, value: [*]const f32) callconv(.c) void;
+extern fn glBindBuffer(target: c_uint, id: c_uint) callconv(.c) void;
+extern fn glBufferData(target: c_uint, size: isize, data: ?*const anyopaque, usage: c_uint) callconv(.c) void;
 extern fn glBlitFramebuffer(sx0: c_int, sy0: c_int, sx1: c_int, sy1: c_int, dx0: c_int, dy0: c_int, dx1: c_int, dy1: c_int, mask: c_uint, filt: c_uint) callconv(.c) void;
 extern fn glCheckFramebufferStatus(target: c_uint) callconv(.c) c_uint;
 extern fn glGetError() callconv(.c) c_uint;
@@ -44,6 +55,8 @@ extern fn glTexImage2D(target: c_uint, level: c_int, internal: c_int, w: c_int, 
 extern fn glGenTextures(n: c_int, ids: *c_uint) callconv(.c) void;
 extern fn glBindTexture(target: c_uint, id: c_uint) callconv(.c) void;
 extern fn glTexParameteri(target: c_uint, name: c_uint, v: c_int) callconv(.c) void;
+extern fn glTexImage3D(target: c_uint, level: c_int, internal: c_int, w: c_int, h: c_int, d: c_int, border: c_int, format: c_uint, kind: c_uint, data: ?*const anyopaque) callconv(.c) void;
+extern fn glGenerateMipmap(target: c_uint) callconv(.c) void;
 extern fn glFramebufferTexture2D(target: c_uint, attachment: c_uint, tex_target: c_uint, tex: c_uint, level: c_int) callconv(.c) void;
 
 const gl_framebuffer: c_uint = 0x8D40;
@@ -60,6 +73,18 @@ const gl_framebuffer_complete: c_uint = 0x8CD5;
 const gl_texture_2d: c_uint = 0x0DE1;
 const gl_depth_component: c_uint = 0x1902;
 const gl_unsigned_int: c_uint = 0x1405;
+const gl_unsigned_short: c_uint = 0x1403;
+const gl_depth_component16: c_uint = 0x81A5;
+const gl_linear: c_uint = 0x2601;
+const gl_clamp_to_edge: c_uint = 0x812F;
+const gl_texture_min_filter: c_uint = 0x2801;
+const gl_texture_mag_filter: c_uint = 0x2800;
+const gl_texture_wrap_s: c_uint = 0x2802;
+const gl_texture_wrap_t: c_uint = 0x2803;
+const gl_texture_compare_mode: c_uint = 0x884C;
+const gl_texture_compare_func: c_uint = 0x884D;
+const gl_compare_ref_to_texture: c_uint = 0x884E;
+const gl_lequal: c_uint = 0x0203;
 
 const gl_depth_buffer_bit: c_uint = 0x00000100;
 
@@ -220,7 +245,7 @@ const lit_fs_head =
     \\centroid in vec2 uv;
     \\uniform sampler2D texture0;
     \\uniform vec4 colDiffuse;
-    \\uniform sampler2D shadowMap;
+    \\uniform highp sampler2DShadow shadowMap;
     \\uniform mat4 lightVP;
     \\uniform vec3 ambSky;
     \\uniform vec3 ambGround;
@@ -251,6 +276,12 @@ const lit_fs_head =
     \\uniform sampler2D groundDetail;
     \\uniform vec3 groundXf;
     \\uniform highp vec4 sea;
+    \\uniform float layered;
+    \\uniform float uvScale;
+    \\uniform float layerContrast;
+    \\uniform float staticShadow;
+    \\uniform mediump sampler2DArray matLib;
+    \\const float layScale[32] = float[32](0.25, 0.8, 0.8, 0.8, 1.4, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.83, 0.63, 0.42, 0.9, 0.9, 1.0, 0.83, 0.5, 1.0, 0.25, 0.33, 1.0, 0.67, 0.33, 0.83, 0.83, 0.5, 1.0, 0.67, 0.5, 0.5);
     \\out vec4 finalColor;
     \\
 ;
@@ -274,15 +305,15 @@ const lit_fs_ground =
     \\    float warm = max(1.0 - grassW - snowW - greyW, 0.0);
     \\    float sandW = warm * smoothstep(0.46, 0.56, lum);
     \\    float dirtW = warm - sandW;
-    \\    float steep = 1.0 - smoothstep(0.62, 0.8, n.y);
+    \\    float steep = 1.0 - smoothstep(0.45, 0.6, n.y);
     \\    vec4 w = vec4(grassW, dirtW, sandW + snowW * 0.4, greyW);
-    \\    w = mix(w, vec4(0.0, 0.0, 0.0, 1.0), steep * (1.0 - snowW));
+    \\    w = mix(w, vec4(0.0, 0.0, 0.0, 1.0), steep * (1.0 - snowW) * (1.0 - grassW));
     \\    float total = max(w.x + w.y + w.z + w.w, 0.001);
-    \\    vec2 duv = n.y > 0.7 ? worldPos.xz : (abs(n.x) > abs(n.z) ? worldPos.zy : worldPos.xy);
+    \\    highp vec2 duv = n.y > 0.5 ? worldPos.xz : (abs(n.x) > abs(n.z) ? worldPos.zy : worldPos.xy);
     \\    vec4 dt = texture(groundDetail, duv * 0.42);
     \\    float d = dot((dt - 0.5) * vec4(1.0, 0.9, 0.6, 0.8), w) / total;
-    \\    float near = 1.0 - smoothstep(14.0, 70.0, dist);
-    \\    float amp = mix(0.32, 1.0, near) * mix(1.0, 0.55, snowW);
+    \\    float near = 1.0 - smoothstep(20.0, 140.0, dist);
+    \\    float amp = mix(0.55, 1.0, near) * mix(1.0, 0.55, snowW);
     \\    vec3 tip = mix(vec3(1.0), vec3(1.05, 1.07, 0.86), grassW * clamp(d * 2.0, 0.0, 1.0));
     \\    return g * tip * (1.0 + d * 0.95 * amp);
     \\}
@@ -293,29 +324,91 @@ const lit_fs_sea =
     \\vec3 seaSurface(vec3 land, float dist) {
     \\    highp vec2 p = worldPos.xz;
     \\    highp vec2 guv = (p + groundXf.x) * groundXf.y;
-    \\    float enc = texture(groundMap, guv).a;
+    \\    float enc = (guv.x < 0.0 || guv.y < 0.0 || guv.x > 1.0 || guv.y > 1.0) ? 1.0 : texture(groundMap, guv).a;
     \\    float off = enc * 12.5 - 4.0 + max(enc - 0.8, 0.0) * 97.5;
     \\    if (off < -1.8) return land;
     \\    highp vec2 slow = p * 0.021 + sea.y * vec2(0.0045, 0.0021);
     \\    highp vec2 fine = p.yx * 0.063 - sea.y * vec2(0.0075, 0.0042);
     \\    float u = (texture(groundDetail, slow).b - 0.49) * 3.0;
     \\    float v = (texture(groundDetail, fine).b - 0.49) * 3.0;
+    \\    if (sea.x > 2.5) {
+    \\        highp vec2 rp = p * 0.17 + sea.y * vec2(0.011, 0.007);
+    \\        float r1 = (texture(groundDetail, rp).b - 0.49) * 3.0;
+    \\        float r2 = (texture(groundDetail, p.yx * 0.31 - sea.y * vec2(0.013, 0.009)).b - 0.49) * 3.0;
+    \\        float deep = smoothstep(0.0, 2.6, off + u * 0.6);
+    \\        vec3 pond = mix(vec3(0.36, 0.47, 0.38), vec3(0.17, 0.3, 0.3), deep);
+    \\        pond = mix(pond, vec3(0.5, 0.62, 0.66), 0.18 + 0.12 * smoothstep(-0.2, 0.6, v));
+    \\        pond += vec3(0.8, 0.95, 1.0) * (r1 * 0.022 + r2 * 0.028);
+    \\        pond += vec3(0.9, 0.97, 1.0) * smoothstep(0.62, 0.9, r1 * 0.5 + r2 * 0.5) * 0.07;
+    \\        float lip = 1.0 - smoothstep(0.0, 0.35, abs(off - 0.12 - 0.05 * sin(sea.y * 0.7 + u * 3.0)));
+    \\        vec3 wet = land * mix(1.0, 0.7, smoothstep(-0.55, 0.05, off));
+    \\        vec3 c = mix(wet, pond, smoothstep(-0.1, 0.35, off + r2 * 0.05));
+    \\        return mix(c, vec3(0.72, 0.78, 0.76), lip * 0.22);
+    \\    }
     \\    float depth = off + u * 5.0;
-    \\    vec3 water = mix(vec3(0.42, 0.84, 0.79), vec3(0.14, 0.65, 0.71), smoothstep(0.0, 12.0, depth));
-    \\    water = mix(water, vec3(0.13, 0.45, 0.61), smoothstep(6.0, 27.0, depth));
-    \\    water = mix(vec3(0.78, 0.76, 0.62), water, smoothstep(-0.6, 3.8, off + v * 0.9));
+    \\    float lake = step(1.5, sea.w);
+    \\    float tone = sea.w - lake * 2.0;
+    \\    vec3 water = mix(mix(mix(vec3(0.42, 0.84, 0.79), vec3(0.45, 0.7, 0.66), tone), vec3(0.33, 0.5, 0.38), lake), mix(mix(vec3(0.14, 0.65, 0.71), vec3(0.2, 0.5, 0.55), tone), vec3(0.14, 0.34, 0.31), lake), smoothstep(0.0, 12.0, depth));
+    \\    water = mix(water, mix(mix(vec3(0.13, 0.45, 0.61), vec3(0.14, 0.34, 0.45), tone), vec3(0.08, 0.22, 0.24), lake), smoothstep(6.0, 27.0, depth));
+    \\    water = mix(mix(vec3(0.78, 0.76, 0.62), vec3(0.42, 0.4, 0.29), lake), water, smoothstep(-0.6, 3.8, off + v * 0.9));
     \\    highp float phase = dot(p, vec2(0.21, 0.43)) + u * 4.5 + v * 2.5 - sea.y * 0.9;
     \\    float crest = smoothstep(0.7, 1.0, sin(phase)) * smoothstep(-0.35, 0.55, v) * smoothstep(1.5, 6.0, off);
     \\    float calm = 1.0 - smoothstep(55.0, 190.0, dist) * 0.8;
-    \\    water += vec3(0.75, 1.0, 1.0) * ((u * 0.022 + v * 0.03 + crest * 0.085) * calm);
+    \\    water += mix(vec3(0.75, 1.0, 1.0), vec3(0.8, 0.95, 0.9), lake) * ((u * 0.022 + v * 0.03 + crest * mix(0.085, 0.04, lake)) * calm);
     \\    highp float tide = sea.y * 0.85 + u * 3.5 + (p.x + p.y) * 0.13;
     \\    float lap = off - 0.45 - 0.4 * sin(tide);
     \\    float foam = (1.0 - smoothstep(0.05, 1.05, abs(lap))) * smoothstep(-0.65, 0.35, v + u * 0.4);
     \\    foam += (1.0 - smoothstep(0.0, 0.75, abs(lap - 2.7))) * smoothstep(0.0, 0.75, v) * 0.4;
-    \\    vec3 wet = mix(land * (1.0 - 0.16 * smoothstep(-1.8, -0.7, off)), vec3(0.68, 0.62, 0.49), smoothstep(-1.1, -0.45, off));
+    \\    vec3 wet = mix(land * (1.0 - 0.16 * smoothstep(-1.8, -0.7, off)), mix(vec3(0.68, 0.62, 0.49), vec3(0.36, 0.33, 0.23), lake), smoothstep(-1.1, -0.45, off));
     \\    vec3 c = mix(wet, water, smoothstep(-0.35, 0.7, off));
-    \\    return mix(c, vec3(0.91, 0.96, 0.94), clamp(foam, 0.0, 1.0) * 0.82);
+    \\    return mix(c, mix(vec3(0.91, 0.96, 0.94), vec3(0.78, 0.84, 0.78), lake), clamp(foam, 0.0, 1.0) * mix(0.82, 0.45, lake) * (2.0 - min(sea.x, 1.99)));
     \\}
+    \\
+;
+
+const lit_fs_layer =
+    \\    if (layered > 0.5 && tint.a < 0.97) {
+    \\        float lay = floor(tint.a * 32.0 + 0.5);
+    \\        vec3 an = abs(n);
+    \\        highp vec2 duv = an.y > 0.6 ? worldPos.xz : (an.x > an.z ? worldPos.zy : worldPos.xy);
+    \\        vec3 m = vec3(texture(matLib, vec3(uv * uvScale, lay)).r * 2.0);
+    \\        float dt = texture(matLib, vec3(duv * 0.12, 0.0)).r * 2.0;
+    \\        if (layered > 2.5) {
+    \\            base *= max(1.0 + (m - 1.0) * 0.6, vec3(0.0));
+    \\        } else if (layered > 1.5) {
+    \\            base *= max(1.0 + (m - 1.0) * layerContrast, vec3(0.0)) * mix(1.0, dt, 0.3);
+    \\        } else {
+    \\            base *= m * mix(1.0, dt, 0.2) * mix(0.82, 1.0, smoothstep(0.0, 1.1, localY));
+    \\            vec2 az = normalize(sunDir.xz + vec2(1e-4));
+    \\            az = vec2(az.x * 0.77 - az.y * 0.64, az.x * 0.64 + az.y * 0.77);
+    \\            float face = smoothstep(-0.45, 0.45, dot(n.xz, az)) * (1.0 - an.y) + an.y;
+    \\            base *= mix(vec3(0.58, 0.6, 0.65), vec3(1.08, 1.08, 1.1), face);
+    \\        }
+    \\    }
+    \\
+;
+
+const lit_fs_deco =
+    \\    if (detail > 4.5 && detail < 5.5 && tint.a < 0.97) {
+    \\        float lay = floor(tint.a * 32.0 + 0.5);
+    \\        vec3 an = abs(n);
+    \\        highp vec2 wuv = an.y > 0.6 ? worldPos.xz : (an.x > an.z ? worldPos.zy : worldPos.xy);
+    \\        vec4 gd = texture(groundDetail, wuv * 0.42);
+    \\        float dt = texture(matLib, vec3(wuv * 0.11, 0.0)).r * 2.0;
+    \\        if (lay < 11.5 && lay > 10.5) {
+    \\            base *= (1.0 + (gd.g - 0.5) * 1.05) * mix(1.0, dt, 0.35);
+    \\        } else if (lay < 12.5 && lay > 11.5) {
+    \\            base *= (1.0 + (gd.a - 0.5) * 0.95) * mix(1.0, dt, 0.3);
+    \\        } else if (lay < 13.5 && lay > 12.5) {
+    \\            float patchy = texture(groundDetail, wuv * 0.045).b + (dt - 1.0) * 0.3;
+    \\            float wear = smoothstep(0.56, 0.68, patchy + (gd.g - 0.5) * 0.12) * smoothstep(0.2, 0.62, gd.g + patchy - 0.45);
+    \\            base *= mix(0.7, 1.0, smoothstep(0.1, 0.36, gd.a)) * (0.95 + (gd.b - 0.5) * 0.25) * mix(1.0, dt, 0.2);
+    \\            if (groundXf.z > 0.5) base = mix(base, groundSurface(vec3(0.0, 1.0, 0.0), dist) * 0.96, wear * 0.8);
+    \\        } else {
+    \\            vec3 m = vec3(texture(matLib, vec3(wuv * layScale[int(lay)], lay)).r * 2.0);
+    \\            base *= max(1.0 + (m - 1.0) * 1.5, vec3(0.0)) * mix(1.0, dt, 0.3);
+    \\        }
+    \\    }
     \\
 ;
 
@@ -338,12 +431,26 @@ const lit_fs_post =
 
 const lit_fs_grounded =
     \\    if (detail > 0.5 && detail < 1.5 && groundXf.z > 0.5) base = groundSurface(n, dist);
-    \\    if (sea.x > 0.5 && groundXf.z > 0.5 && n.y > 0.7 && worldPos.y < 1.2) base = seaSurface(base, dist);
+    \\    if (sea.x > 0.5 && groundXf.z > 0.5 && n.y > 0.7 && worldPos.y < sea.z) base = seaSurface(base, dist);
     \\
 ;
 
 const lit_fs_light =
     \\    float ndl = max(dot(n, normalize(sunDir)), 0.0);
+    \\    if (staticShadow > 0.5 && ndl > 0.0) {
+    \\        highp vec4 lp = lightVP * vec4(worldPos + n * (0.12 + 0.2 * (1.0 - ndl)), 1.0);
+    \\        highp vec3 sp = lp.xyz / lp.w * 0.5 + 0.5;
+    \\        highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
+    \\        if (min(rim.x, rim.y) > 0.0 && sp.z < 1.0) {
+    \\            highp float o = shadowTexel;
+    \\            highp float ref = sp.z - 0.0006 - 0.0016 * (1.0 - ndl);
+    \\            float lit = texture(shadowMap, vec3(sp.xy + vec2(-0.4, -1.2) * o, ref));
+    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(1.2, -0.4) * o, ref));
+    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(0.4, 1.2) * o, ref));
+    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(-1.2, 0.4) * o, ref));
+    \\            ndl *= mix(1.0, lit * 0.25, smoothstep(0.0, 0.03, min(rim.x, rim.y)));
+    \\        }
+    \\    }
     \\    vec3 fill = mix(vec3(0.56, 0.59, 0.66), vec3(0.7, 0.73, 0.8), n.y * 0.5 + 0.5);
     \\    vec3 light = fill + vec3(0.5, 0.48, 0.44) * ndl + 0.06 * max(n.y, 0.0);
     \\    vec3 col = base * min(light, vec3(1.12));
@@ -359,8 +466,8 @@ const lit_fs_tail = lit_fs_grounded ++ lit_fs_light;
 const lit_fs_body = lit_fs_pre ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_tail;
 
 const lit_fs = lit_fs_head ++ lit_fs_body;
-const lit_fs_opaque = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_tail;
-const lit_fs_plain = lit_fs_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_light;
+const lit_fs_opaque = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_deco ++ lit_fs_tail;
+const lit_fs_plain = lit_fs_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
 
 const sky_vs =
     \\#version 330
@@ -594,6 +701,33 @@ fn valueNoise(x: f32, y: f32, period: u32) f32 {
     return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
 }
 
+fn makeMatlib() c_uint {
+    const n = matlib.size * matlib.size * matlib.layers;
+    const pixels = std.heap.page_allocator.alloc(u8, n) catch return 0;
+
+    defer std.heap.page_allocator.free(pixels);
+
+    matlib.paint(pixels);
+
+    var id: c_uint = 0;
+    const array: c_uint = 0x8C1A;
+    const side: c_int = @intCast(matlib.size);
+
+    glGenTextures(1, &id);
+    glBindTexture(array, id);
+    glTexImage3D(array, 0, 0x8229, side, side, @intCast(matlib.layers), 0, 0x1903, 0x1401, pixels.ptr);
+    glTexParameteri(array, 0x2802, 0x2901);
+    glTexParameteri(array, 0x2803, 0x2901);
+    glTexParameteri(array, 0x2800, 0x2601);
+    glTexParameteri(array, 0x2801, 0x2703);
+    glGenerateMipmap(array);
+    glTexParameteri(array, 0x84FE, 4);
+    _ = glGetError();
+    glBindTexture(array, 0);
+
+    return id;
+}
+
 fn makeClouds() c_uint {
     const size: usize = 512;
     const span: f32 = 8;
@@ -672,7 +806,13 @@ fn drawMeshBatch(mesh: rl.Mesh, material: rl.Material, transforms: []const rl.Ma
     drawFromBuffer(mesh, material, inst_vbo.*, base, transforms.len);
 }
 
-fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize, count: usize) void {
+pub fn stream(vbo: c_uint, data: *const anyopaque, bytes: usize) void {
+    glBindBuffer(0x8892, vbo);
+    glBufferData(0x8892, @intCast(bytes), data, 0x88E0);
+    glBindBuffer(0x8892, 0);
+}
+
+pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: usize, count: usize) void {
     const sh = material.shader;
     const inst_loc = sh.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)];
 
@@ -765,8 +905,12 @@ pub const Renderer = struct {
     shadow_depth: c_uint,
     shadow_fbo_far: c_uint = 0,
     shadow_depth_far: c_uint = 0,
+    static_fbo: c_uint = 0,
+    static_depth: c_uint = 0,
+    static_texel: f32 = 1.0 / @as(f32, @floatFromInt(static_res)),
     light_vp_far: rl.Matrix = .{},
     cascades: u8 = if (assets.mobile) 1 else 2,
+    static_shadow: bool = false,
     shadows_on: bool = true,
     fog_color: [3]f32 = .{ 0.62, 0.80, 0.96 },
     post: bool = false,
@@ -942,6 +1086,7 @@ pub const Renderer = struct {
         rlgl.rlViewport(0, 0, shadow_res, shadow_res);
         rlgl.rlClearScreenBuffers();
         rl.BeginMode3D(light_cam);
+        lightOrtho(span / 2, span / 2);
 
         const view = retype(rm.Matrix, rlgl.rlGetMatrixModelview());
         const proj = retype(rm.Matrix, rlgl.rlGetMatrixProjection());
@@ -949,6 +1094,111 @@ pub const Renderer = struct {
         const vp = retype(rl.Matrix, rm.MatrixMultiply(view, proj));
 
         if (far) r.light_vp_far = vp else r.light_vp = vp;
+    }
+
+    fn staticTarget(r: *Renderer) void {
+        if (r.static_fbo != 0) return;
+
+        var tex: c_uint = 0;
+
+        glGenTextures(1, &tex);
+        glBindTexture(gl_texture_2d, tex);
+        glTexImage2D(gl_texture_2d, 0, @intCast(gl_depth_component16), static_res, static_res, 0, gl_depth_component, gl_unsigned_short, null);
+        glTexParameteri(gl_texture_2d, gl_texture_min_filter, @intCast(gl_linear));
+        glTexParameteri(gl_texture_2d, gl_texture_mag_filter, @intCast(gl_linear));
+        glTexParameteri(gl_texture_2d, gl_texture_wrap_s, @intCast(gl_clamp_to_edge));
+        glTexParameteri(gl_texture_2d, gl_texture_wrap_t, @intCast(gl_clamp_to_edge));
+        glTexParameteri(gl_texture_2d, gl_texture_compare_mode, @intCast(gl_compare_ref_to_texture));
+        glTexParameteri(gl_texture_2d, gl_texture_compare_func, @intCast(gl_lequal));
+        glBindTexture(gl_texture_2d, 0);
+
+        const fbo = rlgl.rlLoadFramebuffer();
+
+        rlgl.rlEnableFramebuffer(fbo);
+        rlgl.rlFramebufferAttach(fbo, tex, rlgl.RL_ATTACHMENT_DEPTH, rlgl.RL_ATTACHMENT_TEXTURE2D, 0);
+        _ = rlgl.rlFramebufferComplete(fbo);
+        rlgl.rlDisableFramebuffer();
+        r.static_fbo = fbo;
+        r.static_depth = tex;
+    }
+
+    pub fn beginStatic(r: *Renderer, focus: Vec3, span: f32) void {
+        const look = r.sun_dir.neg();
+        const up: Vec3 = if (@abs(r.sun_dir.y) > 0.97) .{ .z = 1 } else .{ .y = 1 };
+        const side = look.cross(up).normalize();
+        const lift = side.cross(look);
+        const half = span / 2;
+        var low: f32 = std.math.floatMax(f32);
+        var high: f32 = -std.math.floatMax(f32);
+        var i: usize = 0;
+
+        while (i <= 16) : (i += 1) {
+            var j: usize = 0;
+
+            while (j <= 16) : (j += 1) {
+                const x = focus.x - half + span * @as(f32, @floatFromInt(i)) / 16;
+                const z = focus.z - half + span * @as(f32, @floatFromInt(j)) / 16;
+                const h = shared.terrain.height(x, z);
+
+                low = @min(low, h);
+                high = @max(high, h);
+            }
+        }
+
+        low -= 2;
+        high += 24;
+
+        var min_s: f32 = std.math.floatMax(f32);
+        var max_s: f32 = -std.math.floatMax(f32);
+        var min_l: f32 = std.math.floatMax(f32);
+        var max_l: f32 = -std.math.floatMax(f32);
+        var depth: f32 = 0;
+
+        for (0..8) |k| {
+            const p: Vec3 = .{
+                .x = focus.x + if (k & 1 == 0) -half else half,
+                .y = if (k & 2 == 0) low else high,
+                .z = focus.z + if (k & 4 == 0) -half else half,
+            };
+            const s = p.dot(side);
+            const l = p.dot(lift);
+
+            min_s = @min(min_s, s);
+            max_s = @max(max_s, s);
+            min_l = @min(min_l, l);
+            max_l = @max(max_l, l);
+            depth += p.dot(look) / 8;
+        }
+
+        const hw = (max_s - min_s) / 2;
+        const hh = (max_l - min_l) / 2;
+        const center = side.scale((min_s + max_s) / 2).add(lift.scale((min_l + max_l) / 2)).add(look.scale(depth));
+        const eye = center.add(r.sun_dir.scale(200));
+        const light_cam: rl.Camera3D = .{
+            .position = .{ .x = eye.x, .y = eye.y, .z = eye.z },
+            .target = .{ .x = center.x, .y = center.y, .z = center.z },
+            .up = .{ .x = up.x, .y = up.y, .z = up.z },
+            .fovy = span,
+            .projection = rl.CAMERA_ORTHOGRAPHIC,
+        };
+
+        r.staticTarget();
+        r.phase = .shadow;
+        r.skip = false;
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlSetClipPlanes(1, 400);
+        rlgl.rlEnableFramebuffer(r.static_fbo);
+        rlgl.rlViewport(0, 0, static_res, static_res);
+        rlgl.rlClearScreenBuffers();
+        rl.BeginMode3D(light_cam);
+        lightOrtho(hw, hh);
+
+        const view = retype(rm.Matrix, rlgl.rlGetMatrixModelview());
+        const proj = retype(rm.Matrix, rlgl.rlGetMatrixProjection());
+
+        r.light_vp = retype(rl.Matrix, rm.MatrixMultiply(view, proj));
+        r.static_texel = 1.0 / @as(f32, @floatFromInt(static_res));
+        r.static_shadow = true;
     }
 
     pub fn endShadow(r: *Renderer) void {
@@ -965,7 +1215,7 @@ pub const Renderer = struct {
 
         const view = [3]f32{ cam.position.x, cam.position.y, cam.position.z };
         const sun = [3]f32{ r.sun_dir.x, r.sun_dir.y, r.sun_dir.z };
-        const texel: f32 = 1.0 / @as(f32, @floatFromInt(shadow_res));
+        const texel: f32 = r.static_texel;
         const shadow_unit = shadow_slot;
         const env_unit = env_slot;
         const sky_at = retype(rl.Matrix, rm.MatrixTranslate(cam.position.x, cam.position.y, cam.position.z));
@@ -994,8 +1244,13 @@ pub const Renderer = struct {
 
         rlgl.rlActiveTextureSlot(cloud_slot);
         rlgl.rlEnableTexture(cloud_tex);
+
+        if (matlib_tex == 0) matlib_tex = makeMatlib();
+
+        rlgl.rlActiveTextureSlot(matlib_slot);
+        glBindTexture(0x8C1A, matlib_tex);
         rlgl.rlActiveTextureSlot(shadow_slot);
-        rlgl.rlEnableTexture(r.shadow_depth);
+        rlgl.rlEnableTexture(r.static_depth);
 
         for (r.mats, 0..) |m, i| {
             if (m.id == 0) continue;
@@ -1082,6 +1337,10 @@ pub const Renderer = struct {
         rl.SetShaderValue(sh, l.grade_tint, &r.grade_tint, rl.SHADER_UNIFORM_VEC3);
         rl.SetShaderValue(sh, l.grade_sat, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
 
+        const static_on: f32 = if (r.static_shadow and !r.shadows_on) 1 else 0;
+
+        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "staticShadow"), &static_on, rl.SHADER_UNIFORM_FLOAT);
+
         const post_on: f32 = if (r.in_post) 1 else 0;
         const far_unit = shadow_slot_far;
         const cascades: f32 = if (r.shadows_on) @floatFromInt(r.cascades) else 0;
@@ -1107,6 +1366,10 @@ pub const Renderer = struct {
         const xf: [3]f32 = if (r.ground_detail.id != 0 and r.ground_map.id != 0) r.ground_xf else .{ 0, 0, 0 };
 
         rlgl.rlSetUniform(rl.GetShaderLocation(sh, "groundDetail"), &detail_unit, rl.SHADER_UNIFORM_INT, 1);
+
+        const lib_unit = matlib_slot;
+
+        rlgl.rlSetUniform(rl.GetShaderLocation(sh, "matLib"), &lib_unit, rl.SHADER_UNIFORM_INT, 1);
         rlgl.rlSetUniform(rl.GetShaderLocation(sh, "groundMap"), &map_unit, rl.SHADER_UNIFORM_INT, 1);
         rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "groundXf"), &xf, rl.SHADER_UNIFORM_VEC3);
 
@@ -1176,6 +1439,43 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit_inst, mat_id_loc, &id, rl.SHADER_UNIFORM_FLOAT);
     }
 
+    pub fn setDeco(r: *Renderer, on: bool) void {
+        if (r.phase == .shadow) return;
+
+        const d = shared.maps.current() orelse return;
+
+        if (!d.layers) return;
+
+        if (solid_matlib_loc == -2) solid_matlib_loc = rl.GetShaderLocation(r.lit_solid, "matLib");
+
+        const v: f32 = if (on) 5 else 0;
+        const unit = matlib_slot;
+
+        rl.SetShaderValue(r.lit_solid, solid_matlib_loc, &unit, rl.SHADER_UNIFORM_INT);
+        rl.SetShaderValue(r.lit_solid, r.solid_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+    }
+
+    pub fn setLayered(r: *Renderer, mode: f32) void {
+        if (r.phase == .shadow) return;
+
+        if (layered_loc == -2) {
+            layered_loc = rl.GetShaderLocation(r.lit_inst, "layered");
+            matlib_loc = rl.GetShaderLocation(r.lit_inst, "matLib");
+            uv_scale_loc = rl.GetShaderLocation(r.lit_inst, "uvScale");
+            contrast_loc = rl.GetShaderLocation(r.lit_inst, "layerContrast");
+        }
+
+        const unit = matlib_slot;
+        const def = shared.maps.current();
+        const scale: f32 = if (def) |d| d.uv_scale else 1;
+        const contrast: f32 = if (def) |d| d.street_contrast else 1.6;
+
+        rl.SetShaderValue(r.lit_inst, uv_scale_loc, &scale, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(r.lit_inst, contrast_loc, &contrast, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(r.lit_inst, layered_loc, &mode, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(r.lit_inst, matlib_loc, &unit, rl.SHADER_UNIFORM_INT);
+    }
+
     pub fn setGlass(r: *Renderer, alpha: f32) void {
         if (r.phase == .shadow) return;
 
@@ -1194,9 +1494,11 @@ pub const Renderer = struct {
     }
 
     pub fn setSea(r: *Renderer, on: bool) void {
-        if (r.phase == .shadow or shared.terrain.current != .islands) return;
+        if (r.phase == .shadow) return;
 
-        const v = [4]f32{ if (on) 1 else 0, r.sea_time, 0, 0 };
+        const s = shared.terrain.sea() orelse return;
+        const lit: f32 = if (s.pond) 3 else 1 + s.calm;
+        const v = [4]f32{ if (on) lit else 0, r.sea_time, s.top, s.tone + if (s.lake) @as(f32, 2) else 0 };
 
         if (sea_locs[0] == -2) sea_locs = .{ rl.GetShaderLocation(r.lit, "sea"), rl.GetShaderLocation(r.lit_solid, "sea") };
 
@@ -1530,6 +1832,13 @@ pub const Renderer = struct {
         r.in_post = false;
     }
 };
+
+fn lightOrtho(hw: f32, hh: f32) void {
+    rlgl.rlMatrixMode(rlgl.RL_PROJECTION);
+    rlgl.rlLoadIdentity();
+    rlgl.rlOrtho(-hw, hw, -hh, hh, rlgl.rlGetCullDistanceNear(), rlgl.rlGetCullDistanceFar());
+    rlgl.rlMatrixMode(rlgl.RL_MODELVIEW);
+}
 
 fn retype(comptime T: type, value: anytype) T {
     const bytes = std.mem.toBytes(value);

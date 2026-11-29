@@ -232,6 +232,18 @@ pub fn load() void {
     }
 }
 
+pub fn unload() void {
+    for (&crafts) |*c| c.active = false;
+
+    dropUnused();
+    seat = null;
+    missiles = @splat(.{});
+    lock = null;
+    lock_time = 0;
+    cam_ready = false;
+    last_aim = false;
+}
+
 pub fn dropUnused() void {
     var used: [count]bool = @splat(false);
 

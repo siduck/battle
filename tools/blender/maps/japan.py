@@ -71,7 +71,7 @@ def load_skip(path, skip=None, glass=False):
         for f, p in zip(tmp.faces, me.polygons):
             for l, li in zip(f.loops, p.loop_indices):
                 c = src.data[li].color_srgb if src is not None else (0.8, 0.8, 0.8, 1)
-                l[col] = (c[0], c[1], c[2], 1.0)
+                l[col] = (c[0], c[1], c[2], c[3])
 
         if glass:
             tmp.normal_update()
@@ -160,7 +160,7 @@ def ao(bm, dist, strength, ground=True, floor=0.0, sky=0.0):
                 cache[key] = k
 
             cc = l[col]
-            l[col] = (cc[0] * k, cc[1] * k, cc[2] * k, 1.0)
+            l[col] = (cc[0] * k, cc[1] * k, cc[2] * k, cc[3])
 
 
 def grade(bm, sat=1.0, k=(1, 1, 1), lift=0.0):
@@ -171,7 +171,7 @@ def grade(bm, sat=1.0, k=(1, 1, 1), lift=0.0):
             c = l[col]
             g = (c[0] + c[1] + c[2]) / 3
             r = [min(1.0, max(0.0, (g + (c[i] - g) * sat) * k[i] + lift)) for i in range(3)]
-            l[col] = (r[0], r[1], r[2], 1.0)
+            l[col] = (r[0], r[1], r[2], c[3])
 
 
 def shell(bm, y0, y1, cell):
@@ -462,10 +462,8 @@ def main():
         "postbox": {"collide": "cylinder"}, "bin": {"collide": "cylinder"}, "lamp": {"collide": "cylinder"},
         "signal": {"collide": "cylinder"}, "pole": {"collide": "cylinder", "dist": 1.0, "strength": 0.3},
         "olive": {"collide": "cylinder"},
-        "parlour": {"dist": 4, "split": 6}, "apartment": {"dist": 4, "split": 0}, "tower": {"dist": 4, "split": 0},
-        "barhut": {"dist": 3, "split": 4}, "konbini": {"dist": 3, "split": 5}, "corner": {"dist": 3, "split": 6},
-        "shop3": {"dist": 3, "split": 6}, "shop2": {"dist": 3, "split": 6}, "wide": {"dist": 3, "split": 6},
-        "roof": {"dist": 2, "split": 2, "voxel": False},
+        "parlour": {"dist": 3, "split": 0, "strength": 0, "sky": 0}, "apartment": {"dist": 3, "split": 0, "strength": 0, "sky": 0}, "tower": {"dist": 3, "split": 0, "strength": 0, "sky": 0}, "barhut": {"dist": 3, "split": 0, "strength": 0, "sky": 0}, "konbini": {"dist": 3, "split": 0, "strength": 0, "sky": 0}, "corner": {"dist": 3, "split": 0, "strength": 0, "sky": 0}, "shop3": {"dist": 3, "split": 0, "strength": 0, "sky": 0}, "shop2": {"dist": 3, "split": 0, "strength": 0, "sky": 0}, "wide": {"dist": 3, "split": 0, "strength": 0, "sky": 0},
+        "roof": {"dist": 2, "split": 0, "strength": 0, "sky": 0, "voxel": False},
     }
     jobs = [
         ("parlour", lambda: build("parlour", "amusement-parlour-7eb45f", dist=4, split=3)),

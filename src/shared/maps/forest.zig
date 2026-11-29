@@ -25,6 +25,9 @@ pub const def: api.Def = .{
     .ground = ground,
     .build = build,
     .spots = setSpots,
+    .sea = .{ .offshore = shore, .lake = true },
+    .layers = true,
+    .uv_scale = 64,
     .props = &k.table,
     .palette = .{
         .sun_dir = .{ 0.52, 0.62, 0.58 },
@@ -41,6 +44,7 @@ pub const def: api.Def = .{
     .backdrop = .{ 52, 104, 110 },
     .floor_y = water,
     .grip = 0.84,
+    .scatter = .{ .flowers = 0, .litter = 0.35, .pebbles = 0.6 },
 };
 
 const cell: f32 = 2;
@@ -245,16 +249,22 @@ fn height(x: f32, z: f32) f32 {
     h += m * m * (16 + 24 * ridged + 6 * n2);
 
     const ld = lakeDist(x, z);
-    const shore = t.smooth(10, -6, ld);
+    const bed = t.smooth(10, -6, ld);
 
-    h = std.math.lerp(h, water - 2.2, shore);
+    h = std.math.lerp(h, water - 2.2, bed);
 
     const rd = riverDist(x, z) - riverHalf(x, z);
     const bank = t.smooth(5, -2, rd) * (1 - t.smooth(def.play - 6, def.play + 14, api.arenaEdge(x, z)));
 
-    h = std.math.lerp(h, water - 1.0, bank);
+    h = std.math.lerp(h, water - 1.7, bank);
 
     return h;
+}
+
+fn shore(x: f32, z: f32) f32 {
+    if (api.arenaEdge(x, z) > def.play + 30) return -100;
+
+    return (water - t.height(x, z)) * 4.5;
 }
 
 fn ground(x: f32, z: f32) api.Rgb {
@@ -281,6 +291,21 @@ fn ground(x: f32, z: f32) api.Rgb {
     const cm = clearingMask(x, z);
 
     c = mix3(c, .{ 150, 126, 86 }, cm * t.smooth(0.5, 0.75, t.fbm(x * 0.15 + 2, z * 0.15)) * 0.8);
+
+    const yard = 1 - t.smooth(10, 17, @sqrt((x - 42) * (x - 42) + (z + 42) * (z + 42)));
+    const chips = t.smooth(0.4, 0.62, t.fbm(x * 0.24 - 5, z * 0.24 + 1));
+
+    c = mix3(c, mix3(.{ 158, 134, 96 }, .{ 190, 164, 116 }, chips), yard * (0.55 + 0.4 * chips));
+
+    const pitch = 1 - t.smooth(8, 15, @sqrt((x + 52) * (x + 52) + (z + 46) * (z + 46)));
+
+    c = mix3(c, .{ 132, 130, 84 }, pitch * t.smooth(0.35, 0.6, t.fbm(x * 0.3 + 9, z * 0.3)) * 0.7);
+
+    const bx = lake[0] + @cos(@as(f32, 2.6)) * (lakeEdge(lake[0] + @cos(@as(f32, 2.6)) * 30, lake[1] + @sin(@as(f32, 2.6)) * 30) + 2);
+    const bz = lake[1] + @sin(@as(f32, 2.6)) * (lakeEdge(lake[0] + @cos(@as(f32, 2.6)) * 30, lake[1] + @sin(@as(f32, 2.6)) * 30) + 2);
+    const beach = 1 - t.smooth(5, 10, @sqrt((x - bx) * (x - bx) + (z - bz) * (z - bz)));
+
+    c = mix3(c, mix3(.{ 168, 152, 112 }, .{ 150, 136, 100 }, t.fbm(x * 0.5, z * 0.5)), beach * 0.85);
 
     const wet = @min(lakeDist(x, z), riverDist(x, z) - riverHalf(x, z));
 
@@ -368,11 +393,12 @@ fn scatterIn(b: *Builder, kinds: []const K, n: usize, cx: f32, cz: f32, r: f32, 
 fn around(b: *Builder, x: f32, z: f32, yaw: f32, w: f32, d: f32) void {
     const c = @cos(yaw);
     const s = @sin(yaw);
-    const kinds = [_]K{ .firewood, .barrel, .bench, .cordwood, .barrel, .barrel, .firewood, .table };
+    const kinds = [_]K{ .firewood, .barrel, .bench, .cordwood, .barrel, .table };
+    const n = 1 + @as(usize, @intFromFloat(b.rng.next() * 1.99));
     var i: usize = 0;
 
-    while (i < 5) : (i += 1) {
-        const side = i % 4;
+    while (i < n) : (i += 1) {
+        const side: usize = @intFromFloat(b.rng.next() * 3.99);
         const u = b.rng.range(-0.7, 0.7);
         const lx: f32 = switch (side) {
             0 => u * w,
@@ -391,12 +417,12 @@ fn around(b: *Builder, x: f32, z: f32, yaw: f32, w: f32, d: f32) void {
 
         if (trailDist(wx, wz) < 2 or !open(wx, wz, 0.5)) continue;
 
-        put(b, kinds[(b.rng.state >> 33) % kinds.len], wx, wz, yaw + @as(f32, @floatFromInt(side)) * hp, 1);
-        b.rng.state +%= 7;
+        put(b, b.rng.pick(K, &kinds), wx, wz, yaw + @as(f32, @floatFromInt(side)) * hp, 1);
+
+        if (b.rng.next() < 0.35) put(b, .barrel, wx + 1.1 * c, wz - 1.1 * s, b.rng.range(0, 6), 0.95);
     }
 
-    put(b, .bush, x + (w + 1.8) * c, z - (w + 1.8) * s, b.rng.range(0, 6), b.rng.range(0.9, 1.3));
-    put(b, .fern, x - (w + 1.5) * c + d * s, z + (w + 1.5) * s + d * c, b.rng.range(0, 6), 1.2);
+    if (b.rng.next() < 0.6) put(b, .bush, x + (w + 1.8) * c, z - (w + 1.8) * s, b.rng.range(0, 6), b.rng.range(0.9, 1.3));
 }
 
 fn camp(b: *Builder) void {
@@ -413,15 +439,14 @@ fn camp(b: *Builder) void {
 
     put(b, .firepit, -38, 8, 0, 1);
     put(b, .tripod, -38, 8, 0.4, 1);
-    put(b, .bench, -38, 12.4, std.math.pi, 1);
-    put(b, .bench, -38, 3.6, 0, 1);
-    put(b, .bench, -42.4, 8, hp, 1);
-    put(b, .bench, -33.6, 8, -hp, 1);
+    put(b, .bench, -37.2, 12.3, std.math.pi + 0.2, 1);
+    put(b, .bench, -42.2, 7, hp - 0.3, 1);
     claim(-38, 8, 5);
 
-    for ([_][3]f32{ .{ -22, 8, 0.2 }, .{ -26, 16, -0.1 }, .{ -52, 22, 1.6 } }) |p| {
+    for ([_][3]f32{ .{ -22, 8, 0.2 }, .{ -52, 22, 1.6 } }, 0..) |p, i| {
         put(b, .table, p[0], p[1], p[2], 1);
-        put(b, .cooler, p[0] + 1.4, p[1] + 1.4, 0.3, 1);
+
+        if (i == 0) put(b, .cooler, p[0] + 1.4, p[1] + 1.4, 0.3, 1);
     }
 
     put(b, .lights, -38, 16, 0, 1);
@@ -434,40 +459,22 @@ fn camp(b: *Builder) void {
         claim(p[0], p[1], 3);
     }
 
-    for ([_][2]f32{ .{ -36, 56 }, .{ -46, -14 }, .{ -24, -16 }, .{ -70, 36 }, .{ -14, 4 } }) |p| put(b, .lantern, p[0], p[1], 0, 1);
+    for ([_][2]f32{ .{ -46, -14 }, .{ -14, 4 } }) |p| put(b, .lantern, p[0], p[1], 0, 1);
 }
 
 fn lakeshore(b: *Builder) void {
-    var a: f32 = 0;
+    for ([_][2]f32{ .{ 0.4, 1.1 }, .{ 1.2, 1.5 }, .{ 3.6, 1.3 }, .{ 4.5, 1.7 }, .{ 5.6, 1.2 } }) |q| {
+        const a = q[0];
+        var r = lakeEdge(lake[0] + @cos(a) * 30, lake[1] + @sin(a) * 30) + 2;
 
-    while (a < std.math.tau) : (a += 0.09) {
-        const r = lakeEdge(lake[0] + @cos(a) * 30, lake[1] + @sin(a) * 30);
-        const x = lake[0] + @cos(a) * (r + 1.5);
-        const z = lake[1] + @sin(a) * (r + 1.5);
-        const roll = b.rng.next();
+        while (t.height(lake[0] + @cos(a) * r, lake[1] + @sin(a) * r) < water + 0.35 and r < 40) r += 0.5;
 
-        if (!open(x, z, 1)) continue;
+        const x = lake[0] + @cos(a) * r;
+        const z = lake[1] + @sin(a) * r;
 
-        if (roll < 0.35) {
-            _ = b.rng.range(0.9, 1.3);
-        } else if (roll < 0.6) {
-            _ = jit(b, 1);
-            _ = jit(b, 1);
-            _ = b.rng.range(0, 6);
-            _ = b.rng.range(0.9, 1.4);
-            _ = jit(b, 1.5);
-            _ = jit(b, 1.5);
-            _ = b.rng.range(0, 6);
-            _ = b.rng.range(0.9, 1.4);
-        } else if (roll < 0.72) {
-            sink(b, .rock, x, z, b.rng.range(0, 6), b.rng.range(1, 1.6), 0.3);
-        }
+        if (!open(x, z, 1.5)) continue;
 
-        if (b.rng.next() < 0.4) {
-            const lr = r - b.rng.range(3, 10);
-
-            b.putAt(kit.of(.lily), vec(lake[0] + @cos(a) * lr, water + 0.03, lake[1] + @sin(a) * lr), b.rng.range(0, 6), b.rng.range(0.8, 1.4));
-        }
+        sink(b, .rock, x, z, a * 5, q[1], 0.35);
     }
 
     const dock_a: f32 = 2.6;
@@ -488,20 +495,18 @@ fn lakeshore(b: *Builder) void {
     const shore_z = lake[1] + @sin(dock_a) * (dr + 8);
 
     put(b, .rack, shore_x, shore_z + 4, 0.2, 1);
-    put(b, .fallen, shore_x + 3, shore_z - 3, 1.4, 1);
-    put(b, .barrel, shore_x - 3, shore_z - 4, 2.2, 1);
-    put(b, .barrel, shore_x - 4, shore_z + 2, 0, 1);
-    put(b, .barrel, shore_x - 4.8, shore_z + 3, 0, 1);
+    put(b, .firepit, shore_x - 4, shore_z - 2, 0, 1);
+    put(b, .bench, shore_x - 4, shore_z + 1.6, std.math.pi, 1);
+    put(b, .barrel, shore_x + 2.5, shore_z - 3.5, 2.2, 1);
     claim(shore_x, shore_z, 6);
 
     house(b, .washhouse, -2, 56, 0);
     around(b, -2, 56, 0, 4.8, 2.4);
     house(b, .aframe, -26, 66, std.math.pi);
     house(b, .porch, 62, -4, -hp);
-    around(b, 62, -4, -hp, 5, 5);
     put(b, .woodshed, 66, 12, 0.6, 1);
+    put(b, .firewood, 61, 8, 0.4, 1);
     put(b, .dome, 48, -10, 0.3, 1);
-    put(b, .dome, 46, 0, -0.6, 1);
     put(b, .firepit, 54, -4, 0, 1);
     put(b, .bench, 54, 0, std.math.pi, 1);
 }
@@ -516,22 +521,17 @@ fn logging(b: *Builder) void {
     put(b, .cordwood, cx - 10, cz - 10, 0.5, 1);
     put(b, .firewood, cx + 4, cz - 18, 1, 1);
 
-    var i: usize = 0;
+    for ([_][3]f32{ .{ -16, 6, 0 }, .{ -13.3, 6.2, 0.05 }, .{ -10.6, 5.9, -0.04 } }) |p| put(b, .cordwood, cx + p[0], cz + p[1], p[2], 1);
 
-    while (i < 7) : (i += 1) {
-        const fi = @as(f32, @floatFromInt(i));
+    for ([_][4]f32{ .{ -13, -3, 0.25, 1.15 }, .{ -10.5, -6.5, 0.6, 1.0 }, .{ -7, -4, 1.9, 1.2 } }) |p| put(b, .fallen, cx + p[0], cz + p[1], p[2], p[3]);
 
-        put(b, .cordwood, cx - 18 + fi * 2.7, cz + 6, 0, 1);
-        put(b, .fallen, cx - 14 + fi * 1.2, cz - 2 - fi * 1.8, 0.1 + fi * 0.2, 1.1);
-    }
-
-    scatterIn(b, &.{ .stump, .stump, .roots, .firewood }, 20, cx, cz, 18, 0.8, 1.2);
+    scatterIn(b, &.{ .stump, .roots, .stump }, 5, cx - 4, cz + 2, 12, 0.9, 1.2);
 }
 
 fn campground(b: *Builder) void {
     const cx: f32 = -52;
     const cz: f32 = -46;
-    const pitches = [_][3]f32{ .{ 8.5, 10.2, 0.3 }, .{ -3.4, 11.9, -0.2 }, .{ -11.9, 3.4, 1.4 }, .{ -8.5, -8.5, 2.1 }, .{ 5.1, -11.9, 2.8 }, .{ 11.9, -3.4, -1.2 } };
+    const pitches = [_][3]f32{ .{ 7.5, 11.5, 0.5 }, .{ -5.4, 9.2, -0.4 }, .{ -12.6, 1.2, 1.1 }, .{ -6.5, -10.5, 2.3 }, .{ 9.8, -6.2, -1.4 } };
 
     for (pitches, 0..) |q, i| {
         const e: K = if (i % 3 == 0) .walltent else if (i % 3 == 1) .tent else .dome;
@@ -539,8 +539,9 @@ fn campground(b: *Builder) void {
 
         put(b, e, p[0], p[1], p[2], 1);
         claim(p[0], p[1], 3);
-        put(b, .table, p[0] + 3 * @cos(p[2]), p[1] - 3 * @sin(p[2]), p[2], 1);
-        put(b, .cooler, p[0] - 2.5 * @cos(p[2]), p[1] + 2.5 * @sin(p[2]), 0.4, 1);
+        if (i % 2 == 0) put(b, .table, p[0] + 3 * @cos(p[2]), p[1] - 3 * @sin(p[2]), p[2], 1);
+
+        if (i % 3 == 1) put(b, .cooler, p[0] - 2.5 * @cos(p[2]), p[1] + 2.5 * @sin(p[2]), 0.4, 1);
     }
 
     put(b, .firepit, cx, cz, 0, 1);
@@ -549,19 +550,21 @@ fn campground(b: *Builder) void {
     house(b, .outhouse, cx - 18, cz - 12, hp);
     put(b, .kiosk, cx + 10, cz + 4, 0.8, 1);
     put(b, .firewood, cx - 18, cz + 14, 0.9, 1);
-    put(b, .woodshed, cx - 6, cz - 22, 2.4, 1);
     put(b, .lights, cx, cz + 7, 0, 1);
 }
 
 fn outposts(b: *Builder) void {
     house(b, .lookout, -54, 56, 0.3);
     around(b, -54, 56, 0.3, 3.4, 3.4);
-    scatterIn(b, &.{ .spire, .boulder, .rock }, 10, -54, 56, 14, 0.9, 1.4);
+    sink(b, .spire, -46, 50, 0.7, 1.5, 0.4);
+    sink(b, .spire, -62, 44, 2.6, 1.2, 0.4);
+    sink(b, .boulder, -44, 62, 1.9, 1.1, 0.35);
 
     house(b, .leanto, 12, -56, hp);
     put(b, .firepit, 6, -54, 0, 1);
     claim(6, -54, 2);
-    scatterIn(b, &.{ .spire, .boulder, .rock, .spire }, 12, 10, -56, 12, 0.9, 1.6);
+    sink(b, .spire, 18, -60, 1.2, 1.3, 0.4);
+    sink(b, .rock, 4, -62, 0.3, 1.4, 0.3);
 
     for (crossings) |c| {
         const seg = blk: {
@@ -623,62 +626,93 @@ fn treeKind(b: *Builder, x: f32, z: f32) K {
     return if (roll < 0.52) .oak else if (roll < 0.8) .birch else if (roll < 0.87) .maple else .young;
 }
 
+fn stand(b: *Builder, cx: f32, cz: f32, edge: bool) void {
+    const n = (if (edge) @as(usize, 3) else 2) + @as(usize, @intFromFloat(b.rng.next() * 2.99));
+    const turn = b.rng.range(0, std.math.tau);
+    var placed: usize = 0;
+    var j: usize = 0;
+
+    while (j < n + 3 and placed < n) : (j += 1) {
+        const a = turn + @as(f32, @floatFromInt(j)) * 2.4 + b.rng.range(-0.5, 0.5);
+        const d = if (j == 0) 0 else b.rng.range(2.6, 6.2);
+        const px = cx + @cos(a) * d;
+        const pz = cz + @sin(a) * d;
+
+        if (forestDensity(px, pz) <= 0 or !open(px, pz, 2.2)) continue;
+
+        const e = treeKind(b, px, pz);
+        const fall = 1 - @as(f32, @floatFromInt(placed)) * 0.08;
+        const s: f32 = fall * switch (e) {
+            .oak => b.rng.range(1.4, 2.1),
+            .birch => b.rng.range(1.2, 1.7),
+            .maple => b.rng.range(1.3, 1.9),
+            .pine => b.rng.range(1.1, 1.6),
+            .pines => b.rng.range(0.9, 1.3),
+            .young => b.rng.range(1.0, 1.5),
+            else => b.rng.range(1.2, 1.5),
+        };
+
+        put(b, e, px, pz, b.rng.range(0, std.math.tau), s);
+        placed += 1;
+    }
+
+    if (edge or placed == 0) return;
+
+    const a = turn + 1.2;
+    const ux = cx + @cos(a) * 4.5;
+    const uz = cz + @sin(a) * 4.5;
+    const under = b.rng.next();
+
+    if (under < 0.3) {
+        put(b, .fern, ux, uz, b.rng.range(0, 6), b.rng.range(1.0, 1.5));
+        put(b, .fern, ux + 1.3, uz - 0.8, b.rng.range(0, 6), b.rng.range(0.8, 1.1));
+    } else if (under < 0.55) {
+        put(b, .bush, ux, uz, b.rng.range(0, 6), b.rng.range(0.9, 1.4));
+    } else if (under < 0.68) {
+        put(b, .fallen, ux, uz, b.rng.range(0, 6), b.rng.range(0.9, 1.1));
+    } else if (under < 0.76) {
+        put(b, .toadstool, ux, uz, b.rng.range(0, 6), b.rng.range(0.9, 1.3));
+        put(b, .stump, ux + 1.4, uz + 0.6, b.rng.range(0, 6), 1);
+    } else if (under < 0.86) {
+        sink(b, .boulder, ux, uz, b.rng.range(0, 6), b.rng.range(0.8, 1.3), 0.3);
+    }
+}
+
 fn forest(b: *Builder) void {
-    const step: f32 = 6.5;
-    var z: f32 = -reach + 5;
+    var spots: [24][2]f32 = undefined;
+    var n: usize = 0;
+    var tries: usize = 0;
 
-    while (z < reach - 5) : (z += step) {
-        var x: f32 = -reach + 5;
+    while (tries < 12000 and n < spots.len) : (tries += 1) {
+        const x = b.rng.range(-reach + 5, reach - 5);
+        const z = b.rng.range(-reach + 5, reach - 5);
+        const d = forestDensity(x, z);
 
-        while (x < reach - 5) : (x += step) {
-            const px = x + b.rng.range(-2.6, 2.6);
-            const pz = z + b.rng.range(-2.6, 2.6);
-            const d = forestDensity(px, pz);
+        if (d < 0.12 or b.rng.next() > d * 1.4) continue;
 
-            if (b.rng.next() > d) continue;
+        if (!open(x, z, 2.5)) continue;
 
-            if (!open(px, pz, 2.2)) continue;
+        const edge = api.arenaEdge(x, z) > def.play - 4;
+        const gap: f32 = if (edge) 12 else 17;
+        var far = true;
 
-            const e = treeKind(b, px, pz);
-            const s: f32 = switch (e) {
-                .oak => b.rng.range(1.3, 2.1),
-                .birch => b.rng.range(1.2, 1.7),
-                .maple => b.rng.range(1.3, 1.9),
-                .pine => b.rng.range(1.0, 1.6),
-                .pines => b.rng.range(0.9, 1.3),
-                .young => b.rng.range(1.0, 1.6),
-                else => b.rng.range(1.2, 1.5),
-            };
-
-            put(b, e, px, pz, b.rng.range(0, std.math.tau), s);
-
-            const under = b.rng.next();
-
-            if (under < 0.3) {
-                put(b, .fern, px + jit(b, 3), pz + jit(b, 3), b.rng.range(0, 6), b.rng.range(0.9, 1.5));
-            } else if (under < 0.5) {
-                put(b, .bush, px + jit(b, 3.5), pz + jit(b, 3.5), b.rng.range(0, 6), b.rng.range(0.8, 1.4));
-            } else if (under < 0.56) {
-                put(b, .fallen, px + jit(b, 3), pz + jit(b, 3), b.rng.range(0, 6), b.rng.range(0.8, 1.1));
-            } else if (under < 0.62) {
-                put(b, .stump, px + jit(b, 3), pz + jit(b, 3), b.rng.range(0, 6), 1);
-            } else if (under < 0.68) {
-                put(b, .toadstool, px + jit(b, 2), pz + jit(b, 2), b.rng.range(0, 6), b.rng.range(0.8, 1.3));
-                put(b, .toadstool, px + jit(b, 2), pz + jit(b, 2), b.rng.range(0, 6), b.rng.range(0.6, 1));
-            } else if (under < 0.74) {
-                sink(b, .boulder, px + jit(b, 4), pz + jit(b, 4), b.rng.range(0, 6), b.rng.range(0.7, 1.3), 0.3);
-            } else if (under < 0.78) {
-                put(b, .roots, px + jit(b, 2), pz + jit(b, 2), b.rng.range(0, 6), 1);
-            }
+        for (spots[0..n]) |p| {
+            if ((p[0] - x) * (p[0] - x) + (p[1] - z) * (p[1] - z) < gap * gap) far = false;
         }
+
+        if (!far) continue;
+
+        spots[n] = .{ x, z };
+        stand(b, x, z, edge);
+        n += 1;
     }
 }
 
 fn meadow(b: *Builder) void {
     const edge = def.play - 2;
     const area = 4 * edge * edge;
-    const decor: usize = @intFromFloat(area / 140);
-    const covers: usize = @intFromFloat(area / 800);
+    const decor: usize = @intFromFloat(area / 1600);
+    const covers: usize = @intFromFloat(area / 2600);
     var i: usize = 0;
 
     while (i < decor) : (i += 1) {
@@ -687,10 +721,14 @@ fn meadow(b: *Builder) void {
 
         if (!dry(x, z, 0.5) or trailDist(x, z) < 1.6 or !open(x, z, 0.3)) continue;
 
+        const bloom = t.fbm(x * 0.05 + 13, z * 0.05 - 9);
         const roll = b.rng.next();
 
-        if (roll < 0.6) {
+        if (bloom > 0.55) {
             put(b, .flower, x, z, b.rng.range(0, 6), b.rng.range(0.8, 1.3));
+            put(b, .flower, x + b.rng.range(-1.5, 1.5), z + b.rng.range(-1.5, 1.5), b.rng.range(0, 6), b.rng.range(0.7, 1.1));
+        } else if (roll < 0.5) {
+            continue;
         } else if (roll < 0.86) {
             put(b, .fern, x, z, b.rng.range(0, 6), b.rng.range(0.8, 1.3));
         } else {
@@ -749,11 +787,15 @@ fn mouths(b: *Builder) void {
             const nz = -dx / len;
             var o: f32 = -10;
 
-            while (o <= 10) : (o += 2.5) {
-                const px = x + nx * o + b.rng.range(-0.8, 0.8);
-                const pz = z + nz * o + b.rng.range(-0.8, 0.8);
+            while (o <= 10) : (o += b.rng.range(4.2, 5.4)) {
+                const px = x + nx * o + b.rng.range(-1.2, 1.2);
+                const pz = z + nz * o + b.rng.range(-1.2, 1.2);
+                const big = b.rng.range(1.3, 2.2);
+                const low = api.world.lowest(px, pz, big * 1.6);
 
-                sink(b, .boulder, px, pz, b.rng.range(0, 6), b.rng.range(1.4, 1.9), 1.1);
+                if (t.height(px, pz) - low > big) continue;
+
+                b.putAt(kit.of(.boulder), vec(px, low - big * 0.35, pz), b.rng.range(0, 6), big);
             }
         }
     }
@@ -764,11 +806,11 @@ fn trailside(b: *Builder) void {
         const dx = s[2] - s[0];
         const dz = s[3] - s[1];
         const len = @sqrt(dx * dx + dz * dz);
-        var d: f32 = 8;
+        var d: f32 = 6 + @as(f32, @floatFromInt(ti % 3)) * 4;
 
-        while (d < len - 6) : (d += 13) {
+        while (d < len - 6) : (d += b.rng.range(44, 60)) {
             const u = d / len;
-            const side: f32 = if ((ti + @as(usize, @intFromFloat(d))) % 2 == 0) 1 else -1;
+            const side: f32 = if (b.rng.next() < 0.5) 1 else -1;
             const x = s[0] + dx * u + dz / len * 3.6 * side;
             const z = s[1] + dz * u - dx / len * 3.6 * side;
 
@@ -776,15 +818,10 @@ fn trailside(b: *Builder) void {
 
             const roll = b.rng.next();
 
-            if (roll < 0.25) {
+            if (roll < 0.15) {
                 put(b, .lantern, x, z, std.math.atan2(dx, dz), 1);
-            } else if (roll < 0.4) {
+            } else if (roll < 0.45) {
                 put(b, .sign, x, z, std.math.atan2(dx, dz), 1);
-            } else if (roll < 0.7) {
-                put(b, .fence, x, z, std.math.atan2(dx, dz) + hp, 1);
-                put(b, .fence, x + dx / len * 2.6, z + dz / len * 2.6, std.math.atan2(dx, dz) + hp, 1);
-            } else {
-                put(b, .bush, x, z, b.rng.range(0, 6), 1.2);
             }
         }
     }

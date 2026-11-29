@@ -779,9 +779,77 @@ def inset_point(p, c):
     return p + d * (min(ln * 0.3, 0.22) / ln)
 
 
+def vnoise(p, scale):
+    x, y, z = p.x / scale, p.y / scale, p.z / scale
+    ix, iy, iz = math.floor(x), math.floor(y), math.floor(z)
+    fx, fy, fz = x - ix, y - iy, z - iz
+    fx, fy, fz = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy), fz * fz * (3 - 2 * fz)
+    total = 0.0
+
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = (fx if dx else 1 - fx) * (fy if dy else 1 - fy) * (fz if dz else 1 - fz)
+                total += w * hash01(ix + dx, iy + dy, iz + dz, 91.0)
+
+    return total
+
+
+SUN = Vector((0.5, -0.6, 0.62)).normalized()
+
+
+def uv_frame(n, tile):
+    if abs(n.z) > 0.92:
+        return Vector((1, 0, 0)) / tile, Vector((0, 1, 0)) / tile
+
+    t = Vector((-n.y, n.x, 0)).normalized()
+    b = n.cross(t).normalized()
+
+    return t / tile, b / tile
+
+
+def face_uvs(pts, n, tile, along):
+    t, b = uv_frame(n, 1.0)
+    uv = [(p.dot(t), p.dot(b)) for p in pts]
+    us = [u for u, _ in uv]
+    vs = [v for _, v in uv]
+    du = max(us) - min(us)
+    dv = max(vs) - min(vs)
+
+    if tile == 0.0:
+        return [(round((u - min(us)) / max(du, 1e-4), 4), round((v - min(vs)) / max(dv, 1e-4), 4)) for u, v in uv]
+
+    if along == "u" and dv > du * 1.6:
+        uv = [(v, -u) for u, v in uv]
+        us, vs = vs, [-u for u in us]
+        du, dv = dv, du
+
+    if along == "u":
+        shift = hash01(sum(us), sum(vs), len(us), 3.3)
+
+        return [(round(u / tile, 4), round(v / tile + shift, 4)) for u, v in uv]
+
+    if along and du > dv * 1.6:
+        uv = [(-v, u) for u, v in uv]
+        us, vs = [-v for v in vs], us
+        du, dv = dv, du
+
+    if along and du < 0.3:
+        col = int(hash01(sum(us), sum(vs), len(us)) * 6)
+        lo = min(us)
+
+        return [(round((col + 0.15 + (u - lo) / max(du, 1e-4) * 0.7) / 6.0, 4), round(v / tile, 4)) for u, v in uv]
+
+    return [(round(u / tile, 4), round(v / tile, 4)) for u, v in uv]
+
+
 def render_mesh(polys, baker, opts):
     speckle = opts.get("speckle", 0.025)
     top = opts.get("top", 1.0)
+    patch = opts.get("patch", 0.0)
+    patch_scale = opts.get("patch_scale", 0.7)
+    sun = opts.get("sun", 0.0)
+    mat = opts.get("mat")
     zs = [p.z for f in polys for p in f.pts]
     lo, hi = min(zs), max(zs)
     smooth_normals = {}
@@ -807,6 +875,15 @@ def render_mesh(polys, baker, opts):
 
         corner = []
         floor_k = 0.0
+        role = mat(f, n, c, lo, hi) if mat else None
+        alpha = 255
+        gain = 1.0
+        uvs = None
+
+        if role:
+            layer, tile, gain, along = role
+            alpha = int(round(layer * 255 / 32.0))
+            uvs = face_uvs(f.pts, n, tile, along)
 
         if not f.smooth:
             size = max((p - c).length for p in f.pts)
@@ -836,10 +913,17 @@ def render_mesh(polys, baker, opts):
             if top != 1.0:
                 k *= 0.95 + (top - 0.95) * (p.z - lo) / max(hi - lo, 1e-4)
 
-            col = tuple(max(0, min(255, int(round(f.col[i] * k * 255 / 2.0)) * 2)) for i in range(3))
+            if patch > 0:
+                k *= 1 + patch * (vnoise(p, patch_scale) * 0.7 + vnoise(p, patch_scale * 0.37) * 0.3 - 0.5) * 2
+
+            if sun > 0:
+                k *= 1 + sun * max(vn.dot(SUN), 0.0) - sun * 0.4
+
+            col = tuple(max(0, min(255, int(round(f.col[i] * k * gain * 255 / 2.0)) * 2)) for i in range(3)) + (alpha,)
             gp = (round(p.x, 4), round(p.z, 4), round(-p.y, 4))
             gn = (round(vn.x, 2), round(vn.z, 2), round(-vn.y, 2))
-            key = (gp, gn, col)
+            uv = uvs[len(corner)] if uvs else (0.0, 0.0)
+            key = (gp, gn, col, uv)
             j = verts.get(key)
 
             if j is None:
@@ -883,18 +967,28 @@ def render_mesh(polys, baker, opts):
     return data, index
 
 
-def write_glb(path, data, index):
+def write_glb(path, data, index, uv_scale=1):
     assert len(data) <= 65535, path
     reach = max(max(abs(c) for c in v[0]) for v in data)
     step = max(reach, 1e-3) / 32767.0
     pos = b"".join(struct.pack("<4h", *[int(round(c / step)) for c in v[0]], 0) for v in data)
     nrm = b"".join(struct.pack("<4b", *[max(-127, min(127, int(round(c * 127)))) for c in v[1]], 0) for v in data)
-    col = b"".join(struct.pack("<4B", v[2][0], v[2][1], v[2][2], 255) for v in data)
+    col = b"".join(struct.pack("<4B", *v[2]) for v in data)
     ind = struct.pack("<%dH" % len(index), *index)
+    layered = any(v[2][3] < 255 for v in data)
+    if uv_scale == 1:
+        uvs = b"".join(struct.pack("<2f", *v[3]) for v in data) if layered else b""
+    else:
+        assert all(abs(c) < uv_scale / 2 - 0.01 for v in data for c in v[3]), path
+        uvs = b"".join(struct.pack("<2H", *[int(round((c / uv_scale + 0.5) * 65535)) for c in v[3]]) for v in data) if layered else b""
+
     blob_ = bytearray()
     views = []
 
-    for i, chunk in enumerate((pos, nrm, col, ind)):
+    for i, chunk in enumerate((pos, nrm, col, ind, uvs)):
+        if not chunk:
+            continue
+
         while len(blob_) % 4:
             blob_.append(0)
 
@@ -931,6 +1025,10 @@ def write_glb(path, data, index):
             {"bufferView": 3, "componentType": 5123, "count": len(index), "type": "SCALAR"},
         ],
     }
+
+    if layered:
+        doc["accessors"].append({"bufferView": 4, "componentType": 5126, "count": len(data), "type": "VEC2"} if uv_scale == 1 else {"bufferView": 4, "componentType": 5123, "normalized": True, "count": len(data), "type": "VEC2"})
+        doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = 4
     js = json.dumps(doc, separators=(",", ":")).encode()
 
     while len(js) % 4:

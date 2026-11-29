@@ -9,6 +9,7 @@ sys.path.insert(0, HERE)
 
 import buildings
 import ck
+import roles
 from mathutils import Vector
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -24,6 +25,7 @@ for name in ("buildings", "track", "street", "nature"):
 
 ZIG = open(os.path.join(ROOT, "src", "shared", "maps", "racing_kit.zig")).read()
 BOUNDS = {m[0]: ([float(v) for v in m[1].split(",")], [float(v) for v in m[2].split(",")]) for m in re.findall(r'"racing/(\w+)\.glb".*?\.min = \.\{(.*?)\}, \.max = \.\{(.*?)\}', ZIG)}
+GROUP = dict(re.findall(r'"racing/(\w+)\.glb".*?\.group = \.(\w+)', ZIG))
 BLOCKS = {m[0]: [[float(v) for v in b.split(",")] for b in re.findall(r"\.\{ ([^{}]+) \}", m[1])] for m in re.findall(r"kit\.of\(\.(\w+)\).*blocks = &\.\{(.*)\} \},", ZIG)}
 
 
@@ -94,6 +96,8 @@ def audit(name, polys, tree):
 
 
 def build(name, fn, opts):
+    opts = dict(opts, model=name, gain=roles.GAIN_MODEL.get(name, roles.GAIN.get(GROUP.get(name), 1.0)))
+    ck.STATS.clear()
     ck.LOD = 0
     full = ck.join([fn(), footings(name)])
     tree = ck.tree_of(full)
@@ -149,7 +153,7 @@ def build(name, fn, opts):
             if abs(got - want) > max(0.12, 0.02 * (hi[i] - lo[i])):
                 off.append("%s%s %.2f/%.2f" % (axis, tag, got, want))
 
-    print("BUILT", name, info["tris"], info["bytes"], " ".join(off), flush=True)
+    print("BUILT", name, info["tris"], info["bytes"], " ".join(off), "layered %d plain %d" % (ck.STATS.get("layered", 0), ck.STATS.get("plain", 0)), sorted(ck.STATS.get("which", {}).items(), key=lambda kv: -kv[1])[:6], flush=True)
 
     return info
 

@@ -579,8 +579,8 @@ def sandbags():
 
 def spoil():
     m = Mesh(22)
-    seg = 14
-    levels = [(1.0, 0.0), (0.85, 0.36), (0.68, 0.9), (0.49, 1.37), (0.27, 1.67)]
+    seg = 16
+    levels = [(1.0, 0.0), (0.9, 0.22), (0.74, 0.7), (0.56, 1.18), (0.44, 1.46), (0.36, 1.56)]
     rings = []
 
     for k, (r, y) in enumerate(levels):
@@ -588,13 +588,14 @@ def spoil():
 
         for i in range(seg):
             a = (i + 0.5 * (k % 2)) * math.tau / seg
-            j = m.rng.uniform(0.9, 1.03) if k else m.rng.uniform(0.93, 1.0)
-            yy = y + (m.rng.uniform(-0.06, 0.06) if k else 0.0)
+            bite = 1.0 - 0.22 * max(0.0, math.cos(a - 0.6)) ** 3 * min(1.0, k / 2)
+            j = (m.rng.uniform(0.93, 1.04) if k else m.rng.uniform(0.96, 1.02)) * bite
+            yy = y + (m.rng.uniform(-0.05, 0.05) if 0 < k < len(levels) - 1 else 0.0)
             ring.append(V((math.cos(a) * 1.68 * r * j, yy, math.sin(a) * 1.59 * r * j)))
 
         rings.append(ring)
 
-    apex = V((0.04, 1.75, -0.03))
+    top = V((0.02, 1.6, -0.02))
     faces = []
 
     for k in range(len(rings) - 1):
@@ -604,7 +605,7 @@ def spoil():
             j = (i + 1) % seg
             faces += [(a[i], a[j], b[i]), (a[j], b[j], b[i])] if k % 2 == 0 else [(a[i], a[j], b[j]), (a[i], b[j], b[i])]
 
-    faces += [(rings[-1][i], rings[-1][(i + 1) % seg], apex) for i in range(seg)]
+    faces += [(rings[-1][i], rings[-1][(i + 1) % seg], top) for i in range(seg)]
     mid = V((0, 0.1, 0))
     normals = {}
 
@@ -624,20 +625,17 @@ def spoil():
             key = p.to_tuple(4)
 
             if key not in tones:
-                base = c("dirt_l") if p.y > 1.2 else c("dirt")
-                tones[key] = m.shade(base, 0.05)
+                base = c("dirt_l") if p.y > 1.3 else c("dirt_d") if p.y < 0.12 else c("dirt")
+                tones[key] = m.shade(base, 0.06)
 
         col = tones[f[0].to_tuple(4)]
         m.face(list(f), col, mid, [normals[p.to_tuple(4)].normalized() for p in f])
 
-    for _ in range(14):
+    for _ in range(18):
         a = m.rng.uniform(0, math.tau)
-        r = m.rng.uniform(0.55, 0.92)
-        y = (1 - r) * 1.7
-        s = m.rng.uniform(0.07, 0.15)
-        m.rock((math.cos(a) * r * 1.52, y, math.sin(a) * r * 1.43), s, s * 0.7, s, c(m.rng.choice(("dirt_l", "dirt", "dirt_d"))))
-
-    m.beam((-0.2, 0.9, 0.62), (0.75, 1.3, 0.95), 0.1, 0.05, c("wd_l"))
+        r = m.rng.uniform(0.9, 1.0)
+        s = m.rng.uniform(0.06, 0.13)
+        m.rock((math.cos(a) * r * 1.68, s * 0.35, math.sin(a) * r * 1.59), s, s * 0.7, s, c(m.rng.choice(("dirt_l", "dirt", "dirt_d"))))
 
     return m, {"reach": 0.8, "strength": 0.45, "low": 0.65}
 
@@ -674,14 +672,13 @@ def tracks():
     for side in (-0.95, 0.95):
         for k in range(10):
             z0 = -5 + k
-            cx = side + math.sin(k * 0.4) * 0.1
-            w = 0.34 + m.rng.uniform(-0.03, 0.03)
-            flat(m, [(cx - w, z0), (cx + w, z0), (cx + w * 0.92, z0 + 1.0), (cx - w * 0.92, z0 + 1.0)], 0.028, mul(c("dirt"), 0.86))
+            c0 = side + math.sin(k * 0.45) * 0.08
+            c1 = side + math.sin((k + 1) * 0.45) * 0.08
+            w = 0.36
 
-        for k in range(18):
-            z0 = -4.85 + k * 0.55
-            cx = side + math.sin((z0 + 5) * 0.4) * 0.1
-            flat(m, [(cx - 0.27, z0), (cx, z0 + 0.14), (cx + 0.27, z0), (cx + 0.27, z0 + 0.14), (cx, z0 + 0.28), (cx - 0.27, z0 + 0.14)], 0.034, c("dirt_d"))
+            flat(m, [(c0 - w, z0), (c0 + w, z0), (c1 + w, z0 + 1.0), (c1 - w, z0 + 1.0)], 0.026, m.shade(mul(c("dirt"), 0.92), 0.07))
+            flat(m, [(c0 - w * 0.62, z0), (c0 + w * 0.62, z0), (c1 + w * 0.62, z0 + 1.0), (c1 - w * 0.62, z0 + 1.0)], 0.03, m.shade(mul(c("dirt_d"), 0.98), 0.08))
+            flat(m, [(c0 - w * 0.2, z0 + 0.1), (c0 + w * 0.15, z0 + 0.1), (c1 + w * 0.15, z0 + 0.9), (c1 - w * 0.2, z0 + 0.9)], 0.033, m.shade(mul(c("dirt_d"), 0.86), 0.06))
 
     return m, {"bake": False}
 

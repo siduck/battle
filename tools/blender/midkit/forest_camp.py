@@ -123,6 +123,11 @@ def dome():
         attr.data[p.index].value = nk.idx(tone)
 
     items = [body]
+
+    for yaw in (math.pi / 4, 3 * math.pi / 4):
+        pts = [(math.cos(yaw) * R * 1.03 * math.sin(math.radians(d)), math.sin(yaw) * R * 1.03 * math.sin(math.radians(d)), H * 1.03 * math.cos(math.radians(d))) for d in (-80, -40, 0, 40, 80)]
+        items.append(nk.tube("pole", pts, [0.03] * len(pts), 3, ["fo_tent_dk"], cap_top=False))
+
     fy = -R * 0.97
     items.append(k.sweep("door", [(-0.45, 0), (0.45, 0), (0.38, 0.75), (0, 1.0), (-0.38, 0.75)], 0.1, (0, fy + 0.0, 0.02), nk.idx("fo_void"), axis="y"))
     items.append(k.sweep("flap", [(-0.5, 0), (0.5, 0), (0.42, 0.82), (0, 1.08), (-0.42, 0.82)], 0.05, (0, fy - 0.03, 0.02), nk.idx("fo_canvas_dk"), axis="y"))

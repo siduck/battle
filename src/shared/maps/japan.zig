@@ -55,6 +55,9 @@ pub const def: api.Def = .{
     .facet = 2,
     .height = height,
     .ground = ground,
+    .water = pondWater,
+    .sea = .{ .offshore = pondDepth, .pond = true },
+    .layers = true,
     .build = build,
     .spots = pinned,
     .props = &k.table,
@@ -153,11 +156,80 @@ fn ground(x: f32, z: f32) api.Rgb {
     const j = cell(z, &zs);
 
     return switch (blockUse(i, j)) {
-        .park => api.shade(mix(.{ 112, 140, 84 }, .{ 100, 128, 76 }, @mod(@floor(x / 4) + @floor(z / 4), 2)), l),
+        .park => parkGround(x, z, l),
         .parking => api.shade(mix(.{ 112, 140, 80 }, .{ 128, 118, 92 }, t.smooth(0.4, 0.6, t.fbm(x * 0.08, z * 0.08))), l),
         .lot => yard(x, z, l, n),
         .row => yard(x, z, l, n),
     };
+}
+
+const park_x0: f32 = -side_at + 4.5;
+const park_x1: f32 = -7;
+const park_z0: f32 = -alley_at + 2.5;
+const park_z1: f32 = -13;
+const park_cx = (park_x0 + park_x1) / 2;
+const park_cz = (park_z0 + park_z1) / 2;
+const pond_x = park_cx - 4;
+const pond_z = park_cz - 3;
+
+fn pondRadius(a: f32) f32 {
+    const c = @cos(a) / 5.6;
+    const s = @sin(a) / 3.9;
+    const wobble = 1 + 0.13 * @sin(2 * a + 0.7) + 0.08 * @sin(3 * a + 2.1) + 0.05 * @sin(5 * a + 0.4);
+
+    return wobble / @sqrt(c * c + s * s);
+}
+
+fn pondDepth(x: f32, z: f32) f32 {
+    const dx = x - pond_x;
+    const dz = z - pond_z;
+
+    if (@abs(dx) > 12 or @abs(dz) > 10) return -20;
+
+    return pondRadius(std.math.atan2(dz, dx)) - @sqrt(dx * dx + dz * dz);
+}
+
+fn pondWater(x: f32, z: f32) bool {
+    return pondDepth(x, z) > 0.35;
+}
+
+const park_paths = [_][]const [2]f32{
+    &.{ .{ park_cx + 6.3, park_z0 - 1 }, .{ park_cx + 5.7, park_cz - 6 }, .{ park_cx + 6.6, park_cz + 2 }, .{ park_cx + 6.0, park_z1 + 1 } },
+    &.{ .{ park_x0 - 1, park_cz + 9.6 }, .{ park_cx - 6, park_cz + 9.0 }, .{ park_cx + 1, park_cz + 9.8 }, .{ park_cx + 6.2, park_cz + 8.4 } },
+    &.{ .{ park_cx + 5.8, park_cz - 5.2 }, .{ pond_x + 4.2, pond_z - 5.4 }, .{ pond_x - 2.5, pond_z - 6.0 }, .{ pond_x - 7.0, pond_z - 3.8 }, .{ pond_x - 7.6, pond_z + 1.5 } },
+};
+
+fn segDist(x: f32, z: f32, a: [2]f32, c: [2]f32) f32 {
+    const dx = c[0] - a[0];
+    const dz = c[1] - a[1];
+    const f = std.math.clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz), 0, 1);
+    const ex = x - a[0] - dx * f;
+    const ez = z - a[1] - dz * f;
+
+    return @sqrt(ex * ex + ez * ez);
+}
+
+fn pathDist(x: f32, z: f32) f32 {
+    var best: f32 = 1e9;
+
+    for (park_paths) |line| {
+        for (line[0 .. line.len - 1], line[1..]) |a, c| best = @min(best, segDist(x, z, a, c));
+    }
+
+    return best;
+}
+
+fn parkGround(x: f32, z: f32, l: f32) api.Rgb {
+    const mow = mix(.{ 112, 140, 84 }, .{ 100, 128, 76 }, @mod(@floor(x / 4) + @floor(z / 4), 2));
+    const n = t.fbm(x * 0.6 + 3, z * 0.6 - 7);
+    const gravel = mix(.{ 140, 124, 99 }, .{ 130, 116, 94 }, n);
+    const shore = mix(.{ 136, 124, 104 }, .{ 124, 116, 100 }, t.fbm(x * 0.9 - 4, z * 0.9 + 2));
+    const rim = 1.0 + (t.fbm(x * 1.7, z * 1.7) - 0.5) * 0.25;
+    const on_path = 1 - t.smooth(rim - 0.1, rim + 0.1, pathDist(x, z));
+    const on_shore = t.smooth(-1.2, -0.8, pondDepth(x, z) + (n - 0.5) * 0.4);
+    const c = mix(mix(mow, gravel, on_path), shore, on_shore);
+
+    return api.shade(c, l);
 }
 
 fn cell(v: f32, lines: []const Line) usize {
@@ -923,27 +995,12 @@ fn park(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
     const pz = cz - 3;
 
     edges(b, .stonefence, x0, z0, x1, z1);
-
-    b.deco(vec(cx + 5, 0.01, z0), vec(cx + 7.6, 0.04, z1), .sandbag);
-    b.deco(vec(x0, 0.01, cz + 8.4), vec(cx + 5, 0.04, cz + 10.6), .sandbag);
-    b.deco(vec(px - 6.6, 0.005, pz - 5.4), vec(px + 6.6, 0.05, pz + 5.4), .sandbag);
-    b.deco(vec(px - 5, 0.06, pz - 3.8), vec(px + 5, 0.12, pz + 3.8), .cloth_blue);
-    b.deco(vec(px - 5.3, 0, pz - 4.1), vec(px + 5.3, 0.42, pz - 3.8), .concrete);
-    b.deco(vec(px - 5.3, 0, pz + 3.8), vec(px + 5.3, 0.42, pz + 4.1), .concrete);
-    b.deco(vec(px - 5.3, 0, pz - 3.8), vec(px - 5, 0.42, pz + 3.8), .concrete);
-    b.deco(vec(px + 5, 0, pz - 3.8), vec(px + 5.3, 0.42, pz + 3.8), .concrete);
+    pondRocks(b, px, pz);
 
     grow(b, .cherry, cx - 6.5, cz + 4.6, 0.6, 2.3);
 
-    grow(b, .rock, px - 5.8, pz + 4.6, 0.4, 1.9);
-    grow(b, .rock, px + 1.2, pz - 4.7, 3.3, 1.3);
-    grow(b, .rock, px + 2.3, pz - 4.5, 0.9, 0.7);
     grow(b, .bush, px + 3.4, pz - 5.0, 0.2, 1.3);
-    grow(b, .bush, px - 6.0, pz - 1.2, 1.7, 1.5);
-    grow(b, .rock, px - 4.5, pz + 5.0, 2.0, 1.1);
-    grow(b, .rock, px - 6.1, pz + 3.3, 4.1, 0.8);
-    grow(b, .rock, px + 5.8, pz - 4.4, 1.3, 1.6);
-    grow(b, .rock, px + 6.1, pz - 3.0, 5.0, 0.9);
+    grow(b, .bush, px - 6.9, pz - 1.6, 1.7, 1.5);
 
     clump(b, .cherry, cx + 10.2, cz + 5.5, 3, 3.6, 0.75, 1.25);
     clump(b, .cherry, cx + 9.8, cz + 10.4, 2, 2.4, 0.8, 1.0);
@@ -953,7 +1010,7 @@ fn park(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
     clump(b, .bush, cx + 2.2, cz + 11.2, 3, 1.3, 0.9, 1.5);
 
     put(b, .bench, px - 1.6, pz - 6.4, 0);
-    put(b, .bench, px + 7.4, pz + 1.2, -hp);
+    put(b, .bench, px + 8.1, pz + 1.4, -hp);
     put(b, .bench, cx + 3.6, cz + 6.2, -hp * 0.5);
     put(b, .lantern, px + 5.15, pz + 3.95, 0);
     put(b, .lamp, cx + 4.4, cz - 7, hp);
@@ -961,6 +1018,19 @@ fn park(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
     put(b, .bin, cx + 8.3, z0 + 2.4, 0);
     put(b, .vending, x0 + 2, cz + 6.6, hp);
     put(b, .bikerack, x1 - 3, cz + 0.6, hp);
+}
+
+fn pondRocks(b: *Builder, px: f32, pz: f32) void {
+    const ring = [_][3]f32{ .{ 0.08, 1.5, 0.3 }, .{ 0.3, 0.6, -0.1 }, .{ -0.14, 0.5, 0.0 }, .{ 1.1, 0.9, 0.2 }, .{ 1.32, 0.45, -0.05 }, .{ 2.0, 1.2, 0.25 }, .{ 2.24, 0.55, 0.0 }, .{ 1.83, 0.42, -0.1 }, .{ 2.9, 0.7, 0.1 }, .{ 3.4, 1.6, 0.35 }, .{ 3.66, 0.7, 0.05 }, .{ 3.18, 0.48, -0.1 }, .{ 4.2, 0.8, 0.15 }, .{ 4.44, 0.42, -0.05 }, .{ 4.95, 1.1, 0.2 }, .{ 5.18, 0.55, 0.0 }, .{ 5.62, 0.5, 0.05 }, .{ 5.92, 0.9, 0.2 } };
+
+    for (ring, 0..) |q, i| {
+        const r = pondRadius(q[0]) + q[2] * q[1] + 0.05;
+        const x = px + @cos(q[0]) * r;
+        const z = pz + @sin(q[0]) * r;
+        const yaw = @as(f32, @floatFromInt(i)) * 2.39;
+
+        b.putAt(kit.of(.rock), vec(x, t.height(x, z) - 0.12 * q[1], z), yaw, q[1] * 1.35);
+    }
 }
 
 fn streets(b: *Builder) void {
@@ -985,13 +1055,6 @@ fn streets(b: *Builder) void {
     avenueLines(b);
 
     for ([_]f32{ -1, 1 }) |sd| {
-        var c: f32 = -6;
-
-        while (c < 6) : (c += 1.2) {
-            paint(b, c, sd * 15.5 - 1.8, c + 0.6, sd * 15.5 + 1.8, .marking);
-            paint(b, sd * 9 - 1.4, c * 1.6, sd * 9 + 1.4, c * 1.6 + 0.9, .marking);
-        }
-
         put(b, .signal, sd * 6, sd * 10.5, if (sd < 0) pi else 0);
         put(b, .signal, -sd * 6.4, sd * 12, if (sd < 0) -hp else hp);
     }

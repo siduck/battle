@@ -115,24 +115,25 @@ def stone(m, a, b, z0, z1, fam, openings=(), seed=0, row=0.48, length=1.2):
 
 
 def plaster(m, a, b, z0, z1, fam, openings=(), seed=0, chips=6):
-    for v0, v1 in bands(z0, z1, openings, 99):
-        for s0, s1 in spans(a, b, cuts_for(openings, v0, v1)):
-            m.quad((s0, -0.008, v0), (s1, -0.008, v0), (s1, -0.008, v1), (s0, -0.008, v1), fam)
+    with m.tag("plaster"):
+        for v0, v1 in bands(z0, z1, openings, 99):
+            for s0, s1 in spans(a, b, cuts_for(openings, v0, v1)):
+                m.quad((s0, -0.008, v0), (s1, -0.008, v0), (s1, -0.008, v1), (s0, -0.008, v1), fam)
 
-    for i in range(chips):
-        side = -1 if i % 2 else 1
-        u = (a + 0.35) if side < 0 else (b - 0.35)
-        u += side * -0.5 * hash01(i, seed)
-        z = z0 + 0.25 + (z1 - z0 - 0.6) * hash01(i, seed, 5)
+        for i in range(chips):
+            side = -1 if i % 2 else 1
+            u = (a + 0.35) if side < 0 else (b - 0.35)
+            u += side * -0.5 * hash01(i, seed)
+            z = z0 + 0.25 + (z1 - z0 - 0.6) * hash01(i, seed, 5)
 
-        if any(abs(u - cx) < w / 2 + 0.35 and oz - 0.2 < z < oz + h + 0.1 for cx, oz, w, h in openings):
-            continue
-
-        for j, (du, dz) in enumerate(((0, 0), (0.16, 0.13), (-0.12, 0.13))):
-            if j and hash01(i, j, seed) < 0.4:
+            if any(abs(u - cx) < w / 2 + 0.35 and oz - 0.2 < z < oz + h + 0.1 for cx, oz, w, h in openings):
                 continue
 
-            m.box((u + du - 0.13, -0.035, z + dz), (u + du + 0.13, -0.004, z + dz + 0.11), pick("rust", i, j), skip="Y")
+            for j, (du, dz) in enumerate(((0, 0), (0.16, 0.13), (-0.12, 0.13))):
+                if j and hash01(i, j, seed) < 0.4:
+                    continue
+
+                m.box((u + du - 0.13, -0.035, z + dz), (u + du + 0.13, -0.004, z + dz + 0.11), pick("rust", i, j), skip="Y")
 
 
 def reveal(m, cx, z, w, h, depth, col, floor=True):
@@ -317,72 +318,73 @@ def balusters(m, a, b, y, z, h=1.0, col="cream", step=0.3):
 
 
 def slope(m, x0, x1, low, high, kind="shingle", fam="shingle", under="wood_x", thick=0.09, seed=0, row=0.5, rib=0.55):
-    ya, za = low
-    yb, zb = high
-    d = Vector((0, yb - ya, zb - za))
-    length = d.length
-    n = Vector((1, 0, 0)).cross(d).normalized()
+    with m.tag(kind if kind in ("shingle", "tin") else "awning"):
+        ya, za = low
+        yb, zb = high
+        d = Vector((0, yb - ya, zb - za))
+        length = d.length
+        n = Vector((1, 0, 0)).cross(d).normalized()
 
-    if n.z < 0:
-        n = -n
+        if n.z < 0:
+            n = -n
 
-    def at(x, t, lift=0.0):
-        return (x, ya + d.y * t + n.y * lift, za + d.z * t + n.z * lift)
+        def at(x, t, lift=0.0):
+            return (x, ya + d.y * t + n.y * lift, za + d.z * t + n.z * lift)
 
-    up = (0, n.y, n.z)
+        up = (0, n.y, n.z)
 
-    if kind == "shingle":
-        rows = max(2, int(length / row))
+        if kind == "shingle":
+            rows = max(2, int(length / row))
 
-        for i in range(rows):
-            t0 = i / rows
-            t1 = (i + 1) / rows
-            cuts = [x0]
-            u = x0 + (x1 - x0) * (0.2 + 0.6 * hash01(i, seed))
-            cuts += [u, x1]
+            for i in range(rows):
+                t0 = i / rows
+                t1 = (i + 1) / rows
+                cuts = [x0]
+                u = x0 + (x1 - x0) * (0.2 + 0.6 * hash01(i, seed))
+                cuts += [u, x1]
 
-            for j in range(len(cuts) - 1):
-                col = pick(fam, i, j, seed)
-                a, b = cuts[j], cuts[j + 1]
-                m.orient([at(a, t0, 0.055), at(b, t0, 0.055), at(b, t1, 0.008), at(a, t1, 0.008)], up, col)
+                for j in range(len(cuts) - 1):
+                    col = pick(fam, i, j, seed)
+                    a, b = cuts[j], cuts[j + 1]
+                    m.orient([at(a, t0, 0.055), at(b, t0, 0.055), at(b, t1, 0.008), at(a, t1, 0.008)], up, col)
 
-            m.orient([at(x0, t0, 0.0), at(x1, t0, 0.0), at(x1, t0, 0.055), at(x0, t0, 0.055)], (0, -d.y, -d.z), fam + "_d")
-    elif kind == "tin":
-        count = max(1, int((x1 - x0) / rib))
-        w = (x1 - x0) / count
+                m.orient([at(x0, t0, 0.0), at(x1, t0, 0.0), at(x1, t0, 0.055), at(x0, t0, 0.055)], (0, -d.y, -d.z), fam + "_d")
+        elif kind == "tin":
+            count = max(1, int((x1 - x0) / rib))
+            w = (x1 - x0) / count
 
-        for i in range(count):
-            a = x0 + i * w
-            col = pick(fam, i, seed)
+            for i in range(count):
+                a = x0 + i * w
+                col = pick(fam, i, seed)
 
-            if hash01(i, seed, 9) < 0.18:
-                col = "rust" if fam == "tin" else "rust_l"
+                if hash01(i, seed, 9) < 0.18:
+                    col = "rust" if fam == "tin" else "rust_l"
 
-            prof = [(a, 0.012), (a + w * 0.58, 0.012), (a + w * 0.7, 0.07), (a + w * 0.88, 0.07), (a + w, 0.012)]
+                prof = [(a, 0.012), (a + w * 0.58, 0.012), (a + w * 0.7, 0.07), (a + w * 0.88, 0.07), (a + w, 0.012)]
 
-            for (p, h0), (q, h1) in zip(prof, prof[1:]):
-                m.orient([at(p, 0, h0), at(q, 0, h1), at(q, 1, h1), at(p, 1, h0)], up, col)
+                for (p, h0), (q, h1) in zip(prof, prof[1:]):
+                    m.orient([at(p, 0, h0), at(q, 0, h1), at(q, 1, h1), at(p, 1, h0)], up, col)
 
-            m.orient([at(prof[1][0], 0, 0.012), at(prof[2][0], 0, 0.07), at(prof[3][0], 0, 0.07), at(prof[4][0], 0, 0.012)], (0, -d.y, -d.z), fam + "_d")
-    else:
-        count = max(1, int((x1 - x0) / 0.5))
-        w = (x1 - x0) / count
+                m.orient([at(prof[1][0], 0, 0.012), at(prof[2][0], 0, 0.07), at(prof[3][0], 0, 0.07), at(prof[4][0], 0, 0.012)], (0, -d.y, -d.z), fam + "_d")
+        else:
+            count = max(1, int((x1 - x0) / 0.5))
+            w = (x1 - x0) / count
 
-        for i in range(count):
-            a = x0 + i * w
-            col = fam if i % 2 == 0 else kind
-            m.orient([at(a, 0, 0.012), at(a + w, 0, 0.012), at(a + w, 1, 0.012), at(a, 1, 0.012)], up, col)
-            drop = [(a, 0.0), (a + w / 2, -0.16), (a + w, 0.0)]
-            p0, p1, p2 = [(x, ya - 0.004, za + dz) for x, dz in drop]
-            m.orient([(a, ya - 0.004, za + 0.02), p0, p1, p2, (a + w, ya - 0.004, za + 0.02)], (0, -1, 0), col)
+            for i in range(count):
+                a = x0 + i * w
+                col = fam if i % 2 == 0 else kind
+                m.orient([at(a, 0, 0.012), at(a + w, 0, 0.012), at(a + w, 1, 0.012), at(a, 1, 0.012)], up, col)
+                drop = [(a, 0.0), (a + w / 2, -0.16), (a + w, 0.0)]
+                p0, p1, p2 = [(x, ya - 0.004, za + dz) for x, dz in drop]
+                m.orient([(a, ya - 0.004, za + 0.02), p0, p1, p2, (a + w, ya - 0.004, za + 0.02)], (0, -1, 0), col)
 
-    m.orient([at(x0, 0, -thick), at(x1, 0, -thick), at(x1, 1, -thick), at(x0, 1, -thick)], (0, -n.y, -n.z), under)
+        m.orient([at(x0, 0, -thick), at(x1, 0, -thick), at(x1, 1, -thick), at(x0, 1, -thick)], (0, -n.y, -n.z), under)
 
-    for x, s in ((x0, -1), (x1, 1)):
-        m.orient([at(x, 0, -thick - 0.03), at(x, 1, -thick - 0.03), at(x, 1, 0.075), at(x, 0, 0.075)], (s, 0, 0), "wood_d")
+        for x, s in ((x0, -1), (x1, 1)):
+            m.orient([at(x, 0, -thick - 0.03), at(x, 1, -thick - 0.03), at(x, 1, 0.075), at(x, 0, 0.075)], (s, 0, 0), "wood_d")
 
-    for t, s in ((0, -1), (1, 1)):
-        m.orient([at(x0, t, -thick - 0.03), at(x1, t, -thick - 0.03), at(x1, t, 0.012), at(x0, t, 0.012)], (0, s * d.y, s * d.z), "wood_d")
+        for t, s in ((0, -1), (1, 1)):
+            m.orient([at(x0, t, -thick - 0.03), at(x1, t, -thick - 0.03), at(x1, t, 0.012), at(x0, t, 0.012)], (0, s * d.y, s * d.z), "wood_d")
 
 
 def roof_y(m, x0, x1, y0, y1, profile, kind, fam, seed=0, over=0.25, trim="cream"):
@@ -405,6 +407,20 @@ def roof_y(m, x0, x1, y0, y1, profile, kind, fam, seed=0, over=0.25, trim="cream
 
     top = max(z for _, z in profile)
     m.box((-0.12, y0 - over - 0.06, top - 0.02), (0.12, y1 + over + 0.06, top + 0.12), fam + "_d", 0.03)
+    rafters(m, profile, y0, y1)
+
+
+def rafters(m, profile, y0, y1, step=0.62):
+    count = max(2, int((y1 - y0) / step))
+
+    for (xe, ze), (xn, zn) in ((profile[0], profile[1]), (profile[-1], profile[-2])):
+        s = 1 if xe > xn else -1
+        drop = (zn - ze) / max(abs(xn - xe), 1e-3)
+
+        for i in range(count + 1):
+            y = y0 + 0.12 + (y1 - y0 - 0.24) * i / count
+            z = ze - 0.2 + drop * 0.12
+            m.beam((xe - s * 0.42, y, z + drop * 0.3), (xe - s * 0.02, y, z), 0.07, 0.11, "wood_x", skip="x")
 
 
 def gable_wall(m, profile, z0, fam, openings=(), seed=0, width=0.46):
@@ -469,16 +485,17 @@ def false_front(m, outline, fam, trim="cream", thick=0.22, back="wood_d"):
 
 
 def chimney(m, x, y, z0, z1, size=0.55, fam="rust"):
-    m.box((x - size / 2, y - size / 2, z0), (x + size / 2, y + size / 2, z1 - 0.2), fam, 0.03, skip="z")
+    with m.tag("brick"):
+        m.box((x - size / 2, y - size / 2, z0), (x + size / 2, y + size / 2, z1 - 0.2), fam, 0.03, skip="z")
 
-    for i in range(int((z1 - z0) / 0.55)):
-        v = z0 + 0.35 + i * 0.55
+        for i in range(int((z1 - z0) / 0.55)):
+            v = z0 + 0.35 + i * 0.55
 
-        if v < z1 - 0.4:
-            m.box((x - size / 2 - 0.025, y - size / 2 - 0.025, v), (x + size / 2 + 0.025, y + size / 2 + 0.025, v + 0.07), fam + "_d", skip="z")
+            if v < z1 - 0.4:
+                m.box((x - size / 2 - 0.025, y - size / 2 - 0.025, v), (x + size / 2 + 0.025, y + size / 2 + 0.025, v + 0.07), fam + "_d", skip="z")
 
-    m.box((x - size / 2 - 0.09, y - size / 2 - 0.09, z1 - 0.2), (x + size / 2 + 0.09, y + size / 2 + 0.09, z1 - 0.06), "stone_d", 0.03)
-    m.box((x - size * 0.26, y - size * 0.26, z1 - 0.06), (x + size * 0.26, y + size * 0.26, z1), "iron_d", skip="z")
+        m.box((x - size / 2 - 0.09, y - size / 2 - 0.09, z1 - 0.2), (x + size / 2 + 0.09, y + size / 2 + 0.09, z1 - 0.06), "stone_d", 0.03)
+        m.box((x - size * 0.26, y - size * 0.26, z1 - 0.06), (x + size * 0.26, y + size * 0.26, z1), "iron_d", skip="z")
 
 
 def stovepipe(m, x, y, z0, z1, r=0.13):
@@ -594,3 +611,12 @@ def corner_boards(m, x0, y0, x1, y1, z0, z1, col="cream", s=0.1):
     for x in (x0, x1):
         for y in (y0, y1):
             m.box((x - s, y - s, z0), (x + s, y + s, z1), col, 0.025, skip="z")
+
+
+def downspout(m, x, y, z0, z1, r=0.055):
+    m.prism((x, y), z0, z1, r, r, 6, "tin", top=False)
+    m.box((x - r * 1.3, y - r * 1.3, z1 - 0.02), (x + r * 1.3, y + r * 1.3, z1 + 0.12), "tin_d", 0.01)
+    m.box((x - r * 1.2, y - r * 2.6, z0), (x + r * 1.2, y + r * 1.2, z0 + 0.1), "tin_d", skip="z")
+
+    for z in (z0 + (z1 - z0) * 0.3, z0 + (z1 - z0) * 0.75):
+        m.box((x - r * 1.35, y - r * 1.35, z), (x + r * 1.35, y + r * 1.35, z + 0.05), "tin_d")

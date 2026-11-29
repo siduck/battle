@@ -618,7 +618,11 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
         if (dist < 480 + c.r) {
             r.setSurface(.{ .roughness = 0.75, .metallic = 0.05 });
 
+            r.setDeco(true);
+
             for (c.things[0..c.things_n]) |m| r.draw(m, mesh.identity, dist < 220 + c.r);
+
+            r.setDeco(false);
         }
     }
 }
@@ -656,6 +660,18 @@ fn indoors(eye: Vec3) bool {
 
 pub const Panorama = View;
 
+pub fn statics(r: *gfx.Renderer, models: *const Models, scenery: *propart.Props, v: View) void {
+    scenery.draw(r, v.eye, v.forward);
+    r.setDeco(true);
+    r.draw(models.world, mesh.identity, true);
+
+    for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+
+    r.setDeco(false);
+
+    if (shared.terrain.current != .courtyard) drawChunks(r, v);
+}
+
 pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Props, v: View) void {
     r.ambientBoost(1);
     r.setDetailMode(0);
@@ -664,9 +680,12 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
     scenery.draw(r, v.eye, v.forward);
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    r.setDeco(true);
     r.draw(set.world, mesh.identity, true);
 
     for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+
+    r.setDeco(false);
 
     drawChunks(r, v);
     r.setDetailMode(0);
@@ -718,9 +737,13 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     mark(3);
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
+    r.setDeco(true);
+
     if (on(16)) r.draw(models.world, mesh.identity, true);
 
     for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+
+    r.setDeco(false);
 
     if (shared.terrain.current != .courtyard and on(2)) drawChunks(r, v);
 

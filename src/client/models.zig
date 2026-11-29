@@ -40,11 +40,26 @@ pub fn buildScenery() Scenery {
 }
 
 pub fn dropScenery(s: Scenery) void {
-    const gpa = std.heap.page_allocator;
-
     rl.UnloadMesh(s.world);
     rl.UnloadMesh(s.backdrop);
     rl.UnloadMesh(s.sky);
+    dropMap();
+}
+
+pub fn dropModels(m: Models) void {
+    const info = @typeInfo(Models).@"struct";
+
+    inline for (info.field_names, info.field_types) |name, T| {
+        const v = @field(m, name);
+
+        if (T == rl.Mesh) rl.UnloadMesh(v) else for (v) |x| rl.UnloadMesh(x);
+    }
+
+    dropMap();
+}
+
+fn dropMap() void {
+    const gpa = std.heap.page_allocator;
 
     for (chunks) |c| {
         rl.UnloadMesh(c.hi);
@@ -284,15 +299,15 @@ fn smoothTerrain() bool {
 fn openSea(x: f32, z: f32, cell: f32) bool {
     const t = shared.terrain;
 
-    return t.current == .islands and t.offshore(x + cell * 0.5, z + cell * 0.5) > cell * 0.75 + 3;
+    const s = t.sea() orelse return false;
+
+    return s.open and t.offshore(x + cell * 0.5, z + cell * 0.5) > cell * 0.75 + 3;
 }
 
 fn shoreByte(x: f32, z: f32) u8 {
     const t = shared.terrain;
-
-    if (t.current != .islands) return 255;
-
-    const off = t.offshore(x, z);
+    const s = t.sea() orelse return 255;
+    const off = s.offshore(x, z);
     const code = if (off < 6) (off + 4) * 0.08 else 0.8 + (off - 6) / 110;
 
     return @intFromFloat(std.math.clamp(code, 0, 1) * 255 + 0.5);
@@ -476,7 +491,7 @@ fn outreaches(st: shared.world.Structure) bool {
 fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
     const gc = groundColor((st.min.x + st.max.x) / 2, (st.min.z + st.max.z) / 2);
     const gk: f32 = if (st.tone == .blob) 0.72 else 0.86;
-    const base = if (st.tone == .blob or st.tone == .blob_soft) [3]f32{ @as(f32, @floatFromInt(gc[0])) * gk, @as(f32, @floatFromInt(gc[1])) * gk, @as(f32, @floatFromInt(gc[2])) * gk } else toneBase(st.tone);
+    const base = if (st.tone == .blob or st.tone == .blob_soft) [3]f32{ @as(f32, @floatFromInt(gc[0])) * gk, @as(f32, @floatFromInt(gc[1])) * gk, @as(f32, @floatFromInt(gc[2])) * gk } else decoColor(st);
     const h = (i *% 2654435761) % 1000;
     const vary = 0.98 + @as(f32, @floatFromInt(h)) / 1000.0 * 0.04;
     const size = st.max.sub(st.min);
@@ -493,11 +508,48 @@ fn chunkPiece(b: *Builder, i: usize, st: shared.world.Structure) void {
         return;
     }
 
-    b.style = .{ .color = shade(base, vary), .glow = glow };
+    b.style = .{ .color = shade(base, vary), .glow = glow, .layer = decoLayer(st, size) };
     b.grime = if (size.y > 0.5) .{ .floor = st.min.y } else null;
     defer b.grime = null;
 
     if (big > 0.12) b.bevelBox(st.min, st.max, if (sharpMap()) 0 else @min(0.08, big * 0.2)) else b.box(st.min.add(st.max).scale(0.5), Basis.world, size.scale(0.5));
+}
+
+fn hookColor(st: shared.world.Structure) ?[3]f32 {
+    const d = shared.maps.current() orelse return null;
+    const f = d.deco_color orelse return null;
+    const c = f(st) orelse return null;
+
+    return .{ @floatFromInt(c[0]), @floatFromInt(c[1]), @floatFromInt(c[2]) };
+}
+
+fn decoColor(st: shared.world.Structure) [3]f32 {
+    return hookColor(st) orelse toneBase(st.tone);
+}
+
+fn decoLayer(st: shared.world.Structure, size: Vec3) ?u8 {
+    const d = shared.maps.current() orelse return null;
+
+    if (!d.layers) return null;
+
+    if (d.deco_layer) |f| {
+        if (f(st)) |l| return l;
+    }
+
+    const slab = size.y < 0.1;
+
+    return switch (st.tone) {
+        .blob, .blob_soft => null,
+        .marking, .paint_line => 13,
+        .mud, .sandbag => 11,
+        .concrete, .f_floor => if (slab) 12 else 5,
+        .f_grey, .f_grey_dark, .tarmac => 5,
+        .f_metal, .pole, .f_rail, .f_pipe => 15,
+        .wood, .beam, .frame, .f_crate, .f_wood_pallet => 4,
+        .cloth_red, .cloth_blue, .cloth_yellow, .tent, .flag_cloth => 7,
+        .shutter => 6,
+        else => 0,
+    };
 }
 
 fn ribbon(b: *Builder, sg: [4]f32, off: f32, w: f32, lift: f32, color: palette.Rgb) void {
@@ -770,15 +822,15 @@ fn buildWorld() rl.Mesh {
         return b.finish();
     }
 
-    if (t.current == .conquest or t.current == .desert) {
+    if (t.current == .desert) return b.finish();
+
+    if (t.current == .conquest) {
         b.style = .{ .color = .{ 52, 150, 168 }, .glow = 40 };
         b.cylinder(vec(t.oasis[0], water_level - 0.4, t.oasis[1]), vec(t.oasis[0], water_level, t.oasis[1]), 12.5, 24, true);
 
-        if (t.current == .conquest) {
-            for (t.conquestSegments()) |sg| roadRibbon(&b, sg);
+        for (t.conquestSegments()) |sg| roadRibbon(&b, sg);
 
-            for (shared.world.capture_points) |cp| capRing(&b, cp.pos.x, cp.pos.z, cp.radius);
-        }
+        for (shared.world.capture_points) |cp| capRing(&b, cp.pos.x, cp.pos.z, cp.radius);
 
         return b.finish();
     }
@@ -998,7 +1050,7 @@ const shutters = [_][3]f32{
 fn desertPiece(b: *Builder, st: shared.world.Structure, base: [3]f32) void {
     const size = st.max.sub(st.min);
     const t = @min(st.tint, plasters.len - 1);
-    const col: [3]f32 = switch (st.tone) {
+    const col: [3]f32 = if (hookColor(st)) |c| c else switch (st.tone) {
         .adobe => plasters[t],
         .trim => .{ @min(255, plasters[t][0] * 1.06), @min(255, plasters[t][1] * 1.06), @min(255, plasters[t][2] * 1.07) },
         .plinth => .{ plasters[t][0] * 0.76, plasters[t][1] * 0.72, plasters[t][2] * 0.68 },
@@ -1010,7 +1062,7 @@ fn desertPiece(b: *Builder, st: shared.world.Structure, base: [3]f32) void {
     const bevel: f32 = if (flat_face) 0 else if (m > 0.2) 0.03 else 0.0;
     const ground = shared.terrain.height((st.min.x + st.max.x) / 2, (st.min.z + st.max.z) / 2);
 
-    b.style = .{ .color = .{ @intFromFloat(col[0]), @intFromFloat(col[1]), @intFromFloat(col[2]) } };
+    b.style = .{ .color = .{ @intFromFloat(col[0]), @intFromFloat(col[1]), @intFromFloat(col[2]) }, .layer = decoLayer(st, size) };
     b.grime = if (flat_face or size.y > 0.6) .{ .floor = ground, .dark = 0.16, .span = 9 } else null;
     defer b.grime = null;
 

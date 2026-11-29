@@ -14,13 +14,24 @@ const pvs = @import("pvs.zig");
 const assets = @import("assets.zig");
 const occlude = @import("occlude.zig");
 
+extern fn glGenQueries(n: c_int, ids: [*]c_uint) void;
+extern fn glBeginQuery(target: c_uint, id: c_uint) void;
+extern fn glEndQuery(target: c_uint) void;
+extern fn glGetQueryObjectuiv(id: c_uint, pname: c_uint, out: *c_uint) void;
+extern fn glColorMask(r: u8, g: u8, b: u8, a: u8) void;
+extern fn glDepthMask(f: u8) void;
+
 const kind_count = props.kind_capacity;
+const max_steps = 5;
+const far_level = max_steps + 1;
+const level_count = max_steps + 2;
 
 const Slot = struct {
     model: ?rl.Model = null,
     lod: ?rl.Model = null,
-    steps: [2]u16 = .{ 0, 0 },
-    step_err: [2]f32 = .{ 0, 0 },
+    steps: [max_steps]u16 = @splat(0),
+    step_err: [max_steps]f32 = @splat(0),
+    chain: bool = false,
     all: []rl.Matrix = &.{},
     spots: []Vec3 = &.{},
     visible: []rl.Matrix = &.{},
@@ -36,7 +47,7 @@ const Bounds = struct {
     flat: [][16]f32 = &.{},
     min: Vec3 = .{},
     max: Vec3 = .{},
-    rects: [4][]occlude.Box = @splat(&.{}),
+    rects: [level_count][]occlude.Box = @splat(&.{}),
 };
 
 var bounds: [kind_count]Bounds = @splat(.{});
@@ -56,7 +67,9 @@ const Batch = struct {
 var stage: [][16]f32 = &.{};
 var stream: [3][2]c_uint = @splat(@splat(0));
 var stream_frame: usize = 0;
-var batches: [kind_count * 4]Batch = undefined;
+var batches: [kind_count * level_count]Batch = undefined;
+var pick_index: [4096]u32 = undefined;
+var pick_level: [4096]u8 = undefined;
 const max_cells = 256;
 var chosen: [kind_count][max_cells]u8 = undefined;
 
@@ -76,8 +89,156 @@ const cell_size: f32 = 32;
 const min_pixels: f32 = 5;
 pub var lod_pixels: f32 = 100;
 pub var lod_tolerance: f32 = 1;
+pub var far_tolerance: f32 = 8;
+pub var chain_min_pixels: f32 = 24;
+const keep_near: f32 = 15;
+const near_occluders: f32 = 40;
 
-var step_pool: [kind_count * 2]rl.Model = undefined;
+var step_pool: [kind_count * max_steps]rl.Model = undefined;
+var first_id: [kind_count]u32 = @splat(0);
+var seen_cell: ?usize = null;
+
+const Seen = struct {
+    const cell: f32 = 8;
+    const magic: u32 = 0x31495650;
+    const top: f32 = 3.2;
+    const heights = [_]f32{ 1.0, 1.7, 2.9 };
+    const Header = extern struct { magic: u32, n: u32, origin: f32, count: u32, hash: u64 };
+
+    var n: usize = 0;
+    var origin: f32 = 0;
+    var words: usize = 0;
+    var bits: []u64 = &.{};
+    var ready = false;
+
+    fn layout(count: usize) void {
+        origin = -shared.terrain.play;
+        n = @intFromFloat(@ceil(shared.terrain.play * 2 / cell));
+        words = (count + 63) / 64;
+    }
+
+    fn at(eye: Vec3) ?usize {
+        if (!ready or eye.y > shared.terrain.height(eye.x, eye.z) + top) return null;
+
+        const fx = @floor((eye.x - origin) / cell);
+        const fz = @floor((eye.z - origin) / cell);
+
+        if (fx < 0 or fz < 0 or fx >= @as(f32, @floatFromInt(n)) or fz >= @as(f32, @floatFromInt(n))) return null;
+
+        return @as(usize, @intFromFloat(fz)) * n + @as(usize, @intFromFloat(fx));
+    }
+
+    fn has(c: usize, id: usize) bool {
+        return bits[c * words + id / 64] & (@as(u64, 1) << @intCast(id % 64)) != 0;
+    }
+};
+
+fn toRl(v: Vec3) rl.Vector3 {
+    return .{ .x = v.x, .y = v.y, .z = v.z };
+}
+
+fn mark(row: []u64, id: u32) void {
+    row[id / 64] |= @as(u64, 1) << @intCast(id % 64);
+}
+
+fn kindOf(p: *const Props, firsts: [kind_count]u32, id: u32) usize {
+    var best: usize = 0;
+
+    for (&p.slots, 0..) |*slot, i| {
+        if (slot.model == null or glassy(i)) continue;
+
+        if (firsts[i] <= id and firsts[i] >= firsts[best]) best = i;
+    }
+
+    return best;
+}
+
+fn drawWith(model: rl.Model, shader: rl.Shader, vbo: c_uint, start: usize, count: usize) void {
+    for (0..@intCast(model.meshCount)) |m| {
+        var material = model.materials[@intCast(model.meshMaterial[m])];
+
+        material.shader = shader;
+        gfx.drawFromBuffer(model.meshes[m], material, vbo, start * 64, count);
+    }
+}
+
+fn placementHash(p: *const Props) u64 {
+    var h = std.hash.Wyhash.init(11);
+
+    for (&p.slots, 0..) |*slot, i| {
+        if (slot.model == null or glassy(i)) continue;
+
+        h.update(std.mem.asBytes(&i));
+        h.update(std.mem.sliceAsBytes(slot.spots[0..slot.count]));
+    }
+
+    return h.final();
+}
+
+fn seenPath(buf: []u8) [:0]const u8 {
+    var rel: [96]u8 = undefined;
+    const sub = std.fmt.bufPrint(&rel, "pvs/{s}.props", .{@tagName(shared.terrain.current)}) catch return "";
+
+    return assets.file(buf, sub);
+}
+
+fn loadSeen(p: *const Props, total: usize) void {
+    Seen.ready = false;
+
+    if (std.c.getenv("DF_NOSEEN") != null) return;
+
+    var buf: [512]u8 = undefined;
+    const path = seenPath(&buf);
+
+    if (path.len == 0 or !assets.exists(path)) return;
+
+    var size: c_int = 0;
+    const raw = rl.LoadFileData(path.ptr, &size) orelse return;
+
+    defer rl.UnloadFileData(raw);
+
+    const len: usize = @intCast(size);
+
+    if (len < @sizeOf(Seen.Header)) return;
+
+    const head = std.mem.bytesToValue(Seen.Header, raw[0..@sizeOf(Seen.Header)]);
+
+    Seen.layout(total);
+
+    if (head.magic != Seen.magic or head.n != Seen.n or head.count != total or head.hash != placementHash(p)) return;
+
+    if (len != @sizeOf(Seen.Header) + Seen.n * Seen.n * Seen.words * 8) return;
+
+    const gpa = std.heap.page_allocator;
+
+    gpa.free(Seen.bits);
+    Seen.bits = gpa.alloc(u64, Seen.n * Seen.n * Seen.words) catch return;
+    @memcpy(std.mem.sliceAsBytes(Seen.bits), raw[@sizeOf(Seen.Header)..len]);
+    Seen.ready = true;
+}
+
+const id_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\in mat4 instanceTransform;
+    \\uniform mat4 mvp;
+    \\flat out int vid;
+    \\void main() {
+    \\    mat4 m = instanceTransform;
+    \\    vid = int(m[0][3] + 0.5);
+    \\    m[0][3] = 0.0;
+    \\    gl_Position = mvp * m * vec4(vertexPosition, 1.0);
+    \\}
+;
+
+const id_fs =
+    \\#version 330
+    \\flat in int vid;
+    \\out vec4 finalColor;
+    \\void main() {
+    \\    finalColor = vec4(float(vid & 255), float((vid >> 8) & 255), float((vid >> 16) & 255), 255.0) / 255.0;
+    \\}
+;
 var step_used: usize = 0;
 
 pub var tri_count: [kind_count]u64 = @splat(0);
@@ -233,11 +394,20 @@ fn widen(bound: *Bounds, model: rl.Model) void {
 
 fn occluder(i: usize) bool {
     const info = props.info(@fromBackingInt(@intCast(i)));
+    const own = if (shared.maps.current()) |d| d.occluders and isLocal(info.file, d.props) else false;
 
-    return !info.foliage and !glassy(i) and std.mem.startsWith(u8, info.file, "japan/") and switch (info.group) {
+    return !info.foliage and !glassy(i) and (own or std.mem.startsWith(u8, info.file, "japan/")) and switch (info.group) {
         .tree, .bush, .ground => false,
         else => true,
     };
+}
+
+fn isLocal(file: []const u8, local: []const props.Info) bool {
+    for (local) |l| {
+        if (std.mem.eql(u8, l.file, file)) return true;
+    }
+
+    return false;
 }
 
 fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, bound: *Bounds, solid: bool) void {
@@ -256,7 +426,12 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, b
     var k: usize = 0;
 
     while (it.next()) |tok| : (k += 1) {
-        if (k >= slot.steps.len) break;
+        if (std.mem.eql(u8, tok, "chain")) {
+            slot.chain = true;
+            break;
+        }
+
+        if (k >= slot.steps.len) continue;
 
         const err = std.fmt.parseFloat(f32, tok) catch break;
         var path_buf: [512]u8 = undefined;
@@ -284,10 +459,11 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, b
 }
 
 fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32) usize {
-    if (flat >= lod_from) return 3;
+    if (!slot.chain and flat >= lod_from) return far_level;
 
     const scale = slot.size / @max(slot.extent, 0.001);
-    const allowed = @max(flat, 0) * gfx.pixelAngle() * lod_tolerance;
+    const tolerance = if (slot.chain and flat > keep_near) far_tolerance else lod_tolerance;
+    const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance;
     var level: usize = 0;
 
     for (slot.steps, slot.step_err, 0..) |step, err, k| {
@@ -297,11 +473,38 @@ fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32) usize {
     return level;
 }
 
+fn authored(gpa: std.mem.Allocator, dir: []const u8, stem: []const u8) ?[]occlude.Box {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.occ", .{ dir, stem }, 0) catch return null;
+
+    if (!assets.exists(path)) return null;
+
+    const text = rl.LoadFileText(path.ptr);
+
+    if (text == null) return null;
+
+    defer rl.UnloadFileText(text);
+
+    var list: std.ArrayList(occlude.Box) = .empty;
+    var lines = std.mem.tokenizeScalar(u8, std.mem.sliceTo(text, 0), '\n');
+
+    while (lines.next()) |line| {
+        var it = std.mem.tokenizeScalar(u8, line, ' ');
+        var v: [6]f32 = undefined;
+
+        for (&v) |*x| x.* = std.fmt.parseFloat(f32, it.next() orelse "") catch return list.toOwnedSlice(gpa) catch null;
+
+        list.append(gpa, .{ .lo = .{ .x = v[0], .y = v[1], .z = v[2] }, .hi = .{ .x = v[3], .y = v[4], .z = v[5] } }) catch break;
+    }
+
+    return list.toOwnedSlice(gpa) catch null;
+}
+
 fn levelModel(slot: *const Slot, model: rl.Model, level: usize) ?rl.Model {
     return switch (level) {
         0 => model,
-        1, 2 => if (slot.steps[level - 1] == 0) null else step_pool[slot.steps[level - 1] - 1],
-        else => slot.lod,
+        far_level => slot.lod,
+        else => if (slot.steps[level - 1] == 0) null else step_pool[slot.steps[level - 1] - 1],
     };
 }
 
@@ -369,6 +572,10 @@ pub const Props = struct {
     }
 
     pub fn load(p: *Props, gpa: std.mem.Allocator, dir: []const u8) void {
+        if (std.c.getenv("DF_FTOL")) |t| far_tolerance = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch far_tolerance;
+
+        if (std.c.getenv("DF_MINPX")) |t| chain_min_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch chain_min_pixels;
+
         step_used = 0;
         p.* = .{};
 
@@ -386,13 +593,16 @@ pub const Props = struct {
             if (model.meshCount == 0) continue;
 
             const file = props.info(@fromBackingInt(@intCast(i))).file;
+            var own: ?[]occlude.Box = null;
 
             if (std.mem.endsWith(u8, std.mem.sliceTo(file, 0), ".glb")) {
                 var lod_buf: [512]u8 = undefined;
                 const name = std.mem.sliceTo(file, 0);
                 const lod_path = std.fmt.bufPrintSentinel(&lod_buf, "{s}/{s}.lod.glb", .{ dir, name[0 .. name.len - 4] }, 0) catch "";
 
-                loadSteps(slot, dir, name[0 .. name.len - 4], std.mem.sliceTo(file, 0), &bounds[i], occluder(i));
+                own = if (occluder(i)) authored(gpa, dir, name[0 .. name.len - 4]) else null;
+
+                loadSteps(slot, dir, name[0 .. name.len - 4], std.mem.sliceTo(file, 0), &bounds[i], occluder(i) and own == null);
 
                 if (lod_path.len > 0 and assets.exists(lod_path)) {
                     const lod = rl.LoadModel(lod_path.ptr);
@@ -400,7 +610,7 @@ pub const Props = struct {
                     if (lod.meshCount > 0) {
                         tint(lod, std.mem.sliceTo(file, 0));
 
-                        if (occluder(i)) bounds[i].rects[3] = occlude.extract(gpa, lod);
+                        if (occluder(i) and own == null) bounds[i].rects[far_level] = occlude.extract(gpa, lod);
 
                         widen(&bounds[i], lod);
                         mesh.dropCpu(lod);
@@ -414,7 +624,9 @@ pub const Props = struct {
             const box = rl.GetModelBoundingBox(model);
 
             slot.extent = (Vec3{ .x = @max(@abs(box.min.x), @abs(box.max.x)), .y = @max(@abs(box.min.y), @abs(box.max.y)), .z = @max(@abs(box.min.z), @abs(box.max.z)) }).length();
-            if (occluder(i)) bounds[i].rects[0] = occlude.extract(gpa, model);
+            if (own) |boxes| {
+                for (&bounds[i].rects, 0..) |*r, level| r.* = if (level == 0) boxes else gpa.dupe(occlude.Box, boxes) catch &.{};
+            } else if (occluder(i)) bounds[i].rects[0] = occlude.extract(gpa, model);
 
             widen(&bounds[i], model);
             mesh.dropCpu(model);
@@ -458,6 +670,16 @@ pub const Props = struct {
 
         stage = gpa.alloc([16]f32, total) catch &.{};
 
+        var next: u32 = 0;
+
+        for (&p.slots, 0..) |*slot, i| {
+            first_id[i] = next;
+
+            if (slot.model != null and !glassy(i)) next += @intCast(bounds[i].spheres.len);
+        }
+
+        loadSeen(p, next);
+
         for (scales) |sc| gpa.free(sc);
 
     }
@@ -475,6 +697,190 @@ pub const Props = struct {
     }
 
 
+    pub fn bakeSeen(p: *Props, out_dir: []const u8) void {
+        const gpa = std.heap.page_allocator;
+        const res = 256;
+        const t0 = rl.GetTime();
+        var total: usize = 0;
+
+        for (&p.slots, bounds, 0..) |*slot, b, i| {
+            if (slot.model != null and !glassy(i)) total += b.spheres.len;
+        }
+
+        Seen.layout(total);
+
+        const cells = Seen.n * Seen.n;
+        const raw = gpa.alloc(u64, cells * Seen.words) catch return;
+        const staging = gpa.alloc([16]f32, total) catch return;
+        const leafy = gpa.alloc(u32, total) catch return;
+        var shader = rl.LoadShaderFromMemory(id_vs, id_fs);
+
+        @memset(raw, 0);
+        shader.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(shader, "instanceTransform");
+        shader.locs[@intCast(rl.SHADER_LOC_MATRIX_MVP)] = rl.GetShaderLocation(shader, "mvp");
+
+        const target = rl.LoadRenderTexture(res, res);
+        const vbo = rlgl.rlLoadVertexBuffer(null, @intCast(total * 64), true);
+        var queries: [4096]c_uint = undefined;
+
+        glGenQueries(queries.len, &queries);
+
+        const dirs = [6]Vec3{ .{ .x = 1 }, .{ .x = -1 }, .{ .z = 1 }, .{ .z = -1 }, .{ .y = 1 }, .{ .y = -1 } };
+        const ups = [6]Vec3{ .{ .y = 1 }, .{ .y = 1 }, .{ .y = 1 }, .{ .y = 1 }, .{ .z = 1 }, .{ .z = 1 } };
+        const spread = Seen.cell * 0.3;
+        const offsets = [_][2]f32{ .{ 0, 0 }, .{ -spread, -spread }, .{ spread, -spread }, .{ -spread, spread }, .{ spread, spread } };
+        const Run = struct { kind: u16, start: u32, count: u32 };
+        var runs: [kind_count]Run = undefined;
+
+        for (0..cells) |c| {
+            const cx = Seen.origin + (@as(f32, @floatFromInt(c % Seen.n)) + 0.5) * Seen.cell;
+            const cz = Seen.origin + (@as(f32, @floatFromInt(c / Seen.n)) + 0.5) * Seen.cell;
+            const row = raw[c * Seen.words .. (c + 1) * Seen.words];
+
+            for (offsets) |o| {
+                const x = cx + o[0];
+                const z = cz + o[1];
+
+                for (Seen.heights) |lift| {
+                    const eye = Vec3{ .x = x, .y = shared.terrain.height(x, z) + lift, .z = z };
+
+                    for (dirs, ups) |dir, up| {
+                        const side = dir.cross(up);
+                        var used: usize = 0;
+                        var run_n: usize = 0;
+                        var leaf_n: usize = 0;
+
+                        for (&p.slots, 0..) |*slot, i| {
+                            if (slot.model == null or glassy(i)) continue;
+
+                            const info = props.info(@fromBackingInt(@intCast(i)));
+                            const foliage = info.foliage or info.group == .tree or info.group == .bush;
+                            const start = used;
+
+                            for (bounds[i].spheres, 0..) |sp, k| {
+                                const to = sp.center.sub(eye);
+                                const along = to.dot(dir);
+                                const pad = sp.radius * 1.42;
+
+                                if (along < -sp.radius or @abs(to.dot(side)) > along + pad or @abs(to.dot(up)) > along + pad) continue;
+
+                                staging[used] = bounds[i].flat[k];
+                                staging[used][3] = @floatFromInt(first_id[i] + k + 1);
+
+                                if (foliage) {
+                                    leafy[leaf_n] = @intCast(used);
+                                    leaf_n += 1;
+                                }
+
+                                used += 1;
+                            }
+
+                            if (used > start) {
+                                runs[run_n] = .{ .kind = @intCast(i), .start = @intCast(start), .count = @intCast(used - start) };
+                                run_n += 1;
+                            }
+                        }
+
+                        if (used == 0) continue;
+
+                        rlgl.rlUpdateVertexBuffer(vbo, staging.ptr, @intCast(used * 64), 0);
+                        rl.BeginTextureMode(target);
+                        rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                        rl.BeginMode3D(.{ .position = toRl(eye), .target = toRl(eye.add(dir)), .up = toRl(up), .fovy = 90, .projection = rl.CAMERA_PERSPECTIVE });
+                        rlgl.rlDrawRenderBatchActive();
+
+                        for (runs[0..run_n]) |run| {
+                            const info = props.info(@fromBackingInt(@intCast(run.kind)));
+
+                            if (info.foliage or info.group == .tree or info.group == .bush) continue;
+
+                            drawWith(p.slots[run.kind].model.?, shader, vbo, run.start, run.count);
+                        }
+
+                        glColorMask(0, 0, 0, 0);
+                        glDepthMask(0);
+                        rlgl.rlDisableBackfaceCulling();
+
+                        const asked = @min(leaf_n, queries.len);
+
+                        for (leafy[0..asked], 0..) |at, q| {
+                            const kind = kindOf(p, first_id, @as(u32, @intFromFloat(staging[at][3])) - 1);
+
+                            glBeginQuery(0x8914, queries[q]);
+                            drawWith(p.slots[kind].model.?, shader, vbo, at, 1);
+                            glEndQuery(0x8914);
+                        }
+
+                        rlgl.rlEnableBackfaceCulling();
+                        glDepthMask(1);
+                        glColorMask(1, 1, 1, 1);
+                        rl.EndMode3D();
+                        rl.EndTextureMode();
+
+                        for (leafy[0..asked], 0..) |at, q| {
+                            var samples: c_uint = 0;
+
+                            glGetQueryObjectuiv(queries[q], 0x8866, &samples);
+
+                            if (samples > 0) mark(row, @as(u32, @intFromFloat(staging[at][3])) - 1);
+                        }
+
+                        for (leafy[asked..leaf_n]) |at| mark(row, @as(u32, @intFromFloat(staging[at][3])) - 1);
+
+                        const image = rl.LoadImageFromTexture(target.texture);
+                        const px: [*]const u8 = @ptrCast(image.data.?);
+
+                        for (0..res * res) |q| {
+                            const id = @as(u32, px[q * 4]) | (@as(u32, px[q * 4 + 1]) << 8) | (@as(u32, px[q * 4 + 2]) << 16);
+
+                            if (id > 0 and id <= total) mark(row, id - 1);
+                        }
+
+                        rl.UnloadImage(image);
+                    }
+                }
+            }
+
+            if (c % Seen.n == 0) std.debug.print("seen row {d}/{d} {d:.0} s\n", .{ c / Seen.n, Seen.n, rl.GetTime() - t0 });
+        }
+
+        const merged = gpa.alloc(u64, cells * Seen.words) catch return;
+
+        @memset(merged, 0);
+
+        for (0..cells) |c| {
+            const cx: isize = @intCast(c % Seen.n);
+            const cz: isize = @intCast(c / Seen.n);
+
+            for ([_]isize{ -1, 0, 1 }) |dz| {
+                for ([_]isize{ -1, 0, 1 }) |dx| {
+                    const nx = cx + dx;
+                    const nz = cz + dz;
+
+                    if (nx < 0 or nz < 0 or nx >= Seen.n or nz >= Seen.n) continue;
+
+                    const from: usize = @intCast(nz * @as(isize, @intCast(Seen.n)) + nx);
+
+                    for (merged[c * Seen.words .. (c + 1) * Seen.words], raw[from * Seen.words .. (from + 1) * Seen.words]) |*m, r| m.* |= r;
+                }
+            }
+        }
+
+        var seen_count: usize = 0;
+
+        for (merged) |w| seen_count += @popCount(w);
+
+        const head = Seen.Header{ .magic = Seen.magic, .n = @intCast(Seen.n), .origin = Seen.origin, .count = @intCast(total), .hash = placementHash(p) };
+        var path_buf: [512]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.props", .{ out_dir, @tagName(shared.terrain.current) }, 0) catch return;
+        const data = gpa.alloc(u8, @sizeOf(Seen.Header) + merged.len * 8) catch return;
+
+        @memcpy(data[0..@sizeOf(Seen.Header)], std.mem.asBytes(&head));
+        @memcpy(data[@sizeOf(Seen.Header)..], std.mem.sliceAsBytes(merged));
+        _ = rl.SaveFileData(path.ptr, data.ptr, @intCast(data.len));
+        std.debug.print("seen {s}: {d} cells, {d} instances, {d}% visible per cell, {d:.0} s\n", .{ @tagName(shared.terrain.current), cells, total, seen_count * 100 / @max(1, cells * total), rl.GetTime() - t0 });
+    }
+
     pub fn drawGlass(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3) void {
         if (r.phase == .shadow) return;
 
@@ -491,9 +897,7 @@ pub const Props = struct {
         p.drawWhere(r, eye, forward, false, true);
     }
 
-    fn pickCells(p: *Props, eye: Vec3, aim: Vec3) void {
-        _ = aim;
-
+    fn pickCells(p: *Props, eye: Vec3, occluder_reach: f32) void {
         for (&p.slots, 0..) |*slot, i| {
             const model = slot.model orelse continue;
             const info = props.info(@fromBackingInt(@intCast(i)));
@@ -526,7 +930,7 @@ pub const Props = struct {
                     const s = bound.spheres[k];
                     const to = s.center.sub(eye);
 
-                    if (to.dot(to) > s.radius * s.radius * 900 or !gfx.sphereVisible(s.center, s.radius)) continue;
+                    if (to.dot(to) > @min(s.radius * s.radius * 900, occluder_reach * occluder_reach) or !gfx.sphereVisible(s.center, s.radius)) continue;
 
                     occlude.add(bound.rects[level], &bound.flat[k]);
                 }
@@ -542,8 +946,10 @@ pub const Props = struct {
             const w: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferWidth()));
             const h: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferHeight()));
 
+            seen_cell = Seen.at(eye);
+
             occlude.begin(r.viewProjection(), eye, w / h);
-            p.pickCells(eye, eye);
+            p.pickCells(eye, if (seen_cell == null) 1e9 else near_occluders);
         }
 
         for (&p.slots, 0..) |*slot, i| {
@@ -566,23 +972,52 @@ pub const Props = struct {
 
             tri_count[i] = 0;
 
-            for (0..4) |level| {
+            const lod_from = if (slot.lod != null) slot.size / (gfx.pixelAngle() * lod_pixels) else 1e9;
+            var counts: [level_count]u32 = @splat(0);
+            var picked: usize = 0;
+
+            for (cells, 0..) |c, ci| {
+                if (chosen[i][ci] == 255) continue;
+
+                for (c.start..c.start + c.count) |k| {
+                    const s = bound.spheres[k];
+                    var level: usize = chosen[i][ci];
+
+                    if (slot.chain) {
+                        const d = s.center.sub(eye);
+                        const flat = @sqrt(d.x * d.x + d.z * d.z) - s.radius;
+
+                        if (flat > keep_near and slot.size < chain_min_pixels * gfx.pixelAngle() * flat) continue;
+
+                        level = pickLevel(slot, flat, lod_from);
+                    }
+
+                    if (picked >= pick_index.len or levelModel(slot, model, level) == null or !gfx.sphereVisible(s.center, s.radius)) continue;
+
+                    if (seen_cell) |sc| {
+                        if (!Seen.has(sc, first_id[i] + k)) continue;
+                    }
+
+                    if (occlude.hidden(low, high, &bound.flat[k])) continue;
+
+                    pick_index[picked] = @intCast(k);
+                    pick_level[picked] = @intCast(level);
+                    counts[level] += 1;
+                    picked += 1;
+                }
+            }
+
+            for (0..level_count) |level| {
+                if (counts[level] == 0) continue;
+
                 const m = levelModel(slot, model, level) orelse continue;
                 const start = n;
 
-                for (cells, 0..) |c, ci| {
-                    if (chosen[i][ci] != level) continue;
+                for (pick_index[0..picked], pick_level[0..picked]) |k, l| {
+                    if (l != level or n >= stage.len) continue;
 
-                    for (c.start..c.start + c.count) |k| {
-                        const s = bound.spheres[k];
-
-                        if (n >= stage.len or !gfx.sphereVisible(s.center, s.radius)) continue;
-
-                        if (occlude.hidden(low, high, &bound.flat[k])) continue;
-
-                        stage[n] = bound.flat[k];
-                        n += 1;
-                    }
+                    stage[n] = bound.flat[k];
+                    n += 1;
                 }
 
                 if (n == start) continue;
@@ -599,7 +1034,7 @@ pub const Props = struct {
 
         if (vbo.* == 0) vbo.* = rlgl.rlLoadVertexBuffer(null, @intCast(stage.len * 64), true);
 
-        rlgl.rlUpdateVertexBuffer(vbo.*, stage.ptr, @intCast(n * 64), 0);
+        gfx.stream(vbo.*, stage.ptr, n * 64);
 
         var last: usize = kind_count;
 
@@ -618,12 +1053,14 @@ pub const Props = struct {
                     else => 0,
                 });
                 r.setMatId(kitMaterial(b.kind));
+                r.setLayered(layered(info));
             }
 
             r.drawStaticRange(m, vbo.*, b.start, b.count, info.foliage);
         }
 
         r.setMatId(-1);
+        r.setLayered(0);
     }
 
     fn drawWhere(p: *Props, r: *gfx.Renderer, eye: Vec3, forward: Vec3, glass: bool, late: bool) void {
@@ -740,6 +1177,19 @@ const kit_mats = [_]KitMat{
     .{ .prefix = "mil_rock", .side = 17, .top = 17 },
     .{ .prefix = "mil_outcrop", .side = 17, .top = 17 },
 };
+
+fn layered(info: props.Info) f32 {
+    const d = shared.maps.current() orelse return 0;
+
+    if (!d.layers or info.foliage) return 0;
+
+    return switch (info.group) {
+        .building => 1,
+        .street, .rock => 2,
+        .road, .ground => 3,
+        else => 0,
+    };
+}
 
 fn kitMaterial(i: usize) f32 {
     if (i >= props.named_kinds) return -1;

@@ -72,7 +72,7 @@ def export(bm, name):
         o.select_set(o == ob)
 
     bpy.context.view_layer.objects.active = ob
-    kw = dict(filepath=os.path.join(OUT, name + ".glb"), export_format="GLB", use_selection=True, export_texcoords=False, export_normals=True, export_materials="EXPORT", export_yup=True, export_apply=True)
+    kw = dict(filepath=os.path.join(OUT, name + ".glb"), export_format="GLB", use_selection=True, export_texcoords=len(me.uv_layers) > 0, export_normals=True, export_materials="EXPORT", export_yup=True, export_apply=True)
 
     try:
         bpy.ops.export_scene.gltf(export_vertex_color="ACTIVE", **kw)
@@ -231,7 +231,7 @@ def tint(bm, k):
     for f in bm.faces:
         for l in f.loops:
             c = l[col]
-            l[col] = (c[0] * k[0], c[1] * k[1], c[2] * k[2], 1.0)
+            l[col] = (c[0] * k[0], c[1] * k[1], c[2] * k[2], c[3])
 
 
 def part(bm, src, at, rot=0.0):

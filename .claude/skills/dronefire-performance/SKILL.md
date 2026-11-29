@@ -26,7 +26,8 @@ in our code, so every new system has to be designed for it from the start.
 - **Never meet a budget by making the game look worse:**
   - no Low mode
   - no hardcoded resolution caps
-  - no shadows, reflections or post effects added back
+  - extra effects (static sun shadows exist; better shadows, cheap bloom) only if they hold 60 FPS
+    on the Samsung A21s and barely grow the download
 
 ## Pre-implementation checklist
 

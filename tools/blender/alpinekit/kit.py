@@ -248,8 +248,8 @@ def slope_snow(e0, e1, r1, r0, th, seed=0, start=0.06, ridge=True, wave=0.07, ce
     if n.z < 0:
         n = -n
 
-    nu = (max(2, int(round(along / cell))), max(2, int(round(along / cell / 2.2))), 1)[ak.LOD]
-    nv = (max(2, min(4, int(round(up / cell)))), 2, 1)[ak.LOD]
+    nu = (max(2, int(round(along / cell / (1.8 if ak.LITE else 1)))), max(2, int(round(along / cell / 2.2))), 1)[ak.LOD]
+    nv = (2 if ak.LITE else max(2, min(4, int(round(up / cell)))), 2, 1)[ak.LOD]
     r = random.Random(seed + 31)
     starts = [max(0.0, start + r.uniform(-wave, wave)) for _ in range(nu + 1)]
     ridge_k = [r.uniform(-0.18, 0.22) for _ in range(nu + 1)]
@@ -316,7 +316,8 @@ def courses(e0, e1, r1, r0, col, alt, n=6, lift=0.05, seed=0, split=1.6):
         return poly([e0 + nr * 0.02, e1 + nr * 0.02, r1 + nr * 0.02, r0 + nr * 0.02], col, out=nr)
 
     along = (e1 - e0).length
-    m = max(1, int(along / split))
+    m = max(1, int(along / split / (1.6 if ak.LITE else 1)))
+    n = min(n, 3) if ak.LITE else n
 
     for j in range(n):
         v0 = j / n
@@ -369,7 +370,7 @@ def gable_roof(hx, y0, y1, eave, ridge, deck="slate", wood="wood", under="wood_d
 
         part += beam((cx + s * (hx - 0.02), y0, eave - th * 0.7), (cx + s * (hx - 0.02), y1, eave - th * 0.7), 0.1, th * 0.8, wood, d=1)
 
-        if rafters:
+        if rafters and not ak.LITE:
             n = max(2, int((y1 - y0) / 1.25))
             slope = (ridge - eave) / hx
 
@@ -385,6 +386,8 @@ def boards(x0, x1, z0, z1, tones, h=0.3, holes=(), out=0.045, seed=0, clip=None)
 
     if ak.LOD > 0:
         h = (z1 - z0) / max(1, int(round((z1 - z0) / (h * 3)))) if ak.LOD == 1 else z1 - z0
+    elif ak.LITE:
+        h *= 1.7
 
     n = max(1, int(round((z1 - z0) / h)))
     step = (z1 - z0) / n
@@ -426,7 +429,7 @@ def boards(x0, x1, z0, z1, tones, h=0.3, holes=(), out=0.045, seed=0, clip=None)
             y = -out
             part += poly([(s0, y, a), (s1, y, a), (s1, -0.008, b), (s0, -0.008, b)], c, out=(0, -1, 0.1))
 
-            if ak.LOD == 0:
+            if ak.LOD == 0 and not ak.LITE:
                 part += poly([(s0, 0.0, a), (s1, 0.0, a), (s1, y, a), (s0, y, a)], ak.shade(c, 0.7), out=(0, 0, -1))
 
     return part
@@ -489,7 +492,7 @@ def planks(x0, x1, z0, z1, tones, w=0.34, holes=(), out=0.045, seed=0, top=None)
 def window(w, h, frame="wood_l", shutters=None, sill=True, panes=2, rows=1, glass="glass", snow=True, f=0.1):
     part = Part()
     part += poly([(-w / 2, -0.07, 0), (w / 2, -0.07, 0), (w / 2, -0.07, h), (-w / 2, -0.07, h)], glass, out=(0, -1, 0))
-    part += poly([(-w / 2, -0.074, h * 0.45), (-w * 0.08, -0.074, h), (-w * 0.34, -0.074, h), (-w / 2, -0.074, h * 0.74)], "glass_l", d=0, out=(0, -1, 0))
+    part += poly([(-w / 2, -0.074, h * 0.45), (-w * 0.08, -0.074, h), (-w * 0.34, -0.074, h), (-w / 2, -0.074, h * 0.74)], "glass_l", d=-1 if ak.LITE else 0, out=(0, -1, 0))
 
     for s in (-1, 1):
         part += box(s * w / 2 - f / 2, -0.15, -f / 2, s * w / 2 + f / 2, -0.0, h + f / 2, frame, skip="b", d=1)
@@ -497,7 +500,7 @@ def window(w, h, frame="wood_l", shutters=None, sill=True, panes=2, rows=1, glas
     part += box(-w / 2 - f * 1.2, -0.18, h - f / 2, w / 2 + f * 1.2, 0.0, h + f, frame, c=0.025, skip="b", d=1)
     part += box(-w / 2 - f * 1.4, -0.22, -f, w / 2 + f * 1.4, 0.0, f * 0.2, frame, skip="b", d=1)
 
-    for i in range(1, panes):
+    for i in range(1, 1 if ak.LITE else panes):
         x = -w / 2 + w * i / panes
         part += box(x - 0.035, -0.11, 0, x + 0.035, -0.06, h, frame, skip="bdt", d=0)
 
@@ -505,7 +508,7 @@ def window(w, h, frame="wood_l", shutters=None, sill=True, panes=2, rows=1, glas
         z = h * i / rows
         part += box(-w / 2, -0.105, z - 0.03, w / 2, -0.06, z + 0.03, frame, skip="blr", d=0)
 
-    if sill and snow:
+    if sill and snow and not ak.LITE:
         part += pad(-w / 2 - f, -0.27, w / 2 + f, -0.05, f * 0.15, 0.09, d=0, seed=int(w * 100))
 
     if shutters:
@@ -516,7 +519,10 @@ def window(w, h, frame="wood_l", shutters=None, sill=True, panes=2, rows=1, glas
             xb = s * (w / 2 + f * 0.7 + sw)
             a, b = min(xa, xb), max(xa, xb)
 
-            if ak.LOD == 0:
+            if ak.LOD == 0 and ak.LITE:
+                part += box(a + 0.008, -0.1, -0.02, b - 0.008, 0.0, h + 0.02, shutters, skip="bd")
+                part += box(a + 0.03, -0.135, h * 0.45, b - 0.03, -0.09, h * 0.55, ak.shade(shutters, 0.72), skip="bd")
+            elif ak.LOD == 0:
                 for k in range(2):
                     p = a + (b - a) * k / 2
                     part += box(p + 0.008, -0.1, -0.02, p + (b - a) / 2 - 0.008, 0.0, h + 0.02, shutters if k == 0 else ak.shade(shutters, 0.9), skip="bd")
@@ -533,6 +539,8 @@ def door(w, h, col="wood", frame="wood_d", handle=True, n=4, f=0.14, ledges=True
     part = Part()
 
     if ak.LOD == 0:
+        n = 2 if ak.LITE else n
+
         for k in range(n):
             a = -w / 2 + w * k / n
             part += box(a + 0.008, -0.09, 0, a + w / n - 0.008, 0.0, h, col if k % 2 == 0 else ak.shade(col, 0.88), c=0.015, skip="bd")
@@ -568,6 +576,10 @@ def stones(x0, x1, z0, z1, tones=("stone", "stone_d", "stone_l"), rows=2, w=0.75
             part += poly([(a, -out * 0.6, z0), (b, -out * 0.6, z0), (b, -out * 0.6, z1), (a, -out * 0.6, z1)], tones[0], out=(0, -1, 0))
 
         return part
+
+    if ak.LITE:
+        rows = max(1, rows - 1)
+        w *= 1.5
 
     step = (z1 - z0) / rows
     r = random.Random(seed + 3)
@@ -700,7 +712,7 @@ def rail(pts, h, col="wood", post=0.1, step=0.9, d=None, snow=False, base=0.0, m
 
         part += beam(a + V((0, 0, h)), b + V((0, 0, h)), post * 1.15, post * 0.9, col, ext=post * 0.5)
 
-        if mid:
+        if mid and not ak.LITE:
             part += beam(a + V((0, 0, h * 0.52)), b + V((0, 0, h * 0.52)), post * 0.6, post * 0.6, col, d=0)
 
         if snow and ak.LOD == 0:

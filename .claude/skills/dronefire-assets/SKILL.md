@@ -49,7 +49,24 @@ export added.
 Colours are sRGB values stored straight into `Col`, the same as `pf.py`. The game multiplies the
 vertex colour by sun shading, so pick palette colours a little darker than the target look.
 
-## Art direction
+## Current art direction (Nov 29 2026, overrides every Synty/POLYGON section below)
+
+The game must NOT look like Synty POLYGON. The target is our own painted, stylised mid-poly look:
+- **No flat colour.** Faces carry a painted material layer (vertex alpha = layer/32, UVs in metres,
+  optionally u16 with `uv_scale = 64`). Use `tools/blender/suburb/proplayers.py` with a per-kit
+  roles file, or write layers in the kit recipe. The layers are in `src/client/matlib.zig` and
+  `~/.cache/df-patches/look/LAYERS.md`.
+- **Quality bar:** the game's road and grass ground textures.
+- **Colours:** natural. Weathered materials dusty, fresh paint, signs, glass and fabric clean and
+  vivid where real. No uniform candy saturation, no smeared wedge gradients.
+- **Depth:** building faces get face separation and light rims from the shader. Detail only
+  where it reads, at about +10 to 20% triangles, with LODs that keep layers and UVs.
+- **References** are lessons only.
+
+The older notes below are history: the Synty study, "no shadows", and the 3 to 5 colour palette
+advice. They no longer set the direction.
+
+## Art direction (history)
 
 Benchmark: POLYGON-style stylised low-to-mid poly (Synty POLYGON Military).
 - **Shapes over texture:** detail is geometry (frames, sills, trim, panels, brackets, bands). No
@@ -138,7 +155,7 @@ Polyfork kits, measured with `tools/blender/study/analyze.py`, and POLYGON Milit
 - **Pressed or embossed surfaces** (jerry can X): model the raised panels as extruded outlines;
   thin bars for grooves read as wire.
 
-## Art direction: Synty POLYGON (project standard, required for every asset)
+## Art direction: Synty POLYGON (history, superseded Nov 29 2026)
 
 Battle's visual target is the shared DNA of Synty's POLYGON packs, not any one pack. Every
 building, vehicle, prop, road and nature asset follows it. A box with flat colours is not done.

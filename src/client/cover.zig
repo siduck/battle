@@ -314,6 +314,10 @@ fn cell(ix: i32, iz: i32) ?Item {
 
     if (blocked(x, z)) return null;
 
+    if (terrain.sea()) |s| {
+        if (s.offshore(x, z) > if (s.pond) @as(f32, -0.6) else -1.2) return null;
+    }
+
     const roll = hash(ix, iz, 3);
     const cls = classify(groundRgb(x, z));
 
@@ -542,6 +546,31 @@ fn drawSet(r: *gfx.Renderer, k: u8, two_sided: bool) void {
     }
 
     r.drawStaticRange(model, vbos[vbo_now], base + start, len, two_sided);
+}
+
+pub fn reset() void {
+    const gpa = std.heap.page_allocator;
+
+    for (0..set_count) |k| {
+        const set = sets(@intCast(k));
+
+        if (set.model) |m| rl.UnloadModel(m);
+
+        set.* = .{};
+    }
+
+    gpa.free(mask);
+    gpa.free(items);
+    gpa.free(starts);
+    mask = &.{};
+    items = &.{};
+    starts = &.{};
+    mask_size = 0;
+    buckets_n = 0;
+    conf = .{};
+    centre = .{ .y = -1e6 };
+    ready = false;
+    baked = false;
 }
 
 pub fn draw(r: *gfx.Renderer, eye: Vec3) void {

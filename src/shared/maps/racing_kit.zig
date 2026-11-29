@@ -84,7 +84,7 @@ pub const table = [_]api.Info{
     .{ .file = "racing/billboard.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.150, 0.000, -1.772 }, .max = .{ 4.150, 6.670, 1.772 } },
     .{ .file = "racing/pylon.glb", .scale = 1.00, .collide = .cylinder, .group = .street, .foliage = false, .min = .{ -0.855, 0.000, -0.600 }, .max = .{ 0.855, 6.000, 0.600 } },
     .{ .file = "racing/mesa.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -15.996, 0.000, -11.996 }, .max = .{ 15.996, 24.000, 11.996 } },
-    .{ .file = "racing/outcrop.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -2.868, 0.000, -1.508 }, .max = .{ 2.868, 3.500, 1.508 } },
+    .{ .file = "racing/outcrop.glb", .scale = 1.00, .collide = .box, .group = .rock, .foliage = false, .min = .{ -2.811, 0.000, -1.375 }, .max = .{ 2.881, 3.300, 1.423 } },
     .{ .file = "racing/joshua.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.753, 0.000, -1.080 }, .max = .{ 2.753, 6.003, 1.080 } },
     .{ .file = "racing/creosote.glb", .scale = 1.00, .collide = .none, .group = .bush, .foliage = false, .min = .{ -1.498, 0.000, -1.180 }, .max = .{ 1.498, 2.708, 1.180 } },
     .{ .file = "racing/saguaro.glb", .scale = 1.00, .collide = .cylinder, .group = .bush, .foliage = false, .min = .{ -1.312, 0.000, -0.478 }, .max = .{ 1.312, 5.000, 0.478 } },

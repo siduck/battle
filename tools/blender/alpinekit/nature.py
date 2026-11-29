@@ -214,16 +214,14 @@ def dwarf():
 
 def outcrop():
     t = ("rock", "rock_d", "rock_l")
-    out = [rock((0.0, 0.05, 0.0), 0.7, 0.68, 1.82, seed=3, tones=("rock_d", "rock_d", "rock"), top=0.3, n=7)]
-
-    for i, (x, y, z, rx, ry, h) in enumerate(((-0.7, -0.2, 0.0, 0.48, 0.46, 1.02), (0.62, 0.22, 0.0, 0.46, 0.5, 1.22), (0.18, -0.68, 0.0, 0.5, 0.42, 0.7), (-0.28, 0.72, 0.0, 0.55, 0.42, 0.82), (0.85, -0.52, 0.0, 0.34, 0.34, 0.52), (-0.88, 0.55, 0.0, 0.32, 0.34, 0.45), (-0.45, -0.86, 0.0, 0.3, 0.28, 0.34))):
-        out.append(rock((x, y, z), rx, ry, h, seed=i + 11, tones=t, n=7 if i < 4 else 6, d=1 if i > 4 else None))
-
-    out.append(rock((0.1, -1.0, 0), 0.2, 0.18, 0.18, seed=40, d=0))
-    out.append(mound((0.0, 0.0, 0.0), 1.14, 1.12, 0.14, seed=1, col="snow_s", d=1))
+    out = [rock((0.08, 0.1, 0.0), 0.9, 0.72, 1.85, seed=3, tones=("rock", "rock_d", "rock_w"), top=0.5, n=6, lean=(0.14, 0.04))]
+    out.append(rock((-0.78, -0.22, 0.0), 0.58, 0.52, 1.18, seed=11, tones=t, top=0.66, n=5, lean=(-0.22, 0.05)))
+    out.append(rock((0.74, -0.52, 0.0), 0.52, 0.44, 0.62, seed=17, tones=("rock_l", "rock", "rock_w"), top=0.8, n=5))
+    out.append(rock((-0.42, 0.76, 0.0), 0.42, 0.36, 0.48, seed=23, tones=t, top=0.78, n=5, d=1))
+    out.append(mound((0.0, 0.0, 0.0), 1.18, 1.1, 0.2, seed=1, col="snow_s", n=10))
+    out.append(mound((0.9, 0.55, 0.0), 0.5, 0.4, 0.34, seed=6, n=7, d=1))
 
     return out
-
 
 def boulders():
     t = ("rock", "rock_d", "rock_l")
@@ -344,3 +342,4 @@ def falls():
 OPT = dict(errors=(0.008, 0.03), reach=1.1, ao=0.45, grime=0.06, grime_h=0.5, under=0.16)
 
 ALL = {n: (f, dict(OPT)) for n, f in (("spruce", spruce), ("larch", larch), ("rowan", rowan), ("pine", pine), ("pines", pines), ("dwarf", dwarf), ("outcrop", outcrop), ("boulders", boulders), ("slab", slab), ("scree", scree), ("cairn", cairn), ("falls", falls))}
+ALL["outcrop"][1].update(top=1.14, speckle=0.07)

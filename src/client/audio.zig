@@ -601,6 +601,11 @@ fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {
     rl.UpdateMusicStream(m);
 }
 
+pub fn reset() void {
+    stopLoops();
+    mem = .{};
+}
+
 fn stopLoops() void {
     if (engine) |m| {
         if (rl.IsMusicStreamPlaying(m)) rl.StopMusicStream(m);

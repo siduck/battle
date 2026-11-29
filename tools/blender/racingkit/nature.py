@@ -153,36 +153,36 @@ def slab(cx, cy, rx, ry, z0, z1, side, lip, top, seed, n):
     return stack([(a0, z0, None), (a1, z0 + h * 0.3, side), (a2, z0 + h * 0.68, side), (a3, z1, lip)], top, seed)
 
 
+def block(cx, cy, rx, ry, h, seed, lean=(0.0, 0.0), n=None):
+    n = n or pick(10, 7, 5)
+    rings = [(0.0, 0.94, None), (0.18, 1.0, "rock_dk"), (0.5, 0.97, "rock"), (0.56, 0.95, "rock_band"), (0.82, 0.9, "rock"), (1.0, 0.74, "rock_lt")]
+
+    if L() == 2:
+        rings = [rings[0], rings[2], rings[5]]
+    elif L() == 1:
+        rings = [rings[0], rings[1], rings[3], rings[5]]
+
+    levels = []
+
+    for k, (t, q, col) in enumerate(rings):
+        o = outline(cx + lean[0] * t * h, cy + lean[1] * t * h, rx * q, ry * q, n, seed + k * 3, 0.09, 0.5)
+        levels.append((o, h * t + (0.05 * h * (ck.hash01(seed, k) - 0.5) if 0 < t < 1 else 0), col))
+
+    return stack(levels, "rock_lt", seed)
+
+
 def outcrop():
     out = W()
-    n = pick(13, 7, 5)
-    layers = [
-        (-0.5, 0.0, 2.15, 1.42, 0.0, 0.62, "rock", "rock_band", "rock"),
-        (-0.58, 0.0, 2.14, 1.45, 0.6, 1.2, "rock_lt", "rock_band", "rock_band"),
-        (-0.42, 0.1, 2.0, 1.18, 1.18, 1.88, "rock_dk", "rock", "rock"),
-        (-0.56, -0.02, 2.14, 1.45, 1.86, 2.5, "rock_band", "rock_lt", "rock_lt"),
-        (-0.32, 0.02, 1.92, 1.26, 2.48, 2.98, "rock", "rock_lt", "rock_lt"),
-        (-0.52, 0.0, 1.3, 0.95, 2.96, 3.38, "rock_band", "rock_lt", "rock_lt"),
-    ]
-
-    for i, (cx, cy, rx, ry, z0, z1, side, lip, top) in enumerate(layers):
-        out += slab(cx, cy, rx, ry, z0, z1, side, lip, top, i + 2, n)
-
-    m = pick(10, 6, 5)
-    spec = [(0.0, 0.9, 1.15, None), (0.85, 0.83, 1.08, "rock"), (1.15, 0.84, 1.1, "rock_band"), (2.15, 0.76, 1.0, "rock_lt"), (2.42, 0.78, 1.02, "rock_band"), (3.15, 0.72, 0.94, "rock_lt"), (3.42, 0.56, 0.74, "rock")]
-    if L() == 2:
-        spec = [spec[i] for i in (0, 2, 3, 5)]
-
-    out += stack([(outline(1.98, 0.14, rx, ry, m, 20, 0.07, 0.55), z, col) for z, rx, ry, col in spec], "rock_lt", 12)
+    out += block(-0.9, 0.0, 1.75, 1.3, 2.6, 3, (0.04, 0.02))
+    out += block(1.25, 0.25, 1.15, 1.0, 1.75, 11, (0.1, -0.03))
+    out += block(-0.6, 0.05, 1.1, 0.85, 0.75, 21).move(z=2.55)
+    out += block(2.3, -0.75, 0.55, 0.5, 0.7, 31)
 
     if L() < 2:
-        for i, (x, y, s) in enumerate(((-2.35, -1.3, 0.2), (0.15, -1.32, 0.17), (0.72, -1.25, 0.27), (1.12, -1.38, 0.14), (-1.0, 1.32, 0.18), (2.45, 1.2, 0.22))):
-            if L() == 1 and i % 2:
-                continue
+        for i, (x, y, s) in enumerate(((-2.55, -1.0, 0.24), (0.35, -1.25, 0.2), (1.9, 1.1, 0.26), (-1.6, 1.25, 0.18))):
+            out += ck.blob((x, y, s * 0.4), (s, s * 0.85, s * 0.6), ("rock_lt", "rock", "rock_dk"), sub=0, jitter=0.3, seed=i + 7, d=1)
 
-            out += ck.blob((x, y, s * 0.45), (s, s * 0.8, s * 0.62), ("rock_lt", "rock", "rock_dk"), sub=0, jitter=0.3, seed=i + 7, d=1)
-
-        out += ck.blob((2.05, -0.95, 0.03), (0.75, 0.45, 0.2), ("rock_sand", "rock_sand", "rock_sand"), sub=0, jitter=0.15, seed=3, d=1)
+        out += ck.blob((0.4, -1.05, 0.02), (1.1, 0.4, 0.14), ("rock_sand", "rock_sand", "rock_sand"), sub=0, jitter=0.15, seed=3, d=1)
 
     return out
 
@@ -419,7 +419,7 @@ def saguaro():
 
 ALL = {
     "mesa": (mesa, {"errors": (0.05, 0.3), "reach": 5.0, "ao": 0.45, "grime": 0.1, "grime_h": 3.0, "speckle": 0.02}),
-    "outcrop": (outcrop, {"errors": (0.012, 0.05)}),
+    "outcrop": (outcrop, {"errors": (0.012, 0.05), "patch": 0.12, "patch_scale": 0.8, "sun": 0.14, "grime": 0.18, "grime_h": 1.0}),
     "joshua": (joshua, {"errors": (0.012, 0.045), "ao": 0.4}),
     "creosote": (creosote, {"errors": (0.008, 0.03), "ao": 0.35}),
     "saguaro": (saguaro, {"errors": (0.01, 0.04), "ao": 0.4}),

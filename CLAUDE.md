@@ -29,7 +29,11 @@ Performance is a feature here, not a later pass. These rules are permanent:
 - **Never trade looks for speed:**
   - no Low mode
   - no hardcoded resolution caps
-  - lighting stays sun plus hemisphere fill, with no shadows, reflections or post effects
+- **Lighting:** sun plus hemisphere fill, plus static sun shadows baked once per map load. More
+  effects (better shadows, cheap bloom) are welcome when they hold FPS on the phones and don't
+  grow the download much. Measure before keeping them.
+- **Low-end check:** the Samsung A21s (Mali-G52, 60 Hz) is the litmus device. Every finished map
+  must hold 60 FPS on it.
 
 ## Making assets
 
@@ -38,11 +42,25 @@ downloaded packs: load the `dronefire-assets` skill. Every asset is a recipe in
 `tools/blender/assets/`, built from `tools/blender/kit/dfkit.py`, previewed, checked against its
 triangle budget, and verified in the game with `DF_ASSET`.
 
-**Art direction is Synty POLYGON style, project-wide.** Every new asset follows the "Art direction"
-section of the `dronefire-assets` skill (shape, colour and quality check). An asset that looks like
-a basic Blender tutorial model is not finished.
+**Art direction: our own painted, stylised mid-poly look. It must NOT look like Synty POLYGON.**
+- **No flat colour anywhere.** Every surface gets a painted material layer from
+  `src/client/matlib.zig` (see `~/.cache/df-patches/look/LAYERS.md`) or a soft multi-shade blend.
+  The quality bar is the game's own road and grass textures.
+- **Natural colours.** Weathered materials are dusty; fresh paint, signs, glass, water and fabric
+  can be clean and vivid. Never uniform candy saturation, never smeared wedge gradients.
+- **Detail only where it reads,** at small triangle cost: frames, recesses, sills, trims, caps,
+  overhangs, pipes, signs.
+- **Maps:** distinct landmarks, open play space, no dense repetitive filler, nothing floating, no
+  pointy grass.
+- **Content:** no faces or animals, no religious symbols, no decorative non-drivable vehicles.
+- **References:** when the user gives reference images or links, study them before building.
+  They are lessons, never assets to copy.
+
+An asset that looks like a basic Blender tutorial model is not finished.
 
 ## Other rules
 
 - Test on hidden Xvfb displays only, never the user's display. Kill only processes you started.
+  Run game tests, builds and Blender with `nice -n 19`, and game runs with `LP_NUM_THREADS=2`,
+  one at a time, so the user's desktop stays responsive.
 - Map building rules live in `MAPS_HOWTO.md`.

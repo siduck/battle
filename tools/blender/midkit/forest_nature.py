@@ -29,17 +29,36 @@ def rock_paint(seed, moss=0.7):
     return paint
 
 
+def dark_paint(seed, moss=0.75):
+    def paint(p):
+        n = p.normal
+        c = p.center
+        h = nk.hash01(c.x, c.y, c.z, seed)
+
+        if n.z > 0.62 and h < moss:
+            return "fo_moss" if h < moss * 0.55 else "fo_moss_lt"
+
+        if n.z > 0.3:
+            return "fo_stone" if h > 0.3 else "fo_moss"
+
+        if n.z < 0.05:
+            return "fo_stone_dk"
+
+        return "fo_stone_dk" if h > 0.55 else "fo_stone"
+
+    return paint
+
+
 def setup(seed):
     fp.setup(seed)
 
 
 def rock():
     setup(21)
-    nk.add(nk.hull((0, 0, 0), (2.3, 2.15, 1.3), 15, 1, bevel=0.07, segments=2, painter=rock_paint(1), base_cut=0.5))
-    nk.add(nk.hull((-0.55, 1.0, 0), (0.7, 0.6, 0.5), 11, 2, bevel=0.04, painter=rock_paint(2, 0.3), base_cut=0.4))
+    nk.add(nk.hull((0, 0, 0), (2.3, 2.0, 1.15), 13, 1, bevel=0.06, segments=1, painter=dark_paint(1), base_cut=0.5, irregular=0.22))
+    nk.add(nk.hull((-0.6, 0.9, 0), (0.8, 0.7, 0.45), 9, 2, bevel=0.03, segments=1, painter=dark_paint(2, 0.5), base_cut=0.4))
 
-    return nk.finish("rock", 700, flat=False, grime=None)
-
+    return nk.finish("rock", 420, flat=False, grime=(0.45, 0.8))
 
 def boulder():
     setup(22)
@@ -53,13 +72,12 @@ def boulder():
 
 def spire():
     setup(23)
-    nk.add(nk.hull((0, 0, 0), (3.1, 3.4, 3.4), 20, 7, bevel=0.1, segments=2, painter=rock_paint(7, 0.5), base_cut=0.3, strata=0.0, irregular=0.14))
-    nk.add(nk.hull((0.1, 0.1, 2.7), (2.2, 2.3, 3.2), 18, 8, bevel=0.09, segments=2, painter=rock_paint(8, 0.2), base_cut=0.9, taper=0.25, irregular=0.12))
-    nk.add(nk.hull((0.0, 0.0, 5.1), (1.35, 1.4, 3.3), 15, 9, bevel=0.07, segments=2, painter=rock_paint(9, 0.0), base_cut=0.9, taper=0.65, irregular=0.1))
-    nk.add(nk.hull((-1.1, 0.8, 0), (1.1, 1.0, 2.2), 12, 10, bevel=0.06, painter=rock_paint(10, 0.3), base_cut=0.3, taper=0.5))
+    nk.add(nk.hull((0, 0, 0), (3.6, 3.1, 2.3), 16, 7, bevel=0.08, segments=1, painter=dark_paint(7, 0.8), base_cut=0.35, irregular=0.2, strata=0.38))
+    nk.add(nk.hull((0.35, -0.2, 1.7), (2.3, 2.0, 2.4), 14, 8, bevel=0.07, segments=1, painter=dark_paint(8, 0.6), base_cut=0.8, taper=0.35, irregular=0.16, strata=0.4, rot=0.4))
+    nk.add(nk.hull((-1.5, 0.9, 0), (1.3, 1.1, 1.1), 10, 10, bevel=0.05, segments=1, painter=dark_paint(10, 0.7), base_cut=0.35))
+    nk.add(nk.hull((1.6, 1.0, 0), (0.9, 0.8, 0.55), 8, 11, bevel=0.03, segments=1, painter=dark_paint(11, 0.6), base_cut=0.3))
 
-    return nk.finish("spire", 1400, flat=False, grime=None)
-
+    return nk.finish("spire", 760, flat=False, grime=(0.45, 0.8))
 
 def stump():
     setup(24)
@@ -182,16 +200,19 @@ def fern():
     setup(27)
     items = []
     r = random.Random(27)
+    tones = ("fo_grass", "fo_grass_tip", "fo_grass")
+    low = ("fo_grass_dk", "fo_grass", "fo_leaf_lo")
 
-    for i in range(11):
-        yaw = 2 * math.pi * i / 11 + r.uniform(-0.2, 0.2)
-        ln = r.uniform(0.7, 0.88)
-        frond(items, (0, 0, 0.04), yaw, ln, r.uniform(0.95, 1.45) if i % 2 else r.uniform(0.5, 0.95), 0.2, 5, ("fo_grass", "fo_grass_tip", "fo_grass_dk"))
+    for i in range(6):
+        a = 2 * math.pi * i / 6 + r.uniform(-0.3, 0.3)
+        d = r.uniform(0.32, 0.5)
+        h = r.uniform(0.26, 0.4)
+        items.append(nk.blob((math.cos(a) * d, math.sin(a) * d, h * 0.55), (r.uniform(0.5, 0.64), r.uniform(0.38, 0.48), h), tones if i % 2 else low, sub=1, seed=70 + i, jitter=0.14, flat_bottom=0.5, squash=0.8))
 
+    items.append(nk.blob((0.0, 0.0, 0.42), (0.62, 0.58, 0.36), tones, sub=1, seed=80, jitter=0.12, flat_bottom=0.4))
     nk.add(items)
 
-    return nk.finish("fern", 900, flat=False, speckle=0.07, grime=None)
-
+    return nk.finish("fern", 520, flat=False, speckle=0.07, gradient=(0.86, 1.08), grime=(0.3, 0.8))
 
 def tuft():
     setup(28)

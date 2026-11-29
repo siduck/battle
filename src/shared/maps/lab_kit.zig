@@ -62,6 +62,8 @@ pub const K = enum {
     garage,
     gatehouse,
     farmtank,
+    pier,
+    wallp,
 };
 
 pub const kit = api.Kit(K);
@@ -83,7 +85,7 @@ pub const table = [_]api.Info{
     .{ .file = "lab/desk.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.900, 0.000, -0.450 }, .max = .{ 0.900, 1.260, 0.450 } },
     .{ .file = "lab/genset.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -2.000, 0.000, -1.000 }, .max = .{ 2.000, 3.550, 1.000 } },
     .{ .file = "lab/bollard.glb", .scale = 1.00, .collide = .cylinder, .group = .street, .foliage = false, .min = .{ -0.236, 0.000, -0.236 }, .max = .{ 0.236, 1.020, 0.236 } },
-    .{ .file = "lab/hedge.glb", .scale = 1.00, .collide = .box, .group = .bush, .foliage = false, .min = .{ -1.000, 0.000, -0.239 }, .max = .{ 1.000, 0.897, 0.239 } },
+    .{ .file = "lab/hedge.glb", .scale = 1.00, .collide = .box, .group = .bush, .foliage = false, .min = .{ -1.008, 0.000, -0.235 }, .max = .{ 1.000, 0.884, 0.235 } },
     .{ .file = "lab/fence.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.000, 0.000, -0.075 }, .max = .{ 1.000, 1.800, 0.075 } },
     .{ .file = "lab/tree.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -3.670, 0.000, -3.316 }, .max = .{ 3.670, 8.536, 3.316 } },
     .{ .file = "lab/tree2.glb", .scale = 1.00, .collide = .trunk, .group = .tree, .foliage = false, .min = .{ -2.026, 0.000, -1.762 }, .max = .{ 2.026, 5.850, 1.762 } },
@@ -128,6 +130,8 @@ pub const table = [_]api.Info{
     .{ .file = "lab/garage.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -5.600, 0.000, -5.600 }, .max = .{ 5.600, 5.600, 5.600 } },
     .{ .file = "lab/gatehouse.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -4.000, 0.000, -4.000 }, .max = .{ 4.000, 4.450, 4.000 } },
     .{ .file = "lab/farmtank.glb", .scale = 1.00, .collide = .none, .group = .building, .foliage = false, .min = .{ -6.000, 0.000, -6.000 }, .max = .{ 6.000, 10.144, 6.000 } },
+    .{ .file = "lab/pier.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -0.340, 0.000, -0.340 }, .max = .{ 0.340, 2.240, 0.340 } },
+    .{ .file = "lab/wallp.glb", .scale = 1.00, .collide = .box, .group = .street, .foliage = false, .min = .{ -1.000, 0.000, -0.190 }, .max = .{ 1.000, 1.860, 0.190 } },
 };
 
 pub const buildings = [_]api.Building{

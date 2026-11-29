@@ -46,7 +46,29 @@ pub const Art = struct {
 
         return a;
     }
+
+    pub fn unload(a: Art) void {
+        for (a.models) |slot| {
+            const art = slot orelse continue;
+
+            drop(art.body);
+
+            if (art.wheel) |m| drop(m);
+
+            if (art.rear) |m| drop(m);
+        }
+    }
 };
+
+fn drop(model: rl.Model) void {
+    for (model.materials[0..@intCast(model.materialCount)]) |m| {
+        const t = m.maps[0].texture;
+
+        if (t.id > 1) rl.UnloadTexture(t);
+    }
+
+    rl.UnloadModel(model);
+}
 
 fn load(dir: []const u8, name: []const u8, part: []const u8) ?rl.Model {
     var buf: [512]u8 = undefined;

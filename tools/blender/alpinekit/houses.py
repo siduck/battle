@@ -69,7 +69,7 @@ def chalet():
     out.append(on("f", gy, box(-1.0, -0.55, 0, 1.0, 0.0, 0.12, "stone_l", c=0.03, skip="b")))
 
     for side, dist, items in (("f", gy, wins), ("b", gy, wins), ("l", gx, side_w), ("r", gx, side_w)):
-        out.append(glazing(side, dist, items, shutters="wood", frame="wood_l"))
+        out.append(glazing(side, dist, items, shutters="shutter", frame="wood_l"))
 
     ux, uy = 5.4, 4.2
     uf = [(-3.17, 4.78, 1.3, 1.66), (3.17, 4.78, 1.3, 1.66), (0.0, 4.78, 1.3, 1.66)]
@@ -88,7 +88,7 @@ def chalet():
     out.append(corner_posts(ux, uy, 3.3, 6.5, 0.26, "wood_k"))
 
     for side, dist, items in (("f", uy, uf), ("b", uy, ub), ("l", ux, us), ("r", ux, us)):
-        out.append(glazing(side, dist, items, shutters="wood_l", frame="wood_l"))
+        out.append(glazing(side, dist, items, shutters="shutter", frame="wood_l"))
 
     for side in ("l", "r", "b"):
         span, dist = (gy, gx) if side != "b" else (gx, gy)
@@ -119,10 +119,10 @@ def chalet():
         if abs(abs(x) - 2.55) < 0.12 or abs(x) < 0.12:
             continue
 
-        if ak.LOD == 0:
+        if ak.LOD == 0 and not ak.LITE:
             out.append(extrude([(x + px, 3.62 + pz) for px, pz in shape], -5.24, -5.18, "wood_l", d=0))
 
-    if ak.LOD > 0:
+    if ak.LOD > 0 or ak.LITE:
         out.append(box(-5.0, -5.22, 3.62, 5.0, -5.18, 4.66, "wood", d=2, cast=True))
 
     for s in (-1, 1):
@@ -144,6 +144,7 @@ def chalet():
 
 def log_wall(axis, u0, u1, fixed, z0, z1, r, seed, over=0.26, holes=()):
     out = Part()
+    r = r * 1.3 if ak.LITE else r
     n = max(1, int(round((z1 - z0) / (r * 1.86))))
     step = (z1 - z0) / n
 
@@ -165,7 +166,7 @@ def log_wall(axis, u0, u1, fixed, z0, z1, r, seed, over=0.26, holes=()):
         for a, b in spans:
             p0 = (a, fixed, zz) if axis == "x" else (fixed, a, zz)
             p1 = (b, fixed, zz) if axis == "x" else (fixed, b, zz)
-            out += log(p0, p1, min(r, step * 0.56), col, "end", sides=(6, 5, 4)[ak.LOD], ends=(a == u0 - over or ak.LOD == 0, b == u1 + over or ak.LOD == 0), phase=math.pi / 6)
+            out += log(p0, p1, min(r, step * 0.56), col, "end", sides=(5 if ak.LITE else 6, 5, 4)[ak.LOD], ends=(a == u0 - over or ak.LOD == 0, b == u1 + over or ak.LOD == 0), phase=math.pi / 6)
 
     return out
 
@@ -215,9 +216,11 @@ def barn():
 
     for x in (-2.34, 2.34):
         for y in (-3.35, 0.0, 3.35):
-            for k in range(5 if ak.LOD == 0 else 1):
-                z = k * 0.23 if ak.LOD == 0 else 0.0
-                h = 0.21 if ak.LOD == 0 else 1.1
+            full = ak.LOD == 0 and not ak.LITE
+
+            for k in range(5 if full else (2 if ak.LOD == 0 else 1)):
+                z = k * 0.23 if full else k * 0.55
+                h = 0.21 if full else (0.53 if ak.LOD == 0 else 1.1)
                 wide = 0.43 - (0.05 if k % 2 else 0.0) + (0.06 if k == 4 else 0.0)
                 out.append(rock((x, y, z), wide, wide, h, seed=n * 9 + k, tones=("stone", "stone_d", "stone_l"), cap=False, n=6, top=0.84))
 
@@ -261,7 +264,7 @@ def barn():
         out.append(box(-0.42, y - 0.4, 5.22, 0.42, y + 0.4, 5.38, "wood_g", c=0.04, d=1))
         out.append(pad(-0.5, y - 0.36, 0.5, y + 0.36, 5.36, 0.15, seed=i, d=1))
 
-    for i in range(10):
+    for i in range(0, 10, 2 if ak.LITE else 1):
         s = -1 if i % 2 else 1
         x = s * (1.1 + 1.9 * hash01(i, 4))
         y = -4.2 + i * 0.93
@@ -639,20 +642,20 @@ def cabin():
     for x, z, w, h in wins:
         out.append(on("f", 1.69, window(w, h, "wood_l", shutters=None), x, z))
 
-    out.append(on("b", 4.19, window(1.4, 1.3, "wood_l", shutters="wood_l"), 0.0, 1.5))
-    out.append(on("l", 3.91, window(1.3, 1.3, "wood_l", shutters="wood_l"), -1.25, 1.55))
+    out.append(on("b", 4.19, window(1.4, 1.3, "wood_l", shutters="shutter_r"), 0.0, 1.5))
+    out.append(on("l", 3.91, window(1.3, 1.3, "wood_l", shutters="shutter_r"), -1.25, 1.55))
     out.append(on("f", 1.72, door(1.34, 2.8, "wood_g", "wood_l"), 0.0, 0.5))
     n = 7
 
     for x, o in ((-3.78, -1), (3.78, 1)):
-        for j in range(n if ak.LOD == 0 else 0):
-            z = 3.82 + j * 0.34
+        for j in range((4 if ak.LITE else n) if ak.LOD == 0 else 0):
+            z = 3.82 + j * (0.6 if ak.LITE else 0.34)
             q = 1 - (z - 3.55) / (6.35 - 3.55)
 
             if q <= 0.04:
                 continue
 
-            out.append(log((x, 1.25 - 3.1 * q, z), (x, 1.25 + 3.2 * q, z), 0.185, "wood" if j % 2 else "wood_d", "end", sides=6, phase=math.pi / 6))
+            out.append(log((x, 1.25 - 3.1 * q, z), (x, 1.25 + 3.2 * q, z), 0.3 if ak.LITE else 0.185, "wood" if j % 2 else "wood_d", "end", sides=5 if ak.LITE else 6, phase=math.pi / 6))
 
         out.append(poly([(x - o * 0.05, -1.7, 3.7), (x - o * 0.05, 4.2, 3.7), (x - o * 0.05, 1.25, 6.35)], "wood_d" if ak.LOD else "wood_k", out=(o, 0, 0)))
 
@@ -928,4 +931,6 @@ def lookout():
 
 OPT = dict(reach=1.7, ao=0.52, grime=0.1, grime_h=0.9, under=0.16)
 
-ALL = {n: (f, dict(OPT, errors=(0.01, 0.045))) for n, f in (("chalet", chalet), ("barn", barn), ("refuge", refuge), ("patrol", patrol), ("starthut", starthut), ("base", base), ("top", top), ("cabin", cabin), ("aframe", aframe), ("logcabin", logcabin), ("washhouse", washhouse), ("lookout", lookout))}
+LITE = ("chalet", "cabin", "barn", "base", "top", "refuge", "logcabin", "lookout", "aframe")
+
+ALL = {n: (f, dict(OPT, errors=(0.01, 0.045), lite=n in LITE, **(dict(top=1.06, speckle=0.04) if n in LITE else {}))) for n, f in (("chalet", chalet), ("barn", barn), ("refuge", refuge), ("patrol", patrol), ("starthut", starthut), ("base", base), ("top", top), ("cabin", cabin), ("aframe", aframe), ("logcabin", logcabin), ("washhouse", washhouse), ("lookout", lookout))}

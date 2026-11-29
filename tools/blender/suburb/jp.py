@@ -104,17 +104,17 @@ def window(w, h, wall_color, rail=False, frame="jp_alu", panes=2, screen=False):
 
     for i in range(panes):
         px = -w / 2 + 0.05 + pw * (i + 0.5)
-        items.append(flat((pw - 0.03, 0.02, h * 0.62 - 0.05), (px, 0.13, 0.05), "jp_glass"))
-        items.append(flat((pw - 0.03, 0.02, h * 0.38 - 0.06), (px, 0.13, h * 0.62), "jp_glass_light"))
+        items.append(flat((pw - 0.03, 0.02, h * 0.62 - 0.05), (px, 0.19, 0.05), "jp_glass"))
+        items.append(flat((pw - 0.03, 0.02, h * 0.38 - 0.06), (px, 0.19, h * 0.62), "jp_glass_light"))
 
     for fx in (-w / 2 + 0.025, w / 2 - 0.025):
-        items.append(flat((0.05, 0.06, h), (fx, 0.11, 0), frame))
+        items.append(flat((0.05, 0.06, h), (fx, 0.17, 0), frame))
 
-    items.append(flat((w, 0.06, 0.05), (0, 0.11, 0), frame))
-    items.append(flat((w, 0.06, 0.05), (0, 0.11, h - 0.05), frame))
+    items.append(flat((w, 0.06, 0.05), (0, 0.17, 0), frame))
+    items.append(flat((w, 0.06, 0.05), (0, 0.17, h - 0.05), frame))
 
     for i in range(1, panes):
-        items.append(flat((0.04, 0.06, h), (-w / 2 + 0.05 + pw * i, 0.1, 0), frame))
+        items.append(flat((0.04, 0.06, h), (-w / 2 + 0.05 + pw * i, 0.16, 0), frame))
 
     items.append(bx((w + 0.12, 0.12, 0.05), (0, -0.04, -0.05), frame, 0.01))
 
@@ -171,15 +171,20 @@ def glassfront(w, h, frame="jp_alu_dark", bays=3, kick="jp_alu_dark"):
 
     for i in range(bays):
         x = -w / 2 + bw * (i + 0.5)
-        items.append(flat((bw - 0.08, 0.02, h * 0.58 - 0.2), (x, 0.13, 0.22), "jp_glass"))
-        items.append(flat((bw - 0.08, 0.02, h * 0.42 - 0.08), (x, 0.13, h * 0.58), "jp_glass_light"))
-        items.append(flat((bw - 0.06, 0.05, 0.2), (x, 0.12, 0), kick))
+        items.append(flat((bw - 0.08, 0.02, h * 0.58 - 0.2), (x, 0.19, 0.22), "jp_glass"))
+        items.append(flat((bw - 0.08, 0.02, h * 0.42 - 0.08), (x, 0.19, h * 0.58), "jp_glass_light"))
+        items.append(flat((bw - 0.06, 0.05, 0.2), (x, 0.18, 0), kick))
 
     for i in range(bays + 1):
-        items.append(flat((0.06, 0.08, h), (-w / 2 + bw * i + (0.03 if i == 0 else -0.03 if i == bays else 0), 0.1, 0), frame))
+        items.append(flat((0.06, 0.08, h), (-w / 2 + bw * i + (0.03 if i == 0 else -0.03 if i == bays else 0), 0.16, 0), frame))
 
-    items.append(flat((w, 0.08, 0.07), (0, 0.1, h - 0.07), frame))
-    items.append(flat((w, 0.08, 0.05), (0, 0.1, h * 0.58), frame))
+    items.append(flat((w, 0.08, 0.07), (0, 0.16, h - 0.07), frame))
+    items.append(flat((w, 0.08, 0.05), (0, 0.16, h * 0.58), frame))
+
+    for sx in (-1, 1):
+        items.append(flat((0.03, T - 0.06, h), (sx * (w / 2 - 0.015), (T - 0.06) / 2, 0), "jp_grey_dark"))
+
+    items.append(flat((w, T - 0.06, 0.03), (0, (T - 0.06) / 2, h - 0.03), "jp_grey_dark"))
 
     return items
 
@@ -486,7 +491,7 @@ def meter(at):
     return [bx((0.32, 0.12, 0.42), (x, y, z), "jp_alu", 0.015), flat((0.16, 0.02, 0.14), (x, y - 0.065, z + 0.22), "jp_glass_light")]
 
 
-def finish(name, budget=None, fuse_soft=True, gradient=True, shade=None):
+def finish(name, budget=None, fuse_soft=True, gradient=True, shade=None, mats=False):
     global parts
 
     for ob in soft:
@@ -500,6 +505,12 @@ def finish(name, budget=None, fuse_soft=True, gradient=True, shade=None):
     ob = k.finish(name, parts, budget=budget, center=CENTER)
     k.cull_hidden(ob)
 
+    keep = None
+
+    if mats:
+        layers(ob)
+        keep = [d.color[3] for d in ob.data.color_attributes["Col"].data]
+
     if gradient:
         k.height_gradient(ob, 0.9, 1.03)
 
@@ -507,6 +518,87 @@ def finish(name, budget=None, fuse_soft=True, gradient=True, shade=None):
         k.shade_volume(ob, lo, hi, f)
 
     k.grime(ob, 0.5, 0.82)
+
+    if keep:
+        col = ob.data.color_attributes["Col"]
+
+        for d, a in zip(col.data, keep):
+            d.color = (d.color[0], d.color[1], d.color[2], a)
+
+    return ob
+
+
+LAYERS = {
+    "plaster": (1, 2.0, 0.68, ("jp_cream", "jp_cream_dark", "jp_cream_light", "jp_mint", "jp_mint_dark", "jp_pink", "jp_pink_dark", "jp_blue", "jp_blue_dark", "jp_ochre", "jp_ochre_dark", "jp_sand", "jp_sand_dark", "jp_grey", "jp_grey_dark", "jp_slate", "jp_slate_dark", "jp_pink_light", "jp_mint_light", "jp_blue_light", "jp_ochre_light", "jp_sand_light", "jp_grey_light", "jp_slate_light")),
+    "tile": (2, 1.0, 0.6, ("jp_tile", "jp_tile_dark", "jp_tile_light", "jp_char")),
+    "metal": (6, 1.0, 0.57, ("jp_alu", "jp_alu_dark", "jp_metal")),
+    "wood": (4, 1.0, 0.55, ("jp_wood", "jp_wood_dark", "jp_wood_light")),
+    "concrete": (5, 2.0, 0.66, ("jp_concrete",)),
+    "fabric": (7, 0.5, 0.76, ("jp_red", "jp_red_dark")),
+    "sign": (15, 1.0, 0.93, ("jp_indigo",)),
+}
+
+
+def layers(ob):
+    me = ob.data
+    col = me.color_attributes["Col"]
+    table = []
+
+    for layer, tile, value, names in LAYERS.values():
+        for n in names:
+            if n in k._INDEX:
+                table.append((k._keyed(k.c(n)), layer, tile, value))
+
+    table.append((k._keyed(k.c("jp_glass_light")), 9, 0.0, 0.5))
+    table.append((k._keyed(k.c("jp_glass")), 10, 0.0, 0.55))
+
+    table.append((k._keyed(k.c("void")), 8, 1.0, 0.53))
+    indigo = k._keyed(k.c("jp_indigo"))
+
+    uv = me.uv_layers.new(name="UV")
+
+    for poly in me.polygons:
+        cc = col.data[poly.loop_indices[0]].color
+        best = min(table, key=lambda t: sum((t[0][i] - cc[i]) ** 2 for i in range(3)))
+        err = sum((best[0][i] - cc[i]) ** 2 for i in range(3))
+        layer, tile, value = best[1:] if err < 0.0004 else (1, 1.0, 0.72)
+
+        if layer == 15 and best[0] == indigo and (ob.name.startswith("barhut") or 0.85 < abs(poly.normal.z) < 0.985):
+            layer, tile, value = 7, 0.5, 0.76
+
+        value = value ** 2.2
+        nx, ny, nz = (abs(v) for v in poly.normal)
+        flat_uv = []
+
+        for li in poly.loop_indices:
+            p = me.vertices[me.loops[li].vertex_index].co
+
+            if nz >= nx and nz >= ny:
+                flat_uv.append((p.x, p.y))
+            elif nx >= ny:
+                flat_uv.append((p.y, p.z))
+            else:
+                flat_uv.append((p.x, p.z))
+
+        if tile == 0.0:
+            us = [a for a, _ in flat_uv]
+            vs = [b for _, b in flat_uv]
+            du = max(max(us) - min(us), 1e-4)
+            dv = max(max(vs) - min(vs), 1e-4)
+
+            if dv > 0.9:
+                layer = 8
+                value *= 0.55
+
+            nu = max(1, round(du / 1.25))
+            nv = max(1, round(dv / 1.25))
+            flat_uv = [((a - min(us)) / du * nu, (b - min(vs)) / dv * nv) for a, b in flat_uv]
+            tile = 1.0
+
+        for li, (u, v) in zip(poly.loop_indices, flat_uv):
+            uv.data[li].uv = (u / tile, v / tile)
+            c = col.data[li].color
+            col.data[li].color = (c[0] * value, c[1] * value, c[2] * value, layer / 32.0)
 
     return ob
 

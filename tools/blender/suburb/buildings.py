@@ -41,6 +41,15 @@ def storey(w, z, h, color, front=(), back=(), left=(), right=(), fx=(), bxx=(), 
     side = depth - 2 * jp.T
     place(facade(side, h, color, left, lx), -w / 2, 0, z, -90)
     place(facade(side, h, color, right, rx), w / 2, 0, z, 90)
+    rim(w, depth, z, h, color)
+
+
+def rim(w, depth, z, h, color):
+    light = color + "_light" if color + "_light" in jp.k._INDEX else "jp_cream_light"
+
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            add(flat((0.09, 0.09, h), (sx * w / 2, sy * depth / 2, z), light))
 
 
 def band(w, z, color="jp_cream_dark", h=0.2, out=0.08, depth=D):
@@ -81,7 +90,7 @@ def shop2():
     add(jp.pipe(w / 2 - 0.15, FY - 0.05, 0.05, 5.8))
     add(jp.gable_roof(w, D, 1.4, 5.8, overhang=0.3, wall_color="jp_cream"))
 
-    return jp.finish("shop2", 14000)
+    return jp.finish("shop2", 14000, gradient=False, mats=True)
 
 
 def shop3():
@@ -112,7 +121,7 @@ def shop3():
     add(jp.ac_unit((-0.8, 0.6, 8.7)))
     add(jp.pipe(-w / 2 + 0.15, FY - 0.05, 0.05, 8.7))
 
-    return jp.finish("shop3", 16000)
+    return jp.finish("shop3", 16000, gradient=False, mats=True)
 
 
 def corner():
@@ -145,7 +154,7 @@ def corner():
     add(jp.tank((0.8, 0.4, 8.7)))
     add(jp.pipe(-w / 2 + 0.15, -FY + 0.05, 0.05, 8.7))
 
-    return jp.finish("corner", 16000)
+    return jp.finish("corner", 16000, gradient=False, mats=True)
 
 
 def wide():
@@ -172,7 +181,7 @@ def wide():
     add(jp.pipe(w / 2 - 0.15, FY - 0.05, 0.05, 5.8))
     add(jp.gable_roof(w, D, 1.6, 5.8, overhang=0.3, wall_color="jp_ochre"))
 
-    return jp.finish("wide", 24000)
+    return jp.finish("wide", 24000, gradient=False, mats=True)
 
 
 def konbini():
@@ -196,7 +205,7 @@ def konbini():
     add(jp.ac_unit((-0.9, 0.5, 3.39), 180))
     add(jp.meter((w / 2 + 0.07, 0.8, 1.2)))
 
-    return jp.finish("konbini", 14000)
+    return jp.finish("konbini", 14000, gradient=False, mats=True)
 
 
 def parlour():
@@ -239,7 +248,7 @@ def parlour():
     add(jp.ac_unit((-2.2, 0.5, 8.8), 180))
     add(jp.ac_unit((2.2, 0.5, 8.8), 180))
 
-    return jp.finish("parlour", 24000)
+    return jp.finish("parlour", 24000, gradient=False, mats=True)
 
 
 def apartment(floors=3, name="apartment"):
@@ -318,7 +327,7 @@ def apartment(floors=3, name="apartment"):
     add(jp.tank((-4.0, cy, floors * fh)))
     add(jp.ac_unit((3.5, cy, floors * fh), 180))
 
-    return jp.finish(name, 40000 if floors <= 3 else 80000, fuse_soft=floors <= 3)
+    return jp.finish(name, 40000 if floors <= 3 else 80000, fuse_soft=floors <= 3, gradient=False, mats=True)
 
 
 def tower():
@@ -351,7 +360,7 @@ def barhut():
     add(jp.lantern((1.55, -d / 2 - 0.3, 1.2)))
     add(jp.gable_roof(w, d, 0.95, 2.35, overhang=0.45, wall_color="jp_wood", color="jp_tile"))
 
-    return jp.finish("barhut", 9000)
+    return jp.finish("barhut", 9000, gradient=False, mats=True)
 
 
 def roof():
@@ -359,7 +368,7 @@ def roof():
     add(jp.gable_roof(4.0, D, 1.6, 0.4, overhang=0.3, wall_color="jp_cream"))
     add(flat((4.0, D, 0.4), (0, 0, 0), "jp_cream"))
 
-    return jp.finish("roof", 5000, fuse_soft=False)
+    return jp.finish("roof", 5000, fuse_soft=False, gradient=False, mats=True)
 
 
 ALL = {

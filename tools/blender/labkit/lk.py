@@ -36,6 +36,34 @@ def mix(a, b, t):
     return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
 
+NAMES = {}
+
+
+def name_of(col):
+    if not NAMES:
+        for key in palette.COLORS:
+            NAMES.setdefault(rgb(key), key)
+
+    got = NAMES.get(tuple(col))
+
+    if got:
+        return got
+
+    best = None
+    bd = 9.0
+
+    for c, key in NAMES.items():
+        d = sum((c[i] - col[i]) ** 2 for i in range(3))
+
+        if d < bd:
+            bd = d
+            best = key
+
+    NAMES[tuple(col)] = best
+
+    return best
+
+
 def hash01(*vals):
     h = 2166136261
 
@@ -780,9 +808,48 @@ def inset_point(p, c):
     return p + d * (min(ln * 0.3, 0.22) / ln)
 
 
+def vnoise(p, scale):
+    x, y, z = p.x / scale, p.y / scale, p.z / scale
+    ix, iy, iz = math.floor(x), math.floor(y), math.floor(z)
+    fx, fy, fz = x - ix, y - iy, z - iz
+    fx, fy, fz = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy), fz * fz * (3 - 2 * fz)
+    total = 0.0
+
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = (fx if dx else 1 - fx) * (fy if dy else 1 - fy) * (fz if dz else 1 - fz)
+                total += w * hash01(ix + dx, iy + dy, iz + dz, 91.0)
+
+    return total
+
+
+def uv_frame(n, tile):
+    if abs(n.z) > 0.92:
+        return Vector((1, 0, 0)) / tile, Vector((0, 1, 0)) / tile
+
+    t = Vector((-n.y, n.x, 0)).normalized()
+    b = n.cross(t).normalized()
+
+    return t / tile, b / tile
+
+
+def role(f, opts):
+    key = name_of(f.col)
+    roles = opts.get("roles", {})
+    got = roles.get(key, palette.ROLES.get(key))
+
+    if got is None:
+        return None, key
+
+    return palette.LAYERS[got], key
+
+
 def render_mesh(polys, baker, opts):
     speckle = opts.get("speckle", 0.025)
     top = opts.get("top", 1.0)
+    patch = opts.get("patch", 0.06)
+    patch_scale = opts.get("patch_scale", 0.9)
     zs = [p.z for f in polys for p in f.pts]
     lo, hi = min(zs), max(zs)
     smooth_normals = {}
@@ -808,6 +875,29 @@ def render_mesh(polys, baker, opts):
 
         corner = []
         floor_k = 0.0
+        spec, key = role(f, opts)
+        alpha = 255
+        frame = None
+        dust = opts.get("dust", {}).get(key, palette.DUST.get(key, 0.0))
+        fcol = f.col
+
+        if dust:
+            lum = fcol[0] * 0.3 + fcol[1] * 0.59 + fcol[2] * 0.11
+            grey = (lum * 1.035, lum * 1.0, lum * 0.93)
+            fcol = tuple(fcol[i] + (grey[i] - fcol[i]) * dust for i in range(3))
+
+        if spec:
+            layer, tile = spec
+            alpha = int(round(layer * 255 / 32.0))
+            frame = uv_frame(n, tile * opts.get("tile", 1.0))
+
+            if layer in palette.PANES:
+                t, bt = uv_frame(n, 1.0)
+                us = [q.dot(t) for q in f.pts]
+                vs = [q.dot(bt) for q in f.pts]
+                du = max(max(us) - min(us), 1e-4)
+                dv = max(max(vs) - min(vs), 1e-4)
+                frame = (t / du, bt / dv, min(us) / du, min(vs) / dv)
 
         if not f.smooth:
             size = max((p - c).length for p in f.pts)
@@ -837,10 +927,17 @@ def render_mesh(polys, baker, opts):
             if top != 1.0:
                 k *= 0.95 + (top - 0.95) * (p.z - lo) / max(hi - lo, 1e-4)
 
-            col = tuple(max(0, min(255, int(round(f.col[i] * k * 255 / 2.0)) * 2)) for i in range(3))
+            if patch > 0 and spec:
+                k *= 1 + patch * (vnoise(p, patch_scale) * 0.7 + vnoise(p, patch_scale * 0.37) * 0.3 - 0.5) * 2
+
+            if spec:
+                k *= opts.get("gain", 1.0)
+
+            col = tuple(max(0, min(255, int(round(fcol[i] * k * 255 / 2.0)) * 2)) for i in range(3)) + (alpha,)
             gp = (round(p.x, 4), round(p.z, 4), round(-p.y, 4))
             gn = (round(vn.x, 2), round(vn.z, 2), round(-vn.y, 2))
-            key = (gp, gn, col)
+            uv = (round(p.dot(frame[0]) - (frame[2] if len(frame) > 2 else 0.0), 4), round(p.dot(frame[1]) - (frame[3] if len(frame) > 2 else 0.0), 4)) if frame else (0.0, 0.0)
+            key = (gp, gn, col, uv)
             j = verts.get(key)
 
             if j is None:
@@ -890,12 +987,18 @@ def write_glb(path, data, index):
     step = max(reach, 1e-3) / 32767.0
     pos = b"".join(struct.pack("<4h", *[int(round(c / step)) for c in v[0]], 0) for v in data)
     nrm = b"".join(struct.pack("<4b", *[max(-127, min(127, int(round(c * 127)))) for c in v[1]], 0) for v in data)
-    col = b"".join(struct.pack("<4B", v[2][0], v[2][1], v[2][2], 255) for v in data)
+    col = b"".join(struct.pack("<4B", *v[2]) for v in data)
     ind = struct.pack("<%dH" % len(index), *index)
+    layered = any(v[2][3] < 255 for v in data)
+    wide = palette.UV_SCALE
+    uvs = b"".join(struct.pack("<2H", *[max(0, min(65535, int(round((c / wide + 0.5) * 65535)))) for c in v[3]]) for v in data) if layered else b""
     blob_ = bytearray()
     views = []
 
-    for i, chunk in enumerate((pos, nrm, col, ind)):
+    for i, chunk in enumerate((pos, nrm, col, ind, uvs)):
+        if not chunk:
+            continue
+
         while len(blob_) % 4:
             blob_.append(0)
 
@@ -932,6 +1035,11 @@ def write_glb(path, data, index):
             {"bufferView": 3, "componentType": 5123, "count": len(index), "type": "SCALAR"},
         ],
     }
+
+    if layered:
+        doc["accessors"].append({"bufferView": 4, "componentType": 5123, "normalized": True, "count": len(data), "type": "VEC2"})
+        doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = 4
+
     js = json.dumps(doc, separators=(",", ":")).encode()
 
     while len(js) % 4:

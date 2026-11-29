@@ -109,7 +109,7 @@ for name in maps:
             want(stem + ".lods", name)
 
             with open(os.path.join(assets, stem + ".lods")) as f:
-                steps = f.read().split()
+                steps = [t for t in f.read().split() if t != "chain"]
 
             for k in range(len(steps)):
                 model(f"{stem}.lod{k + 1}.glb", name)
@@ -119,7 +119,13 @@ for name in maps:
         if has(stem + ".lod.glb"):
             model(stem + ".lod.glb", name)
 
+        if has(stem + ".occ"):
+            want(stem + ".occ", name)
+
     want(f"pvs/{name}.bin", name)
+
+    if has(f"pvs/{name}.props"):
+        want(f"pvs/{name}.props", name)
     want(f"ui/maps/{name}.png", name)
 
 fleet = source("fleet.zig")

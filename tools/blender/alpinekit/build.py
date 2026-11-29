@@ -10,6 +10,7 @@ import ak as ck
 import gear
 import houses
 import nature
+import roles
 from mathutils import Vector
 
 OUT = os.environ.get("OUT") or os.path.join(HERE, "..", "..", "..", "src", "client", "assets", "props", "alpine")
@@ -77,6 +78,9 @@ def audit(name, polys, tree):
 
 def build(name, fn, opts):
     errors = opts.get("errors", ERRORS)
+    opts = dict(opts, mat=roles.make(name)) if os.environ.get("ROLES", "1") == "1" else opts
+    ck.UV_SCALE = roles.UV_SCALE
+    ck.LITE = opts.get("lite", False)
     ck.LOD = 0
     full = ck.join(fn())
     tree = ck.tree_of(full)

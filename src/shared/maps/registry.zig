@@ -5,11 +5,11 @@ const api = @import("api.zig");
 pub const Def = api.Def;
 pub const Palette = api.Palette;
 pub const Scatter = api.Scatter;
+pub const Sea = api.Sea;
 
 const all = struct {
     pub const desert = @import("desert.zig");
     pub const islands = @import("islands.zig");
-    pub const airport = @import("airport.zig");
     pub const alpine = @import("alpine.zig");
     pub const coast = @import("coast.zig");
     pub const construction = @import("construction.zig");
@@ -17,7 +17,7 @@ const all = struct {
     pub const forest = @import("forest.zig");
     pub const racing = @import("racing.zig");
     pub const lab = @import("lab.zig");
-    pub const stadium = @import("stadium.zig");
+    pub const scifi = @import("scifi.zig");
 };
 
 pub fn get(m: terrain.Map) ?*const Def {

@@ -51,6 +51,16 @@ pub const Scatter = struct {
     flower_colors: [2]Rgb = .{ .{ 236, 214, 96 }, .{ 238, 238, 230 } },
 };
 
+pub const Sea = struct {
+    offshore: *const fn (x: f32, z: f32) f32,
+    top: f32 = 1.2,
+    tone: f32 = 0,
+    open: bool = false,
+    calm: f32 = 0,
+    pond: bool = false,
+    lake: bool = false,
+};
+
 pub const Def = struct {
     name: [:0]const u8,
     note: [:0]const u8,
@@ -65,6 +75,13 @@ pub const Def = struct {
     road: ?*const fn (x: f32, z: f32) f32 = null,
     flat: ?*const fn (x: f32, z: f32) f32 = null,
     water: ?*const fn (x: f32, z: f32) bool = null,
+    sea: ?Sea = null,
+    layers: bool = false,
+    uv_scale: f32 = 1,
+    street_contrast: f32 = 1.6,
+    occluders: bool = false,
+    deco_layer: ?*const fn (st: world.Structure) ?u8 = null,
+    deco_color: ?*const fn (st: world.Structure) ?Rgb = null,
     build: *const fn (b: *Builder) void,
     spots: *const fn (gpa: std.mem.Allocator) void,
     props: []const Info = &.{},

@@ -6,37 +6,37 @@ from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 HEX = {
-    "wood_l": "#b5926a",
-    "wood": "#99764f",
-    "wood_d": "#6f5239",
-    "wood_x": "#4c382a",
+    "wood_l": "#ad9474",
+    "wood": "#917759",
+    "wood_d": "#6b5642",
+    "wood_x": "#4a3c31",
     "gray_l": "#b8a68b",
     "gray": "#98836a",
     "gray_d": "#715f4c",
     "plas_l": "#dfcaa2",
     "plas": "#c9ad80",
     "plas_d": "#a58a62",
-    "red_l": "#ae604a",
-    "red": "#97493a",
-    "red_d": "#743529",
-    "teal_l": "#7b9c92",
-    "teal": "#5f827a",
-    "teal_d": "#47625e",
+    "red_l": "#a8604d",
+    "red": "#924b3d",
+    "red_d": "#713a2e",
+    "teal_l": "#819c93",
+    "teal": "#66847b",
+    "teal_d": "#4d6460",
     "sage_l": "#a2a67a",
-    "sage": "#86895f",
+    "sage": "#878a66",
     "sage_d": "#666a49",
-    "ochre_l": "#d1a65c",
-    "ochre": "#b88a43",
-    "ochre_d": "#8f6a33",
-    "slate_l": "#8b99a0",
-    "slate": "#6d7d86",
-    "slate_d": "#52606a",
+    "ochre_l": "#c9a565",
+    "ochre": "#b08a4f",
+    "ochre_d": "#8a6b3e",
+    "slate_l": "#8f989d",
+    "slate": "#76818a",
+    "slate_d": "#596369",
     "cream": "#e6d8b4",
     "cream_l": "#efe4c6",
     "cream_d": "#c8b78f",
-    "shingle_l": "#8a5f47",
-    "shingle": "#704a37",
-    "shingle_d": "#55382b",
+    "shingle_l": "#86634f",
+    "shingle": "#6e5141",
+    "shingle_d": "#553d31",
     "tin_l": "#aaa597",
     "tin": "#8d897d",
     "tin_d": "#6c6961",
@@ -143,7 +143,11 @@ class Mesh:
         self.faces = []
         self.stack = [Matrix.Identity(4)]
         self.blocks = []
+        self.tags = []
         self.rnd = random.Random(seed)
+
+    def tag(self, name):
+        return Tag(self, name)
 
     def push(self, m):
         self.stack.append(self.stack[-1] @ m)
@@ -164,7 +168,7 @@ class Mesh:
 
     def face(self, pts, col):
         m = self.stack[-1]
-        self.faces.append(([m @ Vector(p) for p in pts], col))
+        self.faces.append(([m @ Vector(p) for p in pts], col, self.tags[-1] if self.tags else None))
 
     def quad(self, a, b, c, d, col):
         self.face((a, b, c, d), col)
@@ -431,6 +435,10 @@ class Mesh:
         self.face(pts[::-1], col)
 
     def text(self, word, x, z, height, col, depth):
+        with self.tag("text"):
+            self.letters(word, x, z, height, col, depth)
+
+    def letters(self, word, x, z, height, col, depth):
         px = height / 7.0
         total = sum(len(FONT[ch][0]) + 1 for ch in word) - 1
         cur = x - total * px / 2
@@ -460,7 +468,21 @@ class Mesh:
             cur += (len(rows[0]) + 1) * px
 
     def tris(self):
-        return sum(len(p) - 2 for p, _ in self.faces)
+        return sum(len(f[0]) - 2 for f in self.faces)
+
+
+class Tag:
+    def __init__(self, mesh, name):
+        self.mesh = mesh
+        self.name = name
+
+    def __enter__(self):
+        self.mesh.tags.append(self.name)
+
+        return self.mesh
+
+    def __exit__(self, *a):
+        self.mesh.tags.pop()
 
 
 class Frame:
@@ -542,11 +564,37 @@ def triangulate(points):
     return out
 
 
-def finalize(mesh, ao=0.55, reach=1.4, dust=0.22, dust_h=0.9, lift=(0.92, 1.04), ground=True, bias=0.012, dust_tone=0.86):
+def vnoise(p, scale):
+    x, y, z = p.x / scale, p.y / scale, p.z / scale
+    ix, iy, iz = math.floor(x), math.floor(y), math.floor(z)
+    fx, fy, fz = x - ix, y - iy, z - iz
+    fx, fy, fz = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy), fz * fz * (3 - 2 * fz)
+    total = 0.0
+
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = (fx if dx else 1 - fx) * (fy if dy else 1 - fy) * (fz if dz else 1 - fz)
+                total += w * hash01(ix + dx, iy + dy, iz + dz, 91)
+
+    return total
+
+
+def face_normal(pts):
+    n = Vector((0, 0, 0))
+
+    for i in range(len(pts)):
+        n += pts[i].cross(pts[(i + 1) % len(pts)])
+
+    return n.normalized() if n.length > 1e-9 else Vector((0, 0, 1))
+
+
+def finalize(mesh, ao=0.55, reach=1.4, dust=0.22, dust_h=0.9, lift=(0.92, 1.04), ground=True, bias=0.012, dust_tone=0.86, patch=0.0, patch_scale=0.7, sun=0.0, surface=None):
     tris = []
 
-    for pts, col in mesh.faces:
+    for pts, col, tag in mesh.faces:
         mid = sum(pts, Vector((0, 0, 0))) / len(pts)
+        layer, uvs = surface(pts, face_normal(pts), col, tag) if surface else (None, [(0.0, 0.0)] * len(pts))
 
         for ids in triangulate(pts):
             p = [pts[i] for i in ids]
@@ -555,13 +603,13 @@ def finalize(mesh, ao=0.55, reach=1.4, dust=0.22, dust_h=0.9, lift=(0.92, 1.04),
             if n.length < 1e-7:
                 continue
 
-            tris.append((p, n.normalized(), col, mid))
+            tris.append((p, n.normalized(), col, mid, [uvs[i] for i in ids], layer))
 
     verts = [v for t in tris for v in t[0]]
     tree = BVHTree.FromPolygons(verts, [(i * 3, i * 3 + 1, i * 3 + 2) for i in range(len(tris))])
     kept = []
 
-    for i, (p, n, col, mid) in enumerate(tris):
+    for i, (p, n, col, mid, uv, layer) in enumerate(tris):
         c = (p[0] + p[1] + p[2]) / 3
 
         if ground and n.z < -0.9 and c.z < 0.02:
@@ -580,7 +628,7 @@ def finalize(mesh, ao=0.55, reach=1.4, dust=0.22, dust_h=0.9, lift=(0.92, 1.04),
                 break
 
         if not hidden:
-            kept.append((p, n, col, mid))
+            kept.append((p, n, col, mid, uv, layer))
 
     verts = [v for t in kept for v in t[0]]
     tree = BVHTree.FromPolygons(verts, [(i * 3, i * 3 + 1, i * 3 + 2) for i in range(len(kept))])
@@ -590,7 +638,7 @@ def finalize(mesh, ao=0.55, reach=1.4, dust=0.22, dust_h=0.9, lift=(0.92, 1.04),
     sand = rgb("sand")
     out = []
 
-    for p, n, col, center in kept:
+    for p, n, col, center, uv, layer in kept:
         up = Vector((0, 0, 1)) if abs(n.z) < 0.95 else Vector((1, 0, 0))
         u = up.cross(n).normalized()
         w = n.cross(u)
@@ -627,6 +675,12 @@ def finalize(mesh, ao=0.55, reach=1.4, dust=0.22, dust_h=0.9, lift=(0.92, 1.04),
             k = 1 - ao * min(1.0, occ * 1.15)
             h = min(max(v.z / max(zmax, 0.01), 0.0), 1.0)
             k *= lift[0] + (lift[1] - lift[0]) * h ** 0.7
+
+            if patch > 0:
+                k *= 1 + patch * (vnoise(v, patch_scale) * 0.7 + vnoise(v, patch_scale * 0.37) * 0.3 - 0.5) * 2
+
+            if sun > 0:
+                k *= 1 + sun * max(n.dot(Vector((0.45, -0.35, 0.82)).normalized()), 0.0) - sun * 0.4
             dk = dust * max(0.0, 1 - max(v.z, 0.0) / dust_h) if col not in ("lamp", "ember", "void") else 0.0
 
             if col in ("lamp", "ember"):
@@ -636,6 +690,6 @@ def finalize(mesh, ao=0.55, reach=1.4, dust=0.22, dust_h=0.9, lift=(0.92, 1.04),
             shade = [rgbv[0] * k, rgbv[1] * k, rgbv[2] * (k + (1 - k) * 0.12)]
             cols.append(tuple(min(max(round(x * 85) / 85, 0.0), 1.0) for x in shade))
 
-        out.append((p, n, cols))
+        out.append((p, n, cols, uv, layer))
 
     return out

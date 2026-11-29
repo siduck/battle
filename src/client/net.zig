@@ -324,6 +324,19 @@ pub fn leave() void {
     token = 0;
 }
 
+pub fn reset() void {
+    leave();
+    status = .idle;
+    active = false;
+    lost = false;
+    in_match = false;
+    board_open = false;
+    kill_count = 0;
+    drive_mode = .unset;
+    placed = false;
+    resetMatch();
+}
+
 fn resetMatch() void {
     snap_count = 0;
     snap_head = 0;

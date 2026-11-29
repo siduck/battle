@@ -10,9 +10,11 @@ from mathutils.geometry import tessellate_polygon
 import palette
 
 LOD = 0
+LITE = False
 SIZE_CUT = (0.0, 0.045, 0.1)
 SIDE_SCALE = (1.0, 0.62, 0.45)
 SNOW_LIFT = 0.75
+UV_SCALE = 64
 
 
 def rgb(c):
@@ -167,7 +169,7 @@ def box(x0, y0, z0, x1, y1, z1, col, c=0.0, top=None, skip="", d=None, taper=(1.
 
         out.append(Poly([warp(p) for p in pts], colour, False, ao, cast))
 
-    if LOD > 0 or c <= 0 or min(hx, hy, hz) < c * 1.2:
+    if LOD > 0 or c <= 0 or (LITE and c < 0.05) or min(hx, hy, hz) < c * 1.2:
         add([(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)], col, "f")
         add([(x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1)], col, "b")
         add([(x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1)], col, "l")
@@ -780,9 +782,40 @@ def inset_point(p, c):
     return p + d * (min(ln * 0.3, 0.22) / ln)
 
 
+def uv_frame(n):
+    if abs(n.z) > 0.92:
+        return Vector((1, 0, 0)), Vector((0, 1, 0))
+
+    t = Vector((-n.y, n.x, 0)).normalized()
+
+    return t, n.cross(t).normalized()
+
+
+def face_uvs(pts, n, tile, along):
+    t, b = uv_frame(n)
+    uv = [(p.dot(t), p.dot(b)) for p in pts]
+    us = [u for u, _ in uv]
+    vs = [v for _, v in uv]
+    du = max(us) - min(us)
+    dv = max(vs) - min(vs)
+
+    if tile == 0.0:
+        return [(snap((u - min(us)) / max(du, 1e-4)), snap((v - min(vs)) / max(dv, 1e-4))) for u, v in uv]
+
+    if along and dv > du * 1.6:
+        uv = [(v, -u) for u, v in uv]
+
+    return [(snap(u / tile), snap(v / tile)) for u, v in uv]
+
+
+def snap(x):
+    return round(x * 256) / 256
+
+
 def render_mesh(polys, baker, opts):
     speckle = opts.get("speckle", 0.025)
     top = opts.get("top", 1.0)
+    mat = opts.get("mat")
     zs = [p.z for f in polys for p in f.pts]
     lo, hi = min(zs), max(zs)
     smooth_normals = {}
@@ -809,6 +842,16 @@ def render_mesh(polys, baker, opts):
 
         corner = []
         floor_k = 0.0
+        role = mat(f, n, c, lo, hi) if mat else None
+        alpha = 255
+        gain = 1.0
+        uvs = None
+
+        if role:
+            layer, tile, gain, along = role
+            alpha = int(round(layer * 255 / 32.0))
+            uvs = face_uvs(f.pts, n, tile, along)
+
         lift = SNOW_LIFT if tuple(f.col) in snows and n.z > -0.35 else 0.0
 
         if not f.smooth:
@@ -842,10 +885,11 @@ def render_mesh(polys, baker, opts):
             if top != 1.0:
                 k *= 0.95 + (top - 0.95) * (p.z - lo) / max(hi - lo, 1e-4)
 
-            col = tuple(max(0, min(255, int(round(f.col[i] * k * 255 / 2.0)) * 2)) for i in range(3))
+            col = tuple(max(0, min(255, int(round(f.col[i] * k * gain * 255 / 2.0)) * 2)) for i in range(3)) + (alpha,)
             gp = (round(p.x, 4), round(p.z, 4), round(-p.y, 4))
             gn = (round(vn.x, 2), round(vn.z, 2), round(-vn.y, 2))
-            key = (gp, gn, col)
+            uv = uvs[len(corner)] if uvs else (0.0, 0.0)
+            key = (gp, gn, col, uv)
             j = verts.get(key)
 
             if j is None:
@@ -858,10 +902,10 @@ def render_mesh(polys, baker, opts):
         if len(f.pts) == 3:
             tris = [(0, 1, 2)]
         elif len(f.pts) == 4:
-            a = Vector(data[corner[0]][2])
-            b = Vector(data[corner[2]][2])
-            c1 = Vector(data[corner[1]][2])
-            d = Vector(data[corner[3]][2])
+            a = Vector(data[corner[0]][2][:3])
+            b = Vector(data[corner[2]][2][:3])
+            c1 = Vector(data[corner[1]][2][:3])
+            d = Vector(data[corner[3]][2][:3])
             tris = [(0, 1, 2), (0, 2, 3)] if (a - b).length <= (c1 - d).length else [(0, 1, 3), (1, 2, 3)]
         else:
             m = len(f.pts)
@@ -895,12 +939,18 @@ def write_glb(path, data, index):
     step = max(reach, 1e-3) / 32767.0
     pos = b"".join(struct.pack("<4h", *[int(round(c / step)) for c in v[0]], 0) for v in data)
     nrm = b"".join(struct.pack("<4b", *[max(-127, min(127, int(round(c * 127)))) for c in v[1]], 0) for v in data)
-    col = b"".join(struct.pack("<4B", v[2][0], v[2][1], v[2][2], 255) for v in data)
+    col = b"".join(struct.pack("<4B", *v[2]) for v in data)
     ind = struct.pack("<%dH" % len(index), *index)
+    layered = any(v[2][3] < 255 for v in data)
+    wide = UV_SCALE
+    uvs = b"".join(struct.pack("<2H", *[max(0, min(65535, int(round((c / wide + 0.5) * 65535)))) for c in v[3]]) for v in data) if layered else b""
     blob_ = bytearray()
     views = []
 
-    for i, chunk in enumerate((pos, nrm, col, ind)):
+    for i, chunk in enumerate((pos, nrm, col, ind, uvs)):
+        if not chunk:
+            continue
+
         while len(blob_) % 4:
             blob_.append(0)
 
@@ -937,6 +987,10 @@ def write_glb(path, data, index):
             {"bufferView": 3, "componentType": 5123, "count": len(index), "type": "SCALAR"},
         ],
     }
+    if layered:
+        doc["accessors"].append({"bufferView": 4, "componentType": 5123, "normalized": True, "count": len(data), "type": "VEC2"})
+        doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = 4
+
     js = json.dumps(doc, separators=(",", ":")).encode()
 
     while len(js) % 4:

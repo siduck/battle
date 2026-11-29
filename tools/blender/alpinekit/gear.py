@@ -152,46 +152,40 @@ def net():
 
 def fort():
     out = []
-    courses_n = 3
     r = 1.0
-    h = 0.34
+    h = 0.36
+    span = math.radians(280)
+    start = math.radians(-50)
 
-    for j in range(courses_n):
-        n = 9
-        span = math.radians(292)
-        start = math.radians(-56)
+    for j in range(3):
+        n = 6
 
         for i in range(n):
-            a = start + span * (i + (0.5 if j % 2 else 0.0)) / n
-            b = a + span / n - 0.025
-
             if j % 2 and i == n - 1:
                 continue
 
-            if j == 2 and i in (0, 7):
+            if j == 2 and i in (0, 5):
                 continue
-
-            m = (a + b) / 2
-            w = 2 * math.sin((b - a) / 2) * (r + 0.05)
-            jit = 0.04 * hash01(i, j)
-            col = pick(("snow", "snow_s", "snow", "snow_d"), i, j, 3)
 
             if ak.LOD == 2 and j:
                 continue
 
-            part = box(-w / 2, -0.17, 0.0, w / 2, 0.17, h - 0.015 if ak.LOD < 2 else 0.98, col, c=0.06, top="snow")
-            part.rot(math.degrees(m) + 90).move(math.cos(m) * (r * (1.14 if abs(math.cos(m)) > 0.7 else 0.9) + jit), math.sin(m) * (r * 0.9 + jit), j * h)
+            a = start + span * (i + (0.5 if j % 2 else 0.0)) / n
+            b = a + span / n - 0.03
+            m = (a + b) / 2
+            w = 2 * math.sin((b - a) / 2) * (r + 0.05)
+            col = pick(("snow", "snow_s", "snow_w", "snow_d"), i, j, 3)
+            part = box(-w / 2, -0.19, 0.0, w / 2, 0.19, h - 0.02 if ak.LOD < 2 else 1.06, col, top="snow_w" if j == 2 else "snow")
+            part.rot(math.degrees(m) + 90).move(math.cos(m) * (r * (1.12 if abs(math.cos(m)) > 0.7 else 0.9) + 0.03 * hash01(i, j)), math.sin(m) * (r * 0.9), j * h)
             out.append(part)
 
-    for i, a in enumerate((20, 62, 118, 160, 200)):
+    for i, a in enumerate((100, 250)):
         m = math.radians(a)
-        out.append(mound((math.cos(m) * 1.05, math.sin(m) * 0.9, 1.0), 0.24, 0.2, 0.14, seed=i, n=7, d=1))
+        out.append(mound((math.cos(m) * 1.25, math.sin(m) * 1.05, 0.0), 0.55, 0.42, 0.42, seed=i + 3, col="snow_s", n=8))
 
-    for i, (x, y, s) in enumerate(((0.2, -0.75, 0.15), (-0.3, -0.6, 0.11), (1.2, -0.85, 0.2), (-1.18, -0.82, 0.16))):
-        out.append(rock((x, y, 0.0), s, s, s * 1.1, seed=i + 4, tones=("snow", "snow_s", "snow_d"), cap=False, n=6, d=1 if i else None))
+    out.append(mound((0.0, -0.2, 0.0), 0.7, 0.55, 0.08, seed=9, col="snow_d", n=8, d=1))
 
     return out
-
 
 def trough():
     out = []
@@ -1098,3 +1092,4 @@ ALL = {n: (f, dict(OPT)) for n, f in (("logs", logs), ("cordwood", cordwood), ("
 ALL.update({n: (f, dict(TALL)) for n, f in (("exploder", exploder), ("cannon", cannon), ("flood", flood), ("pylon", pylon), ("gondola", gondola), ("tow", tow), ("mast", mast), ("trailsign", trailsign))})
 ALL.update({n: (f, dict(OPT, ground=False)) for n, f in (("rope", rope), ("chair", chair))})
 ALL["pylon"][1]["errors"] = (0.012, 0.07)
+ALL["fort"][1].update(top=1.1, speckle=0.06)

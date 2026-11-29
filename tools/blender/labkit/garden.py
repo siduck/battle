@@ -67,7 +67,7 @@ def hedge():
     elif lk.LOD == 2:
         prof = [prof[i] for i in (0, 2, 4, 6, 8)]
 
-    n = (11, 5, 2)[lk.LOD]
+    n = (6, 4, 2)[lk.LOD]
     r = rng(31)
     rings = []
 
@@ -814,6 +814,31 @@ def fountain():
     return out
 
 
+def pier():
+    out = part()
+    out += box(-0.32, -0.32, 0.0, 0.32, 0.32, 0.2, "concrete_dk", skip="d")
+    out += box(-0.27, -0.27, 0.2, 0.27, 0.27, 2.08, "concrete", skip="dt")
+    out += box(-0.34, -0.34, 2.08, 0.34, 0.34, 2.24, "concrete_lt", c=0.03, skip="d")
+
+    for y, s in ((-0.272, -1), (0.272, 1)):
+        out += face([(-0.27, y, 1.62), (0.27, y, 1.62), (0.27, y, 1.78), (-0.27, y, 1.78)], "teal_dk", cast=False, towards=(0, s, 0))
+
+    return out
+
+
+def wallp():
+    out = part()
+    out += box(-1.0, -0.17, 0.0, 1.0, 0.17, 0.22, "concrete_dk", skip="d")
+    out += box(-1.0, -0.13, 0.22, 1.0, 0.13, 1.72, "concrete", skip="dtlr")
+    out += box(-1.0, -0.19, 1.72, 1.0, 0.19, 1.86, "concrete_lt", skip="dlr")
+
+    for y, s in ((-0.132, -1), (0.132, 1)):
+        out += face([(-0.012, y, 0.22), (0.012, y, 0.22), (0.012, y, 1.72), (-0.012, y, 1.72)], "concrete_dk", d=0, cast=False, towards=(0, s, 0))
+        out += face([(-1.0, y, 0.22), (1.0, y, 0.22), (1.0, y, 0.42), (-1.0, y, 0.42)], "stone_dd", cast=False, towards=(0, s, 0))
+
+    return out
+
+
 OPTS = {"ao": 0.5, "reach": 1.0, "grime": 0.1, "grime_h": 0.5}
 LEAFY = {"ao": 0.42, "reach": 1.4, "grime": 0.0, "under": 0.18, "errors": (0.04, 0.11)}
 
@@ -827,6 +852,8 @@ ALL = {
     "flowers": (flowers, {"ao": 0.4, "reach": 0.35, "grime": 0.08, "grime_h": 0.2}),
     "planter": (planter, OPTS),
     "cwall": (cwall, {"ao": 0.32, "reach": 0.6, "grime": 0.1, "grime_h": 0.4}),
+    "pier": (pier, {"ao": 0.3, "reach": 0.6, "grime": 0.16, "grime_h": 0.7, "top": 1.1, "speckle": 0.05}),
+    "wallp": (wallp, {"ao": 0.3, "reach": 0.6, "grime": 0.18, "grime_h": 0.8, "top": 1.1, "speckle": 0.05}),
     "bench": (bench, OPTS),
     "lamp": (lamp, OPTS),
     "streetlight": (streetlight, OPTS),

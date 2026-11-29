@@ -20,6 +20,7 @@ pub const def: api.Def = .{
     .height = height,
     .ground = ground,
     .build = build,
+    .layers = true,
     .spots = spots,
     .props = &ck.table,
     .palette = .{
@@ -124,21 +125,13 @@ fn padTone(tone: u8, x: f32, z: f32, fine: f32) [3]f32 {
 }
 
 fn zoneColor(x: f32, z: f32, fine: f32) [3]f32 {
-    const wx = x + (t.fbm(x * 0.05 + 3, z * 0.05) - 0.5) * 14;
-    const wz = z + (t.fbm(x * 0.05 - 9, z * 0.05 + 4) - 0.5) * 14;
-    const cell: f32 = 23;
-    const i: i32 = @intFromFloat(@floor(wx / cell));
-    const j: i32 = @intFromFloat(@floor(wz / cell));
-    const fx = wx / cell - @floor(wx / cell);
-    const fz = wz / cell - @floor(wz / cell);
-    const edge_d = @min(@min(fx, 1 - fx), @min(fz, 1 - fz)) * cell;
-    const pick = hash2(i, j);
-    const dry = mixc(.{ 156, 134, 104 }, .{ 140, 120, 94 }, fine);
-    const damp = mixc(.{ 112, 94, 74 }, .{ 100, 84, 66 }, fine);
-    const zone: [3]f32 = if (pick < 0.3) dry else if (pick < 0.52) damp else if (pick < 0.72) gravel(x, z, fine) else if (pick < 0.86) hardcore(x, z, fine) else mixc(.{ 176, 156, 116 }, .{ 160, 140, 104 }, fine);
-    const blend = t.smooth(0, 3.5, edge_d);
+    const wet = t.smooth(0.42, 0.62, t.fbm(x * 0.021 + 3, z * 0.021 - 6));
+    const dry = mixc(.{ 160, 138, 106 }, .{ 146, 124, 96 }, fine);
+    const damp = mixc(.{ 120, 100, 78 }, .{ 108, 90, 70 }, fine);
+    const base = mixc(dry, damp, wet * 0.8);
+    const scrape = t.smooth(0.6, 0.66, t.fbm(x * 0.045 - 17, z * 0.012 + 4));
 
-    return mixc(mixc(dry, damp, 0.5), zone, 0.35 + 0.65 * blend);
+    return mixc(base, hardcore(x, z, fine), scrape * 0.5);
 }
 
 fn rectDist(r: Rect, x: f32, z: f32) f32 {
@@ -342,7 +335,9 @@ fn ground(x: f32, z: f32) api.Rgb {
 
     if (inRect(x, z, -32, -16, 30, 34) or inRect(x, z, -72, 42, -42, 70) or inRect(x, z, 34, 42, 68, 66)) c = pad(x, z, fine);
 
-    if (inRect(x, z, -70, -34, -50, 32)) c = mixc(.{ 152, 142, 127 }, .{ 138, 129, 115 }, fine);
+    if (inRect(x, z, -70, -34, -50, 32)) c = gravel(x, z, fine);
+
+    if (inRect(x, z, -71, -71, -46, -52)) c = mixc(gravel(x, z, fine), .{ 150, 140, 124 }, 0.4);
 
     for (pads[0..pad_n]) |pd| {
         if (inRect(x, z, pd.r.x0, pd.r.z0, pd.r.x1, pd.r.z1)) c = padTone(pd.tone, x, z, fine);
@@ -531,12 +526,7 @@ fn perimeter(b: *Builder) void {
     put(b, .sign, gate_x + 13, -e + 1.2, 0);
     structure(b, .cabins, &S.cabins, -57.5, 0, -62, 0);
 
-    var c: f32 = -e + 2;
-
-    while (c < -e + 14) : (c += 3.2) {
-        put(b, .cone, gate_x - 6.5, c, 0);
-        put(b, .cone, gate_x + 6.5, c + 1.6, 0);
-    }
+    for ([_][2]f32{ .{ -6.5, 3 }, .{ 6.3, 11.2 } }) |q| put(b, .cone, gate_x + q[0], -e + q[1], 0);
 }
 
 fn core(b: *Builder) void {
@@ -549,70 +539,40 @@ fn core(b: *Builder) void {
 
     at(b, .pallet, tx - 6, F[0], tz + 6, 0);
     at(b, .pallet, tx - 4.6, F[0], tz + 6, 0.1);
-    at(b, .bag, tx - 8, F[0], tz - 2, 0.4);
     at(b, .mixer, tx + 1.5, F[0], tz - 6.5, 1.2);
     at(b, .scafstack, tx - 6, F[0], tz + 1.5, 0);
-    at(b, .drums, tx + 2.5, F[0], tz + 3, 0);
-    at(b, .spool, tx - 9, F[0], tz + 7, 0.3);
     at(b, .pallet, tx - 9, F[1], tz + 6.5, 0);
-    at(b, .pallet, tx - 9, F[1], tz + 5.2, 0);
-    at(b, .bag, tx + 1.5, F[1], tz - 3, 0);
-    at(b, .scafstack, tx - 2, F[1], tz + 7.8, 0);
     at(b, .genset, tx - 6, F[1], tz - 1, half_pi);
     at(b, .timber, tx + 1, F[1], tz + 1.5, 0);
-    at(b, .pallet, tx + 2, F[2], tz + 2, 0.2);
     at(b, .precast, tx - 6, F[2], tz + 4, 0);
-    at(b, .bag, tx - 10, F[2], tz + 7, 0.3);
-    at(b, .vault, tx - 4, F[2], tz - 3.5, 0);
     at(b, .drums, tx + 3, F[2], tz - 6.5, 0);
-    at(b, .pallet, tx - 10, F[3], tz - 2, 0);
     at(b, .scafstack, tx + 0.5, F[3], tz + 2.5, half_pi);
-    at(b, .mixer, tx - 5, F[3], tz + 7, 0.8);
     at(b, .bag, tx - 1, F[3], tz - 7.5, 0);
-    at(b, .spool, tx + 3, F[3], tz - 3, 1.2);
     at(b, .rebar, tx - 7, F[4], tz + 4, 0);
-    at(b, .rebar, tx - 3.5, F[4], tz + 4, 0);
     at(b, .formwork, tx - 6, F[4], tz - 2, 0);
-    at(b, .pallet, tx - 10, F[4], tz - 6, 0);
-    at(b, .bag, tx - 10.5, F[4], tz + 7.5, 0);
     at(b, .timber, tx + 7, F[4], tz - 5, 0);
 
     put(b, .genset, tx + 20, tz + 14, half_pi);
-    put(b, .scafstack, tx + 20, tz + 26, half_pi);
-    put(b, .rebar, tx - 22, tz + 22, 0);
     put(b, .lamp, tx + 15, tz + 2, 0);
     put(b, .lamp, tx - 20, tz - 14, 0.4);
-    put(b, .lamp, tx + 26, tz + 30, 2.3);
-    put(b, .genset, tx + 15, tz - 8, 0);
-    put(b, .genset, tx - 18, tz + 28, 0.3);
     put(b, .silo, tx + 30, tz - 4, 0);
 
-    var i: u32 = 0;
-
-    while (i < 4) : (i += 1) {
-        const fi: f32 = @floatFromInt(i);
-
-        put(b, .precast, tx - 24, tz - 4 + fi * 2.2, half_pi);
-        put(b, .scafstack, tx - 28, tz - 4 + fi * 2.2, half_pi);
-    }
+    put(b, .precast, tx - 24, tz - 4, half_pi);
+    put(b, .precast, tx - 24.3, tz - 1.6, half_pi + 0.06);
+    put(b, .scafstack, tx - 28, tz + 1.2, half_pi);
 
     put(b, .rebar, tx + 24, tz + 4, 0);
     put(b, .rebar, tx + 26.5, tz + 4, 0.1);
     put(b, .skip, tx - 8, tz - 14, 0);
     put(b, .bag, tx - 4, tz - 13, 0);
-    put(b, .bag, tx - 2.8, tz - 13.6, 0.4);
     put(b, .pipes, tx + 8, tz - 16, 0);
-    put(b, .blocks, tx - 16, tz - 20, 0);
-    put(b, .blocks, tx + 2, tz - 22, 0);
     put(b, .blocks, tx + 16, tz - 20, 0);
-    put(b, .blocks, tx - 30, tz + 12, half_pi);
-    put(b, .blocks, tx + 34, tz + 18, half_pi);
-    put(b, .timber, tx - 30, tz + 24, half_pi);
     put(b, .spool, tx + 30, tz + 8, 0.6);
     put(b, .spool, tx + 31.6, tz + 9.2, 1.9);
 
-    line(b, .barrier, -38, 36, -6, 36, 4);
-    line(b, .barrier, 6, 36, 38, 36, 4);
+    line(b, .barrier, -38, 36, -26, 36, 4);
+    put(b, .cone, -20, 35.6, 0);
+    line(b, .barrier, 30, 36, 38, 36, 4);
     run(b, .fence, 38, 10, 38, 34);
 }
 
@@ -630,6 +590,8 @@ fn pitSite(b: *Builder) void {
     x = pit[0] + 2;
 
     while (x < pit[2] - 2) : (x += 3.4) {
+        if (@mod(x - pit[0], 13.6) > 7) continue;
+
         b.putAt(kit.of(.tplate), vec(x, 0.02, pit[3] - 1.2), 0, 1.4);
     }
 
@@ -638,48 +600,35 @@ fn pitSite(b: *Builder) void {
     x = pit[0] + 2;
 
     while (x < pit[2] - 2) : (x += 4.2) {
-        if (@mod(x, 16.8) < 4) continue;
+        if (@mod(x, 16.8) < 9) continue;
 
         put(b, .barrier, x, pit[3] + 1.4, 0);
     }
 
-    var i: i32 = -2;
+    for ([_]f32{ -8.4, -4.2, 4.2 }) |dz| put(b, .core, pit_c[0] - 12 * pit_k, pit_c[1] + dz, half_pi);
 
-    while (i <= 2) : (i += 1) {
-        const fi: f32 = @floatFromInt(i);
+    for ([_]f32{ -6, 2.2 }) |dz| put(b, .formwork, pit_c[0] + 12 * pit_k, pit_c[1] + dz, -half_pi);
 
-        put(b, .core, pit_c[0] - 12 * pit_k, pit_c[1] + fi * 4.2, half_pi);
-        put(b, .formwork, pit_c[0] + 12 * pit_k, pit_c[1] + fi * 4.1, -half_pi);
-        put(b, .rebar, pit_c[0] + fi * 3.4, pit_c[1] - 10 * pit_k, 0);
-        put(b, .rebar, pit_c[0] + fi * 3.4 + 1, pit_c[1] + 11 * pit_k, 0.2);
-    }
+    put(b, .rebar, pit_c[0] - 5.4, pit_c[1] - 10 * pit_k, 0);
 
     pp(b, .core, -4, 2, 0);
     pp(b, .core, 4, -2, 0);
-    pp(b, .spool, -18, -16, 0.05);
-    pp(b, .skip, 2, -22, half_pi);
     pp(b, .skip, 22, -20, 0);
     pp(b, .genset, 20, 18, half_pi + 0.05);
     pp(b, .pallet, 8, 18, 0);
     pp(b, .bag, -14, 17, 0.3);
-    pp(b, .bag, -12.8, 17.6, 0.9);
     pp(b, .pipes, -4, 18, 0);
-    pp(b, .pipes, 2, -15, half_pi);
-    pp(b, .drums, -8, -8, 0);
     pp(b, .lamp, 22, -22, 0.6);
-    pp(b, .scafstack, 4, 22, 0);
     putS(b, .spoil, pit_c[0] + 22 * pit_k, pit_c[1] + 2 * pit_k, 0.4, 2.4);
     putS(b, .spoil, pit_c[0] - 22 * pit_k, pit_c[1] + 14 * pit_k, 1.4, 2.0);
 
     put(b, .genset, pit[0] - 8, pit[3] - 6, 0);
-    put(b, .scafstack, pit[0] - 8, pit[1] + 6, 0);
     put(b, .lamp, pit[0] - 5, pit[3] + 6, 0.7);
     run(b, .fence, pit[0] - 3, pit[1] - 3, pit[0] - 3, ramp_z[0] - 4);
     run(b, .fence, pit[0] - 3, ramp_z[1] + 4, pit[0] - 3, pit[3] - 3);
     run(b, .fence, pit[2] + 3, pit[1] - 3, pit[2] + 3, pit[3] - 3);
     run(b, .fence, pit[0] - 3, pit[1] - 3, pit[2] + 3, pit[1] - 3);
-    line(b, .barrier, ramp_x[0], ramp_z[0] - 3.5, ramp_x[1] - 6, ramp_z[0] - 3.5, 4);
-    line(b, .barrier, ramp_x[0], ramp_z[1] + 3.5, ramp_x[1] - 6, ramp_z[1] + 3.5, 4);
+    line(b, .barrier, ramp_x[0], ramp_z[0] - 3.5, ramp_x[0] + 12, ramp_z[0] - 3.5, 4);
 }
 
 fn frameSite(b: *Builder) void {
@@ -690,7 +639,6 @@ fn frameSite(b: *Builder) void {
     at(b, .pallet, fx + 6, 3.6, fz + 1, 0);
     at(b, .scafstack, fx + 10, 3.6, fz + 6, half_pi);
     at(b, .vault, fx + 2, 3.6, fz + 6, 0);
-    at(b, .bag, fx + 13, 7.2, fz + 2, 0);
     at(b, .pallet, fx + 6, 7.2, fz + 5, 0.3);
     at(b, .genset, fx + 9, 0, fz + 5, 0);
     at(b, .precast, fx + 4, 0, fz + 9, 0);
@@ -698,10 +646,7 @@ fn frameSite(b: *Builder) void {
     put(b, .rebar, fx + 24, fz + 4, half_pi);
     put(b, .precast, fx + 6, fz - 12, half_pi);
     put(b, .precast, fx + 16, fz - 9, 0);
-    put(b, .precast, fx + 16, fz - 11, 0);
-    put(b, .lamp, fx + 22, fz + 16, 4);
     put(b, .timber, fx - 6, fz + 14, half_pi);
-    put(b, .spool, fx - 6, fz + 4, 0);
 }
 
 fn tower2Site(b: *Builder) void {
@@ -713,11 +658,9 @@ fn tower2Site(b: *Builder) void {
     at(b, .pallet, tx + 3, F[0], tz + 3, 0);
     at(b, .drums, tx - 2, F[0], tz - 1, 0);
     at(b, .scafstack, tx + 3, F[1], tz - 3, 0);
-    at(b, .bag, tx - 6, F[1], tz + 4, 0);
     at(b, .timber, tx + 4, F[2], tz + 2, half_pi);
     at(b, .mixer, tx - 5, F[2], tz - 2, 0.6);
     at(b, .rebar, tx - 5, F[3], tz + 3, 0);
-    at(b, .bag, tx + 5, F[3], tz - 3, 0);
 }
 
 fn extras(b: *Builder) void {
@@ -739,8 +682,7 @@ fn containerYard(b: *Builder) void {
 
 fn plantYard(b: *Builder) void {
     put(b, .genset, 52, 24, pi);
-    put(b, .pipes, 59, 24, pi);
-    put(b, .rebar, 66, 24, pi);
+    put(b, .rebar, 58, 24.4, pi + 0.1);
     put(b, .drums, 50, 14, half_pi);
     put(b, .lamp, 50, -4, 1);
 }
@@ -749,7 +691,7 @@ fn roadside(b: *Builder) void {
     var z: f32 = -edge + 14;
 
     while (z < -48) : (z += 4) {
-        if (@mod(z, 24) < 6) continue;
+        if (@mod(z, 24) < 14) continue;
 
         put(b, .barrier, gate_x + 7, z, half_pi);
     }
@@ -778,16 +720,10 @@ fn free(x: f32, z: f32, r: f32) bool {
         if (x > q.x0 - r and x < q.x1 + r and z > q.z0 - r and z < q.z1 + r) return false;
     }
 
-    for (claimed[0..claimed_n]) |q| {
-        if (x > q.x0 - r and x < q.x1 + r and z > q.z0 - r and z < q.z1 + r) return false;
-    }
-
     return true;
 }
 
-fn cluster(b: *Builder, x: f32, z: f32) void {
-    const yaw = @as(f32, @floatFromInt(@as(u32, @intFromFloat(b.rng.range(0, 3.99))))) * half_pi;
-    const kind = @as(u32, @intFromFloat(b.rng.range(0, 7.99)));
+fn clusterK(b: *Builder, x: f32, z: f32, yaw: f32, kind: usize) void {
     const c = @cos(yaw);
     const s = @sin(yaw);
     const P = struct { k: K, x: f32, z: f32, y: f32 = 0 };
@@ -813,27 +749,6 @@ fn cluster(b: *Builder, x: f32, z: f32) void {
         }
 
         b.putAt(kit.of(p.k), vec(wx, t.height(wx, wz) + p.y, wz), yaw + b.rng.range(-0.05, 0.05), 1);
-    }
-}
-
-fn clutter(b: *Builder) void {
-    var gx: f32 = -edge + 6;
-
-    while (gx < edge - 6) : (gx += 11) {
-        var gz: f32 = -edge + 6;
-
-        while (gz < edge - 6) : (gz += 11) {
-            const x = gx + b.rng.range(-3, 3);
-            const z = gz + b.rng.range(-3, 3);
-
-            if (!free(x, z, 3.5)) continue;
-
-            if (moundAt(x, z).h > 0.1 or moundAt(x + 4, z).h > 0.1 or moundAt(x - 4, z).h > 0.1) continue;
-
-            if (b.rng.next() < 0.35) continue;
-
-            cluster(b, x, z);
-        }
     }
 }
 
@@ -1022,115 +937,23 @@ fn earthBank(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
     lp(b, .lights, cx, cz, yaw, -7, 4, 0, 0, 1);
 }
 
-fn module(b: *Builder, x: f32, z: f32) void {
-    const yaw = @as(f32, @floatFromInt(@as(u32, @intFromFloat(b.rng.range(0, 3.99))))) * half_pi;
-    const pick = b.rng.next();
+fn modules(b: *Builder) void {
+    foundations(b, -24, 62, 0);
+    cabinRow(b, 22, 62, pi);
+    steelBay(b, -2, -60, 0, true);
+    earthBank(b, -30, -24, 0);
 
-    if (pick < 0.2) foundations(b, x, z, yaw) else if (pick < 0.4) yard(b, x, z, yaw) else if (pick < 0.54) cabinRow(b, x, z, yaw) else if (pick < 0.72) steelBay(b, x, z, yaw, b.rng.next() < 0.4) else if (pick < 0.86) boxStack(b, x, z, yaw) else earthBank(b, x, z, yaw);
+    for ([_][4]f32{ .{ -36, -4, 0, 4 }, .{ -36.5, 26, half_pi, 2 }, .{ 30, 44.5, 0, 5 }, .{ 54, 34, half_pi, 1 } }) |q| clusterK(b, q[0], q[1], q[2], @intFromFloat(q[3]));
 }
-
-fn fill(b: *Builder) void {
-    var gx: f32 = -edge + 10;
-
-    while (gx < edge - 9) : (gx += 16) {
-        var gz: f32 = -edge + 10;
-
-        while (gz < edge - 9) : (gz += 16) {
-            const x = gx;
-            const z = gz;
-
-            if (!free(x, z, 8.5) or moundAt(x, z).h > 0.1 or moundAt(x + 8, z).h > 0.1 or moundAt(x - 8, z).h > 0.1 or moundAt(x, z + 8).h > 0.1 or moundAt(x, z - 8).h > 0.1) continue;
-
-            module(b, x, z);
-            if (claimed_n < claimed.len) {
-                claimed[claimed_n] = .{ .x0 = x - 10, .z0 = z - 10, .x1 = x + 10, .z1 = z + 10 };
-                claimed_n += 1;
-            }
-        }
-    }
-}
-
-fn mini(b: *Builder, x: f32, z: f32) void {
-    const yaw = @as(f32, @floatFromInt(@as(u32, @intFromFloat(b.rng.range(0, 3.99))))) * half_pi;
-    const pick = b.rng.next();
-
-    if (pick < 0.3) {
-        addPad(x, z, 4.5, 3.5, 1);
-
-        for ([_]f32{ -2, 2 }) |lx| {
-            var l: f32 = 0;
-
-            while (l < 3) : (l += 1) lp(b, .scaffold, x, z, yaw, lx, 0, l * 3.1, 0, 1);
-        }
-
-        lbox(b, x, z, yaw, -4, -0.75, 4, 0.75, 9.3);
-        lp(b, .scafstack, x, z, yaw, 0, 2.6, 0, 0, 1);
-        lp(b, .wrap, x, z, yaw, -3, -2.4, 0, 0.1, 1);
-    } else if (pick < 0.5) {
-        addPad(x, z, 5, 3, 2);
-        lp(b, .sitecabin, x, z, yaw, -1, 0, 0, half_pi, 1);
-        lp(b, .toilet, x, z, yaw, 3.6, -1.2, 0, 0, 1);
-        lp(b, .toilet, x, z, yaw, 3.6, 0.2, 0, 0, 1);
-        lp(b, .ibc, x, z, yaw, 3.6, 2, 0, 0.3, 1);
-    } else if (pick < 0.68) {
-        addPad(x, z, 5, 5, 0);
-
-        for ([_]f32{ -2.5, 2.5 }) |lx| {
-            for ([_]f32{ -2.5, 2.5 }) |lz| lstruct(b, .starter, &S.starter, x, z, yaw, lx, lz, 0);
-        }
-
-        lp(b, .rebarmat, x, z, yaw, 0, 0, 0.02, 0, 0.7);
-        lp(b, .formwork, x, z, yaw, 0, -4.4, 0, 0, 1);
-    } else if (pick < 0.84) {
-        lp(b, .spoil, x, z, yaw, 0, 0, -0.3, b.rng.range(0, 6), 1.6);
-        lp(b, .sandbags, x, z, yaw, 0, -4.2, 0, 0, 1);
-        lp(b, .sandbags, x, z, yaw, 4.2, 0, 0, half_pi, 1);
-    } else {
-        addPad(x, z, 4, 4, 1);
-
-        for ([_]f32{ -1.2, 0, 1.2 }) |lx| lp(b, .wrap, x, z, yaw, lx, -1, 0, 0, 1);
-
-        lp(b, .wrap, x, z, yaw, -0.6, -1, 1.21, 0.1, 1);
-        lp(b, .ibc, x, z, yaw, -1, 1.2, 0, 0, 1);
-        lp(b, .ibc, x, z, yaw, 0.4, 1.2, 0, 0, 1);
-        lp(b, .ibc, x, z, yaw, -0.3, 1.2, 1.16, 0.05, 1);
-        lp(b, .pedbar, x, z, yaw, 0, 3.2, 0, 0, 1);
-        lp(b, .pedbar, x, z, yaw, 2.6, 2, 0, half_pi, 1);
-    }
-}
-
-fn fillMini(b: *Builder) void {
-    var gx: f32 = -edge + 8;
-
-    while (gx < edge - 7) : (gx += 10) {
-        var gz: f32 = -edge + 8;
-
-        while (gz < edge - 7) : (gz += 10) {
-            if (!free(gx, gz, 5) or moundAt(gx, gz).h > 0.1 or moundAt(gx + 5, gz).h > 0.1 or moundAt(gx - 5, gz).h > 0.1 or moundAt(gx, gz + 5).h > 0.1 or moundAt(gx, gz - 5).h > 0.1) continue;
-
-            if (b.rng.next() < 0.55) continue;
-
-            mini(b, gx, gz);
-
-            if (claimed_n < claimed.len) {
-                claimed[claimed_n] = .{ .x0 = gx - 6, .z0 = gz - 6, .x1 = gx + 6, .z1 = gz + 6 };
-                claimed_n += 1;
-            }
-        }
-    }
-}
-
-var claimed: [400]Rect = undefined;
-var claimed_n: usize = 0;
 
 fn pitCover(b: *Builder) void {
     const fy = pit_floor;
 
-    for ([_][3]f32{ .{ -21, 20, 0 }, .{ -13, -20, 0.1 }, .{ 19, 20, half_pi }, .{ 21, -18, 0.3 }, .{ 7, 14, 0 }, .{ -19, -4, half_pi } }) |q| pp(b, .sandbags, q[0], q[1], q[2]);
+    for ([_][3]f32{ .{ -21, 20, 0 }, .{ 21, -18, 0.3 }, .{ 7, 14, 0 }, .{ -19, -4, half_pi } }) |q| pp(b, .sandbags, q[0], q[1], q[2]);
 
-    for ([_][2]f32{ .{ -15, 10 }, .{ -14.4, 8.8 }, .{ 15, -12 }, .{ 13.8, -12.4 } }) |q| pp(b, .ibc, q[0], q[1], 0.2);
+    for ([_][2]f32{ .{ -15, 10 }, .{ -14.4, 8.8 } }) |q| pp(b, .ibc, q[0], q[1], 0.2);
 
-    for ([_][2]f32{ .{ 9, -24 }, .{ 10, -24 }, .{ -23, -16 }, .{ -23, -15 } }) |q| pp(b, .wrap, q[0], q[1], 0);
+    for ([_][2]f32{ .{ 9, -24 }, .{ 10, -24 } }) |q| pp(b, .wrap, q[0], q[1], 0);
 
     const bays = [_][2]f32{ .{ pit_c[0] - 9 * pit_k, pit_c[1] - 20 * pit_k }, .{ pit_c[0] + 15 * pit_k, pit_c[1] + 18 * pit_k } };
 
@@ -1161,13 +984,15 @@ fn roadDressing(b: *Builder) void {
         const ux = dx / len;
         const uz = dz / len;
         const yaw = -std.math.atan2(dz, dx);
-        var d: f32 = 6;
+        var d: f32 = 8;
         var n: u32 = 0;
 
-        while (d < len - 6) : (d += 11) {
+        while (d < len - 6) : (d += b.rng.range(30, 40)) {
             n += 1;
 
             for ([_]f32{ -1, 1 }) |side| {
+                if ((n + @as(u32, @intFromFloat(side + 1))) % 2 == 0) continue;
+
                 const off = side * b.rng.range(9, 11.5);
                 const x = r[0] + ux * d - uz * off;
                 const z = r[1] + uz * d + ux * off;
@@ -1176,7 +1001,7 @@ fn roadDressing(b: *Builder) void {
 
                 const pick = b.rng.next();
 
-                if (n % 6 == 0 and side > 0) {
+                if (n % 3 == 0) {
                     put(b, .lamp, x, z, yaw);
                 } else if (pick < 0.16) {
                     put(b, .wrap, x - ux * 0.6, z - uz * 0.6, yaw);
@@ -1214,7 +1039,7 @@ fn decals(b: *Builder) void {
         var d: f32 = 4;
 
         while (d < len - 4) : (d += 8) {
-            if (b.rng.next() < 0.3) continue;
+            if (b.rng.next() < 0.7) continue;
 
             const q = d / len;
             const off = b.rng.range(-1.2, 1.2);
@@ -1227,11 +1052,11 @@ fn decals(b: *Builder) void {
 
     var i: u32 = 0;
 
-    while (i < 60) : (i += 1) {
+    while (i < 7) : (i += 1) {
         const x = b.rng.range(-edge + 4, edge - 4);
         const z = b.rng.range(-edge + 4, edge - 4);
         const near = roadDist(x, z) < 9;
-        const kind: K = if (near and b.rng.next() < 0.6) .puddle else if (b.rng.next() < 0.55) .gravel else .puddle;
+        const kind: K = if (near and b.rng.next() < 0.6) .puddle else if (b.rng.next() < 0.3) .gravel else .puddle;
 
         if (t.height(x, z) < -0.3 and kind == .gravel) continue;
 
@@ -1243,7 +1068,6 @@ fn decals(b: *Builder) void {
 
 fn build(b: *Builder) void {
     pad_n = 0;
-    claimed_n = 0;
     perimeter(b);
     core(b);
     pitSite(b);
@@ -1253,11 +1077,9 @@ fn build(b: *Builder) void {
     containerYard(b);
     plantYard(b);
     roadside(b);
-    fill(b);
-    fillMini(b);
+
     roadDressing(b);
     pitCover(b);
-    clutter(b);
     decals(b);
 }
 

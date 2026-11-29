@@ -11,6 +11,7 @@ const rumble_mod = @import("rumble.zig");
 const gunart = @import("gunart.zig");
 const propart = @import("propart.zig");
 const icons_mod = @import("icons.zig");
+const cover = @import("cover.zig");
 const soldier = @import("soldier.zig");
 const vehicleart = @import("vehicleart.zig");
 const driving = @import("driving.zig");
@@ -322,50 +323,6 @@ const AndroidApp = extern struct {
 extern fn GetAndroidApp() ?*AndroidApp;
 extern fn ANativeActivity_setWindowFlags(activity: ?*anyopaque, add: u32, remove: u32) void;
 
-const JValue = extern union { l: ?*anyopaque, i: i32 };
-const NativeActivity = extern struct {
-    callbacks: ?*anyopaque,
-    vm: *const *const [8]?*const anyopaque,
-    env: ?*anyopaque,
-    clazz: ?*anyopaque,
-};
-
-fn jni(env: *const *const [240]?*const anyopaque, comptime index: usize, comptime T: type) T {
-    return @ptrCast(@alignCast(env.*[index].?));
-}
-
-fn relaunchAndroid() void {
-    const app = GetAndroidApp() orelse return;
-    const act: *NativeActivity = @ptrCast(@alignCast(app.activity orelse return));
-    const attach: *const fn (*const anyopaque, *?*anyopaque, ?*anyopaque) callconv(.c) c_int = @ptrCast(@alignCast(act.vm.*[4].?));
-    var raw: ?*anyopaque = null;
-
-    if (attach(@ptrCast(act.vm), &raw, null) != 0) return;
-
-    const env: *const *const [240]?*const anyopaque = @ptrCast(@alignCast(raw orelse return));
-    const getClass = jni(env, 31, *const fn (*const anyopaque, ?*anyopaque) callconv(.c) ?*anyopaque);
-    const getMethod = jni(env, 33, *const fn (*const anyopaque, ?*anyopaque, [*:0]const u8, [*:0]const u8) callconv(.c) ?*anyopaque);
-    const callObject = jni(env, 36, *const fn (*const anyopaque, ?*anyopaque, ?*anyopaque, ?[*]const JValue) callconv(.c) ?*anyopaque);
-    const callVoid = jni(env, 63, *const fn (*const anyopaque, ?*anyopaque, ?*anyopaque, ?[*]const JValue) callconv(.c) void);
-    const e: *const anyopaque = @ptrCast(env);
-    const cls = getClass(e, act.clazz);
-    const intent = callObject(e, act.clazz, getMethod(e, cls, "getIntent", "()Landroid/content/Intent;"), null) orelse return;
-    const icls = getClass(e, intent);
-    const flags = [_]JValue{.{ .i = 0x10008000 }};
-    const args = [_]JValue{.{ .l = intent }};
-
-    _ = callObject(e, intent, getMethod(e, icls, "addFlags", "(I)Landroid/content/Intent;"), &flags);
-    callVoid(e, act.clazz, getMethod(e, cls, "startActivity", "(Landroid/content/Intent;)V"), &args);
-    logLine("relaunch to menu", .{});
-    std.c._exit(0);
-}
-
-fn backToMenu(app_dir: []const u8) void {
-    net.leave();
-
-    if (assets.mobile) relaunchAndroid() else restart(app_dir);
-}
-
 fn keepScreenOn() void {
     const app = GetAndroidApp() orelse return;
 
@@ -556,6 +513,7 @@ var menu: menu_mod.Menu = .{};
 var loadout: loadout_mod.Loadout = .{};
 var no_pad = false;
 var shadows_cleared = false;
+var static_map: ?shared.terrain.Map = null;
 var vsync_on = true;
 var scene_rt: ?rl.RenderTexture2D = null;
 
@@ -646,6 +604,12 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
 
         propart.lod_tolerance = if (__system_property_get("debug.df.lodtol", &tol) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&tol, 0)) catch 1 else 1;
         propart.lod_pixels = if (__system_property_get("debug.df.lodpx", &lodpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&lodpx, 0)) catch 100 else 100;
+
+        var ftol: [92]u8 = @splat(0);
+        var minpx: [92]u8 = @splat(0);
+
+        propart.far_tolerance = if (__system_property_get("debug.df.ftol", &ftol) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&ftol, 0)) catch 8 else 8;
+        propart.chain_min_pixels = if (__system_property_get("debug.df.minpx", &minpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&minpx, 0)) catch 24 else 24;
     }
     render.part_ms = @splat(0);
     stat_t = 0;
@@ -717,11 +681,17 @@ fn nearUsable(g: *Game) bool {
 var scale_override: f32 = 0;
 
 var scenery_store: propart.Props = .{};
-var bench_dir: []const u8 = "";
 var bench_gpu: u32 = 0;
 
+pub var go_home = false;
+var first_session = true;
+var kept_renderer: ?gfx.Renderer = null;
+var kept_arts: ?[shared.weapons.count]gunart.Art = null;
+var kept_rig: ?soldier.Rig = null;
+var kept_kit: ?soldier.Kit = null;
+
 fn benchRelaunch() void {
-    backToMenu(bench_dir);
+    go_home = true;
 }
 
 fn sceneScale() f32 {
@@ -872,8 +842,15 @@ fn loadStep(label: [:0]const u8, progress: f32) void {
 }
 
 extern fn mallopt(param: c_int, value: c_int) callconv(.c) c_int;
+extern fn malloc_trim(pad: usize) callconv(.c) c_int;
 
 fn releaseHeap() void {
+    if (!assets.mobile) {
+        _ = malloc_trim(0);
+
+        return;
+    }
+
     const purge_all = -104;
     const purge = -101;
 
@@ -882,6 +859,8 @@ fn releaseHeap() void {
 
 pub fn main() void {
     theme.keepImmersive();
+
+    if (std.c.getenv("DF_SKIP")) |t| render.skip = std.fmt.parseInt(u32, std.mem.sliceTo(t, 0), 10) catch 0;
 
     if (std.c.getenv("DF_PVSGEN")) |out| {
         const map = std.c.getenv("DF_MAP") orelse return;
@@ -936,23 +915,55 @@ pub fn main() void {
 
     theme.init();
 
-    var carried: ?gfx.Renderer = null;
     var ui_buf: [1024]u8 = undefined;
     const ui_dir = if (assets.mobile) assets.dir(&ui_buf, "ui") else std.fmt.bufPrint(&ui_buf, "{s}../share/dronefire/ui", .{std.mem.span(rl.GetApplicationDirectory())}) catch "share/dronefire/ui";
 
     bench.relaunch = &benchRelaunch;
-    bench_dir = std.mem.span(rl.GetApplicationDirectory());
+
+    while (session(ui_dir)) {}
+}
+
+fn session(ui_dir: []const u8) bool {
+    var carried: ?gfx.Renderer = null;
+    const first = first_session;
+
+    first_session = false;
+    go_home = false;
+    show_loading = false;
+    tick_progress = 0;
+    shadows_cleared = false;
+    gfx.clock = null;
+    world_done.store(false, .release);
 
     if (bench.boot()) |chosen| {
         shared.terrain.current = chosen;
         show_loading = true;
         mapselect.setDir(ui_dir);
-    } else if (std.c.getenv("DF_MAP")) |name| {
+    } else if (first and std.c.getenv("DF_MAP") != null) {
+        const name = std.c.getenv("DF_MAP").?;
+
         shared.terrain.current = std.meta.stringToEnum(shared.terrain.Map, std.mem.sliceTo(name, 0)) orelse .facility;
     } else {
-        const chosen = lobby.run(ui_dir, &applyLive) orelse return;
+        if (settings.frozen) {
+            settings.frozen = false;
+            settings.load();
+            applyLive();
+        }
+
+        backdrop.reuse = kept_renderer;
+
+        const picked = lobby.run(ui_dir, &applyLive);
 
         carried = backdrop.finish();
+
+        const chosen = picked orelse {
+            if (carried) |r| kept_renderer = r;
+
+            mapselect.release(null);
+
+            return go_home;
+        };
+
         theme.dropDisplay();
         mapselect.release(chosen);
         shared.terrain.current = chosen;
@@ -964,29 +975,67 @@ pub fn main() void {
     loadStep("Building map", 0.1);
     shared.terrain.configure();
     buildWorldAnimated();
+
+    defer {
+        net.reset();
+        audio.reset();
+        cover.reset();
+        game_mod.online = false;
+        game_mod.net_hit = null;
+        game_mod.net_fire = null;
+        game_mod.net_boom = null;
+        driving.seat = null;
+        driving.cam_shake = 0;
+        driving.fov_extra = 0;
+        driving.boost_view = false;
+        driving.lean = 0;
+        shared.world.reset(std.heap.page_allocator);
+        mesh_mod.releaseScratch();
+
+        releaseHeap();
+    }
+
     pvs.load(@tagName(shared.terrain.current));
     loadStep("Loading models", 0.35);
 
     if (std.c.getenv("DF_PHYSTEST") != null) {
         physTest();
 
-        return;
+        return false;
     }
 
     const models = models_mod.Models.build();
+
+    defer models_mod.dropModels(models);
+
     var dir_buf: [1024]u8 = undefined;
     const app_dir = std.mem.span(rl.GetApplicationDirectory());
     const gun_dir = assets.dir(&dir_buf, "guns");
     loadStep("Loading weapons", 0.5);
-    const arts = gunart.loadAll(gun_dir);
+
+    if (kept_arts == null) kept_arts = gunart.loadAll(gun_dir);
+
+    const arts = kept_arts.?;
     var sky_buf: [1024]u8 = undefined;
     const sky_path = assets.file(&sky_buf, "sky/sky.hdr");
-    var renderer = carried orelse gfx.Renderer.init(sky_path, models.sky);
+    const reused = carried orelse kept_renderer;
+    var renderer = reused orelse gfx.Renderer.init(sky_path, models.sky);
     var ground_buf: [1024]u8 = undefined;
 
     renderer.sky_mesh = models.sky;
 
-    if (carried == null) renderer.loadGround(assets.dir(&ground_buf, "textures"));
+    if (reused == null) renderer.loadGround(assets.dir(&ground_buf, "textures"));
+
+    const pristine = renderer;
+
+    static_map = null;
+
+    defer {
+        var next = pristine;
+
+        next.fx = renderer.fx;
+        kept_renderer = next;
+    }
 
     if (std.c.getenv("DF_NOGROUND") == null) {
         const g0 = rl.GetTime();
@@ -1075,18 +1124,42 @@ pub fn main() void {
     loadStep("Loading props", 0.65);
     scenery_store.load(std.heap.page_allocator, props_dir);
 
+    if (std.c.getenv("DF_SEENGEN")) |out| {
+        scenery_store.bakeSeen(std.mem.sliceTo(out, 0));
+        scenery_store.unload(std.heap.page_allocator);
+
+        return false;
+    }
+
+    defer scenery_store.unload(std.heap.page_allocator);
+
     const scenery = &scenery_store;
     const icons = icons_mod.Icons.build(&arts, &models);
+
+    defer icons.unload();
+
     var char_buf: [1024]u8 = undefined;
     const char_path = assets.file(&char_buf, "characters/soldier.glb");
     loadStep("Loading soldiers", 0.8);
-    var rig = soldier.Rig.load(char_path);
+
+    if (kept_rig == null) kept_rig = soldier.Rig.load(char_path);
+
+    var rig = kept_rig.?;
+
+    defer kept_rig = rig;
+
     renderer.enableSkinning(&rig.model);
-    const kit = soldier.Kit.build();
+
+    if (kept_kit == null) kept_kit = soldier.Kit.build();
+
+    const kit = kept_kit.?;
     var cars_buf: [512]u8 = undefined;
     const cars_dir = assets.dir(&cars_buf, "cars");
     loadStep("Loading vehicles", 0.9);
     air.load();
+
+    defer air.unload();
+
     const font = theme.body;
     var game = Game.init(if (bench.active) bench.seed else @intFromFloat(rl.GetTime() * 1000 + 7));
 
@@ -1108,6 +1181,8 @@ pub fn main() void {
     }
 
     const cars = vehicleart.Art.build(cars_dir, &want_cars);
+
+    defer cars.unload();
 
     mapselect.release(null);
 
@@ -1201,16 +1276,18 @@ pub fn main() void {
 
     defer rumble.detach();
 
-    if (assets.mobile) releaseHeap();
+    releaseHeap();
 
     if (bench.active) bench.configure();
 
     var ring_batch = rlgl.rlLoadRenderBatch(8, 2048);
 
+    defer rlgl.rlUnloadRenderBatch(ring_batch);
+
     rlgl.rlSetRenderBatchActive(&ring_batch);
     defer rlgl.rlSetRenderBatchActive(null);
 
-    while (!rl.WindowShouldClose()) {
+    while (!rl.WindowShouldClose() and !go_home) {
         const frame_dt = rl.GetFrameTime();
 
         if (rl.IsKeyPressed(rl.KEY_F5)) restart(app_dir);
@@ -1303,7 +1380,9 @@ pub fn main() void {
         } else if (!loadout_busy and !menu_was_open and !menu.open and !playing and menu_mod.wantsQuit(pad.id)) {
             break;
         } else if (!loadout_busy and !menu_was_open and !menu.open and !playing and menu_mod.wantsHome(pad.id)) {
-            backToMenu(app_dir);
+            go_home = true;
+
+            break;
         } else if (!loadout_busy and !menu_was_open and !playing and menu.wantsOpen(pad.id)) {
             menu.show();
         } else if (!loadout_busy and !menu_was_open and !menu.open and (rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK) or pad.pressed(rl.GAMEPAD_BUTTON_MIDDLE_RIGHT))) {
@@ -1479,6 +1558,18 @@ pub fn main() void {
             }
         }
 
+        if (settings.shadows == 0 and std.c.getenv("DF_NOSTATIC") == null and static_map != shared.terrain.current and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility) {
+            var centre = now;
+
+            centre.eye = .{ .y = 10 };
+            renderer.beginStatic(.{}, 170);
+            render.statics(&renderer, &models, scenery, centre);
+            renderer.endShadow();
+            static_map = shared.terrain.current;
+        }
+
+        if (shared.terrain.current == .prism or shared.terrain.current == .courtyard or shared.terrain.current == .facility) renderer.static_shadow = false;
+
         adaptScale(frame_dt);
         renderer.render_scale = sceneScale();
         renderer.post = false;
@@ -1567,4 +1658,6 @@ pub fn main() void {
 
         frameStats(frame_dt, @floatCast(cpu_end - frame_start), @floatCast(rl.GetTime() - cpu_end));
     }
+
+    return go_home;
 }

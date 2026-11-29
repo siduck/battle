@@ -9,6 +9,7 @@ sys.path.insert(0, HERE)
 import beach
 import buildings
 import ck
+import roles
 import street
 from mathutils import Vector
 
@@ -76,6 +77,7 @@ def audit(name, polys, tree):
 
 
 def build(name, fn, opts):
+    opts = dict(opts, mat=roles.make(name)) if os.environ.get("ROLES", "1") == "1" else opts
     ck.LOD = 0
     full = ck.join(fn())
     tree = ck.tree_of(full)
@@ -98,7 +100,7 @@ def build(name, fn, opts):
         if lod and len(index) // 3 > stats[-1][0] * 0.82:
             break
 
-        mn, mx = ck.write_glb(path, data, index)
+        mn, mx = ck.write_glb(path, data, index, roles.UV_SCALE)
         stats.append((len(index) // 3, os.path.getsize(path), mn, mx))
 
     for lod in range(len(stats), 3):

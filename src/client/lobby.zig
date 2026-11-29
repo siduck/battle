@@ -9,6 +9,7 @@ const audio = @import("audio.zig");
 const theme = @import("theme.zig");
 const backdrop = @import("backdrop.zig");
 const menu_mod = @import("menu.zig");
+const app = @import("main.zig");
 
 const Map = shared.terrain.Map;
 const net_shared = shared.net;
@@ -748,6 +749,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     backdrop.begin();
 
     while (!rl.WindowShouldClose()) {
+        if (app.go_home) return null;
+
         const dt = rl.GetFrameTime();
         var in = readInput(dt, screen == .name);
         const was_open = menu.open;

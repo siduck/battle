@@ -167,6 +167,13 @@ PALETTE = [
     ("jp_ochre_dark", "#bf9f6c"),
     ("jp_cream_dark", "#c7b79e"),
     ("jp_cream_light", "#f1e9dc"),
+    ("jp_pink_light", "#efd5cd"),
+    ("jp_mint_light", "#d7e4da"),
+    ("jp_blue_light", "#d7e0e7"),
+    ("jp_ochre_light", "#eedbb7"),
+    ("jp_sand_light", "#e9dcc5"),
+    ("jp_grey_light", "#dad6ce"),
+    ("jp_slate_light", "#b4bdc2"),
     ("jp_sand", "#d8c4a2"),
     ("jp_sand_dark", "#b6a080"),
     ("jp_grey", "#bfbab0"),
@@ -676,7 +683,7 @@ def export(ob, path):
         o.select_set(o == ob)
 
     bpy.context.view_layer.objects.active = ob
-    kw = dict(filepath=os.path.abspath(path), export_format="GLB", use_selection=True, export_texcoords=False, export_normals=True, export_materials="EXPORT", export_yup=True, export_apply=True)
+    kw = dict(filepath=os.path.abspath(path), export_format="GLB", use_selection=True, export_texcoords=len(ob.data.uv_layers) > 0, export_normals=True, export_materials="EXPORT", export_yup=True, export_apply=True)
 
     try:
         bpy.ops.export_scene.gltf(export_vertex_color="ACTIVE", **kw)

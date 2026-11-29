@@ -13,7 +13,6 @@ LOCK = next((p for p in [os.path.join(ROOT, "tools", "blenderlock.sh"), os.path.
 MAPS = [
     ("desert", "Frontier Town", "rural town"),
     ("islands", "Islands", "village + nature"),
-    ("airport", "Airport", "open airfield"),
     ("alpine", "Alpine", "nature"),
     ("coast", "Boardwalk", "suburban/coast"),
     ("construction", "Construction", "industrial"),
@@ -21,7 +20,6 @@ MAPS = [
     ("forest", "Forest Camp", "nature"),
     ("racing", "Highway", "open/vehicle"),
     ("lab", "Research Lab", "industrial"),
-    ("stadium", "Stadium", "arena"),
 ]
 
 

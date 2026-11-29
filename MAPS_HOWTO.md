@@ -18,7 +18,6 @@ The engine side lives in `src/shared/maps/api.zig` (the `Def` struct and helpers
 
 | Map tag | Polyfork kit slug | Name in menu |
 |---|---|---|
-| `airport` | `airport-43b137` | Airport |
 | `alpine` | `alpine-and-snow-092f66` | Alpine |
 | `coast` | `coast-and-boardwalk-d883fd` | Boardwalk |
 | `construction` | `construction-site-9e40b0` | Construction |
@@ -26,7 +25,6 @@ The engine side lives in `src/shared/maps/api.zig` (the `Def` struct and helpers
 | `forest` | `nature-forest-kit-f29d6a` | Forest Camp |
 | `racing` | `racing-cars-kit-660d53` | Highway |
 | `lab` | `research-lab-9b9b5d` | Research Lab |
-| `stadium` | `stadium-5db167` | Stadium |
 | `desert` | `frontier-town-a0085b` | Frontier Town (done) |
 | `islands` | `mediterranean-island-village-4ac936` | Islands (done) |
 

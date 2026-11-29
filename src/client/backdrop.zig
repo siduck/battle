@@ -31,6 +31,7 @@ var facet: f32 = 0;
 var clock: f32 = 0;
 var wait: f32 = 0;
 var shown: f32 = 0;
+pub var reuse: ?gfx.Renderer = null;
 
 fn worker() void {
     shared.world.build(std.heap.page_allocator);
@@ -78,8 +79,14 @@ pub fn step() void {
             var sky: [1024]u8 = undefined;
             var ground: [1024]u8 = undefined;
 
-            renderer = gfx.Renderer.init(assets.file(&sky, "sky/sky.hdr"), set.sky);
-            renderer.loadGround(assets.dir(&ground, "textures"));
+            if (reuse) |r| {
+                renderer = r;
+                renderer.sky_mesh = set.sky;
+            } else {
+                renderer = gfx.Renderer.init(assets.file(&sky, "sky/sky.hdr"), set.sky);
+                renderer.loadGround(assets.dir(&ground, "textures"));
+            }
+
             pristine = renderer;
             renderer.setGroundMap(models.ground_map, models.ground_extent);
 

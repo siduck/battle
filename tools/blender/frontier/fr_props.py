@@ -74,6 +74,7 @@ def fence():
 
     for x in (-1.13, 0.0, 1.13):
         m.box((x - 0.075, -0.015, -0.45), (x + 0.075, 0.095, 1.37), "wood" if x else "wood_d", 0.02, skip="z")
+        m.loft([[(x - 0.075, -0.015, 1.37), (x + 0.075, -0.015, 1.37), (x + 0.075, 0.095, 1.37), (x - 0.075, 0.095, 1.37)], [(x - 0.02, 0.025, 1.43), (x + 0.02, 0.025, 1.43), (x + 0.02, 0.055, 1.43), (x - 0.02, 0.055, 1.43)]], "wood_d", "wood_d")
 
     for k, z in enumerate((0.24, 0.65, 1.06)):
         split = -0.35 + 0.42 * k
@@ -431,45 +432,78 @@ def slab(m, x, y, z0, z1, rx, ry, col, seed, top=None, n=9, flare=0.08):
     m.loft(rings, lambda i, j: col[0] if j != 2 else col[-1], cap_top=top or col[-1], cap_bottom=col[0] if z0 > 0.05 else None)
 
 
+def block(m, cx, cy, z0, w, d, h, seed, yaw=0.0, tilt=(0.0, 0.0), squash=(0.94, 1.0, 0.84)):
+    c, s = math.cos(yaw), math.sin(yaw)
+    pts = []
+
+    for k, (t, q) in enumerate(((0.0, squash[0]), (0.45, squash[1]), (1.0, squash[2]))):
+        for i in range(10):
+            a = 2 * math.pi * (i + 0.5 * hash01(i, k, seed)) / 10
+            ca, sa = math.cos(a), math.sin(a)
+            r = 1 / (abs(ca) ** 3.5 + abs(sa) ** 3.5) ** (1 / 3.5)
+            u = ca * r * w / 2 * q * (0.9 + 0.18 * hash01(i, k, seed, 2))
+            v = sa * r * d / 2 * q * (0.9 + 0.18 * hash01(i, k, seed, 3))
+            z = z0 + h * t + (h * 0.07 * (hash01(i, k, seed, 4) - 0.5) if t > 0 else 0)
+            pts.append((cx + u * c - v * s + tilt[0] * (z - z0), cy + u * s + v * c + tilt[1] * (z - z0), z))
+
+    top = z0 + h
+
+    def col(n, ctr):
+        if n.z > 0.72:
+            return "rock_e" if hash01(round(ctr.x, 2), round(ctr.y, 2), seed) > 0.25 else "rock_d"
+
+        f = (ctr.z - z0) / max(h, 0.01)
+        band = ("rock_b", "rock_c", "rock_c", "rock_d", "rock_d")[min(int(f * 5), 4)]
+
+        return band if hash01(round(ctr.x, 2), round(ctr.z, 2), seed, 9) > 0.15 else "rock_a"
+
+    m.hull(pts, col, drop_bottom=z0 + 0.03)
+
+    return top
+
+
 def rock_0():
     m = Mesh(50)
-    rock(m, -0.08, 0.02, 0.0, 0.76, 1.6, ("rock_b", "rock_d"), 3, 18)
-    rock(m, 0.42, -0.4, 0.0, 0.38, 0.62, ("rock_a", "rock_c"), 8, 12)
-    rock(m, -0.45, 0.45, 0.0, 0.3, 0.42, ("rock_c", "rock_e"), 12, 10)
-
-    return m
-
-
-def stacked(seed, layers, rx, ry):
-    m = Mesh(seed)
-    z = 0.0
-
-    for k, (h, sx, sy, dx, dy, col) in enumerate(layers):
-        slab(m, dx, dy, z, z + h, rx * sx, ry * sy, col, seed * 7 + k)
-        z += h * 0.985
-
-    rock(m, rx * 0.55, -ry * 0.55, 0.0, rx * 0.42, 0.45, ("rock_a", "rock_c"), seed + 2, 10)
-    rock(m, -rx * 0.62, ry * 0.5, 0.0, rx * 0.34, 0.32, ("rock_c", "rock_e"), seed + 5, 10)
+    top = block(m, 0.0, 0.0, 0.0, 1.5, 1.28, 0.95, 3, 0.2)
+    block(m, 0.08, 0.04, top - 0.08, 1.12, 0.96, 0.66, 4, 0.45)
+    rock(m, 0.78, -0.35, 0.0, 0.17, 0.2, ("rock_c", "rock_e"), 5, 7)
 
     return m
 
 
 def rock_1():
-    return stacked(51, [(0.85, 1.0, 1.0, 0.0, 0.0, ("rock_a", "rock_c")), (0.35, 0.86, 0.84, 0.09, -0.06, ("rock_b", "rock_d")), (1.02, 0.9, 0.86, -0.04, 0.03, ("rock_c", "rock_e"))], 0.88, 0.88)
+    m = Mesh(51)
+    top = block(m, 0.0, 0.0, 0.0, 1.85, 1.6, 1.35, 11, -0.15)
+    block(m, -0.12, 0.08, top - 0.1, 1.38, 1.18, 0.88, 12, 0.25, squash=(0.92, 1.0, 0.78))
+    rock(m, 0.95, 0.5, 0.0, 0.22, 0.26, ("rock_c", "rock_e"), 13, 7)
+    rock(m, -0.7, -0.85, 0.0, 0.16, 0.18, ("rock_c", "rock_e"), 14, 7)
+
+    return m
 
 
 def rock_2():
-    return stacked(52, [(0.8, 1.0, 1.0, 0.0, 0.0, ("rock_a", "rock_b")), (0.75, 0.74, 0.74, 0.08, 0.02, ("rock_b", "rock_c")), (0.28, 0.66, 0.66, 0.02, -0.02, ("rock_a", "rock_c")), (1.0, 0.82, 0.8, -0.06, 0.02, ("rock_c", "rock_e"))], 0.94, 0.96)
+    m = Mesh(52)
+    block(m, -0.55, 0.0, 0.0, 0.92, 1.95, 2.7, 21, 0.06, (-0.06, 0.0), (0.92, 1.0, 0.8))
+    block(m, 0.5, -0.05, 0.0, 0.84, 1.8, 2.25, 22, -0.08, (0.07, 0.01), (0.92, 1.0, 0.8))
+    rock(m, 0.05, 1.05, 0.0, 0.2, 0.22, ("rock_c", "rock_e"), 23, 7)
+    rock(m, -0.2, -1.1, 0.0, 0.16, 0.2, ("rock_c", "rock_e"), 24, 7)
+
+    return m
 
 
 def rock_3():
-    return stacked(53, [(1.0, 1.0, 1.0, 0.0, 0.0, ("rock_a", "rock_b")), (0.8, 0.72, 0.74, 0.06, 0.0, ("rock_b", "rock_c")), (0.35, 0.66, 0.66, -0.08, 0.05, ("rock_a", "rock_c")), (1.1, 0.68, 0.66, -0.05, -0.02, ("rock_b", "rock_d")), (0.3, 0.56, 0.56, 0.1, 0.0, ("rock_a", "rock_c")), (1.0, 0.72, 0.7, 0.04, 0.03, ("rock_c", "rock_e"))], 0.94, 0.9)
+    m = Mesh(53)
+    block(m, -0.15, 0.0, 0.0, 1.65, 1.2, 4.3, 31, 0.3, (0.05, 0.02), (1.0, 0.9, 0.62))
+    block(m, 0.45, -0.7, 0.0, 0.95, 0.7, 0.7, 32, 1.1)
+    rock(m, -0.75, 0.6, 0.0, 0.18, 0.2, ("rock_c", "rock_e"), 33, 7)
+
+    return m
 
 
 def rock_4():
     m = Mesh(54)
-    rock(m, -0.04, 0.06, 0.0, 0.46, 1.3, ("rock_b", "rock_d"), 21, 18)
-    rock(m, 0.14, -0.3, 0.0, 0.27, 0.6, ("rock_a", "rock_c"), 25, 12)
+    top = block(m, 0.0, 0.05, 0.0, 0.78, 1.0, 0.78, 41, 0.1)
+    block(m, -0.04, 0.0, top - 0.06, 0.56, 0.7, 0.45, 42, 0.5)
 
     return m
 
@@ -521,7 +555,19 @@ def mesa(seed, w, d, h, layers):
         prev = t
         k += 3
 
+    lip = ring(layers[-1][1] * 1.07, h + h * 0.004, k + 7, 0.05)
+    crown = ring(layers[-1][1] * 1.04, h + h * 0.022, k + 8, 0.04)
+    rings.append(lip)
+    cols.append("rock_c")
+    rings.append(crown)
+    cols.append("rock_e")
     m.loft(rings, lambda i, j: cols[j] if hash01(i, j, seed) > 0.14 else ("rock_a" if cols[j] != "rock_a" else "rock_b"), cap_top="sand")
+
+    for i in range(3):
+        a = 2 * math.pi * hash01(i, seed, 30)
+        r = min(w, d) * 0.05
+        x, y = math.cos(a) * w * 0.47, math.sin(a) * d * 0.47
+        rock(m, x, y, 0.0, r, r * 0.8, ("rock_c", "rock_a"), seed + 40 + i, 8)
 
     for i in range(7):
         a = 2 * math.pi * hash01(i, seed, 20)
@@ -681,18 +727,20 @@ def blob(m, x, y, z, rx, ry, rz, fam, seed, n=11):
 
 def scrub():
     m = Mesh(75)
-    blob(m, 0.0, 0.0, 0.27, 0.34, 0.26, 0.27, "scrub", 2, 16)
+    tufts = ((0.0, 0.0, 0.36, 0.3, 0.26), (0.26, 0.12, 0.24, 0.22, 0.2), (-0.24, 0.1, 0.22, 0.2, 0.18), (0.08, -0.24, 0.22, 0.19, 0.17), (-0.14, -0.18, 0.18, 0.16, 0.14), (0.36, -0.14, 0.15, 0.14, 0.12))
 
-    for i in range(13):
-        a = i * 2.399963
-        d = 0.38 * math.sqrt((i + 0.5) / 13)
-        z = 0.54 - d * 0.78
-        r = 0.15 + 0.04 * hash01(i, 75)
-        blob(m, math.cos(a) * d, math.sin(a) * d * 0.72, z, r, r * 0.9, r * 0.82, "scrub", i * 5 + 3, 9)
+    for i, (x, y, rx, ry, h) in enumerate(tufts):
+        blob(m, x, y, h, rx, ry, h, "scrub", i * 7 + 2, 13)
 
-    for i in range(5):
-        a = i * 1.27 + 0.4
-        m.tube([(math.cos(a) * 0.06, math.sin(a) * 0.05, 0.0), (math.cos(a) * 0.36, math.sin(a) * 0.27, 0.14)], [0.025, 0.008], 3, "dead_d", cap_top=False)
+    for i in range(9):
+        a = i * 2.399963 + 0.3
+        d = 0.08 + 0.22 * hash01(i, 76)
+        z = 0.42 - d * 0.5 + 0.06 * hash01(i, 77)
+        m.prism((math.cos(a) * d, math.sin(a) * d * 0.8), z, z + 0.05, 0.035, 0.012, 5, "straw_l")
+
+    for i in range(6):
+        a = i * 1.05 + 0.4
+        m.tube([(math.cos(a) * 0.08, math.sin(a) * 0.07, 0.0), (math.cos(a) * 0.4, math.sin(a) * 0.32, 0.08)], [0.022, 0.006], 3, "dead_d", cap_top=False)
 
     return m
 

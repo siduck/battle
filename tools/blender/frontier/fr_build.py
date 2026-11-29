@@ -10,6 +10,7 @@ sys.path.insert(0, HERE)
 import fr_buildings
 import fr_kit
 import fr_props
+import fr_roles
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 OUT = os.environ.get("OUT") or os.path.join(ROOT, "src", "client", "assets", "props", "frontier")
@@ -20,17 +21,19 @@ HOUSE = dict(ao=0.55, reach=1.5, dust=0.24, dust_h=1.1, bias=0.065)
 PROP = dict(ao=0.5, reach=0.6, dust=0.2, dust_h=0.5)
 ROCK = dict(ao=0.42, reach=1.1, dust=0.38, dust_h=0.7)
 PLANT = dict(ao=0.42, reach=0.5, dust=0.14, dust_h=0.4)
+STONE = dict(ao=0.48, reach=1.1, dust=0.34, dust_h=0.6, lift=(0.82, 1.1), patch=0.13, patch_scale=0.6, sun=0.16)
+BRUSH = dict(ao=0.5, reach=0.5, dust=0.16, dust_h=0.3, lift=(0.78, 1.12), patch=0.12, patch_scale=0.25, sun=0.12)
 
 STYLE = {
     "watertower": dict(ao=0.5, reach=1.2, dust=0.2, dust_h=0.8),
     "headframe": dict(ao=0.5, reach=1.2, dust=0.22, dust_h=1.0),
     "orebin": dict(ao=0.55, reach=1.0, dust=0.22, dust_h=0.8),
     "windmill": dict(ao=0.5, reach=0.9, dust=0.2, dust_h=0.8),
-    "rock_0": ROCK,
-    "rock_1": ROCK,
-    "rock_2": ROCK,
-    "rock_3": ROCK,
-    "rock_4": ROCK,
+    "rock_0": STONE,
+    "rock_1": STONE,
+    "rock_2": STONE,
+    "rock_3": STONE,
+    "rock_4": STONE,
     "pillar": ROCK,
     "spoil": ROCK,
     "mesa_0": dict(ao=0.4, reach=5.0, dust=0.36, dust_h=6.0, lift=(0.98, 1.06), dust_tone=0.95),
@@ -39,7 +42,7 @@ STYLE = {
     "saguaro": PLANT,
     "cactus": PLANT,
     "pear": PLANT,
-    "sage": PLANT,
+    "sage": BRUSH,
     "deadtree": dict(ao=0.45, reach=0.8, dust=0.2, dust_h=0.8),
     "tumbleweed": dict(ao=0.3, reach=0.3, dust=0.0, dust_h=0.4),
     "gravel": dict(ao=0.25, reach=0.3, dust=0.2, dust_h=0.2),
@@ -93,19 +96,21 @@ KINDS = [
 
 def write_glb(path, tris):
     lookup = {}
-    pos, nrm = array("f"), array("f")
+    pos, nrm, tex = array("f"), array("f"), array("f")
     col = bytearray()
     idx = array("H")
     lo = [1e9] * 3
     hi = [-1e9] * 3
 
-    for p, n, cols in tris:
+    for p, n, cols, uvs, layer in tris:
         gn = (n.x, n.z, -n.y)
+        alpha = 255 if layer is None else round(layer / 32 * 255)
 
-        for v, c in zip(p, cols):
+        for v, c, uv in zip(p, cols, uvs):
             g = (v.x, v.z, -v.y)
-            rgba = (round(c[0] * 255), round(c[1] * 255), round(c[2] * 255), 255)
-            key = (round(g[0], 4), round(g[1], 4), round(g[2], 4), round(gn[0], 3), round(gn[1], 3), round(gn[2], 3), rgba)
+            rgba = (round(c[0] * 255), round(c[1] * 255), round(c[2] * 255), alpha)
+            st = (round(uv[0], 4), round(uv[1], 4))
+            key = (round(g[0], 4), round(g[1], 4), round(g[2], 4), round(gn[0], 3), round(gn[1], 3), round(gn[2], 3), rgba, st)
             at = lookup.get(key)
 
             if at is None:
@@ -113,6 +118,7 @@ def write_glb(path, tris):
                 lookup[key] = at
                 pos.extend(g)
                 nrm.extend(gn)
+                tex.extend(st)
                 col.extend(rgba)
 
                 for i in range(3):
@@ -125,7 +131,8 @@ def write_glb(path, tris):
     assert count <= 65535
     lo = [array("f", [v])[0] for v in lo]
     hi = [array("f", [v])[0] for v in hi]
-    chunks = [pos.tobytes(), nrm.tobytes(), bytes(col), idx.tobytes()]
+    packed = array("H", [min(max(round((t / fr_roles.UV_SCALE + 0.5) * 65535), 0), 65535) for t in tex])
+    chunks = [pos.tobytes(), nrm.tobytes(), bytes(col), idx.tobytes(), packed.tobytes()]
     views, blob = [], b""
 
     for i, chunk in enumerate(chunks):
@@ -137,7 +144,7 @@ def write_glb(path, tris):
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "COLOR_0": 2}, "indices": 3, "material": 0}]}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "COLOR_0": 2, "TEXCOORD_0": 4}, "indices": 3, "material": 0}]}],
         "materials": [{"name": "kit", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0, "roughnessFactor": 1}}],
         "buffers": [{"byteLength": len(blob)}],
         "bufferViews": views,
@@ -146,6 +153,7 @@ def write_glb(path, tris):
             {"bufferView": 1, "componentType": 5126, "count": count, "type": "VEC3"},
             {"bufferView": 2, "componentType": 5121, "normalized": True, "count": count, "type": "VEC4"},
             {"bufferView": 3, "componentType": 5123, "count": len(idx), "type": "SCALAR"},
+            {"bufferView": 4, "componentType": 5123, "normalized": True, "count": count, "type": "VEC2"},
         ],
     }
     js = json.dumps(doc, separators=(",", ":")).encode()
@@ -195,13 +203,14 @@ def main():
         with open(cache) as f:
             info = json.load(f)
 
-    for name, _, _ in KINDS:
+    for name, _, group in KINDS:
         if ONLY and name not in ONLY:
             continue
 
         mesh = registry[name]()
         style = HOUSE if name.startswith("house_") else STYLE.get(name, PROP)
-        tris = fr_kit.finalize(mesh, **style)
+        tris = fr_kit.finalize(mesh, surface=lambda pts, n, col, tag, name=name: fr_roles.surface(name, pts, n, col, tag), **style)
+        tris = fr_roles.lift(name, group, tris)
         entry = write_glb(os.path.join(OUT, name + ".glb"), tris)
         entry["blocks"] = mesh.blocks
         info[name] = entry

@@ -209,8 +209,8 @@ def roof():
         for y in (-1.2, 1.2, 3.3):
             out += c.beam((-0.5, y, under(y) - 0.03), (0.5, y, under(y) - 0.03), 0.07, "iron_lt")
 
-    out += c.plate(-0.5, 0.0, 6.68, 6.86, -3.88, "red", d=1)
-    out += c.plate(0.0, 0.5, 6.68, 6.86, -3.88, "off_white", d=1)
+    out += c.plate(-0.5, 0.0, 6.68, 6.86, -3.88, ck.mix("red", "dust_rubber", 0.2), d=1)
+    out += c.plate(0.0, 0.5, 6.68, 6.86, -3.88, ck.mix("off_white", "dust_rubber", 0.16), d=1)
     out += c.plate(-0.5, 0.5, 6.68, 6.86, -3.865, "iron", 1, d=1)
     out += c.beam((0.0, -3.6, chord(-3.6)), (0.0, 3.1, chord(3.1)), 0.11, "iron", d=2)
 
@@ -591,7 +591,7 @@ def jersey():
     for i in range(2):
         x0, x1 = -1.98 + i * 2.0, -0.02 + i * 2.0
         col = "conc" if i == 0 else "conc_lt"
-        prof = [(-0.32, 0.0), (0.32, 0.0), (0.32, 0.18), (0.19, 0.34), (0.12, 0.85), (-0.12, 0.85), (-0.19, 0.34), (-0.32, 0.18)]
+        prof = [(-0.32, 0.0), (0.32, 0.0), (0.32, 0.18), (0.19, 0.34), (0.121, 0.82), (0.095, 0.85), (-0.095, 0.85), (-0.121, 0.82), (-0.19, 0.34), (-0.32, 0.18)]
 
         if L() == 2:
             prof = [(-0.32, 0.0), (0.32, 0.0), (0.12, 0.85), (-0.12, 0.85)]
@@ -602,7 +602,7 @@ def jersey():
             def y(z):
                 return s * (0.19 - (z - 0.34) / 0.51 * 0.07 + 0.006)
 
-            for xa, xb, cc in ((x0 + 0.28, x0 + 0.9, "red"), (x0 + 1.06, x0 + 1.68, "off_white")):
+            for xa, xb, cc in ((x0 + 0.28, x0 + 0.9, ck.mix("red", "conc_dk", 0.18)), (x0 + 1.06, x0 + 1.68, ck.mix("off_white", "conc_dk", 0.16))):
                 out += c.face([(xa, y(0.5), 0.5), (xb, y(0.5), 0.5), (xb, y(0.72), 0.72), (xa, y(0.72), 0.72)], cc, (0, s, 0.1))
 
         if L() == 0:
@@ -634,6 +634,8 @@ def ring(cx, cy, z, profile, n, cols, phase=0.0):
 
 def tyrewall():
     out = W()
+    tr = ck.mix("red", "dust_rubber", 0.28)
+    tw = ck.mix("off_white", "dust_rubber", 0.22)
 
     if L() == 2:
         for k in range(3):
@@ -641,7 +643,7 @@ def tyrewall():
                 out += ck.box(-1.98, -0.36, k * 0.29, 1.98, 0.36, k * 0.29 + 0.29, "rubber" if k else "rubber_dk", skip="d")
             else:
                 for i in range(5):
-                    out += ck.box(-1.98 + i * 0.8, -0.36, 0.58, -1.22 + i * 0.8, 0.36, 0.88, "red" if i % 2 == 0 else "off_white", skip="d")
+                    out += ck.box(-1.98 + i * 0.8, -0.36, 0.58, -1.22 + i * 0.8, 0.36, 0.88, tr if i % 2 == 0 else tw, skip="d")
     else:
         n = 8
         ph = math.pi / 8
@@ -651,18 +653,18 @@ def tyrewall():
 
             for k in range(3):
                 z = k * 0.292
-                col = ("red" if i % 2 == 0 else "off_white") if k == 2 else ("rubber_dk" if k == 0 else "rubber")
+                col = (tr if i % 2 == 0 else tw) if k == 2 else ("rubber_dk" if k == 0 else "rubber")
 
                 if L() == 1:
                     out += ring(x, 0.0, z, [(0.39, 0.02), (0.39, 0.27)], n, [col], ph)
                 else:
                     out += ring(x, 0.0, z, [(0.34, 0.0), (0.395, 0.07), (0.395, 0.21), (0.34, 0.28)], n, [col, col, col], ph)
 
-            out += ring(x, 0.0, 0.584, [(0.34 if L() == 0 else 0.39, 0.28 if L() == 0 else 0.27), (0.2, 0.29)], n, ["red" if i % 2 == 0 else "off_white"], ph)
+            out += ring(x, 0.0, 0.584, [(0.34 if L() == 0 else 0.39, 0.28 if L() == 0 else 0.27), (0.2, 0.29)], n, [tr if i % 2 == 0 else tw], ph)
             out += ring(x, 0.0, 0.584, [(0.2, 0.29), (0.17, 0.12)], n, ["black"], ph)
             out += c.face([(x + math.cos(2 * math.pi * j / n + ph) * 0.17, math.sin(2 * math.pi * j / n + ph) * 0.17, 0.705) for j in range(n)], "black", (0, 0, 1))
 
-    out += ck.box(-2.0, 0.36, 0.05, 2.0, 0.42, 0.85, "seat", d=2)
+    out += ck.box(-2.0, 0.36, 0.05, 2.0, 0.42, 0.85, ck.mix("seat", "dust_rubber", 0.2), d=2)
 
     for x in (-1.7, 0.0, 1.7):
         out += ck.box(x - 0.05, 0.4, 0.0, x + 0.05, 0.435, 0.88, "steel_dk", d=0)
@@ -727,7 +729,7 @@ def kerb():
 
     for i in range(4):
         x0, x1 = -2.0 + i, -1.0 + i
-        col = "red" if i % 2 == 0 else "off_white"
+        col = ck.mix("red", "dust_rubber", 0.14) if i % 2 == 0 else ck.mix("off_white", "dust_rubber", 0.12)
         prof = [(-0.6, -0.3), (-0.6, 0.04), (-0.5, 0.08), (0.5, 0.08), (0.6, 0.04), (0.6, -0.3)]
 
         if L() > 0:
@@ -735,7 +737,7 @@ def kerb():
 
         out += prismx(prof, x0, x1, col, caps=False, skip=(len(prof) - 1,))
 
-    for x, s, col in ((-2.0, -1, "red"), (2.0, 1, "off_white")):
+    for x, s, col in ((-2.0, -1, ck.mix("red", "dust_rubber", 0.14)), (2.0, 1, ck.mix("off_white", "dust_rubber", 0.12))):
         out += c.face([(x, -0.6, -0.3), (x, -0.6, 0.04), (x, -0.5, 0.08), (x, 0.5, 0.08), (x, 0.6, 0.04), (x, 0.6, -0.3)], col, (s, 0, 0))
 
     return out

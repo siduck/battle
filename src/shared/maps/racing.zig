@@ -41,6 +41,9 @@ pub const def: api.Def = .{
     .backdrop = .{ 194, 152, 114 },
     .floor_y = -4,
     .grip = 0.8,
+    .scatter = .{ .flowers = 0, .litter = 0, .pebbles = 0.5 },
+    .layers = true,
+    .uv_scale = 64,
 };
 
 const hx: f32 = api.arena_half - 15;
@@ -92,13 +95,23 @@ fn groundColor(x: f32, z: f32) api.Rgb {
     const ao = contact(x, z);
     const td = trackDist(x, z);
     const sd = streetDist(x, z);
+    const sdv = trackSd(x, z);
 
     if (td < track_w) {
         const worn = 1 - tr.smooth(1, 4, td);
+        const line = 1 - tr.smooth(0.6, 2.2, @abs(td - 2.6));
         const rubber = tr.smooth(0.55, 0.7, tr.fbm(x * 0.06, z * 0.06)) * 0.3;
-        const c = mix3(.{ 72, 72, 76 }, .{ 58, 58, 62 }, worn * 0.6 + rubber);
+        const bend: f32 = if (bendOf(x, z)) 1 else 0.35;
+        const c = mix3(.{ 74, 74, 78 }, .{ 54, 54, 58 }, worn * 0.4 + rubber + line * 0.4 * bend);
 
         return shade(c, light * ao);
+    }
+
+    if (bendOf(x, z) and sdv > trap_in and sdv < trap_out) {
+        const stone = tr.smooth(0.62, 0.72, tr.fbm(x * 1.7 + 5, z * 1.7 - 3));
+        const gravel = mix3(mix3(.{ 158, 154, 146 }, .{ 140, 137, 130 }, fleck), .{ 188, 184, 176 }, stone);
+
+        return shade(mix3(gravel, .{ 150, 138, 120 }, tr.smooth(trap_out - 1.0, trap_out, sdv)), light * ao);
     }
 
     if (td < track_w + 2.5) return shade(.{ 156, 140, 118 }, light * ao);
@@ -107,49 +120,25 @@ fn groundColor(x: f32, z: f32) api.Rgb {
 
     if (lotAt(x, z)) return shade(mix3(.{ 104, 102, 104 }, .{ 92, 90, 94 }, fleck), light * ao);
 
-    const sdv = trackSd(x, z);
-
     if (sdv < -track_w - 2) {
         const dust = mix3(.{ 206, 168, 120 }, .{ 190, 150, 106 }, fleck);
-        const weed = tr.smooth(0.55, 0.7, tr.fbm(x * 0.05 + 2, z * 0.05));
-        const zone = zoneTone(x, z, fleck);
+        const packed_ = mix3(.{ 178, 142, 104 }, .{ 168, 132, 96 }, fleck);
+        const near = 1 - tr.smooth(street_w + 6, street_w + 16, sd);
+        const weed = tr.smooth(0.58, 0.72, tr.fbm(x * 0.05 + 2, z * 0.05));
 
-        return shade(mix3(mix3(dust, zone, 0.75), .{ 150, 140, 96 }, weed * 0.45), light * ao);
+        return shade(mix3(mix3(dust, packed_, near * 0.8), .{ 150, 140, 96 }, weed * 0.35), light * ao);
     }
 
     const sand = mix3(.{ 214, 170, 122 }, .{ 192, 144, 104 }, tr.fbm(x * 0.04 + 1, z * 0.04 - 6));
-    const scrub = tr.smooth(0.55, 0.68, tr.fbm(x * 0.08 + 9, z * 0.08));
+    const growth = tr.smooth(0.55, 0.68, tr.fbm(x * 0.08 + 9, z * 0.08));
+    const rock = tr.smooth(0.6, 0.75, tr.fbm(x * 0.03 - 4, z * 0.03 + 8)) * tr.smooth(track_w + 10, track_w + 30, sdv);
+    const base = mix3(mix3(sand, .{ 232, 196, 150 }, std.math.clamp(fleck - 0.5, 0, 0.4)), .{ 142, 132, 96 }, growth * 0.45);
 
-    return shade(mix3(mix3(sand, .{ 232, 196, 150 }, std.math.clamp(fleck - 0.5, 0, 0.4)), .{ 142, 132, 96 }, scrub * 0.6), light * ao);
+    return shade(mix3(base, .{ 170, 104, 72 }, rock * 0.55), light * ao);
 }
 
 const max_lots = 120;
 
-fn hash2(i: i32, j: i32) f32 {
-    var h: u32 = @bitCast(i *% 374761393 +% j *% 668265263);
-
-    h = (h ^ (h >> 13)) *% 1274126177;
-    h ^= h >> 16;
-
-    return @as(f32, @floatFromInt(h & 0xffff)) / 65535.0;
-}
-
-fn zoneTone(x: f32, z: f32, fleck: f32) [3]f32 {
-    const wx = x + (tr.fbm(x * 0.05 + 3, z * 0.05) - 0.5) * 16;
-    const wz = z + (tr.fbm(x * 0.05 - 9, z * 0.05 + 4) - 0.5) * 16;
-    const cell: f32 = 26;
-    const pick = hash2(@intFromFloat(@floor(wx / cell)), @intFromFloat(@floor(wz / cell)));
-    const speck = tr.fbm(x * 1.9 + 5, z * 1.9 - 3);
-    const gravel = mix3(mix3(.{ 160, 146, 126 }, .{ 144, 132, 114 }, fleck), .{ 192, 180, 160 }, tr.smooth(0.62, 0.72, speck));
-
-    if (pick < 0.35) return mix3(.{ 214, 176, 126 }, .{ 198, 160, 114 }, fleck);
-
-    if (pick < 0.6) return mix3(.{ 178, 136, 96 }, .{ 164, 124, 86 }, fleck);
-
-    if (pick < 0.82) return gravel;
-
-    return mix3(.{ 226, 196, 150 }, .{ 212, 182, 138 }, fleck);
-}
 var lots: [max_lots][4]f32 = undefined;
 var lot_n: usize = 0;
 
@@ -291,70 +280,6 @@ fn putAt(b: *Builder, e: K, x: f32, y: f32, z: f32, yaw: f32) void {
     b.putAt(of(e), vec(x, y, z), yaw, 1);
 }
 
-fn car(b: *Builder, x: f32, z: f32, yaw: f32) void {
-    const roll = rnd(b);
-
-    if (roll < 0.22) {
-        put(b, .tyres, x - 0.5, z, 0);
-        put(b, .tyres, x + 0.4, z + 0.2, 0.6);
-        putAt(b, .tyres, x, tr.height(x, z) + 0.96, z, 0.3);
-    } else if (roll < 0.38) {
-        put(b, .drum, x, z - 0.4, 0);
-        put(b, .drum, x + 0.1, z + 0.4, 0.5);
-        put(b, .drum, x - 0.6, z, 1.1);
-    } else if (roll < 0.52) {
-        put(b, .rail, x, z, yaw + half_pi);
-        put(b, .cone, x + 1, z + 1.2, 0);
-    } else if (roll < 0.64) {
-        put(b, .planter, x, z, 0);
-        put(b, .planter, x, z + 1.2, 0);
-    } else if (roll < 0.74) {
-        put(b, .picnic, x, z, yaw);
-    } else if (roll < 0.84) {
-        put(b, .ice, x, z, yaw);
-        put(b, .soda, x + 1, z, yaw);
-    } else {
-        put(b, .cone, x, z, 0);
-        put(b, .cone, x + 0.7, z + 0.4, 0);
-        put(b, .cone, x - 0.6, z + 0.6, 0);
-    }
-
-    claimRect(x - 2, z - 2, x + 2, z + 2);
-}
-
-fn lotItem(b: *Builder, x: f32, z: f32, yaw: f32) void {
-    if (rnd(b) < 0.45) {
-        car(b, x, z, yaw);
-
-        return;
-    }
-
-    miniModule(b, x, z);
-    claimRect(x - 3, z - 3, x + 3, z + 3);
-}
-
-fn lot(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32, along_x: bool, fill: f32) void {
-    addLot(x0, z0, x1, z1);
-
-    if (along_x) {
-        var x = x0 + 1.6;
-
-        while (x < x1 - 1.5) : (x += 6.4) {
-            for ([_]f32{ z0 + 3, z1 - 3 }) |z| {
-                if (rnd(b) < fill + 0.35 and !taken(x, z, 0.5)) lotItem(b, x, z, if (z < (z0 + z1) / 2) pi else 0);
-            }
-        }
-    } else {
-        var z = z0 + 1.6;
-
-        while (z < z1 - 1.5) : (z += 6.4) {
-            for ([_]f32{ x0 + 3, x1 - 3 }) |x| {
-                if (rnd(b) < fill + 0.35 and !taken(x, z, 0.5)) lotItem(b, x, z, if (x < (x0 + x1) / 2) -half_pi else half_pi);
-            }
-        }
-    }
-}
-
 fn trackPoint(t: f32) [3]f32 {
     const sx = hx - corner;
     const sz = hz - corner;
@@ -434,21 +359,6 @@ fn circuit(b: *Builder) void {
         if (bend) {
             b.putAt(of(.kerb), vec(ix, tr.height(ix, iz) + 0.02, iz), yaw, 1);
             b.putAt(of(.kerb), vec(ox, tr.height(ox, oz) + 0.02, oz), yaw, 1);
-
-            if (n % 2 == 0) {
-                const wx = p[0] - nx * (track_w + 4.5);
-                const wz = p[1] - nz * (track_w + 4.5);
-
-                for ([_]f32{ -1.2, 0, 1.2 }) |o| {
-                    const tx = wx + @cos(p[2]) * o;
-                    const tz = wz + @sin(p[2]) * o;
-
-                    putAt(b, .tyres, tx, tr.height(tx, tz), tz, 0);
-                    putAt(b, .tyres, tx, tr.height(tx, tz) + 0.96, tz, 0.5);
-                }
-
-                claimRect(wx - 2, wz - 2, wx + 2, wz + 2);
-            }
         } else {
             const gx = p[0] - nx * (track_w + 3);
             const gz = p[1] - nz * (track_w + 3);
@@ -476,15 +386,48 @@ fn circuit(b: *Builder) void {
         claimRect(p[0] - track_w, p[1] - track_w, p[0] + track_w, p[1] + track_w);
     }
 
+    tyreWalls(b);
     putAt(b, .start, 0, tr.height(0, -hz) + 0.015, -hz, half_pi);
 
-    for ([_]f32{ -8.5, 8.5 }) |o| putAt(b, .flag, 0, 0, -hz + o, 0);
+    for ([_]f32{ -8.5, 8.5 }) |o| putAt(b, .flag, 0, tr.height(0, -hz + o), -hz + o, 0);
 
     for ([_][2]f32{ .{ -12, -3.5 }, .{ -18, 3.5 }, .{ -24, -3.5 }, .{ -30, 3.5 }, .{ -36, -3.5 }, .{ -42, 3.5 } }) |g| {
         park_list.append(b.gpa, .{ .pos = vec(g[0], tr.height(g[0], -hz + g[1]), -hz + g[1]), .yaw = half_pi }) catch {};
     }
 
     for ([_][2]f32{ .{ hx, 0 }, .{ -hx, 0 }, .{ 0, hz }, .{ 0, 32 }, .{ 32, 0 } }) |g| park_list.append(b.gpa, .{ .pos = vec(g[0], tr.height(g[0], g[1]), g[1]), .yaw = if (g[0] == 0) half_pi else 0 }) catch {};
+}
+
+const trap_in: f32 = track_w + 2.5;
+const trap_out: f32 = track_w + 8;
+
+fn bendOf(x: f32, z: f32) bool {
+    return @abs(x) > hx - corner and @abs(z) > hz - corner;
+}
+
+fn tyreWalls(b: *Builder) void {
+    const r = corner + trap_out + 0.8;
+
+    for ([_][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } }) |q| {
+        const cx = q[0] * (hx - corner);
+        const cz = q[1] * (hz - corner);
+        const a0 = std.math.atan2(q[1], q[0]) - half_pi / 2.0;
+
+        const step = 4.05 / r;
+        var a = a0 + half_pi / 2.0 - half_pi / 2.0 + 0.1;
+
+        while (a < a0 + half_pi - 0.1) : (a += step) {
+            const x = cx + @cos(a) * r;
+            const z = cz + @sin(a) * r;
+
+            if (!api.inArena(x, z, 1)) continue;
+
+            const y = tr.height(x, z);
+
+            putAt(b, .tyrewall, x, y, z, -a - half_pi);
+            box(b, x - 1.2, y - 0.5, z - 1.2, x + 1.2, y + 0.9, z + 1.2);
+        }
+    }
 }
 
 const stand_half: f32 = 36;
@@ -669,62 +612,31 @@ fn frontage(b: *Builder) void {
     }
 }
 
-fn infield(b: *Builder) void {
-    var z: f32 = -hz + 4;
+fn footing(x: f32, z: f32, r: f32) f32 {
+    var y = height(x, z);
 
-    while (z < hz - 4) : (z += 4.5) {
-        var x: f32 = -hx + 4;
+    for (0..16) |i| {
+        const a = @as(f32, @floatFromInt(i)) * pi / 8;
 
-        while (x < hx - 4) : (x += 4.5) {
-            const px = x + b.rng.range(-1.8, 1.8);
-            const pz = z + b.rng.range(-1.8, 1.8);
-
-            if (trackSd(px, pz) > -track_w - 3 or taken(px, pz, 1) or lotAt(px, pz)) continue;
-
-            const roll = rnd(b);
-
-            if (roll < 0.12) put(b, .creosote, px, pz, spin(b)) else if (roll < 0.16) { _ = spin(b); } else if (roll < 0.19) put(b, .joshua, px, pz, spin(b)) else if (roll < 0.21) putS(b, .outcrop, px, pz, spin(b), 0.8);
-        }
+        for ([_]f32{ 0.5, 1 }) |f| y = @min(y, height(x + @cos(a) * r * f, z + @sin(a) * r * f));
     }
+
+    return y;
 }
 
 fn desert(b: *Builder) void {
-    const edge = api.arena_half - 2;
-    var z: f32 = -edge;
-
-    while (z < edge) : (z += 4) {
-        var x: f32 = -edge;
-
-        while (x < edge) : (x += 4) {
-            const px = x + b.rng.range(-1.8, 1.8);
-            const pz = z + b.rng.range(-1.8, 1.8);
-
-            if (trackSd(px, pz) < track_w + 4 or taken(px, pz, 1)) continue;
-
-            const roll = rnd(b);
-
-            if (roll < 0.1) {
-                put(b, .creosote, px, pz, spin(b));
-            } else if (roll < 0.13) {
-                put(b, .saguaro, px, pz, spin(b));
-            } else if (roll < 0.15) {
-                put(b, .joshua, px, pz, spin(b));
-            } else if (roll < 0.17) {
-                putS(b, .outcrop, px, pz, spin(b), b.rng.range(0.6, 1.2));
-            } else if (roll < 0.2) {
-                _ = spin(b);
-            }
-        }
-    }
-
     const ring = api.arena_half + 9;
-    var a: f32 = -ring + 6;
-    var i: u32 = 0;
+    for ([_][2]f32{ .{ -1, 0 }, .{ 1, 0 }, .{ 0, -1 }, .{ 0, 1 } }) |side| {
+        var a: f32 = -ring + b.rng.range(2, 14);
 
-    while (a < ring) : (a += 26) {
-        for ([_][2]f32{ .{ a, -ring }, .{ a, ring }, .{ -ring, a }, .{ ring, a } }) |m| {
-            b.putAt(of(.mesa), vec(m[0], tr.height(m[0], m[1]) - 2, m[1]), @as(f32, @floatFromInt(i)) * 1.3, 0.45);
-            i += 1;
+        while (a < ring) : (a += b.rng.range(18, 36)) {
+            const depth = api.arena_half + api.arena_rim - 5 + b.rng.range(-3, 6) * 0.25;
+            const mx = if (side[0] != 0) side[0] * depth else a;
+            const mz = if (side[1] != 0) side[1] * depth else a;
+
+            const ms = b.rng.range(0.36, 0.56);
+
+            b.putAt(of(.mesa), vec(mx, footing(mx, mz, 9 * ms) - 1.2, mz), spin(b), ms);
         }
     }
 
@@ -744,163 +656,6 @@ fn corners(b: *Builder) void {
 
     loot(b, -c + 3, c - 3);
     loot(b, c - 3, -c + 3);
-}
-
-fn rp(yaw: f32, x: f32, z: f32) [2]f32 {
-    const c = @cos(yaw);
-    const s = @sin(yaw);
-
-    return .{ x * c + z * s, -x * s + z * c };
-}
-
-fn lp(b: *Builder, e: K, cx: f32, cz: f32, yaw: f32, lx: f32, lz: f32, ly: f32, lyaw: f32) void {
-    const o = rp(yaw, lx, lz);
-    const x = cx + o[0];
-    const z = cz + o[1];
-
-    b.putAt(of(e), vec(x, tr.height(x, z) + ly, z), yaw + lyaw, 1);
-}
-
-fn lsolid(b: *Builder, cx: f32, cz: f32, yaw: f32, l: [6]f32) void {
-    const r = wd.rotBox(cx, cz, yaw, l[0], l[1], l[2], l[3]);
-    const y = tr.height(cx, cz);
-
-    box(b, r[0], y + l[4], r[1], r[2], y + l[5], r[3]);
-}
-
-fn padLot(cx: f32, cz: f32, yaw: f32, hw: f32, hd: f32) void {
-    const r = wd.rotBox(cx, cz, yaw, -hw, -hd, hw, hd);
-
-    addLot(r[0], r[1], r[2], r[3]);
-}
-
-const boxes = [_]K{ .box_red, .box_blue, .box_white };
-
-fn paddock(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
-    padLot(cx, cz, yaw, 8, 7);
-    lp(b, .gazebo, cx, cz, yaw, -4, -2, 0, 0);
-    lp(b, .gazebo, cx, cz, yaw, 0.4, -2, 0, 0);
-    lp(b, if (rnd(b) < 0.5) .box_red else .box_blue, cx, cz, yaw, -1.5, 4.2, 0, 0);
-    lsolid(b, cx, cz, yaw, .{ -4.6, 2.9, 1.6, 5.5, -0.5, 2.6 });
-
-    for ([_]f32{ 4.5, 5.4, 6.3 }) |tx| {
-        lp(b, .tyres, cx, cz, yaw, tx, -4, 0, 0);
-        lp(b, .tyres, cx, cz, yaw, tx, -4, 0.96, 0.4);
-    }
-
-    lp(b, .drum, cx, cz, yaw, 5, 0, 0, 0);
-    lp(b, .drum, cx, cz, yaw, 5.7, 0.5, 0, 0.6);
-    lp(b, .ibc, cx, cz, yaw, 5.5, 2.4, 0, 0.1);
-    lp(b, .wrap, cx, cz, yaw, 5.5, 4, 0, 0);
-    lp(b, .redflag, cx, cz, yaw, -7, -5.5, 0, 0);
-    lp(b, .cans, cx, cz, yaw, -6.5, 1, 0, half_pi);
-    lp(b, .lift, cx, cz, yaw, -2, -6.2, 0, 0);
-}
-
-fn containerYard(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
-    padLot(cx, cz, yaw, 8, 6);
-
-    var i: usize = 0;
-
-    for ([_]f32{ -2.8, 0, 2.8 }) |lz| {
-        const e = boxes[(i + @as(usize, @intFromFloat(rnd(b) * 2.99))) % 3];
-
-        lp(b, e, cx, cz, yaw, -1.5, lz, 0, 0);
-
-        if (i != 2) lp(b, boxes[(i + 1) % 3], cx, cz, yaw, -1.5, lz, 2.64, rnd(b) * 0.06 - 0.03);
-
-        i += 1;
-    }
-
-    lsolid(b, cx, cz, yaw, .{ -4.6, -4.1, 1.6, 4.1, -0.5, 5.3 });
-
-    for ([_]f32{ -3, -1.8, -0.6 }) |lz| lp(b, .wrap, cx, cz, yaw, 4, lz, 0, 0);
-
-    lp(b, .wrap, cx, cz, yaw, 4, -2.4, 1.21, 0.05);
-    lp(b, .ibc, cx, cz, yaw, 4, 1.5, 0, 0);
-    lp(b, .ibc, cx, cz, yaw, 4, 2.8, 0, 0.1);
-    lp(b, .drum, cx, cz, yaw, 6, 4, 0, 0);
-}
-
-fn miniStand(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
-    var x: f32 = -6;
-
-    while (x <= 6) : (x += 1) {
-        lp(b, .stand, cx, cz, yaw, x, 0, 0, half_pi);
-        lp(b, .roof, cx, cz, yaw, x, -1, 0, half_pi);
-    }
-
-    var st: f32 = 0;
-
-    while (st < 7) : (st += 1) lsolid(b, cx, cz, yaw, .{ -6.5, 2.5 - st, 6.5, 3.5 - st, 0, (st + 1) * 0.62 });
-
-    lsolid(b, cx, cz, yaw, .{ -6.5, -4.5, 6.5, -3.6, 0, 7.3 });
-    lp(b, .redflag, cx, cz, yaw, -8, 3, 0, 0);
-    lp(b, .redflag, cx, cz, yaw, 8, 3, 0, 0);
-
-    for ([_]f32{ -5, -3, -1, 1, 3, 5 }) |fx| lp(b, .fence, cx, cz, yaw, fx, 5.2, 0, 0);
-
-    lp(b, .snack, cx, cz, yaw, 0, -7, 0, pi);
-}
-
-fn chicane(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
-    padLot(cx, cz, yaw, 9, 7);
-
-    for ([_][3]f32{ .{ -6, -4, 0 }, .{ -2, -4, 0 }, .{ 2, 0, 0 }, .{ 6, 0, 0 }, .{ -6, 4, 0 }, .{ -2, 4, 0 } }) |j| lp(b, .jersey, cx, cz, yaw, j[0], j[1], 0, j[2]);
-
-    lp(b, .tyrewall, cx, cz, yaw, 7.5, -4.5, 0, half_pi);
-    lp(b, .tyrewall, cx, cz, yaw, -7.5, 0, 0, half_pi);
-
-    for ([_][2]f32{ .{ 0, -2 }, .{ 3, -2 }, .{ -4, 2 }, .{ 1, 2.5 }, .{ 5, 4 } }) |c| lp(b, .cone, cx, cz, yaw, c[0], c[1], 0, 0);
-
-    lp(b, .camtower, cx, cz, yaw, 7.5, 5.5, 0, 0);
-}
-
-fn fanZone(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
-    padLot(cx, cz, yaw, 7, 6);
-    lp(b, .shade, cx, cz, yaw, 0, 0, 0, 0);
-
-    for ([_][2]f32{ .{ -2, -1.5 }, .{ 2, -1.5 }, .{ -2, 1.8 }, .{ 2, 1.8 } }) |p| lp(b, .picnic, cx, cz, yaw, p[0], p[1], 0, 0);
-
-    lp(b, .snack, cx, cz, yaw, 0, -5.6, 0, 0);
-    lp(b, .soda, cx, cz, yaw, 5.5, -4, 0, -half_pi);
-    lp(b, .ice, cx, cz, yaw, 5.5, -2.6, 0, 0);
-    lp(b, .planter, cx, cz, yaw, -6, 4.5, 0, 0);
-    lp(b, .planter, cx, cz, yaw, 6, 4.5, 0, 0);
-    lp(b, .redflag, cx, cz, yaw, -6, -5, 0, 0);
-}
-
-fn scrubPatch(b: *Builder, cx: f32, cz: f32, yaw: f32) void {
-    putS(b, .outcrop, cx, cz, spin(b), 1.2);
-    lp(b, .joshua, cx, cz, yaw, 5, 3, 0, spin(b));
-    lp(b, .joshua, cx, cz, yaw, -5, -4, 0, spin(b));
-    lp(b, .saguaro, cx, cz, yaw, 4, -5, 0, spin(b));
-
-    for ([_][2]f32{ .{ -3, 4 }, .{ 6, -1 }, .{ -6, 0 }, .{ 1, 6 }, .{ 2, -6 } }) |c| lp(b, .creosote, cx, cz, yaw, c[0], c[1], 0, spin(b));
-
-    lp(b, .speed, cx, cz, yaw, -6, 6, 0, 0);
-}
-
-fn module(b: *Builder, x: f32, z: f32) void {
-    const yaw = @as(f32, @floatFromInt(@as(u32, @intFromFloat(rnd(b) * 3.99)))) * half_pi;
-    const pick = rnd(b);
-
-    if (pick < 0.24) paddock(b, x, z, yaw) else if (pick < 0.44) containerYard(b, x, z, yaw) else if (pick < 0.56) miniStand(b, x, z, yaw) else if (pick < 0.7) chicane(b, x, z, yaw) else if (pick < 0.84) fanZone(b, x, z, yaw) else scrubPatch(b, x, z, yaw);
-}
-
-fn fillInfield(b: *Builder) void {
-    var z: f32 = -hz + 12;
-
-    while (z < hz - 10) : (z += 3) {
-        var x: f32 = -hx + 12;
-
-        while (x < hx - 10) : (x += 3) {
-            if (trackSd(x, z) > -track_w - 12 or taken(x, z, 9) or lotAt(x, z) or streetDist(x, z) < street_w + 10) continue;
-
-            module(b, x, z);
-            claimRect(x - 9, z - 9, x + 9, z + 9);
-        }
-    }
 }
 
 fn pitLane(b: *Builder) void {
@@ -933,11 +688,12 @@ fn pitLane(b: *Builder) void {
         const fz = gz - 5.4;
         const fy = tr.height(gx, fz);
 
-        putAt(b, .tyres, gx - 3, fy, fz, 0);
-        putAt(b, .tyres, gx - 3, fy + 0.96, fz, 0.4);
-        putAt(b, if (@mod(@as(i32, @intFromFloat(gx + 300)), 18) < 9) .drum else .ibc, gx + 3, fy, fz, 0);
-
-        if (@mod(@as(i32, @intFromFloat(gx + 300)), 27) < 9) putAt(b, .cans, gx + 3.4, fy, fz + 1.2, pi);
+        if (@mod(@as(i32, @intFromFloat(gx + 300)), 4) == 0) {
+            putAt(b, .tyres, gx - 3, fy, fz, 0);
+            putAt(b, .tyres, gx - 3, fy + 0.96, fz, 0.4);
+        } else if (@mod(@as(i32, @intFromFloat(gx + 300)), 4) == 2) {
+            putAt(b, if (@mod(@as(i32, @intFromFloat(gx + 300)), 18) < 9) .drum else .ibc, gx + 3, fy, fz, 0);
+        }
     }
 
     put(b, .camtower, -9, wall_z + 3, 0);
@@ -965,15 +721,10 @@ fn infieldEdge(b: *Builder) void {
         const ix = p[0] + nx * (track_w + 3.5);
         const iz = p[1] + nz * (track_w + 3.5);
 
-        if (streetDist(ix, iz) < street_w + 3 or taken(ix, iz, 0)) continue;
+        if (bendOf(p[0], p[1]) or streetDist(ix, iz) < street_w + 3 or taken(ix, iz, 0)) continue;
 
-        if (n % 6 < 3) {
-            putAt(b, .fence, ix - @cos(p[2]), tr.height(ix, iz), iz - @sin(p[2]), -p[2]);
-            putAt(b, .fence, ix + @cos(p[2]), tr.height(ix, iz), iz + @sin(p[2]), -p[2]);
-        } else if (n % 6 == 4) {
-            putAt(b, .tyrewall, ix, tr.height(ix, iz), iz, -p[2]);
-            box(b, ix - 2, tr.height(ix, iz) - 0.5, iz - 2, ix + 2, tr.height(ix, iz) + 0.9, iz + 2);
-        }
+        putAt(b, .fence, ix - @cos(p[2]), tr.height(ix, iz), iz - @sin(p[2]), -p[2]);
+        putAt(b, .fence, ix + @cos(p[2]), tr.height(ix, iz), iz + @sin(p[2]), -p[2]);
 
         if (n % 31 == 11) {
             const ox = p[0] - nx * (track_w + 12);
@@ -988,64 +739,81 @@ fn infieldEdge(b: *Builder) void {
     }
 }
 
-fn miniModule(b: *Builder, cx: f32, cz: f32) void {
-    const yaw = @as(f32, @floatFromInt(@as(u32, @intFromFloat(rnd(b) * 3.99)))) * half_pi;
-    const pick = rnd(b);
+const Part = struct { e: K, dx: f32, dz: f32, s: f32 };
 
-    if (pick < 0.22) {
-        lp(b, boxes[@as(usize, @intFromFloat(rnd(b) * 2.99))], cx, cz, yaw, 0, 0, 0, 0);
-        lsolid(b, cx, cz, yaw, .{ -3.1, -1.3, 3.1, 1.3, -0.5, 2.6 });
-        lp(b, .wrap, cx, cz, yaw, -1.5, 2.2, 0, 0);
-        lp(b, .wrap, cx, cz, yaw, -0.4, 2.2, 0, 0.1);
-        lp(b, .drum, cx, cz, yaw, 2, 2, 0, 0);
-    } else if (pick < 0.4) {
-        for ([_]f32{ -1, 0, 1 }) |tx| {
-            lp(b, .tyres, cx, cz, yaw, tx, 0, 0, 0);
-            lp(b, .tyres, cx, cz, yaw, tx, 0, 0.96, 0.3);
+fn group(b: *Builder, cx: f32, cz: f32, turn: f32, parts: []const Part) void {
+    const c = @cos(turn);
+    const sn = @sin(turn);
+
+    for (parts, 0..) |q, i| {
+        const x = cx + q.dx * c - q.dz * sn;
+        const z = cz + q.dx * sn + q.dz * c;
+
+        if (taken(x, z, 2) or trackSd(x, z) < track_w + 3) continue;
+
+        putS(b, q.e, x, z, turn * 1.3 + @as(f32, @floatFromInt(i)) * 2.2, q.s);
+    }
+
+    claimRect(cx - 4, cz - 4, cx + 4, cz + 4);
+}
+
+const butte = [_]Part{ .{ .e = .outcrop, .dx = 0, .dz = 0, .s = 1.15 }, .{ .e = .creosote, .dx = 4.2, .dz = 1.8, .s = 0.9 }, .{ .e = .saguaro, .dx = -3.6, .dz = 2.4, .s = 1.0 } };
+const flats = [_]Part{ .{ .e = .joshua, .dx = 0, .dz = 0, .s = 1.1 }, .{ .e = .joshua, .dx = 5.5, .dz = -2.0, .s = 0.8 }, .{ .e = .creosote, .dx = 2.4, .dz = 3.2, .s = 0.85 } };
+const brush = [_]Part{ .{ .e = .creosote, .dx = 0, .dz = 0, .s = 0.9 }, .{ .e = .outcrop, .dx = 3.0, .dz = -1.2, .s = 0.45 } };
+const patio = [_]Part{ .{ .e = .picnic, .dx = 0, .dz = 0, .s = 1 }, .{ .e = .picnic, .dx = 3.2, .dz = 0.6, .s = 1 }, .{ .e = .soda, .dx = -2.6, .dz = 1.6, .s = 1 } };
+const yard = [_]Part{ .{ .e = .tyres, .dx = 0, .dz = 0, .s = 1 }, .{ .e = .tyres, .dx = 0.9, .dz = 0.3, .s = 1 }, .{ .e = .drum, .dx = 2.2, .dz = -0.4, .s = 1 }, .{ .e = .drum, .dx = 2.6, .dz = 0.4, .s = 1 }, .{ .e = .cans, .dx = -1.6, .dz = 0.8, .s = 1 } };
+const poolside = [_]Part{ .{ .e = .ice, .dx = 0, .dz = 0, .s = 1 }, .{ .e = .soda, .dx = 1.2, .dz = 0, .s = 1 }, .{ .e = .picnic, .dx = -2.4, .dz = 0.8, .s = 1 } };
+const curb = [_]Part{ .{ .e = .phone, .dx = 0, .dz = 0, .s = 1 }, .{ .e = .drum, .dx = 2.4, .dz = 0.3, .s = 1 }, .{ .e = .drum, .dx = 2.9, .dz = -0.4, .s = 1 } };
+const stand = [_]Part{ .{ .e = .saguaro, .dx = 0, .dz = 0, .s = 1.15 }, .{ .e = .saguaro, .dx = 2.6, .dz = 1.4, .s = 0.8 }, .{ .e = .outcrop, .dx = -3.6, .dz = -0.8, .s = 0.6 } };
+
+fn wilds(b: *Builder) void {
+    for ([_][2]f32{ .{ 1, 1 }, .{ -1, 1 }, .{ -1, -1 }, .{ 1, -1 } }, 0..) |q, i| {
+        const cx = q[0] * (hx - corner);
+        const cz = q[1] * (hz - corner);
+        const mid = std.math.atan2(q[1], q[0]);
+        const sets = [_][]const Part{ &butte, &flats, &stand, &flats };
+        const f: f32 = @floatFromInt(i);
+
+        for ([_][2]f32{ .{ 0, 50 }, .{ if (i % 2 == 0) -0.2 else 0.2, 46.5 } }, 0..) |o, j| {
+            const a = mid + o[0];
+            const x = cx + @cos(a) * o[1];
+            const z = cz + @sin(a) * o[1];
+
+            if (!api.inArena(x, z, 1.5) or taken(x, z, 2)) continue;
+
+            group(b, x, z, f * 1.7 + @as(f32, @floatFromInt(j)) * 2.3, if (j == 0) sets[i] else &brush);
         }
-
-        lp(b, .tyres, cx, cz, yaw, -0.5, 0, 1.92, 0.1);
-        lp(b, .drum, cx, cz, yaw, 2.4, 0.4, 0, 0);
-        lp(b, .drum, cx, cz, yaw, 2.4, -0.6, 0, 0.5);
-        lp(b, .cone, cx, cz, yaw, -2.5, 1.5, 0, 0);
-    } else if (pick < 0.56) {
-        padLot(cx, cz, yaw, 3.5, 3.5);
-        lp(b, .gazebo, cx, cz, yaw, 0, 0, 0, 0);
-        lp(b, .picnic, cx, cz, yaw, 0, 0.3, 0, 0);
-        lp(b, .ice, cx, cz, yaw, 2.6, -1.4, 0, 0);
-        lp(b, .redflag, cx, cz, yaw, -3, 3, 0, 0);
-    } else if (pick < 0.7) {
-        lp(b, .jersey, cx, cz, yaw, -2, 0, 0, 0);
-        lp(b, .jersey, cx, cz, yaw, 2, 0, 0, 0);
-        lp(b, .tyrewall, cx, cz, yaw, 0, 1.6, 0, 0);
-        lsolid(b, cx, cz, yaw, .{ -4, -0.4, 4, 2.1, -0.5, 0.9 });
-    } else if (pick < 0.84) {
-        lp(b, .ibc, cx, cz, yaw, 0, 0, 0, 0);
-        lp(b, .ibc, cx, cz, yaw, 1.3, 0, 0, 0.05);
-        lp(b, .ibc, cx, cz, yaw, 0.6, 0, 1.16, 0.1);
-        lp(b, .wrap, cx, cz, yaw, -1.4, 0.2, 0, 0);
-        lp(b, .cans, cx, cz, yaw, 0, 2, 0, 0);
-    } else {
-        putS(b, .outcrop, cx, cz, spin(b), 0.9);
-        lp(b, .joshua, cx, cz, yaw, 3, 2, 0, spin(b));
-        lp(b, .creosote, cx, cz, yaw, -3, 1, 0, spin(b));
-        lp(b, .creosote, cx, cz, yaw, 1, -3, 0, spin(b));
     }
 }
 
-fn fillMini(b: *Builder) void {
-    var z: f32 = -hz + 12;
+fn north(b: *Builder) void {
+    for ([_][3]f32{ .{ -36, 69.5, 0.3 }, .{ -8, 70.5, 2.1 }, .{ 22, 69.0, 4.4 } }, 0..) |w, i| {
+        if (taken(w[0], w[1], 2)) continue;
 
-    while (z < hz - 10) : (z += 3) {
-        var x: f32 = -hx + 12;
+        group(b, w[0], w[1], w[2], ([_][]const Part{ &flats, &butte, &stand })[i]);
+    }
+}
 
-        while (x < hx - 10) : (x += 3) {
-            if (trackSd(x, z) > -track_w - 8 or taken(x, z, 4) or lotAt(x, z) or streetDist(x, z) < street_w + 5) continue;
+fn dress(b: *Builder) void {
+    const sets = [_]struct { x: f32, z: f32, turn: f32, parts: []const Part }{
+        .{ .x = -24, .z = 15, .turn = 0, .parts = &patio },
+        .{ .x = 35, .z = 30, .turn = 0, .parts = &yard },
+        .{ .x = -40, .z = -12, .turn = half_pi, .parts = &poolside },
+        .{ .x = 26, .z = -24, .turn = pi, .parts = &curb },
+        .{ .x = -26, .z = -40, .turn = 0, .parts = &yard },
+    };
 
-            if (rnd(b) < 0.3) continue;
+    for (sets) |w| {
+        const c = @cos(w.turn);
+        const sn = @sin(w.turn);
 
-            miniModule(b, x, z);
-            claimRect(x - 4, z - 4, x + 4, z + 4);
+        for (w.parts, 0..) |q, i| {
+            const x = w.x + q.dx * c - q.dz * sn;
+            const z = w.z + q.dx * sn + q.dz * c;
+
+            if (streetDist(x, z) < street_w + 1) continue;
+
+            putS(b, q.e, x, z, w.turn + @as(f32, @floatFromInt(i)) * 0.4, q.s);
         }
     }
 }
@@ -1071,9 +839,9 @@ fn build(b: *Builder) void {
     quarterSE(b);
     frontage(b);
     infieldEdge(b);
-    fillInfield(b);
-    fillMini(b);
-    infield(b);
+    wilds(b);
+    north(b);
+    dress(b);
     desert(b);
 }
 

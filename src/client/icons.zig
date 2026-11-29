@@ -103,6 +103,13 @@ pub const Icons = struct {
         return icons;
     }
 
+    pub fn unload(icons: Icons) void {
+        for (icons.tex) |t| rl.UnloadRenderTexture(t);
+
+        rl.UnloadRenderTexture(icons.live);
+        rl.UnloadShader(icons.shader);
+    }
+
     pub fn renderLive(icons: *const Icons, weapon: u8, yaw: f32, rim: [3]f32) void {
         icons.render(icons.live, weapon, yaw, 0.2, rim);
     }

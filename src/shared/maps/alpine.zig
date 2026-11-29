@@ -25,6 +25,8 @@ pub const def: api.Def = .{
     .build = build,
     .spots = api.autoSpots,
     .props = &k.table,
+    .layers = true,
+    .uv_scale = 64,
     .palette = .{
         .sun_dir = .{ 0.42, 0.6, -0.68 },
         .sun_tint = .{ 1.18, 1.06, 0.92 },
@@ -39,6 +41,7 @@ pub const def: api.Def = .{
     },
     .backdrop = .{ 214, 222, 234 },
     .grip = 0.8,
+    .scatter = .{ .flowers = 0, .litter = 0, .pebbles = 0.15 },
 };
 
 const cell: f32 = 2;
@@ -186,7 +189,7 @@ fn villageMask(x: f32, z: f32) f32 {
     return 1 - t.smooth(0, 14, @sqrt(dx * dx + dz * dz));
 }
 
-const pond = [3]f32{ 58, -16, 11 };
+const pond = [3]f32{ 56, -6, 12 };
 
 fn pondDist(x: f32, z: f32) f32 {
     return @sqrt((x - pond[0]) * (x - pond[0]) + (z - pond[1]) * (z - pond[1])) - pond[2];
@@ -231,7 +234,7 @@ fn height(x: f32, z: f32) f32 {
 
     const pd = pondDist(x, z);
 
-    if (pd < 6) h = std.math.lerp(h, -0.5, 1 - t.smooth(-2, 6, pd));
+    if (pd < 6) h = std.math.lerp(h, 0.12, 1 - t.smooth(-2, 6, pd));
 
     return h + mountains(x, z);
 }
@@ -255,29 +258,47 @@ fn ground(x: f32, z: f32) api.Rgb {
     const td = trailDist(x, z);
     const vm = villageMask(x, z);
     const street = @max(1 - t.smooth(1.6, 3.6, td), vm * (1 - t.smooth(3, 7, td)));
+    const rut = t.smooth(0.35, 0.75, t.fbm(x * 0.9 + z * 0.15, z * 0.9 - x * 0.15));
 
-    c = mix3(c, .{ 214, 216, 222 }, (1 - t.smooth(3.4, 6, td)) * 0.7);
-    c = mix3(c, .{ 200, 198, 200 }, street);
-    c = mix3(c, .{ 170, 160, 150 }, street * t.smooth(0.5, 0.72, t.fbm(x * 0.35, z * 0.35)) * 0.85);
+    c = mix3(c, .{ 236, 240, 246 }, (1 - t.smooth(3.4, 6, td)) * t.smooth(2.2, 3.4, td) * 0.8);
+    c = mix3(c, mix3(.{ 184, 194, 212 }, .{ 156, 168, 190 }, rut), street * 0.9);
+
+    const sq = @sqrt((x - 8) * (x - 8) + (z - street_z - 12) * (z - street_z - 12));
+    const plaza = 1 - t.smooth(8, 10.5, sq);
+    const sx = @mod(x + 400, 2.6);
+    const sz = @mod(z + 400 + @floor((x + 400) / 2.6) * 1.1, 2.0);
+    const joint = @min(@min(sx, 2.6 - sx), @min(sz, 2.0 - sz)) < 0.22;
+    const flag = mix3(.{ 168, 164, 166 }, .{ 146, 144, 150 }, t.smooth(0.3, 0.7, t.fbm(@floor((x + 400) / 2.6) * 3.1, @floor((z + 400) / 2.0) * 2.3)));
+    const dust = t.smooth(0.45, 0.72, t.fbm(x * 0.3 + 7, z * 0.3 - 3));
+
+    c = mix3(c, if (joint) mix3(flag, .{ 226, 230, 238 }, 0.6) else flag, plaza * (1 - dust * 0.8));
 
     const under = shadeAt(x, z);
 
     c = mix3(c, .{ 182, 186, 192 }, t.smooth(0.25, 0.7, under) * (1 - street) * 0.6);
 
-    const rock = mix3(.{ 84, 86, 98 }, .{ 124, 120, 126 }, t.fbm(x * 0.12, z * 0.5));
+    const band = t.fbm(x * 0.02 + z * 0.02, h * 0.09);
+    const rock = mix3(mix3(.{ 84, 86, 98 }, .{ 124, 120, 126 }, t.fbm(x * 0.12, z * 0.5)), .{ 106, 100, 104 }, t.smooth(0.5, 0.7, band) * 0.5);
     const peak = t.smooth(def.play + 2, def.half - 10, rimEdge(x, z));
     const streak = (t.fbm(x * 0.05 + 3, z * 0.2) - 0.45) * 0.4 * peak;
     const lo = std.math.lerp(@as(f32, 0.34), 0.22, peak);
     const hi = std.math.lerp(@as(f32, 0.52), 0.36, peak);
-    const bare = t.smooth(lo, hi, slope + streak) * (1 - t.smooth(120, 150, h) * 0.5);
+    const couloir = t.smooth(0.6, 0.68, t.fbm(x * 0.05 + 2, z * 0.05 - h * 0.004)) * peak * t.smooth(20, 45, h);
+    const bare = t.smooth(lo, hi, slope + streak) * (1 - t.smooth(120, 150, h) * 0.5) * (1 - couloir * 0.85);
 
     c = mix3(c, .{ 188, 198, 216 }, t.smooth(0.18, 0.3, slope));
     c = mix3(c, rock, bare);
 
     const pdist = pondDist(x, z);
+    const ice = mix3(.{ 98, 154, 192 }, .{ 128, 180, 210 }, t.fbm(x * 0.12 + 4, z * 0.12));
+    const crack = 1 - t.smooth(0.0, 0.05, @abs(t.fbm(x * 0.22 - 9, z * 0.22 + 4) - 0.5));
+    const fine = 1 - t.smooth(0.0, 0.03, @abs(t.fbm(x * 0.55 + 3, z * 0.55 - 6) - 0.5));
+    var lakec = mix3(ice, .{ 232, 240, 246 }, @max(crack * 0.8, fine * 0.45));
 
-    c = mix3(c, .{ 150, 196, 220 }, 1 - t.smooth(-1, 0.5, pdist));
-    c = mix3(c, .{ 196, 222, 236 }, (1 - t.smooth(-4, -2, pdist)) * t.smooth(0.5, 0.6, t.fbm(x * 0.3, z * 0.3)));
+    lakec = mix3(lakec, .{ 216, 228, 240 }, t.smooth(0.58, 0.74, t.fbm(x * 0.09 - 1, z * 0.09 + 5)) * 0.8);
+    lakec = mix3(lakec, .{ 74, 128, 172 }, t.smooth(-3, -9, pdist) * 0.45 * (1 - crack));
+    c = mix3(c, lakec, 1 - t.smooth(-0.8, 0.4, pdist));
+    c = mix3(c, .{ 238, 242, 248 }, (1 - t.smooth(0.4, 2.2, @abs(pdist - 0.8))) * 0.7);
 
     const ao = 1 - 0.36 * under;
 
@@ -309,10 +330,6 @@ fn sink(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32, d: f32) void {
     b.putAt(kit.of(e), vec(x, t.height(x, z) - d, z), yaw, s);
 }
 
-fn jit(b: *Builder, a: f32) f32 {
-    return b.rng.range(-a, a);
-}
-
 fn row(b: *Builder, e: K, x0: f32, z0: f32, x1: f32, z1: f32, step: f32, s: f32) void {
     const dx = x1 - x0;
     const dz = z1 - z0;
@@ -328,175 +345,115 @@ fn row(b: *Builder, e: K, x0: f32, z0: f32, x1: f32, z1: f32, step: f32, s: f32)
     }
 }
 
-fn scatterIn(b: *Builder, kinds: []const K, n: usize, cx: f32, cz: f32, r: f32, smin: f32, smax: f32) void {
-    var i: usize = 0;
-    var tries: usize = 0;
+fn group(b: *Builder, x: f32, z: f32, yaw: f32, items: []const [5]f32) void {
+    const c = @cos(yaw);
+    const s = @sin(yaw);
 
-    while (i < n and tries < n * 12) : (tries += 1) {
-        const a = b.rng.range(0, std.math.tau);
-        const d = r * @sqrt(b.rng.next());
-        const x = cx + @cos(a) * d;
-        const z = cz + @sin(a) * d;
+    for (items) |q| {
+        const e: K = @enumFromInt(@as(u8, @intFromFloat(q[0])));
+        const wx = x + q[1] * c + q[2] * s;
+        const wz = z - q[1] * s + q[2] * c;
 
-        if (!open(x, z, 0.8) or trailDist(x, z) < 2.5) continue;
-
-        put(b, kinds[i % kinds.len], x, z, b.rng.range(0, std.math.tau), b.rng.range(smin, smax));
-        i += 1;
+        put(b, e, wx, wz, yaw + q[3], q[4]);
     }
 }
 
-fn yard(b: *Builder, x: f32, z: f32, yaw: f32, w: f32, d: f32) void {
-    const c = @cos(yaw);
-    const s = @sin(yaw);
-    const side = [_]K{ .logs, .cordwood, .skirack, .boards, .trough, .drum, .bench, .skis };
-    const ground_bits = [_]K{ .toboggan, .probe, .skis, .akja };
-    var i: usize = 0;
+fn ki(e: K) f32 {
+    return @floatFromInt(@intFromEnum(e));
+}
 
-    while (i < 2) : (i += 1) {
-        const u = b.rng.range(-0.8, 0.8) * w;
-        const lx = u;
-        const lz = d + 1.2;
-        const sign: f32 = if (i % 2 == 0) 1 else -1;
-        const wx = x + lx * c + lz * sign * s;
-        const wz = z - lx * s + lz * sign * c;
-
-        if (trailDist(wx, wz) < 2) continue;
-
-        put(b, side[b.rng.state % side.len], wx, wz, yaw + (if (sign > 0) @as(f32, 0) else std.math.pi), b.rng.range(1.05, 1.3));
-        b.rng.state +%= 1;
-    }
-
-    const gx = x + (w + 1.6) * c;
-    const gz = z - (w + 1.6) * s;
-
-    put(b, ground_bits[b.rng.state % ground_bits.len], gx, gz, yaw + hp, 1.2);
-    b.rng.state +%= 3;
-    put(b, .cordwood, x - (w + 1.0) * c, z + (w + 1.0) * s, yaw + hp, 1.3);
+fn woodpile(b: *Builder, x: f32, z: f32, yaw: f32) void {
+    group(b, x, z, yaw, &.{
+        .{ ki(.cordwood), 0, 0, 0, 1.3 },
+        .{ ki(.cordwood), 2.3, 0.1, 0.05, 1.25 },
+        .{ ki(.logs), 1.2, 1.6, hp + 0.2, 1.3 },
+    });
 }
 
 fn village(b: *Builder) void {
     const north = [_]struct { e: K, x: f32 }{
-        .{ .e = .barn, .x = -64 }, .{ .e = .cabin, .x = -44 }, .{ .e = .refuge, .x = -26 },
-        .{ .e = .chalet, .x = 52 }, .{ .e = .aframe, .x = 69 },
+        .{ .e = .barn, .x = -62 }, .{ .e = .refuge, .x = -36 }, .{ .e = .chalet, .x = 42 }, .{ .e = .aframe, .x = 64 },
     };
     const south = [_]struct { e: K, x: f32 }{
-        .{ .e = .logcabin, .x = -66 }, .{ .e = .washhouse, .x = -50 }, .{ .e = .chalet, .x = -30 },
-        .{ .e = .barn, .x = -4 }, .{ .e = .chalet, .x = 18 }, .{ .e = .cabin, .x = 40 }, .{ .e = .refuge, .x = 60 },
+        .{ .e = .logcabin, .x = -64 }, .{ .e = .washhouse, .x = -46 }, .{ .e = .chalet, .x = -24 }, .{ .e = .chalet, .x = 12 }, .{ .e = .cabin, .x = 40 }, .{ .e = .refuge, .x = 62 },
     };
 
     for (north) |h| {
         const info = bld(h.e);
 
         _ = house(b, h.e, h.x, street_z + 6 + info.d * 0.5 + 1, std.math.pi);
-        yard(b, h.x, street_z + 6 + info.d * 0.5 + 1, std.math.pi, info.w * 0.5, info.d * 0.5);
     }
 
     for (south) |h| {
         const info = bld(h.e);
 
         _ = house(b, h.e, h.x, street_z - 6 - info.d * 0.5 - 1, 0);
-        yard(b, h.x, street_z - 6 - info.d * 0.5 - 1, 0, info.w * 0.5, info.d * 0.5);
     }
 
     _ = house(b, .base, -18, -19, std.math.pi);
-    _ = house(b, .patrol, 6, -23, -hp);
 
-    var x: f32 = -street_end + 2;
+    woodpile(b, -56.5, street_z + 7.5, 0);
+    woodpile(b, 34.5, street_z - 8.6, std.math.pi);
+    put(b, .trough, -66, street_z + 7.4, hp, 1.3);
+    put(b, .drum, -43, street_z - 7.6, 0, 1.2);
+    put(b, .skis, -31.8, street_z - 7.8, 0.1, 1.2);
+    put(b, .skirack, 49, street_z + 7.6, 0, 1.25);
+    put(b, .toboggan, 68.5, street_z - 7.8, 0.4, 1.2);
 
-    while (x < street_end - 2) : (x += 4.6) {
-        if (@abs(x + 6) < 5 or @abs(x - 32) < 5 or @abs(x + 18) < 4) continue;
+    const sq_x: f32 = 8;
+    const sq_z: f32 = street_z + 12;
 
-        if (@mod(x + street_end, 27.6) > 13.8) continue;
+    claim(sq_x, sq_z, 9);
+    put(b, .firepit, sq_x, sq_z, 0, 1.5);
+    put(b, .bench, sq_x + 0.4, sq_z + 3.8, std.math.pi + 0.15, 1.2);
+    put(b, .bench, sq_x - 3.6, sq_z - 0.6, hp - 0.2, 1.2);
+    put(b, .bench, sq_x + 3.4, sq_z - 1.8, -hp + 0.35, 1.2);
+    put(b, .picnic, sq_x - 6.5, sq_z + 5, 0.3, 1);
+    put(b, .boards, sq_x + 7, sq_z + 4.5, -0.4, 1.25);
+    put(b, .skirack, sq_x + 8, sq_z + 1.6, -hp, 1.25);
+    put(b, .wayfinder, sq_x + 5, sq_z - 6.5, hp, 1.25);
+    put(b, .spruce, sq_x - 9, sq_z + 9, 0.6, 1.9);
+    put(b, .spruce, sq_x + 10.5, sq_z + 8, 2.1, 1.5);
 
-        const north_kind: K = if (@mod(x + street_end, 27.6) < 7) .fence else .logs;
-        const south_kind: K = if (@mod(x + street_end, 27.6) < 7) .logs else .fence;
+    group(b, -18, -30.5, 0, &.{
+        .{ ki(.skirack), -5.5, 0, 0, 1.25 },
+        .{ ki(.skirack), -3.2, 0, 0, 1.25 },
+        .{ ki(.boards), 5.2, 0.3, 0, 1.25 },
+        .{ ki(.akja), 7.4, -1.6, 0.25, 1.3 },
+    });
 
-        if (open(x, street_z + 5.6, 0.5)) put(b, north_kind, x + jit(b, 0.3), street_z + 5.6, 0, if (north_kind == .logs) 1.3 else 1.2);
-
-        if (x + 9 < street_end - 2 and open(x + 9, street_z - 5.6, 0.5)) put(b, south_kind, x + 9 + jit(b, 0.3), street_z - 5.6, std.math.pi, if (south_kind == .logs) 1.3 else 1.2);
-    }
-
-    for ([_]f32{ -1, 1 }) |s| {
-        row(b, .fence, s * street_end, street_z - 4, s * street_end, street_z + 4, 2.6, 1.2);
-        put(b, .cordwood, s * (street_end - 2), street_z - 5.4, hp, 1.3);
-        put(b, .logs, s * (street_end - 2), street_z + 5.4, hp, 1.4);
-    }
-
-    for ([_]f32{ -6, 32, -60 }) |px| {
-        put(b, .finger, px + 3.2, street_z + 3.4, 0.4, 1.2);
-    }
-
-    const plaza = [_][2]f32{ .{ 2, -41 }, .{ 20, -39 }, .{ -8, -37 }, .{ 26, -45 } };
-
-    put(b, .firepit, 12, -41, 0, 1.4);
-    put(b, .bench, 12, -37.4, std.math.pi, 1.2);
-    put(b, .bench, 12, -44.6, 0, 1.2);
-    put(b, .bench, 8.4, -41, hp, 1.2);
-    put(b, .bench, 15.6, -41, -hp, 1.2);
-
-    for (plaza, 0..) |p, i| {
-        const kinds = [_]K{ .skirack, .boards, .skirack, .wayfinder };
-
-        put(b, kinds[i], p[0], p[1], if (i % 2 == 0) 0 else hp, 1.25);
-    }
-
-    put(b, .sled, 24, -31, 0.3, 1.25);
-    put(b, .sled, 27, -30, 0.1, 1.25);
-    put(b, .sled, 30, -31.5, -0.2, 1.25);
-    put(b, .gondola, -30, -31, 0, 1.2);
-    put(b, .gondola, -34, -30, 0, 1.2);
-    put(b, .fort, -40, -23, hp, 1.5);
-    put(b, .drum, -46, -25, 0, 1.2);
-    put(b, .drum, -46.5, -22.8, 0, 1.2);
-    put(b, .winch, -36, -16, 0, 1.4);
     put(b, .flood, -6, -27, 0, 1.4);
-    put(b, .flood, 28, -25, 0, 1.4);
     put(b, .tow, -2, -11, 0, 1.3);
     put(b, .tow, -2, 27, std.math.pi, 1.3);
-
-    var pz: f32 = -9;
-
-    while (pz < 25) : (pz += 6) put(b, .marker, -4.2, pz, 0, 1);
-
-    for ([_][2]f32{ .{ 46, -12 }, .{ 70, -14 }, .{ 58, -2 }, .{ 54, -30 } }) |p| {
-        put(b, .bench, p[0], p[1], std.math.atan2(pond[0] - p[0], pond[1] - p[1]), 1.2);
-    }
-
-    scatterIn(b, &.{ .toboggan, .akja, .probe }, 4, pond[0], pond[1], 7, 1.1, 1.3);
-    villageFill(b);
 }
 
-fn villageFill(b: *Builder) void {
-    const fronts = [_][2]f32{ .{ street_z + 13, 1 }, .{ street_z - 13, -1 } };
+fn lake(b: *Builder) void {
+    const lx = pond[0];
+    const lz = pond[1];
+    const r = pond[2];
 
-    for (fronts) |f| {
-        var x: f32 = -street_end + 2;
+    _ = house(b, .aframe, lx + 5, lz - r - 9, 0);
 
-        while (x < street_end - 2) : (x += 5) {
-            const z = f[0] + f[1] * b.rng.range(0, 3);
+    group(b, lx + 11, lz + r + 3, -0.6, &.{
+        .{ ki(.firepit), 0, 0, 0, 1.4 },
+        .{ ki(.bench), 0, 3.4, std.math.pi, 1.2 },
+        .{ ki(.bench), -3.2, -0.6, hp, 1.2 },
+        .{ ki(.cordwood), 3.6, 2, hp, 1.3 },
+    });
 
-            if (b.rng.next() < 0.5 or !open(x, z, 2.2)) continue;
+    put(b, .bench, lx - 4, lz - r - 1.8, 0.1, 1.2);
+    put(b, .sled, lx - 7.5, lz - r - 3.2, 0.8, 1.2);
+    put(b, .toboggan, lx + 13.5, lz - 2, 1.1, 1.2);
+    put(b, .skis, lx - 1.5, lz + r + 2.4, 0.4, 1.2);
 
-            const roll = b.rng.next();
+    for ([_][3]f32{ .{ 0.6, 3.2, 2.2 }, .{ 4.1, 3.4, 2.4 } }) |q| {
+        const x = lx + @cos(q[0]) * (r + q[1]);
+        const z = lz + @sin(q[0]) * (r + q[1]);
 
-            if (roll < 0.35) {
-                put(b, .spruce, x, z + f[1] * 2, b.rng.range(0, 6), b.rng.range(0.9, 1.4));
-            } else if (roll < 0.5) {
-                put(b, .picnic, x, z, hp + jit(b, 0.1), 1);
-            } else if (roll < 0.62) {
-                put(b, .board, x, z, if (f[1] > 0) std.math.pi else 0, 1);
-            } else if (roll < 0.78) {
-                put(b, .logs, x, z, 0, 1.4);
-                put(b, .cordwood, x + 1.6, z + f[1] * 1.2, 0, 1.3);
-            } else {
-                put(b, .dwarf, x, z, b.rng.range(0, 6), 1.2);
-            }
-
-            claim(x, z, 2);
-        }
+        sink(b, .boulders, x, z, q[0] * 3, q[2], 0.25);
     }
 
-    for ([_][2]f32{ .{ -68, -49 }, .{ 68, -61 }, .{ -16, -43 }, .{ 44, -45 } }) |p| put(b, .trailsign, p[0], p[1], 0, 1);
+    claim(lx, lz, r + 2);
 }
 
 fn lift(b: *Builder) void {
@@ -521,7 +478,6 @@ fn lift(b: *Builder) void {
         b.putAt(kit.of(.pylon), vec(lx, y, z), 0, 1.3);
         api.box(b, lx - 0.7, y - 1, z - 0.7, lx + 0.7, y + 12.4, z + 0.7);
         tops[i + 1] = vec(lx, y + 12.0, z);
-        put(b, .scree, lx + 1.5, z + 1.2, b.rng.range(0, 6), 1.2);
     }
 
     i = 0;
@@ -556,32 +512,16 @@ fn world_lowest(x: f32, z: f32) f32 {
 }
 
 fn piste(b: *Builder) void {
-    var z: f32 = -24;
-    var i: usize = 0;
-
     for (mounds, 0..) |m, mi| {
         const mx = pisteX(m[0]) + m[1];
 
         claim(mx, m[0], m[2] * 0.6);
 
-        if (mi % 2 == 0) put(b, .gate, mx, m[0] - m[2] * 0.4, 0, 1.2) else put(b, .marker, mx + 1.5, m[0], 0, 1.2);
+        if (mi % 2 == 0) put(b, .gate, mx, m[0] - m[2] * 0.4, 0, 1.2);
     }
 
-    while (z < def.play - 8) : (z += 17) {
-        const px = pisteX(z);
-
-        put(b, .marker, px - 19, z, 0, 1.1);
-        put(b, .marker, px + 19, z + 8, 0, 1.1);
-
-        if (i % 3 == 1) put(b, .cannon, px + 23, z, hp + 0.5, 1.15);
-
-        if (i % 3 == 2) put(b, .cannon, px - 23, z + 6, -hp - 0.5, 1.15);
-
-        i += 1;
-    }
-
-    z = 30;
-    i = 0;
+    var z: f32 = 30;
+    var i: usize = 0;
 
     while (z < def.play - 10) : (z += 13) {
         const px = pisteX(z) + (if (i % 2 == 0) @as(f32, -6) else 6);
@@ -590,37 +530,34 @@ fn piste(b: *Builder) void {
         i += 1;
     }
 
-    const islands = [_][3]f32{ .{ -16, 8, 2 }, .{ 2, -9, 1 }, .{ 20, 10, 0 }, .{ 40, 9, 2 }, .{ 56, -8, 0 } };
+    put(b, .cannon, pisteX(36) + 22, 36, hp + 0.5, 1.15);
+    put(b, .cannon, pisteX(-12) - 22, -12, -hp - 0.5, 1.15);
 
-    for (islands) |isl| {
-        const pz = isl[0];
-        const px = pisteX(pz) + isl[1];
-        const v: usize = @intFromFloat(isl[2]);
+    const forts = [_][3]f32{ .{ -16, 8, 0 }, .{ 20, 10, 1 }, .{ 56, -8, 2 } };
+
+    for (forts) |f| {
+        const pz = f[0];
+        const px = pisteX(pz) + f[1];
 
         claim(px, pz, 4);
 
-        switch (v) {
-            0 => {
-                put(b, .logs, px - 2, pz, 0, 1.5);
-                put(b, .logs, px + 0.6, pz, 0, 1.5);
-                put(b, .fort, px, pz + 3.4, std.math.pi, 1.5);
-                put(b, .fence, px - 3.6, pz - 1.5, 0, 1.2);
-                put(b, .fence, px - 1.2, pz - 1.6, 0, 1.2);
-            },
-            1 => {
-                put(b, .fort, px, pz, 0.15, 1.5);
-                put(b, .drum, px + 3.2, pz - 2, 0, 1.2);
-                put(b, .drum, px + 3.4, pz + 0.3, 0, 1.2);
-                put(b, .cordwood, px - 3.4, pz + 1, hp, 1.4);
-                put(b, .winch, px + 0.5, pz + 4.5, 0, 1.3);
-            },
-            else => {
-                put(b, .fort, px, pz, 0, 1.6);
-                put(b, .fort, px + 4.2, pz + 1.8, -hp, 1.4);
-                put(b, .fence, px - 3.4, pz + 2, hp, 1.2);
-                put(b, .exploder, px + 6.5, pz - 2, 0, 1.25);
-                put(b, .akja, px - 1.5, pz - 3.5, 0.3, 1.3);
-            },
+        switch (@as(usize, @intFromFloat(f[2]))) {
+            0 => group(b, px, pz, 0.2, &.{
+                .{ ki(.fort), 0, 0, 0, 1.5 },
+                .{ ki(.fort), 3, 1.2, -0.7, 1.4 },
+                .{ ki(.akja), -2.6, -2, 0.3, 1.3 },
+            }),
+            1 => group(b, px, pz, -0.3, &.{
+                .{ ki(.logs), -1.5, 0, 0, 1.5 },
+                .{ ki(.logs), 0.8, 0.3, 0.1, 1.5 },
+                .{ ki(.drum), 3, -1.4, 0, 1.2 },
+                .{ ki(.drum), 3.3, 0.6, 0, 1.2 },
+            }),
+            else => group(b, px, pz, 0.6, &.{
+                .{ ki(.fort), 0, 0, 0, 1.6 },
+                .{ ki(.exploder), 4.4, -1.6, 0, 1.25 },
+                .{ ki(.probe), -2.2, 2.4, 0, 1.2 },
+            }),
         }
     }
 
@@ -629,80 +566,48 @@ fn piste(b: *Builder) void {
 
     _ = house(b, .patrol, mid_x, mid_z, -hp);
     _ = house(b, .starthut, pisteX(def.play - 14) + 8, def.play - 14, std.math.pi);
-    put(b, .fort, mid_x + 2, mid_z + 10, 1.2, 1.5);
-    put(b, .flood, mid_x - 5, mid_z - 6, 0, 1.4);
-    put(b, .logs, mid_x + 4, mid_z - 8, hp, 1.4);
-    put(b, .logs, mid_x + 4, mid_z - 10, hp, 1.4);
-    put(b, .drum, mid_x - 4, mid_z, 0, 1.2);
-    put(b, .drum, mid_x - 4.3, mid_z + 2.2, 0, 1.2);
-    put(b, .akja, mid_x - 3.5, mid_z - 3, 0, 1.3);
-    put(b, .probe, mid_x + 1, mid_z + 5, 0, 1.2);
-    put(b, .sled, mid_x + 6, mid_z + 1, 0.2, 1.25);
+    group(b, mid_x, mid_z, 0, &.{
+        .{ ki(.flood), -5, -6, 0, 1.4 },
+        .{ ki(.drum), -4, 0, 0, 1.2 },
+        .{ ki(.akja), -3.5, -3, 0, 1.3 },
+    });
 
-    row(b, .net, pisteX(34) + 24, 34, pisteX(50) + 25, 52, 2.2, 1.2);
+    row(b, .net, pisteX(40) + 24, 40, pisteX(45) + 24.5, 45.5, 2.2, 1.2);
 }
 
 fn summit(b: *Builder) void {
     const z = def.play - 12;
 
     put(b, .mast, 6, z + 2, 0, 1.4);
-    put(b, .exploder, -40, z, -0.6, 1.3);
-
-    for ([_][2]f32{ .{ -2, z + 6 }, .{ -50, z + 4 }, .{ 30, z + 8 } }) |p| put(b, .cairn, p[0], p[1], b.rng.range(0, 6), 1.6);
-
-    scatterIn(b, &.{ .outcrop, .boulders, .outcrop }, 5, 4, z - 2, 8, 1.6, 3.0);
-    scatterIn(b, &.{ .dwarf, .scree, .dwarf }, 8, -30, z - 4, 9, 1.1, 1.8);
+    put(b, .cairn, -2, z + 6, 0.4, 1.7);
+    put(b, .cairn, 30, z + 8, 2.2, 1.5);
+    sink(b, .outcrop, 4, z - 5, 0.8, 3.4, 1.0);
+    sink(b, .outcrop, 10, z - 1, 2.7, 2.2, 0.6);
+    sink(b, .boulders, 1, z - 2, 1.4, 2.2, 0.2);
 }
 
 fn westRidge(b: *Builder) void {
-    var z: f32 = -10;
-    var i: usize = 0;
+    const falls_z = [_]f32{ -4, 22, 44 };
 
-    while (z < def.play + 4) : (z += 9) {
+    for (falls_z, 0..) |z, i| {
         const cx = cliffX(z);
-        const s = b.rng.range(2.8, 4.4);
 
-        sink(b, .outcrop, cx + 1 + jit(b, 1), z + jit(b, 3), b.rng.range(0, 6), s, s * 0.35);
-
-        if (i % 3 == 1) {
-            b.putAt(kit.of(.falls), vec(cx + 1.2, t.height(cx + 6, z) - 0.6, z), -hp, 2.6);
-            put(b, .scree, cx + 7, z + 2, 0.4, 2);
-        } else if (i % 2 == 0) {
-            const ss = b.rng.range(2.5, 4);
-
-            sink(b, .slab, cx - 3 + jit(b, 1.5), z + jit(b, 3), b.rng.range(0, 6), ss, ss * 0.3);
-        }
-
-        i += 1;
+        b.putAt(kit.of(.falls), vec(cx + 1.2, t.height(cx + 6, z) - 0.6, z), -hp, 2.6 + @as(f32, @floatFromInt(i)) * 0.25);
+        sink(b, .outcrop, cx + 1.5, z + 6.5, b.rng.range(0, 6), 3.6, 1.2);
+        sink(b, .outcrop, cx + 1, z - 6, b.rng.range(0, 6), 2.8, 0.9);
+        sink(b, .slab, cx + 7, z + 2, b.rng.range(0, 6), 1.6, 0.4);
     }
 
     _ = house(b, .logcabin, -60, 4, hp);
-    yard(b, -60, 4, hp, 3.6, 4.2);
-    _ = house(b, .barn, -48, 26, 0);
-    yard(b, -48, 26, 0, 3.9, 5.2);
-    _ = house(b, .lookout, -58, 50, 0);
-    put(b, .trough, -54, 16, 0, 1.3);
-    put(b, .firepit, -62, 36, 0, 1.3);
-    put(b, .bench, -62, 39.4, std.math.pi, 1.2);
-    put(b, .cordwood, -68, 18, 0.4, 1.3);
-
-    scatterIn(b, &.{ .boulders, .outcrop, .slab }, 8, -44, -4, 12, 1.6, 3.2);
-    scatterIn(b, &.{ .dwarf, .scree }, 10, -44, 44, 14, 1.1, 1.8);
-}
-
-fn eastCamp(b: *Builder) void {
-    _ = house(b, .aframe, 66, 44, -hp);
-    _ = house(b, .cabin, 58, 63, std.math.pi);
-    yard(b, 66, 44, -hp, 2.5, 5);
-    yard(b, 58, 63, std.math.pi, 5, 5);
-    put(b, .firepit, 54, 36, 0, 1.4);
-    put(b, .bench, 54, 39.6, std.math.pi, 1.2);
-    put(b, .bench, 50.4, 36, hp, 1.2);
-    put(b, .sled, 64, 30, 0.4, 1.25);
-    put(b, .sled, 66, 32.5, 0.2, 1.25);
-    put(b, .trough, 70, 54, hp, 1.3);
-
-    scatterIn(b, &.{ .logs, .cordwood, .dwarf }, 6, 64, 6, 8, 1.2, 1.5);
+    _ = house(b, .barn, -48, 30, 0);
+    _ = house(b, .lookout, -58, 54, 0);
+    woodpile(b, -54, 3, hp);
+    put(b, .trough, -53.5, 31, 0, 1.3);
+    group(b, -62, 40, 0, &.{
+        .{ ki(.firepit), 0, 0, 0, 1.3 },
+        .{ ki(.bench), 0, 3.4, std.math.pi, 1.2 },
+        .{ ki(.bench), 3.3, 0.4, -hp, 1.2 },
+    });
 }
 
 fn forestDensity(x: f32, z: f32) f32 {
@@ -714,91 +619,90 @@ fn forestDensity(x: f32, z: f32) f32 {
 
     if (1 - n.y > 0.42) return 0;
 
-    if (pisteDist(x, z) < 23) return 0;
+    if (pisteDist(x, z) < 24) return 0;
 
-    if (@abs(x + 18) < 5 and z > -26 and z < def.play) return 0;
+    if (@abs(x + 18) < 6 and z > -26 and z < def.play) return 0;
 
-    if (trailDist(x, z) < 4.5) return 0;
+    if (trailDist(x, z) < 5) return 0;
 
     if (villageMask(x, z) > 0.3 and z > street_z - 15) return 0;
 
-    if (pondDist(x, z) < 5) return 0;
+    if (pondDist(x, z) < 7) return 0;
 
-    const patch = t.smooth(0.38, 0.58, t.fbm(x * 0.025 + 11, z * 0.025 + 4));
-    const east = t.smooth(40, 62, x) * (0.3 + 0.6 * patch);
-    const west = t.smooth(-30, -56, x) * 0.45 * patch;
-    const edge = t.smooth(def.play - 14, def.play + 2, e) * 0.6;
-    const mid = t.smooth(-20, 0, z) * t.smooth(0.42, 0.6, t.fbm(x * 0.04 - 7, z * 0.04 + 3)) * 0.6;
+    const patch = t.smooth(0.42, 0.6, t.fbm(x * 0.025 + 11, z * 0.025 + 4));
+    const east = t.smooth(44, 64, x) * (0.2 + 0.8 * patch);
+    const west = t.smooth(-30, -56, x) * 0.6 * patch;
+    const edge = t.smooth(def.play - 10, def.play + 2, e) * 0.7;
 
-    return @max(@max(east, west), @max(edge, mid)) + 0.03;
+    return @max(@max(east, west), edge);
 }
 
-fn forest(b: *Builder) void {
-    const step: f32 = 7.5;
-    const reach = def.play + 8;
-    var z: f32 = -reach;
+fn grove(b: *Builder, cx: f32, cz: f32, i: usize) void {
+    const h = t.height(cx, cz);
+    const lead: K = if (h > 30) .larch else switch (i % 5) {
+        0, 2 => .spruce,
+        1 => .pine,
+        3 => .pines,
+        else => if (i % 10 == 4) .rowan else .spruce,
+    };
+    const n = 3 + @as(usize, @intFromFloat(b.rng.next() * 2.99));
+    const turn = b.rng.range(0, std.math.tau);
+    var placed: usize = 0;
+    var j: usize = 0;
 
-    while (z < reach) : (z += step) {
-        var x: f32 = -reach;
+    while (j < n + 3 and placed < n) : (j += 1) {
+        const a = turn + @as(f32, @floatFromInt(j)) * 2.4 + b.rng.range(-0.4, 0.4);
+        const d = if (j == 0) 0 else b.rng.range(2.6, 5.2);
+        const px = cx + @cos(a) * d;
+        const pz = cz + @sin(a) * d;
 
-        while (x < reach) : (x += step) {
-            const px = x + b.rng.range(-3, 3);
-            const pz = z + b.rng.range(-3, 3);
-            const d = forestDensity(px, pz);
+        if (forestDensity(px, pz) <= 0 or !open(px, pz, 2.2)) continue;
 
-            if (b.rng.next() > d) continue;
+        const e: K = if (j == 0 or b.rng.next() < 0.7) lead else if (lead == .spruce) .pine else .spruce;
+        const fall = 1 - @as(f32, @floatFromInt(placed)) * 0.12;
+        const s: f32 = switch (e) {
+            .spruce => b.rng.range(1.5, 2.5) * fall,
+            .pine, .pines => b.rng.range(1.0, 1.4) * fall,
+            else => b.rng.range(0.95, 1.3) * fall,
+        };
 
-            if (!open(px, pz, 2.5)) continue;
+        put(b, e, px, pz, b.rng.range(0, std.math.tau), s);
+        placed += 1;
+    }
 
-            const h = t.height(px, pz);
-            const roll = b.rng.next();
-            const e: K = if (h > 30 and roll < 0.5) .larch else if (roll < 0.55) .spruce else if (roll < 0.72) .pines else if (roll < 0.86) .pine else if (roll < 0.94) .larch else .rowan;
-            const s: f32 = switch (e) {
-                .spruce => b.rng.range(1.3, 2.4),
-                .pine, .pines => b.rng.range(0.9, 1.35),
-                else => b.rng.range(0.9, 1.3),
-            };
+    if (placed > 2 and api.inArena(cx, cz, 4) and b.rng.next() < 0.45) {
+        const a = turn + 1.3;
 
-            put(b, e, px, pz, b.rng.range(0, std.math.tau), s);
-
-            if (!api.inArena(px, pz, 4)) continue;
-
-            if (b.rng.next() < 0.3) put(b, .dwarf, px + b.rng.range(-3, 3), pz + b.rng.range(-3, 3), b.rng.range(0, 6), b.rng.range(0.9, 1.5));
-
-            if (b.rng.next() < 0.06) put(b, .logs, px + 2.5, pz + 1, b.rng.range(0, 6), 1.3);
-        }
+        put(b, .dwarf, cx + @cos(a) * 5.5, cz + @sin(a) * 5.5, b.rng.range(0, 6), b.rng.range(1.0, 1.4));
     }
 }
 
-fn trailside(b: *Builder) void {
-    for (trails, 0..) |s, i| {
-        if (i == 0) continue;
+fn forest(b: *Builder) void {
+    const reach = def.play + 8;
+    var spots: [10][2]f32 = undefined;
+    var n: usize = 0;
+    var tries: usize = 0;
 
-        const dx = s[2] - s[0];
-        const dz = s[3] - s[1];
-        const len = @sqrt(dx * dx + dz * dz);
-        var d: f32 = 6;
+    while (tries < 8000 and n < spots.len) : (tries += 1) {
+        const x = b.rng.range(-reach, reach);
+        const z = b.rng.range(-reach, reach);
+        const d = forestDensity(x, z);
 
-        while (d < len - 4) : (d += 18) {
-            const u = d / len;
-            const side: f32 = if (@mod(d, 36) < 18) 1 else -1;
-            const x = s[0] + dx * u + dz / len * 4.2 * side;
-            const z = s[1] + dz * u - dx / len * 4.2 * side;
+        if (d < 0.3 or b.rng.next() > d) continue;
 
-            if (!open(x, z, 1)) continue;
+        if (!open(x, z, 3)) continue;
 
-            const roll = b.rng.next();
+        var far = true;
 
-            if (roll < 0.3) {
-                put(b, .fence, x, z, std.math.atan2(dx, dz) + hp, 1.2);
-            } else if (roll < 0.45) {
-                put(b, .wayfinder, x, z, std.math.atan2(dx, dz), 1.2);
-            } else if (roll < 0.7) {
-                sink(b, .boulders, x, z, b.rng.range(0, 6), b.rng.range(1.2, 2), 0.2);
-            } else {
-                put(b, .dwarf, x, z, b.rng.range(0, 6), 1.2);
-            }
+        for (spots[0..n]) |p| {
+            if ((p[0] - x) * (p[0] - x) + (p[1] - z) * (p[1] - z) < 22 * 22) far = false;
         }
+
+        if (!far) continue;
+
+        spots[n] = .{ x, z };
+        grove(b, x, z, n);
+        n += 1;
     }
 }
 
@@ -807,42 +711,33 @@ fn knot(b: *Builder, x: f32, z: f32, v: usize) void {
 
     switch (v % 3) {
         0 => {
-            const s = b.rng.range(2.4, 3.6);
-
-            sink(b, .outcrop, x, z, b.rng.range(0, 6), s, s * 0.3);
-            put(b, .spruce, x + 4, z + 2, b.rng.range(0, 6), b.rng.range(1.3, 2));
-            put(b, .spruce, x - 3, z + 4.5, b.rng.range(0, 6), b.rng.range(1.1, 1.6));
-            put(b, .dwarf, x + 1, z - 3.5, 0, 1.4);
-            sink(b, .boulders, x - 4, z - 2, b.rng.range(0, 6), 1.6, 0.2);
+            sink(b, .outcrop, x, z, b.rng.range(0, 6), 3.2, 0.9);
+            put(b, .spruce, x + 4, z + 2, b.rng.range(0, 6), 1.9);
+            sink(b, .boulders, x - 3.6, z - 2, b.rng.range(0, 6), 1.6, 0.2);
         },
         1 => {
-            put(b, .pines, x, z, b.rng.range(0, 6), b.rng.range(1, 1.3));
-            put(b, .spruce, x + 3.5, z - 2.5, b.rng.range(0, 6), b.rng.range(1.4, 2.2));
+            put(b, .pines, x, z, b.rng.range(0, 6), 1.2);
             put(b, .logs, x - 3, z + 1, hp, 1.5);
             put(b, .logs, x - 3, z + 3.2, hp, 1.5);
-            put(b, .dwarf, x + 2, z + 4, 0, 1.3);
         },
         else => {
-            const s = b.rng.range(1.8, 2.6);
-
-            sink(b, .boulders, x, z, b.rng.range(0, 6), s, 0.2);
+            sink(b, .boulders, x, z, b.rng.range(0, 6), 2.3, 0.2);
             sink(b, .slab, x + 3, z + 2, b.rng.range(0, 6), 2.6, 0.75);
             put(b, .larch, x - 3, z + 3, b.rng.range(0, 6), 1.1);
-            put(b, .fence, x - 1, z - 3.5, 0, 1.2);
-            put(b, .fence, x + 1.4, z - 3.5, 0, 1.2);
         },
     }
 }
 
 fn midfield(b: *Builder) void {
-    const spots = [_][2]f32{ .{ -34, -4 }, .{ -32, 34 }, .{ -2, 50 }, .{ 40, -4 }, .{ -58, -26 }, .{ 30, 40 } };
+    const spots = [_][2]f32{ .{ -36, -2 }, .{ -32, 34 }, .{ -2, 52 }, .{ 36, 38 } };
 
     for (spots, 0..) |p, i| {
-        const x = p[0] + jit(b, 3);
-        const z = p[1] + jit(b, 3);
-
-        if (open(x, z, 5) and @abs(x + 18) > 7) knot(b, x, z, i);
+        if (open(p[0], p[1], 5) and @abs(p[0] + 18) > 7) knot(b, p[0], p[1], i);
     }
+}
+
+fn seat(b: *Builder, x: f32, z: f32, s: f32) void {
+    b.putAt(kit.of(.outcrop), vec(x, api.world.lowest(x, z, s * 1.1) - s * 0.25, z), b.rng.range(0, 6), s);
 }
 
 fn rimDressing(b: *Builder) void {
@@ -850,28 +745,24 @@ fn rimDressing(b: *Builder) void {
     var side: usize = 0;
 
     while (side < 4) : (side += 1) {
-        var a: f32 = -span;
+        var a: f32 = -span + b.rng.range(0, 18);
 
-        while (a < span) : (a += 14) {
-            const along = a + jit(b, 4);
-            const out = def.play + b.rng.range(5, 10);
+        while (a < span) : (a += b.rng.range(46, 64)) {
+            const out = def.play + b.rng.range(6, 11);
             const x = switch (side) {
-                0 => along,
-                1 => along,
+                0, 1 => a,
                 2 => -out,
                 else => out,
             };
             const z = switch (side) {
                 0 => -out,
                 1 => out,
-                else => along,
+                else => a,
             };
 
             if (side == 2 and z > -14) continue;
 
-            const s = b.rng.range(3, 5);
-
-            sink(b, .outcrop, x, z, b.rng.range(0, 6), s, s * 0.4);
+            seat(b, x, z, b.rng.range(3.4, 5.6));
         }
     }
 }
@@ -898,13 +789,12 @@ fn build(b: *Builder) void {
     @memset(&shade_grid, 0);
 
     village(b);
+    lake(b);
     lift(b);
     piste(b);
     summit(b);
     westRidge(b);
-    eastCamp(b);
     midfield(b);
-    trailside(b);
     forest(b);
     rimDressing(b);
     shadeProps(b);
