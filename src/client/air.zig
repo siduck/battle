@@ -41,14 +41,14 @@ pub const Spec = struct {
 
 pub const specs = [_]Spec{
     .{ .name = "Kestrel", .dir = "rafale", .hp = 850, .top = 84, .stall = 26, .agility = 1.3, .missiles = 3, .radius = 7.5, .height = 5.25 },
-    .{ .name = "Stingray", .dir = "stingray", .hp = 900, .top = 86, .stall = 27, .agility = 1.25, .missiles = 4, .radius = 9, .height = 5.16 },
-    .{ .name = "Wasp", .dir = "wasp", .hp = 800, .top = 88, .stall = 26, .agility = 1.35, .missiles = 2, .radius = 8.5, .height = 4.49 },
-    .{ .name = "Vortex", .dir = "vortex", .hp = 950, .top = 85, .stall = 28, .agility = 1.4, .missiles = 4, .radius = 10.5, .height = 4.94 },
-    .{ .name = "Duskwing", .dir = "duskwing", .hp = 2200, .top = 62, .stall = 22, .agility = 0.55, .missiles = 6, .radius = 9.2, .height = 1.59, .gun = 0.1, .scale = 0.42 },
+    .{ .name = "Stingray", .dir = "stingray", .hp = 900, .top = 86, .stall = 27, .agility = 1.25, .missiles = 4, .radius = 9, .height = 4.79 },
+    .{ .name = "Wasp", .dir = "wasp", .hp = 800, .top = 88, .stall = 26, .agility = 1.35, .missiles = 2, .radius = 8.5, .height = 4.61 },
+    .{ .name = "Vortex", .dir = "vortex", .hp = 950, .top = 85, .stall = 28, .agility = 1.4, .missiles = 4, .radius = 10.5, .height = 6.19 },
+    .{ .name = "Duskwing", .dir = "duskwing", .hp = 2200, .top = 62, .stall = 22, .agility = 0.55, .missiles = 6, .radius = 9.2, .height = 2.2, .gun = 0.1, .scale = 0.42 },
     .{ .name = "Gyrfalcon", .dir = "gyrfalcon", .hp = 880, .top = 86, .stall = 26, .agility = 1.3, .missiles = 4, .radius = 8.5, .height = 4.57 },
-    .{ .name = "Foxhound", .dir = "foxhound", .hp = 1100, .top = 92, .stall = 30, .agility = 1.0, .missiles = 4, .radius = 11.4, .height = 6.08 },
+    .{ .name = "Foxhound", .dir = "foxhound", .hp = 1100, .top = 92, .stall = 30, .agility = 1.0, .missiles = 4, .radius = 11.4, .height = 5.28 },
     .{ .name = "Raptor", .dir = "raptor", .hp = 950, .top = 90, .stall = 26, .agility = 1.45, .missiles = 4, .radius = 9.5, .height = 4.91 },
-    .{ .name = "Typhoon", .dir = "typhoon", .hp = 880, .top = 88, .stall = 25, .agility = 1.4, .missiles = 3, .radius = 8, .height = 4.92 },
+    .{ .name = "Typhoon", .dir = "typhoon", .hp = 880, .top = 88, .stall = 25, .agility = 1.4, .missiles = 3, .radius = 8, .height = 5.51 },
     .{ .name = "Falcon", .dir = "falcon", .hp = 820, .top = 87, .stall = 26, .agility = 1.4, .missiles = 2, .radius = 7.5, .height = 5.0 },
 };
 
