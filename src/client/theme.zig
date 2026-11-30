@@ -52,6 +52,7 @@ pub const tones = struct {
 };
 
 const semi_data = @embedFile("assets/BarlowCondensed-SemiBold.ttf");
+const bold_data = @embedFile("assets/BarlowCondensed-Bold.ttf");
 const display_data = @embedFile("assets/RussoOne-Regular.ttf");
 const logo_data = @embedFile("assets/BlackOpsOne-Regular.ttf");
 const display_set = blk: {
@@ -62,18 +63,57 @@ const display_set = blk: {
     break :blk set;
 };
 
+const banner_set = blk: {
+    var set: [11]c_int = undefined;
+
+    for ("DRONEFIBATL", 0..) |ch, i| set[i] = ch;
+
+    break :blk set;
+};
+
 const cell: usize = 128;
 const sheet_cols: usize = 4;
 
-pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh };
+pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars };
 
 const icon_count = @typeInfo(Icon).@"enum".field_names.len;
 const sheet_rows = (icon_count + sheet_cols - 1) / sheet_cols;
 
 pub var body: rl.Font = undefined;
+pub var bold: rl.Font = undefined;
 pub var heavy: rl.Font = undefined;
-var display: ?rl.Font = null;
-var display_px: c_int = 0;
+
+const Sized = struct {
+    data: []const u8,
+    set: []const c_int,
+    font: ?rl.Font = null,
+    px: c_int = 0,
+
+    fn get(s: *Sized, px: f32) rl.Font {
+        const want: c_int = @intFromFloat(std.math.clamp(@ceil(px), 64, 420));
+
+        if (s.font) |f| {
+            if (s.px >= want and s.px < want * 2) return f;
+
+            rl.UnloadFont(f);
+        }
+
+        s.font = load(s.data, want, s.set);
+        s.px = want;
+
+        return s.font.?;
+    }
+
+    fn drop(s: *Sized) void {
+        if (s.font) |f| rl.UnloadFont(f);
+
+        s.font = null;
+        s.px = 0;
+    }
+};
+
+var display: Sized = .{ .data = logo_data, .set = &display_set };
+var banner: Sized = .{ .data = display_data, .set = &banner_set };
 var disc: rl.Texture2D = undefined;
 var hollow: rl.Texture2D = undefined;
 var sheet: rl.Texture2D = undefined;
@@ -300,6 +340,13 @@ fn glyph(which: Icon, p: P) f32 {
 
             return @min(@max(ring, -gap), head);
         },
+        .person => {
+            const head = circle(p, 64, 38, 25);
+            const body_shape = @max(circle(p, 64, 118, 48), p.y - 112);
+
+            return @min(head, @max(body_shape, -circle(p, 64, 38, 33)));
+        },
+        .bars => return @min(@min(box(p, 16, 70, 42, 112, 4), box(p, 51, 44, 77, 112, 4)), box(p, 86, 16, 112, 112, 4)),
         .hexagon => return poly(p, &.{ .{ 64, 10 }, .{ 113, 37 }, .{ 113, 91 }, .{ 64, 118 }, .{ 15, 91 }, .{ 15, 37 } }, 6),
     }
 }
@@ -337,6 +384,7 @@ pub fn init() void {
 
     ready = true;
     body = load(semi_data, 96, null);
+    bold = load(bold_data, 128, null);
     heavy = load(display_data, 144, null);
     disc = makeCorner(false);
     hollow = makeCorner(true);
@@ -344,25 +392,16 @@ pub fn init() void {
 }
 
 pub fn displayFont(px: f32) rl.Font {
-    const want: c_int = @intFromFloat(std.math.clamp(@ceil(px), 64, 420));
+    return display.get(px);
+}
 
-    if (display) |f| {
-        if (display_px >= want and display_px < want * 2) return f;
-
-        rl.UnloadFont(f);
-    }
-
-    display = load(logo_data, want, &display_set);
-    display_px = want;
-
-    return display.?;
+pub fn titleFont(px: f32) rl.Font {
+    return banner.get(px);
 }
 
 pub fn dropDisplay() void {
-    if (display) |f| rl.UnloadFont(f);
-
-    display = null;
-    display_px = 0;
+    display.drop();
+    banner.drop();
 }
 
 pub const View = struct {
@@ -506,6 +545,12 @@ pub fn bottomInset() f32 {
     refreshInsets();
 
     return insets[3];
+}
+
+pub fn safeInsets() [4]f32 {
+    refreshInsets();
+
+    return insets;
 }
 
 const Callback = ?*const anyopaque;
@@ -873,11 +918,15 @@ pub fn measure(font: rl.Font, str: [:0]const u8, size: f32) f32 {
 const Metrics = struct { mid: f32, cap: f32 };
 
 fn metrics(font: rl.Font) Metrics {
-    if (font.texture.id == heavy.texture.id) return .{ .mid = 0.478, .cap = 0.581 };
+    if (font.texture.id == heavy.texture.id or font.texture.id == (if (banner.font) |f| f.texture.id else 0)) return .{ .mid = 0.478, .cap = 0.581 };
 
-    if (font.texture.id == body.texture.id) return .{ .mid = 0.5417, .cap = 0.5833 };
+    if (font.texture.id == body.texture.id or font.texture.id == bold.texture.id) return .{ .mid = 0.5417, .cap = 0.5833 };
 
     return .{ .mid = 0.4716, .cap = 0.518 };
+}
+
+pub fn capRatio(font: rl.Font) f32 {
+    return metrics(font).cap;
 }
 
 pub fn capHeight(font: rl.Font, size: f32) f32 {
@@ -947,8 +996,14 @@ pub fn press(key: u32, r: rl.Rectangle) bool {
     return false;
 }
 
-pub fn button(key: u32, r: rl.Rectangle, radius: f32, tone: Tone, focused: bool, e: Reveal) Hit {
-    const u = view().u;
+pub const Feel = struct {
+    click: bool,
+    hot: bool,
+    lit: f32,
+    sunk: f32,
+};
+
+pub fn touched(key: u32, r: rl.Rectangle, focused: bool) Feel {
     const click = press(key, r);
     const over = pointer.over(r);
     const held = armed == key and over and pointer.down;
@@ -957,16 +1012,22 @@ pub fn button(key: u32, r: rl.Rectangle, radius: f32, tone: Tone, focused: bool,
     a.hot += ((if (focused) @as(f32, 1) else 0) - a.hot) * @min(1, delta * 18);
     a.press += ((if (held) @as(f32, 1) else 0) - a.press) * @min(1, delta * 34);
 
+    return .{ .click = click, .hot = over and pointer.moved, .lit = a.hot, .sunk = a.press };
+}
+
+pub fn button(key: u32, r: rl.Rectangle, radius: f32, tone: Tone, focused: bool, e: Reveal) Hit {
+    const u = view().u;
+    const feel = touched(key, r, focused);
     const base = snap(e.move(r));
-    const shrink = @round(a.press * @min(5 * u, r.height * 0.04));
+    const shrink = @round(feel.sunk * @min(5 * u, r.height * 0.04));
     const face = grow(base, -shrink);
     const ring = view().unit;
 
-    if (a.hot > 0.02) round(grow(face, ring), radius + ring, fade(tone.ring, e.a * a.hot));
+    if (feel.lit > 0.02) round(grow(face, ring), radius + ring, fade(tone.ring, e.a * feel.lit));
 
     round(face, radius, fade(tone.face, e.a));
 
-    return .{ .click = click, .hot = over and pointer.moved, .face = face };
+    return .{ .click = feel.click, .hot = feel.hot, .face = face };
 }
 
 pub fn iconTile(face: rl.Rectangle, radius: f32, tone: Tone, which: Icon, a: f32) rl.Rectangle {

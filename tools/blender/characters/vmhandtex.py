@@ -11,7 +11,7 @@ sys.path.insert(0, os.environ.get("PYLIB", os.path.expanduser("~/.cache/battle/p
 
 WORK = os.path.expanduser(os.environ.get("OUT", "~/.cache/df-patches/hands/work"))
 DEST = os.path.expanduser(os.environ.get("DEST", "~/projects/dronefire/src/client/assets/characters"))
-LOOKS = ["swat", "heavy", "desertops", "arcticops", "jungleops", "nightops"]
+LOOKS = ["swat"]
 FINGERS = ("index", "middle", "ring", "pinky", "thumb")
 GLOVE = ("palm", "index", "middle", "ring", "pinky", "thumb", "cuff")
 

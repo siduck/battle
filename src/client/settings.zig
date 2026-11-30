@@ -43,8 +43,10 @@ pub var touch_ads: f32 = 0.95;
 pub var touch_assist: f32 = 0.5;
 
 pub var player_name: [16]u8 = @splat(0);
+pub var known_name: [16]u8 = @splat(0);
+pub var known_level: u16 = 0;
 pub var character: u8 = 0;
-pub const character_count = 6;
+pub const character_count = 10;
 pub var colors: [character_count]u16 = @splat(0);
 
 pub fn outfit() u16 {
@@ -104,6 +106,19 @@ pub fn applyPreset(p: Preset) void {
         },
         .custom => {},
     }
+}
+
+pub fn level(name: []const u8) u32 {
+    return if (std.ascii.eqlIgnoreCase(std.mem.sliceTo(&known_name, 0), name)) @max(known_level, 1) else 1;
+}
+
+pub fn remember(name: []const u8, reached: u32) void {
+    if (std.ascii.eqlIgnoreCase(std.mem.sliceTo(&known_name, 0), name) and known_level == reached) return;
+
+    known_name = @splat(0);
+    @memcpy(known_name[0..@min(name.len, 12)], name[0..@min(name.len, 12)]);
+    known_level = @intCast(@min(reached, std.math.maxInt(u16)));
+    save();
 }
 
 pub fn reset() void {
@@ -182,7 +197,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [36]Field {
+fn fields() [32 + character_count]Field {
     return .{
         .{ .name = "master", .ptr = .{ .f = &master } },
         .{ .name = "sfx", .ptr = .{ .f = &sfx } },
@@ -212,14 +227,20 @@ fn fields() [36]Field {
         .{ .name = "touch_ads", .ptr = .{ .f = &touch_ads } },
         .{ .name = "touch_assist", .ptr = .{ .f = &touch_assist } },
         .{ .name = "name", .ptr = .{ .s = &player_name } },
+        .{ .name = "known_name", .ptr = .{ .s = &known_name } },
+        .{ .name = "known_level", .ptr = .{ .w = &known_level } },
         .{ .name = "tuning", .ptr = .{ .u = &tuning } },
         .{ .name = "character", .ptr = .{ .u = &character } },
         .{ .name = "colors_swat", .ptr = .{ .w = &colors[0] } },
-        .{ .name = "colors_heavy", .ptr = .{ .w = &colors[1] } },
-        .{ .name = "colors_desertops", .ptr = .{ .w = &colors[2] } },
-        .{ .name = "colors_arcticops", .ptr = .{ .w = &colors[3] } },
-        .{ .name = "colors_jungleops", .ptr = .{ .w = &colors[4] } },
-        .{ .name = "colors_nightops", .ptr = .{ .w = &colors[5] } },
+        .{ .name = "colors_volt", .ptr = .{ .w = &colors[1] } },
+        .{ .name = "colors_shade", .ptr = .{ .w = &colors[2] } },
+        .{ .name = "colors_vagrant", .ptr = .{ .w = &colors[3] } },
+        .{ .name = "colors_block", .ptr = .{ .w = &colors[4] } },
+        .{ .name = "colors_ace", .ptr = .{ .w = &colors[5] } },
+        .{ .name = "colors_apex", .ptr = .{ .w = &colors[6] } },
+        .{ .name = "colors_relay", .ptr = .{ .w = &colors[7] } },
+        .{ .name = "colors_warden", .ptr = .{ .w = &colors[8] } },
+        .{ .name = "colors_moss", .ptr = .{ .w = &colors[9] } },
     };
 }
 

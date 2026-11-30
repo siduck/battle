@@ -8,6 +8,7 @@ const menu = @import("menu.zig");
 const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
 const icons_mod = @import("icons.zig");
+const kit = @import("kit.zig");
 
 const weapons = shared.weapons;
 const Game = game_mod.Game;
@@ -23,6 +24,7 @@ fn shadowLine(a: rl.Vector2, b: rl.Vector2, thick: f32, color: rl.Color) void {
 }
 
 pub var asking = false;
+pub var left_edge: ?f32 = null;
 
 pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool, pad: bool) void {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
@@ -35,6 +37,7 @@ pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool
     if (g.hurt_flash > 0) hurt(g, w, h, u, cx, cy);
 
     font_ref = font;
+    left_edge = null;
 
     const in_air = @import("air.zig").flying();
     const at_wheel = @import("driving.zig").driver();
@@ -49,28 +52,25 @@ pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool
         if (!in_air and !at_wheel) inventory(g, font, icons, u, w, h, &buf);
     }
 
-    if (!game_mod.online) topBar(g, font, u, w, &buf);
     feed(g, font, u, w, &buf);
     eliminated(g, u, cx, cy, &buf);
     banner(g, font, u, cx, h, &buf);
     prompt(g, font, u, cx, cy, pad, &buf);
 
+    if (!playing) pause(pad);
+    if (!game_mod.online and !menu.showing) topBar(g, u, w, &buf);
+
     if (settings.show_fps) {
         const n = rl.GetFPS();
-        const fps = print(&buf, "{d} FPS", .{n});
-        const size = 15 * u;
-        const tw = ui.capsWidth(font, fps, size);
-        const anchor = touch.besidePause(w, h);
-        const px = if (touch.shown) anchor.x else 20 * u;
-        const py = if (touch.shown) anchor.y - 15 * u else 20 * u;
         const dot: rl.Color = if (n >= 55) ui.rgba(96, 214, 120, 255) else if (n >= 30) ui.rgba(255, 196, 90, 255) else ui.red;
+        const cells = [_]kit.Cell{.{ .text = print(&buf, "{d} FPS", .{n}), .dot = dot }};
+        const anchor = touch.besidePause(w, h);
+        const aside = if (theme.view().touch) left_edge else null;
+        const px = aside orelse if (touch.shown) anchor.x else 20 * u;
+        const py = if (aside != null) theme.view().top else if (touch.shown) anchor.y - 17 * u else 22 * u;
 
-        rl.DrawRectangleRounded(.{ .x = px, .y = py, .width = tw + 40 * u, .height = 30 * u }, 1, 12, ui.fade(ui.ink, 0.72));
-        rl.DrawCircleV(.{ .x = px + 15 * u, .y = py + 15 * u }, 4.5 * u, dot);
-        ui.caps(font, fps, px + 27 * u, py + 15 * u - size / 2, size, ui.white);
+        kit.infoBar(@round(px), @round(py), u, &cells);
     }
-
-    if (!playing) pause(pad);
 }
 
 fn hurt(g: Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
@@ -559,41 +559,25 @@ fn ammo(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
     rl.DrawCircleV(v2(right - nw - 9 * u, base - 74 * u + nsize * 0.55), 3.5 * u, rc);
 }
 
-fn topBar(g: Game, font: rl.Font, u: f32, w: f32, buf: []u8) void {
+fn topBar(g: Game, u: f32, w: f32, buf: []u8) void {
     const left = g.to_spawn + @as(u32, @intCast(g.bots.countActive()));
-    const size = 15 * u;
-    const y = 22 * u;
+    const y = @round(22 * u);
 
     if (g.wave == 0) {
-        const line: [:0]const u8 = "GET READY";
-        const tw = ui.capsWidth(font, line, size);
-        const pw = tw + 36 * u;
+        const cells = [_]kit.Cell{.{ .text = "GET READY" }};
 
-        ui.card(w / 2 - pw / 2, y, pw, 34 * u, 0.9);
-        ui.caps(font, line, w / 2 - tw / 2, y + 9 * u, size, ui.white);
+        kit.infoBar(@round(w / 2 - kit.infoWidth(u, &cells) / 2), y, u, &cells);
 
         return;
     }
 
-    const wave = print(buf[0..32], "WAVE {d}", .{g.wave});
-    const rest = print(buf[32..64], "{d} LEFT", .{left});
-    const pts = print(buf[64..96], "{d} PTS", .{g.score});
-    const ww = ui.capsWidth(font, wave, size);
-    const rw = ui.capsWidth(font, rest, size);
-    const pw = ui.capsWidth(font, pts, size);
-    const gap = 26 * u;
-    const total = ww + rw + pw + gap * 2 + 40 * u;
-    var x = w / 2 - total / 2;
+    const cells = [_]kit.Cell{
+        .{ .text = print(buf[0..32], "WAVE {d}", .{g.wave}) },
+        .{ .text = print(buf[32..64], "{d} LEFT", .{left}) },
+        .{ .text = print(buf[64..96], "{d} PTS", .{g.score}), .color = kit.muted },
+    };
 
-    ui.card(x, y, total, 34 * u, 0.9);
-    x += 20 * u;
-    ui.caps(font, wave, x, y + 9 * u, size, ui.accent);
-    x += ww + gap;
-    rl.DrawRectangleRec(.{ .x = x - gap / 2, .y = y + 10 * u, .width = 1, .height = 14 * u }, ui.fade(ui.white, 0.25));
-    ui.caps(font, rest, x, y + 9 * u, size, ui.white);
-    x += rw + gap;
-    rl.DrawRectangleRec(.{ .x = x - gap / 2, .y = y + 10 * u, .width = 1, .height = 14 * u }, ui.fade(ui.white, 0.25));
-    ui.caps(font, pts, x, y + 9 * u, size, ui.fade(ui.white, 0.75));
+    kit.infoBar(@round(w / 2 - kit.infoWidth(u, &cells) / 2), y, u, &cells);
 }
 
 fn feed(g: Game, font: rl.Font, u: f32, w: f32, buf: []u8) void {
@@ -781,13 +765,14 @@ pub fn interact(font: rl.Font, u: f32, cx: f32, y: f32, key: [:0]const u8, verb:
 }
 
 fn pause(pad: bool) void {
-    const v = theme.view();
-    const buttons = menu.pauseSlot(0);
-    const touching = v.touch and !pad;
-    const top = v.top;
-    const bottom = buttons.y - v.sp(24);
+    if (menu.showing) return;
 
-    theme.scrim(0.66);
+    const v = theme.view();
+    const l = menu.pauseLayout();
+    const touching = v.touch and !pad;
+
+    left_edge = l.panel.x + l.panel.width + v.sp(32);
+    kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, kit.navy, 0.66);
 
     if (asking) return;
 
@@ -810,55 +795,43 @@ fn pause(pad: bool) void {
         .{ .k = "Down", .a = "Throw gun" }, .{ .k = "L3", .a = "Sprint" },
         .{ .k = "Back", .a = "Scores" },
     };
-    const binds: []const Bind = if (pad) &controller else &keyboard;
-    const cols: usize = if (binds.len > 12) 4 else 3;
-    const rows: f32 = @floatFromInt((binds.len + cols - 1) / cols);
-    const size = v.fs(96);
-    const how_size = v.fs(26);
-    const tcap = theme.capHeight(theme.heavy, size);
-    const hcap = theme.capHeight(theme.body, how_size);
-    const resume_h = v.up(v.tap(88));
-    const pad_in = v.sp(32);
-    const key_h = v.sp(36);
-    const row_h = key_h + v.sp(12);
-    const card_h = if (touching) 0 else pad_in * 2 + rows * row_h - v.sp(12);
-    const head_h = tcap + v.sp(16) + hcap;
-    const total = head_h + v.sp(32) + resume_h + (if (touching) 0 else v.sp(32) + card_h);
-    const y = top + v.down(@max(0, (bottom - top - total) / 2));
     const how: [:0]const u8 = if (pad) "Press Start to play" else if (touching) "Tap anywhere to play" else "Click anywhere to play";
+    const x = l.play.x;
 
-    theme.center(theme.heavy, "PAUSED", v.cx(), y + tcap / 2, size, theme.cream);
-    theme.center(theme.body, how, v.cx(), y + tcap + v.sp(16) + hcap / 2, how_size, theme.mist);
-
-    var at = y + head_h + v.sp(32);
-    const bw = v.down(@min(v.sp(456), v.width()));
-    const play: rl.Rectangle = .{ .x = @round(v.cx() - bw / 2), .y = at, .width = bw, .height = resume_h };
-
-    _ = theme.action(theme.tag("resume", 0), play, theme.tones.coral_tone, rl.CheckCollisionPointRec(rl.GetMousePosition(), play), .{}, .play, "RESUME", "", v.fs(52));
+    kit.fill(l.panel, kit.navy, 0.96);
+    kit.fill(.{ .x = l.panel.x, .y = l.panel.y, .width = l.edge, .height = l.panel.height }, kit.red, 1);
+    theme.write(theme.heavy, "PAUSED", x, l.title, theme.fit(theme.heavy, "PAUSED", l.title_size, l.play.width), kit.cream);
+    theme.write(theme.body, how, x, l.how, theme.fit(theme.body, how, l.how_size, l.play.width), kit.muted);
+    menu.drawResume();
 
     if (touching) return;
 
-    at += resume_h + v.sp(32);
-
-    const pw = v.down(@min(v.sp(928), v.width()));
-    const cw = v.down((pw - pad_in * 2) / @as(f32, @floatFromInt(cols)));
-    const card: rl.Rectangle = .{ .x = @round(v.cx() - pw / 2), .y = at, .width = pw, .height = card_h };
+    const binds: []const Bind = if (pad) &controller else &keyboard;
+    const cols: usize = 3;
+    const rows: f32 = @floatFromInt((binds.len + cols - 1) / cols);
+    const inset = v.sp(32);
+    const key_h = v.sp(40);
+    const between = v.sp(24);
+    const from = left_edge.?;
+    const wide = v.down(@min(v.sp(920), v.right - from));
+    const high = inset * 2 + rows * key_h + (rows - 1) * between;
+    const card: rl.Rectangle = .{ .x = @round(from + (v.right - from - wide) / 2), .y = @round(v.top + (v.height() - high) / 2), .width = wide, .height = high };
+    const column = v.down((card.width - inset * 2) / @as(f32, @floatFromInt(cols)));
     const ks = v.fs(22);
-    const as = v.fs(26);
+    var kw = v.sp(72);
 
-    theme.panel(card, v.sp(24), theme.surface, 1);
+    for (binds) |b| kw = @max(kw, v.up(theme.measure(theme.heavy, b.k, ks)) + v.sp(24));
+
+    kit.fill(card, kit.navy, 0.96);
 
     for (binds, 0..) |b, i| {
-        const col: f32 = @floatFromInt(i % cols);
-        const row: f32 = @floatFromInt(i / cols);
-        const bx = card.x + pad_in + col * cw;
-        const ky = card.y + pad_in + row * row_h;
-        const kw = @max(key_h, v.up(theme.measure(theme.heavy, b.k, ks)) + v.sp(24));
-        const mid = ky + key_h / 2;
+        const bx = card.x + inset + column * @as(f32, @floatFromInt(i % cols));
+        const by = card.y + inset + (key_h + between) * @as(f32, @floatFromInt(i / cols));
+        const mid = by + key_h / 2;
 
-        theme.round(.{ .x = bx, .y = ky, .width = kw, .height = key_h }, v.sp(8), theme.raised);
-        theme.center(theme.heavy, b.k, bx + kw / 2, mid, ks, theme.cream);
-        theme.write(theme.body, b.a, bx + kw + v.sp(12), mid, theme.fit(theme.body, b.a, as, cw - kw - v.sp(24)), theme.cream);
+        kit.fill(.{ .x = bx, .y = by, .width = kw, .height = key_h }, kit.raised, 1);
+        theme.center(theme.heavy, b.k, bx + kw / 2, mid, ks, kit.cream);
+        theme.write(theme.body, b.a, bx + kw + v.sp(16), mid, theme.fit(theme.body, b.a, v.fs(26), column - kw - v.sp(24)), kit.cream);
     }
 }
 

@@ -138,6 +138,8 @@ fn process(ctx: *Ctx, rel: []const u8) !void {
 
     if (ctx.platform == .android and std.mem.endsWith(u8, rel, ".png") and hasEtc(ctx, rel)) return;
 
+    if (ctx.platform == .android and std.mem.startsWith(u8, rel, "ui/menu/") and std.mem.endsWith(u8, rel, ".jpg") and hasEtc(ctx, rel)) return;
+
     const data = try ctx.src.readFileAlloc(ctx.io, rel, gpa, .unlimited);
 
     defer gpa.free(data);

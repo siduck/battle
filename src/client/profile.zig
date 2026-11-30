@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
 const net = @import("net.zig");
+const settings = @import("settings.zig");
 
 const wire = shared.net;
 const login = shared.login;
@@ -163,6 +164,7 @@ pub fn claim(kind: wire.Kind, packet: wire.Reader) bool {
             if (!r.ok) return true;
 
             card = next;
+            settings.remember(wire.nameSlice(&card.name), shared.profile.progress(card.totals.xp()).level);
             state = .ready;
             got_at = rl.GetTime();
 

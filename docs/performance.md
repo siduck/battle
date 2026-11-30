@@ -57,7 +57,15 @@ The simplified guns have no texture, so painted details (stripes, small decals) 
 
 ## Soldiers
 
-Soldiers wear one of six operators (`soldier.looks`: swat, heavy, desertops, arcticops, jungleops, nightops). Each is one skinned mesh with one material, so each soldier is still one draw. All six share the old soldier's skeleton, so the animations load once from `characters/soldier.glb` and drive every operator.
+Soldiers wear one of ten operators from `soldier.looks`: swat, volt, shade, vagrant, block, ace, apex, relay, warden, moss. Each is one skinned mesh with one material, so each soldier is still one draw. Every operator shares the old soldier's skeleton, so the animations load once from `characters/soldier.glb` and drive all of them.
+
+To add an operator (the loaded mask in `soldier.Rig` holds up to 16):
+
+1. Put its files from the table below, plus `vmhands_<name>.jpg` and `.etc`, in `src/client/assets/characters/`.
+2. Raise `settings.character_count` and add a `colors_<name>` line in `settings.fields`.
+3. Add its file name and title to `soldier.looks` and `soldier.look_names`, and its theatre to `profileview.theatres`. The build fails until all of them match the count.
+
+Append new operators at the end: players and servers send the index. An index the game does not know is drawn as the first operator.
 
 | File | What |
 |---|---|
@@ -67,7 +75,9 @@ Soldiers wear one of six operators (`soldier.looks`: swat, heavy, desertops, arc
 | `characters/<name>.mask.png`, `.mask.etc` | part mask for player colours: R uniform, G gear, B gloves and boots |
 | `characters/<name>.parts` | the mean brightness of each masked part (three floats) |
 
-`tools/charpack.py` makes all of these from the approved files in `~/.cache/df-patches/realchar` (the part mask comes from `parts.json` in each work folder, written by `tools/blender/characters/partuv.py` from `baked.blend`). Rerun it when a character is replaced.
+SWAT comes from `tools/blender/characters/swat3_build.py` (mesh and LODs), then `swat_ao.py` (occlusion bake) and `swat3_paint.py` (textures, mask, first-person hands). `swat3_head.py` sets how far the head floats above the collar. The other nine each have `<name>_build.py` and `<name>_paint.py` there and are built with `tools/blender/characters/opbuild.sh <name>`, then installed with `opbuild.sh <name> install`.
+
+`tools/charpack.py` makes the same files for a character built by the older `realchar` recipes: add a `(name, source, work)` line to its `CHARACTERS` list (the part mask comes from `parts.json` in each work folder, written by `tools/blender/characters/partuv.py` from `baked.blend`).
 
 Which LOD a soldier uses depends on its height on screen (`gfx.pixelSize`), like the guns:
 
@@ -79,7 +89,7 @@ Which LOD a soldier uses depends on its height on screen (`gfx.pixelSize`), like
 
 A soldier keeps its LOD until the size moves 15% past the threshold (`soldier.hysteresis`), and at most four soldiers use LOD0 at once (`near_cap`). The shadow pass always uses LOD2. Riders in vehicles use LOD0 above 56 px and LOD1 below. Every LOD is drawn once off screen on the first frame of a match, so no first-use upload lands mid-fight.
 
-Player colours tint the masked parts in the soldier shader (`lit_fs_tint`): only soldiers with custom colours set the `tinted` uniform, which adds one texture tap for their pixels. Bots keep their default look.
+Player colours tint the masked parts in the soldier shader (`lit_fs_tint`): only soldiers with custom colours set the `tinted` uniform, which adds one texture tap for their pixels. Bots cycle through the default look and the few outfits in `soldier.bot_colors`.
 
 Testing on Android, no rebuild:
 
@@ -99,6 +109,22 @@ A21s, 16-bot match, one APK, alternated in one session (Nov 30 2026). `old` is `
 | Alpine | 50.25, 57.09 (hitches) | 59.94 (51.2), 59.92 (53.5) | 54.41 (hitch), 59.92 (53.3) | 131k / 126k | 88.0 / 89.8 MB | 6.1 / 6.35 s |
 
 The Alpine runs with 80 to 160 ms frames happened with the old soldiers too, so they are not the operators. Draw calls are the same (one per soldier).
+
+A21s, Suburb (japan) benchmark, one operator against ten, two APKs alternated three times each in one session (Dec 1 2026). The 16 bots cycle through the loaded operators:
+
+| | SWAT only | Ten operators |
+|---|---|---|
+| Full match FPS | 59.95, 59.95, 59.95 | 59.95, 59.99, 59.85 |
+| Full match 1% low | 43.5, 46.6, 44.4 | 44.7, 45.4, 44.7 |
+| Walk-through FPS | 59.94, 59.94, 59.94 | 59.94, 59.41, 59.93 |
+| Walk-through 1% low | 49.0, 49.5, 54.6 | 47.5, 32.3 (one 41 ms frame), 53.3 |
+| Soldier CPU per frame | 0.72 to 0.78 ms | 0.89 to 0.93 ms |
+| Draws | 85 | 85 |
+| PSS | 93.6 MB | 96.4 MB |
+| Load | 5.25 s | 5.65 s |
+| APK | 74.7 MB | 86.3 MB |
+
+The A21s reports no graphics memory, so PSS leaves out the extra operator textures and meshes (about 2 MB per operator going by file sizes, not measured).
 
 ## Numbers (Samsung A21s, full match with 16 bots, Nov 29 2026)
 

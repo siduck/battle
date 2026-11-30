@@ -6,6 +6,8 @@ const info = @import("build_info");
 const assets = @import("assets.zig");
 const settings = @import("settings.zig");
 const theme = @import("theme.zig");
+const kit = @import("kit.zig");
+const pads = @import("pads.zig");
 const game_mod = @import("game.zig");
 
 const Game = game_mod.Game;
@@ -584,14 +586,13 @@ fn write() void {
 }
 
 fn cancelRect(v: theme.View) rl.Rectangle {
-    const w = 220 * v.u;
+    const w = v.sp(220);
 
-    return .{ .x = v.right - w, .y = v.top, .width = w, .height = v.tap(56) };
+    return .{ .x = v.right - w, .y = v.top, .width = w, .height = v.up(v.tap(56)) };
 }
 
 pub fn overlay() void {
     const v = theme.view();
-    const u = v.u;
     const r = cancelRect(v);
     var buf: [96]u8 = undefined;
     var total: u32 = 0;
@@ -606,24 +607,24 @@ pub fn overlay() void {
     }
 
     const label = std.fmt.bufPrintSentinel(&buf, "BENCHMARK {d}/{d}  {s}{s}", .{ at, total, list[@min(state.next, list.len - 1)].name, if (crowded()) "  FULL MATCH" else "" }, 0) catch "BENCHMARK";
-    const size = 30 * u;
-    const w = theme.measure(theme.heavy, label, size) + 40 * u;
+    const size = v.fs(24);
+    const w = @round(theme.measure(theme.heavy, label, size)) + v.sp(48);
+    const h = v.sp(48);
+    const y = v.top + v.sp(52);
 
-    theme.round(.{ .x = v.cx() - w / 2, .y = v.top + 52 * u, .width = w, .height = 40 * u }, 12 * u, theme.fade(theme.night, 0.7));
-    theme.center(theme.heavy, label, v.cx(), v.top + 72 * u, size, theme.cream);
+    kit.fill(.{ .x = v.cx() - w / 2, .y = y, .width = w, .height = h }, kit.navy, 0.9);
+    theme.center(theme.heavy, label, v.cx(), y + h / 2, size, kit.cream);
 
-    const b = theme.button(theme.tag("benchcancel", 0), r, 18 * u, theme.tones.coral_tone, false, .{});
+    const click = kit.button(theme.tag("benchcancel", 0), r, "CANCEL", .{ .primary = true, .size = v.fs(28) }, 1);
 
-    theme.center(theme.heavy, "CANCEL", b.face.x + b.face.width / 2, b.face.y + b.face.height / 2, 32 * u, theme.cream);
-
-    if (b.click or rl.IsKeyPressed(rl.KEY_BACK) or rl.IsKeyPressed(rl.KEY_ESCAPE)) cancel();
+    if (click or rl.IsKeyPressed(rl.KEY_BACK) or rl.IsKeyPressed(rl.KEY_ESCAPE)) cancel();
 }
 
 pub fn results() void {
     const v = theme.view();
     const panel: rl.Rectangle = .{ .x = v.left, .y = v.top, .width = v.width(), .height = v.height() };
     const pad = v.sp(32);
-    const title_size = v.fs(44);
+    const title_size = v.fs(40);
     const sub_size = v.fs(22);
     const label_size = v.fs(22);
     const tcap = theme.capHeight(theme.heavy, title_size);
@@ -636,18 +637,18 @@ pub fn results() void {
     const body_top = label_cy + lcap / 2 + v.sp(12);
     const close_h = v.up(v.tap(64));
     const close_y = panel.y + panel.height - pad - close_h;
-    const body: rl.Rectangle = .{ .x = panel.x + v.sp(16), .y = body_top, .width = panel.width - v.sp(32), .height = close_y - v.sp(24) - body_top };
+    const body: rl.Rectangle = .{ .x = panel.x + pad, .y = body_top, .width = panel.width - pad * 2, .height = close_y - v.sp(24) - body_top };
     const columns = [_][:0]const u8{ "Map", "FPS", "1% low", "Worst", "CPU", "GPU", "16 bots", "Sim", "Tris", "Draws", "MB", "Load" };
 
-    theme.scrim(0.7);
-    theme.panel(panel, v.sp(32), theme.surface, 1);
-    theme.write(theme.heavy, "BENCHMARK RESULTS", panel.x + pad, title_cy, title_size, theme.cream);
+    kit.shade(1);
+    kit.dialog(panel, 1);
+    theme.write(theme.heavy, "BENCHMARK RESULTS", panel.x + pad, title_cy, title_size, kit.cream);
 
     var info_buf: [200]u8 = undefined;
     var prop: [92]u8 = @splat(0);
     const sub = std.fmt.bufPrintSentinel(&info_buf, "{s}   {s}   {d}x{d} @ {d:.0} Hz   scale {d:.2}   {s}", .{ model(&prop), renderer(), rl.GetScreenWidth(), rl.GetScreenHeight(), refresh(), scale, info.commit }, 0) catch "";
 
-    theme.write(theme.body, sub, panel.x + pad, sub_cy, theme.fit(theme.body, sub, sub_size, panel.width - pad * 2), theme.mist);
+    theme.write(theme.body, sub, panel.x + pad, sub_cy, theme.fit(theme.body, sub, sub_size, panel.width - pad * 2), kit.muted);
 
     const first = v.down(body.width * 0.18);
     const cell = v.down((body.width - first) / @as(f32, @floatFromInt(columns.len - 1)));
@@ -655,7 +656,7 @@ pub fn results() void {
     for (columns, 0..) |c, i| {
         const x = body.x + (if (i == 0) v.sp(16) else first + @as(f32, @floatFromInt(i - 1)) * cell);
 
-        theme.write(theme.heavy, c, x, label_cy, label_size, theme.teal);
+        theme.write(theme.heavy, c, x, label_cy, label_size, kit.muted);
     }
 
     var rows: u32 = 0;
@@ -722,14 +723,12 @@ pub fn results() void {
 
     const bw = v.sp(232);
     const close: rl.Rectangle = .{ .x = panel.x + panel.width - pad - bw, .y = close_y, .width = bw, .height = close_h };
-    const b = theme.button(theme.tag("benchclose", 0), close, v.sp(16), theme.tones.coral_tone, false, .{});
-
-    theme.center(theme.heavy, "CLOSE", b.face.x + b.face.width / 2, b.face.y + b.face.height / 2, v.fs(32), theme.cream);
+    const click = kit.button(theme.tag("benchclose", 0), close, "CLOSE", .{ .primary = true, .size = v.fs(28), .radius = kit.soft(v) }, 1);
 
     var file_buf: [360]u8 = undefined;
     const saved = std.fmt.bufPrintSentinel(&file_buf, "Saved to {s}", .{std.mem.sliceTo(&json_path, 0)}, 0) catch "";
 
-    theme.write(theme.body, saved, panel.x + pad, close.y + close.height / 2, theme.fit(theme.body, saved, v.fs(22), close.x - panel.x - pad * 2), theme.mist);
+    theme.write(theme.body, saved, panel.x + pad, close.y + close.height / 2, theme.fit(theme.body, saved, v.fs(22), close.x - panel.x - pad * 2), kit.muted);
 
     shown += 1;
 
@@ -738,7 +737,9 @@ pub fn results() void {
         std.c.exit(0);
     }
 
-    if (b.click or rl.IsKeyPressed(rl.KEY_BACK) or rl.IsKeyPressed(rl.KEY_ESCAPE)) cancel();
+    const dismissed = if (pads.find()) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) else false;
+
+    if (click or dismissed or rl.IsKeyPressed(rl.KEY_BACK) or rl.IsKeyPressed(rl.KEY_ESCAPE)) cancel();
 }
 
 fn drawRow(body: rl.Rectangle, y: f32, first: f32, cell: f32, name: [:0]const u8, run: Stats, full: Stats, mem: f32, load: f32, total: bool) void {
@@ -746,8 +747,8 @@ fn drawRow(body: rl.Rectangle, y: f32, first: f32, cell: f32, name: [:0]const u8
     const face = v.sp(40);
     const mid = y + face / 2;
 
-    theme.round(.{ .x = body.x, .y = y, .width = body.width, .height = face }, v.sp(12), if (total) theme.lifted else theme.raised);
-    theme.write(theme.heavy, name, body.x + v.sp(16), mid, theme.fit(theme.heavy, name, v.fs(24), first - v.sp(24)), theme.cream);
+    kit.fill(.{ .x = body.x, .y = y, .width = body.width, .height = face }, if (total) kit.line else kit.slab, 1);
+    theme.write(theme.heavy, name, body.x + v.sp(16), mid, theme.fit(theme.heavy, name, v.fs(22), first - v.sp(24)), kit.cream);
 
     const values = [_]f32{ run.fps, run.low, run.worst, run.cpu, run.gpu, full.fps, full.sim, run.tris / 1000, run.draws, mem, load };
 
@@ -755,7 +756,7 @@ fn drawRow(body: rl.Rectangle, y: f32, first: f32, cell: f32, name: [:0]const u8
         var buf: [24]u8 = undefined;
         const text = if (value < 0) "-" else if (i == 7) std.fmt.bufPrintSentinel(&buf, "{d:.0}k", .{value}, 0) catch "" else if (i == 8 or i == 9 or i == 2) std.fmt.bufPrintSentinel(&buf, "{d:.0}", .{value}, 0) catch "" else std.fmt.bufPrintSentinel(&buf, "{d:.1}", .{value}, 0) catch "";
 
-        theme.write(theme.body, text, body.x + first + @as(f32, @floatFromInt(i)) * cell, mid, v.fs(24), theme.cream);
+        theme.write(theme.body, text, body.x + first + @as(f32, @floatFromInt(i)) * cell, mid, v.fs(24), kit.cream);
     }
 }
 

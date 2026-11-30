@@ -10,14 +10,7 @@ import etcpak
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-CHARACTERS = [
-    ("swat", "swat_v2", "work_swat2"),
-    ("heavy", "heavy", "work_heavy"),
-    ("desertops", "desertops", "work_desertops"),
-    ("arcticops", "arcticops", "work_arctic"),
-    ("jungleops", "jungleops", "work_jungleops"),
-    ("nightops", "nightops", "work_nightops"),
-]
+CHARACTERS = []
 
 MASK_SIZE = 512
 

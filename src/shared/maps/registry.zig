@@ -1,6 +1,6 @@
 const terrain = @import("../terrain.zig");
 const props = @import("../props.zig");
-const api = @import("api.zig");
+pub const api = @import("api.zig");
 
 pub const Def = api.Def;
 pub const default_cars = api.default_cars;
@@ -34,8 +34,10 @@ pub fn get(m: terrain.Map) ?*const Def {
     }
 }
 
+pub var stage: ?*const Def = null;
+
 pub fn current() ?*const Def {
-    return get(terrain.current);
+    return stage orelse get(terrain.current);
 }
 
 pub fn activate() void {

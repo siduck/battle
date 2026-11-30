@@ -10,6 +10,8 @@ const theme = @import("theme.zig");
 const mesh = @import("mesh.zig");
 const game = @import("main.zig");
 const menustage = @import("menustage.zig");
+const plate = @import("plate.zig");
+const homeview = @import("homeview.zig");
 
 const Map = shared.terrain.Map;
 const Vec3 = shared.math.Vec3;
@@ -119,7 +121,12 @@ pub fn step() void {
 
 pub fn draw(dt: f32) void {
     wait -= dt;
-    rl.ClearBackground(menustage.backdrop);
+    rl.ClearBackground(if (menustage.visible) menustage.studio_color else menustage.backdrop);
+
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+
+    if (menustage.scenic) plate.draw(menustage.scene(w, h), 1);
 
     if (@backingInt(stage) < @backingInt(Stage.props)) return;
 
@@ -130,7 +137,11 @@ pub fn draw(dt: f32) void {
     if (shown < 0.8) {
         const left = 1 - shown / 0.8;
 
-        rl.DrawRectangle(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), theme.fade(menustage.backdrop, left * left));
+        if (menustage.scenic) {
+            plate.draw(menustage.scene(w, h), left * left);
+        } else {
+            rl.DrawRectangle(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), theme.fade(menustage.studio_color, left * left));
+        }
     }
 }
 
@@ -159,6 +170,8 @@ fn join() void {
 }
 
 pub fn finish() ?gfx.Renderer {
+    plate.unload();
+
     if (stage == .idle) return null;
 
     const reached = @backingInt(stage);

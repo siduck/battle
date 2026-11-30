@@ -5,6 +5,7 @@ const shared = @import("shared");
 const theme = @import("theme.zig");
 const mips = @import("mips.zig");
 const backdrop = @import("backdrop.zig");
+const kit = @import("kit.zig");
 
 const Map = shared.terrain.Map;
 
@@ -93,7 +94,7 @@ pub fn picture(m: Map, r: rl.Rectangle, radius: f32, frame: rl.Color, tint: rl.C
 
         rl.DrawTexturePro(tex, src, r, .{ .x = 0, .y = 0 }, 0, theme.fade(tint, a));
     } else {
-        rl.DrawRectangleRec(r, theme.fade(theme.teal, a));
+        rl.DrawRectangleRec(r, theme.fade(kit.raised, a));
     }
 
     theme.notch(r, radius, theme.fade(frame, a));
@@ -168,19 +169,20 @@ pub fn pick() ?Map {
 
         backdrop.open(dt);
         theme.enterScene(theme.tag("maps", 0));
-        theme.dim(0.6);
+        kit.page(1);
 
         const v = theme.view();
-        const gap = v.sp(16);
-        const inset = v.sp(8);
-        const name_size = v.fs(30);
-        const note_size = v.fs(21);
+        const gap = kit.gap(v);
+        const edge = kit.stroke(v);
+        const inset = v.sp(12);
+        const name_size = v.fs(26);
+        const note_size = v.fs(20);
         const name_cap = theme.capHeight(theme.heavy, name_size);
         const note_cap = theme.capHeight(theme.body, note_size);
-        const text_h = v.sp(16) + name_cap + v.sp(12) + note_cap + v.sp(16);
-        const top = theme.bodyTop(v);
+        const text_h = inset + name_cap + inset + note_cap + inset;
+        const top = kit.bodyTop(v);
         const avail_w = v.width();
-        const avail_h = theme.bodyBottom(v) - top;
+        const avail_h = kit.bodyBottom(v) - top;
         var cols: usize = 3;
         var cw: f32 = 0;
         var ch: f32 = 0;
@@ -192,11 +194,11 @@ pub fn pick() ?Map {
             const tr: f32 = @floatFromInt((entries.len + try_cols - 1) / try_cols);
             const w = v.down((avail_w - gap * (tc - 1)) / tc);
             const h = v.down((avail_h - gap * (tr - 1)) / tr);
-            const image_h = h - inset - text_h;
+            const image_h = h - edge - text_h;
 
             if (image_h < v.sp(48)) continue;
 
-            const score = @abs(@log((w - inset * 2) / image_h / 2));
+            const score = @abs(@log((w - edge * 2) / image_h / 2));
 
             if (score < best) {
                 best = score;
@@ -216,9 +218,8 @@ pub fn pick() ?Map {
         const gx = @round(v.cx() - (cw * fc + gap * (fc - 1)) / 2);
         const grid_h = ch * @as(f32, @floatFromInt(rows)) + gap * @as(f32, @floatFromInt(rows - 1));
         const gy = top + v.down((avail_h - grid_h) / 2);
-        const radius = v.sp(16);
 
-        if (theme.header("CHOOSE A MAP", "")) back = true;
+        if (kit.header("CHOOSE A MAP", "")) back = true;
 
         for (entries, 0..) |e, i| {
             const row = i / cols;
@@ -228,36 +229,36 @@ pub fn pick() ?Map {
             const rowf: f32 = @floatFromInt(row);
             const r: rl.Rectangle = .{ .x = gx + shift_x + (cw + gap) * col, .y = gy + (ch + gap) * rowf, .width = cw, .height = ch };
             const in = theme.reveal(1 + (col + rowf) * 0.8);
-            const b = theme.button(theme.tag("map", i), r, radius, theme.tones.cream_tone, i == sel, in);
+            const f = in.move(r);
 
-            if (b.hot) sel = i;
+            if (theme.pointer.moved and theme.pointer.over(f)) sel = i;
 
-            if (b.click) {
+            if (theme.press(theme.tag("map", i), f)) {
                 sel = i;
                 choose = true;
             }
 
-            const f = b.face;
-            const image: rl.Rectangle = .{ .x = f.x + inset, .y = f.y + inset, .width = f.width - inset * 2, .height = f.height - inset - text_h };
-            const tx = image.x + v.sp(8);
-            const name_cy = image.y + image.height + v.sp(16) + name_cap / 2;
-            const note_cy = name_cy + name_cap / 2 + v.sp(12) + note_cap / 2;
-            const text_w = image.width - v.sp(16);
+            const image: rl.Rectangle = .{ .x = f.x + edge, .y = f.y + edge, .width = f.width - edge * 2, .height = f.height - edge - text_h };
+            const tx = f.x + inset;
+            const name_cy = image.y + image.height + inset + name_cap / 2;
+            const note_cy = name_cy + name_cap / 2 + inset + note_cap / 2;
+            const text_w = f.width - inset * 2;
 
-            picture(e.map, image, radius - inset, theme.raised, rl.WHITE, in.a);
-            theme.write(theme.heavy, e.name, tx, name_cy, theme.fit(theme.heavy, e.name, name_size, text_w), theme.fade(theme.cream, in.a));
-            theme.write(theme.body, e.note, tx, note_cy, theme.fit(theme.body, e.note, note_size, text_w), theme.fade(theme.mist, in.a));
+            kit.row(f, if (i == sel) .selected else .normal, in.a);
+            picture(e.map, image, 0, kit.slab, rl.WHITE, in.a);
+            theme.write(theme.heavy, e.name, tx, name_cy, theme.fit(theme.heavy, e.name, name_size, text_w), theme.fade(kit.cream, in.a));
+            theme.write(theme.body, e.note, tx, note_cy, theme.fit(theme.body, e.note, note_size, text_w), theme.fade(kit.muted, in.a));
 
             if (i == sel) {
-                const badge_s = v.sp(48);
-                const badge: rl.Rectangle = .{ .x = image.x + image.width - badge_s - v.sp(12), .y = image.y + image.height - badge_s - v.sp(12), .width = badge_s, .height = badge_s };
+                const badge_s = @min(v.sp(48), image.height);
+                const badge: rl.Rectangle = .{ .x = image.x + image.width - badge_s - v.sp(8), .y = image.y + image.height - badge_s - v.sp(8), .width = badge_s, .height = badge_s };
 
-                theme.round(badge, badge_s / 2, theme.fade(theme.coral, in.a));
-                theme.icon(.play, badge.x + badge_s / 2, badge.y + badge_s / 2, @round(badge_s * 0.56), theme.fade(theme.cream, in.a));
+                kit.fill(badge, kit.red, in.a);
+                theme.icon(.play, badge.x + badge_s / 2, badge.y + badge_s / 2, @round(badge_s * 0.56), theme.fade(kit.cream, in.a));
             }
         }
 
-        theme.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Play" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Play" }, .{ .key = "B", .label = "Back" } });
+        kit.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Play" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Play" }, .{ .key = "B", .label = "Back" } });
 
         if (std.c.getenv("DF_MAPSHOT")) |shot| {
             shot_frames += 1;
@@ -284,60 +285,83 @@ pub fn pick() ?Map {
     return null;
 }
 
+fn logoHeight(width: f32) f32 {
+    const cap = theme.capHeight(theme.heavy, logoSize(width));
+
+    return cap + @round(cap * 0.4) + @round(cap * 1.3);
+}
+
+fn logoSize(width: f32) f32 {
+    return @floor(width * 100 / theme.measure(theme.titleFont(width * 0.16), "DRONEFIRE", 100));
+}
+
+fn logo(x: f32, y: f32, width: f32) void {
+    const size = logoSize(width);
+    const font = theme.titleFont(size);
+    const cap = theme.capHeight(theme.heavy, size);
+    const band: rl.Rectangle = .{ .x = x, .y = y + cap + @round(cap * 0.4), .width = width, .height = @round(cap * 1.3) };
+    const small = @round(size * 0.72);
+    const letters = [_][:0]const u8{ "B", "A", "T", "T", "L", "E" };
+    var words: f32 = 0;
+
+    for (letters) |l| words += theme.measure(font, l, small);
+
+    const spread = (width * 0.72 - words) / (letters.len - 1);
+    var at = x + width * 0.14;
+
+    theme.write(font, "DRONEFIRE", x, y + cap / 2, size, kit.cream);
+    kit.fill(band, kit.red, 1);
+
+    for (letters) |l| {
+        theme.write(font, l, at, band.y + band.height / 2, small, kit.cream);
+        at += theme.measure(font, l, small) + spread;
+    }
+}
+
 pub fn loading(label: [:0]const u8, progress: f32) void {
     const v = theme.view();
     const p = std.math.clamp(progress, 0, 1);
     const m = shared.terrain.current;
     const def = shared.maps.get(m);
-    const iw = v.down(@min(v.sp(680), v.width() * 0.62));
-    const ih = v.down(iw * 0.5);
-    const pad = v.sp(12);
-    const name_size = v.fs(64);
+    const gap = kit.gap(v);
+    const name_size = v.fs(56);
     const note_size = v.fs(26);
-    const line_size = v.fs(24);
+    const line_size = v.fs(22);
     const name_cap = theme.capHeight(theme.heavy, name_size);
     const note_cap = theme.capHeight(theme.body, note_size);
     const line_cap = theme.capHeight(theme.body, line_size);
-    const bar_h = v.sp(16);
-    const bw = v.down(@min(v.sp(520), iw));
-    const lw = v.down(@min(v.sp(460), iw));
-    const head = if (def != null) ih + pad * 2 + v.sp(32) + name_cap + v.sp(16) + note_cap else theme.lockupHeight(lw);
-    const total = head + v.sp(32) + bar_h + v.sp(16) + line_cap;
-    var y = v.down((v.h - total) / 2);
+    const bar_h = v.sp(8);
+    const words = v.sp(24) + name_cap + gap + note_cap;
+    const tail = v.sp(32) + bar_h + v.sp(16) + line_cap;
+    const tallest = v.down(@min(v.sp(440), v.height() - words - tail));
+    const iw = if (def != null) @min(tallest * 2, v.down(v.width())) else v.down(@min(v.sp(560), v.width() * 0.62));
+    const ih = if (def != null) v.down(iw * 0.5) else 0;
 
     rl.BeginDrawing();
-    rl.ClearBackground(theme.night);
+    rl.ClearBackground(kit.navy);
+
+    const head = if (def != null) ih + words else logoHeight(iw);
+    const x = @round(v.cx() - iw / 2);
+    var y = v.down((v.h - head - tail) / 2);
 
     if (def) |d| {
-        const x = @round(v.cx() - iw / 2);
-        const frame: rl.Rectangle = .{ .x = x - pad, .y = y, .width = iw + pad * 2, .height = ih + pad * 2 };
-
-        theme.panel(frame, v.sp(24), theme.surface, 1);
-        picture(m, .{ .x = x, .y = y + pad, .width = iw, .height = ih }, v.sp(16), theme.surface, rl.WHITE, 1);
-        y += frame.height + v.sp(32);
-        theme.center(theme.heavy, d.name, v.cx(), y + name_cap / 2, name_size, theme.cream);
-        y += name_cap + v.sp(16);
-        theme.center(theme.body, d.note, v.cx(), y + note_cap / 2, note_size, theme.mist);
-        y += note_cap;
+        picture(m, .{ .x = x, .y = y, .width = iw, .height = ih }, 0, kit.navy, rl.WHITE, 1);
+        theme.write(theme.heavy, d.name, x, y + ih + v.sp(24) + name_cap / 2, theme.fit(theme.heavy, d.name, name_size, iw), kit.cream);
+        theme.write(theme.body, d.note, x, y + ih + v.sp(24) + name_cap + gap + note_cap / 2, theme.fit(theme.body, d.note, note_size, iw), kit.muted);
     } else {
-        theme.lockup(@round(v.cx() - lw / 2), y, lw, .{}, .{});
-        y += head;
+        logo(x, y, iw);
     }
 
-    y += v.sp(32);
-
-    const bar: rl.Rectangle = .{ .x = @round(v.cx() - bw / 2), .y = y, .width = bw, .height = bar_h };
-
-    theme.round(bar, bar_h / 2, theme.raised);
-
-    if (p > 0.001) theme.round(.{ .x = bar.x, .y = bar.y, .width = @round(@max(bar_h, bw * p)), .height = bar_h }, bar_h / 2, theme.teal);
+    y += head + v.sp(32);
 
     var pct_buf: [64]u8 = undefined;
     const line = std.fmt.bufPrintSentinel(&pct_buf, "{s}  {d}%", .{ label, @as(u32, @intFromFloat(p * 100)) }, 0) catch label;
     const spin = v.sp(24);
 
-    theme.center(theme.body, line, v.cx(), y + bar_h + v.sp(16) + line_cap / 2, line_size, theme.mist);
-    theme.spinner(v.right - spin, v.bottom - spin, spin, theme.raised, theme.teal);
+    kit.fill(.{ .x = x, .y = y, .width = iw, .height = bar_h }, kit.line, 1);
+    kit.fill(.{ .x = x, .y = y, .width = @round(iw * p), .height = bar_h }, kit.cream, 1);
+    theme.write(theme.body, line, x, y + bar_h + v.sp(16) + line_cap / 2, line_size, kit.muted);
+    theme.spinner(v.right - spin, v.bottom - spin, spin, kit.line, kit.cream);
 
     if (std.c.getenv("DF_LOADSHOT")) |shot| {
         if (p >= 0.5) {

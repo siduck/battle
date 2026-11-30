@@ -1111,7 +1111,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         const car = g.vehicles[k];
 
         rig.aim_w = 0;
-        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(b, i), b.colors, driving.riderPoint(car, 1, b.place), vehicleart.bodyBasis(car), driving.riderDrop(car), driving.riderPose(&g, k, b.place), b.weapon, null, 0, 0);
+        soldier.drawRider(r, rig, kit, models, arts, soldier.lookOf(b, i), soldier.colorsOf(b, i), driving.riderPoint(car, 1, b.place), vehicleart.bodyBasis(car), driving.riderDrop(car), driving.riderPose(&g, k, b.place), b.weapon, null, 0, 0);
     }
 
     rig.aim_w = aim_w;

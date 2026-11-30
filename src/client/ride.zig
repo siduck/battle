@@ -28,6 +28,17 @@ pub const Targets = struct {
     hold: Hold,
 };
 
+pub const Ready = struct {
+    drop: f32,
+    feet: [2]rl.Vector3,
+    toes: [2]f32,
+    hands: [2]rl.Vector3,
+    fingers: [2]rl.Vector3,
+    thumbs: [2]rl.Vector3,
+    elbows: [2]rl.Vector3,
+    head: f32,
+};
+
 const hip_height = 0.1;
 
 const Limb = struct { root: usize = 0, mid: usize = 0, end: usize = 0 };
@@ -227,6 +238,40 @@ fn reach(sk: *const Skeleton, pose: []rl.Transform, limb: Limb, target: rl.Vecto
     const mid = pose[limb.mid].translation;
 
     turn(sk, pose, limb.mid, between(sub(pose[limb.end].translation, mid), sub(end, mid)));
+}
+
+fn yawed(angle: f32) Quat {
+    return .{ .x = 0, .y = @sin(angle * 0.5), .z = 0, .w = @cos(angle * 0.5) };
+}
+
+fn hold(sk: *const Skeleton, pose: []rl.Transform, i: usize, grip: rl.Vector3, fingers: rl.Vector3, thumb: rl.Vector3, pole: rl.Vector3) void {
+    const arm = sk.arms[i];
+    const hand = sk.hands[i];
+
+    reach(sk, pose, arm, sub(grip, mul(unit(fingers), 0.08)), pole);
+
+    const along = sub(pose[hand.middle].translation, pose[arm.end].translation);
+    const across = sub(pose[hand.index].translation, pose[hand.pinky].translation);
+
+    turn(sk, pose, arm.end, qmul(frame(fingers, thumb), qconj(frame(along, across))));
+}
+
+pub fn ready(sk: *const Skeleton, bind: []const rl.Transform, pose: []rl.Transform, t: Ready) void {
+    for (pose) |*p| p.translation.y -= t.drop;
+
+    for (0..2) |i| {
+        const side: f32 = if (i == 0) 1 else -1;
+        const leg = sk.legs[i];
+
+        reach(sk, pose, leg, .{ .x = t.feet[i].x, .y = bind[leg.end].translation.y, .z = t.feet[i].z }, .{ .x = side * 0.45, .y = 0.2, .z = 1 });
+
+        const flat = qmul(yawed(t.toes[i]), bind[leg.end].rotation);
+
+        turn(sk, pose, leg.end, qmul(flat, qconj(pose[leg.end].rotation)));
+        hold(sk, pose, i, t.hands[i], t.fingers[i], t.thumbs[i], t.elbows[i]);
+    }
+
+    turn(sk, pose, sk.neck, yawed(t.head));
 }
 
 pub fn apply(sk: *const Skeleton, bind: []const rl.Transform, pose: []rl.Transform, t: Targets, scale: f32, aim: f32) void {

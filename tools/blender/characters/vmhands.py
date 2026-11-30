@@ -196,7 +196,7 @@ if MODE == "preview":
     preview()
 
 
-LOOKS = ["swat", "heavy", "desertops", "arcticops", "jungleops", "nightops"]
+LOOKS = ["swat"]
 
 GLOVE_PARTS = ("palm", "index", "middle", "ring", "pinky", "thumb", "cuff")
 
@@ -212,39 +212,7 @@ def look_roles(look):
 
         return {"glove": r["glove"], "pad": lambda: cm.plastic("pad", "#2a2c30", "#4a4d52", "#3a3c40"), "strap": r["nylon"], "sleeve": r["uniform"]}
 
-    if look == "heavy":
-        import heavygear as m
-
-        r = m.ROLES
-
-        return {"glove": r["glove"], "pad": lambda: cm.plastic("pad", "#2d302f", "#545856", "#3d403e"), "strap": r["strap"], "sleeve": r["heavy_uniform"]}
-
-    if look == "jungleops":
-        import jungleopsgear as m
-
-        r = m.roles()
-
-        return {"glove": r["glove"], "pad": lambda: cm.plastic("pad", "#262824", "#474a42", "#363830"), "strap": r["gstrap"], "sleeve": r["tiger"]}
-
-    if look == "nightops":
-        import nightopsgear as m
-
-        r = m.roles()
-
-        return {"glove": r["glove"], "pad": lambda: cm.plastic("pad", "#26272a", "#47494d", "#36383b"), "strap": r["nylon"], "sleeve": r["night_fatigues"]}
-
-    if look == "desertops":
-        import desertopsgear as m
-
-        r = m.roles()
-
-        return {"glove": r["glove"], "pad": lambda: cm.plastic("pad", "#353634", "#5a5b57", "#45463f"), "strap": r["nylon"], "sleeve": r["uniform"]}
-
-    import arcticgear as m
-
-    r = m.roles()
-
-    return {"glove": r["glove"], "pad": lambda: cm.plastic("pad", "#4a5158", "#6e767e", "#5a6168"), "strap": r["strap"], "sleeve": r["parka"]}
+    raise KeyError(look)
 
 
 def role_of(part):

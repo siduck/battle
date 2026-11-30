@@ -12,6 +12,8 @@ const driving = @import("driving.zig");
 const air = @import("air.zig");
 const profile = @import("profile.zig");
 const leaderboard = @import("leaderboard.zig");
+const hud = @import("hud.zig");
+const kit = @import("kit.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -1477,12 +1479,7 @@ pub fn scoreboardHeld(pad: ?c_int) bool {
 pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool) void {
     board_rect = null;
 
-    if (std.c.getenv("DF_LOSTVIEW") != null) {
-        const w: f32 = @floatFromInt(rl.GetScreenWidth());
-        const h: f32 = @floatFromInt(rl.GetScreenHeight());
-
-        drawLost(font, 1, w, h);
-    }
+    if (std.c.getenv("DF_LOSTVIEW") != null) drawLost();
 
     if (!active) return;
 
@@ -1490,38 +1487,22 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool) void {
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
     var buf: [96]u8 = undefined;
-    const size = 15 * u;
-    const y = 22 * u;
+    const y = @round(22 * u);
     const room = print(buf[0..24], "ROOM {d:0>3}", .{code});
     const ping = print(buf[24..48], "{d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))});
     const score = print(buf[48..96], "{d} K   {d} D", .{ g.kills, my_deaths });
-    const rw = ui.capsWidth(font, room, size);
-    const pw = ui.capsWidth(font, ping, size);
-    const sw = ui.capsWidth(font, score, size);
-    const gap = 26 * u;
-    const dot = 12 * u;
-    const total = rw + pw + dot + sw + gap * 2 + 40 * u;
-    var x = w / 2 - total / 2;
+    const cells = [_]kit.Cell{ .{ .text = room }, .{ .text = ping, .dot = pingColor() }, .{ .text = score, .color = kit.muted } };
+    const total = kit.infoWidth(u, &cells);
 
-    ui.card(x, y, total, 34 * u, 0.9);
-    x += 20 * u;
-    ui.caps(font, room, x, y + 9 * u, size, ui.accent);
-    x += rw + gap;
-    rl.DrawRectangleRec(.{ .x = x - gap / 2, .y = y + 10 * u, .width = 1, .height = 14 * u }, ui.fade(ui.white, 0.25));
-    rl.DrawCircleV(.{ .x = x + 3.5 * u, .y = y + 17 * u }, 3.5 * u, pingColor());
-    x += dot;
-    ui.caps(font, ping, x, y + 9 * u, size, ui.white);
-    x += pw + gap;
-    rl.DrawRectangleRec(.{ .x = x - gap / 2, .y = y + 10 * u, .width = 1, .height = 14 * u }, ui.fade(ui.white, 0.25));
-    ui.caps(font, score, x, y + 9 * u, size, ui.fade(ui.white, 0.75));
+    kit.infoBar(@round(w / 2 - total / 2), y, u, &cells);
 
     if (touch_ui) board_rect = touch.boardButton(w / 2 + total / 2, y + 17 * u, board_open);
 
-    drawKills(font, u, if (touch_ui) touch.feedLeft(w, h) else 36 * u);
+    drawKills(font, u, hud.left_edge orelse if (touch_ui) touch.feedLeft(w, h) else 36 * u);
 
-    if (scoreboardHeld(pad) or board_open) drawBoard(font, u, w, h);
+    if (scoreboardHeld(pad) or board_open) drawBoard();
 
-    if (lost) drawLost(font, u, w, h);
+    if (lost) drawLost();
 }
 
 fn drawKills(font: rl.Font, u: f32, x: f32) void {
@@ -1546,7 +1527,7 @@ fn drawKills(font: rl.Font, u: f32, x: f32) void {
     }
 }
 
-fn drawBoard(font: rl.Font, u: f32, w: f32, h: f32) void {
+fn drawBoard() void {
     const latest = newest() orelse return;
     var order: [net.max_slots]net.Ent = undefined;
     var n: usize = 0;
@@ -1562,56 +1543,66 @@ fn drawBoard(font: rl.Font, u: f32, w: f32, h: f32) void {
         }
     }.more);
 
-    const row_h = 34 * u;
-    const pw = 460 * u;
-    const ph = 70 * u + row_h * @as(f32, @floatFromInt(n));
-    const x = (w - pw) / 2;
-    const y = (h - ph) / 2;
+    const v = theme.screenView();
+    const inset = v.sp(24);
+    const gap = v.sp(4);
+    const title_size = v.fs(28);
+    const head = theme.capHeight(theme.heavy, title_size) + v.sp(16);
+    const count: f32 = @floatFromInt(@max(1, n));
+    const row_h = @min(v.sp(40), @floor((v.height() - inset * 2 - head) / count) - gap);
+    const pw = v.down(@min(v.sp(560), v.width()));
+    const ph = inset * 2 + head + (row_h + gap) * count - gap;
+    const x = @round(v.cx() - pw / 2);
+    const y = @round(v.top + (v.height() - ph) / 2);
+    const left = x + inset;
+    const wide = pw - inset * 2;
+    const kill_x = left + wide - v.sp(128);
+    const death_x = left + wide - v.sp(56);
+    const title_cy = y + inset + theme.capHeight(theme.heavy, title_size) / 2;
+    const size = @min(v.fs(22), @round(row_h * 0.6));
     var buf: [48]u8 = undefined;
 
-    ui.card(x, y, pw, ph, 0.95);
-    ui.caps(font, "SCOREBOARD", x + 24 * u, y + 20 * u, 13 * u, ui.accent);
-    ui.caps(font, "K", x + pw - 110 * u, y + 20 * u, 13 * u, ui.fade(ui.white, 0.5));
-    ui.caps(font, "D", x + pw - 56 * u, y + 20 * u, 13 * u, ui.fade(ui.white, 0.5));
+    kit.dialog(.{ .x = x, .y = y, .width = pw, .height = ph }, 0.96);
+    theme.write(theme.heavy, "SCOREBOARD", left, title_cy, title_size, kit.cream);
+    theme.write(theme.heavy, "K", kill_x, title_cy, v.fs(20), kit.muted);
+    theme.write(theme.heavy, "D", death_x, title_cy, v.fs(20), kit.muted);
 
     for (order[0..n], 0..) |e, i| {
-        const ry = y + 52 * u + row_h * @as(f32, @floatFromInt(i));
+        const r: rl.Rectangle = .{ .x = left, .y = y + inset + head + (row_h + gap) * @as(f32, @floatFromInt(i)), .width = wide, .height = row_h };
+        const mid = r.y + row_h / 2;
         const name = print(buf[0..24], "{s}", .{net.nameSlice(&names[e.slot])});
-        const tint = if (e.slot == slot) ui.accent else if (e.flags & net.EntFlag.bot != 0) ui.fade(ui.white, 0.55) else ui.white;
+        const bot = e.flags & net.EntFlag.bot != 0;
+        const nx = r.x + v.sp(12);
 
-        if (e.slot == slot) rl.DrawRectangleRec(.{ .x = x + 12 * u, .y = ry - 4 * u, .width = pw - 24 * u, .height = row_h - 4 * u }, ui.fade(ui.white, 0.06));
+        kit.row(r, if (e.slot == slot) .selected else .normal, 1);
+        theme.write(theme.heavy, name, nx, mid, size, if (bot) kit.muted else kit.cream);
 
-        ui.text(font, name, x + 24 * u, ry, 17 * u, tint);
+        if (bot) theme.write(theme.body, "BOT", nx + theme.measure(theme.heavy, name, size) + v.sp(12), mid, size, kit.faint);
 
-        if (e.flags & net.EntFlag.bot != 0) ui.caps(font, "BOT", x + 24 * u + ui.width(font, name, 17 * u) + 12 * u, ry + 3 * u, 11 * u, ui.fade(ui.white, 0.4));
-
-        ui.text(font, print(buf[24..36], "{d}", .{e.kills}), x + pw - 110 * u, ry, 17 * u, ui.white);
-        ui.text(font, print(buf[36..48], "{d}", .{e.deaths}), x + pw - 56 * u, ry, 17 * u, ui.fade(ui.white, 0.7));
+        theme.write(theme.heavy, print(buf[24..36], "{d}", .{e.kills}), kill_x, mid, size, kit.cream);
+        theme.write(theme.heavy, print(buf[36..48], "{d}", .{e.deaths}), death_x, mid, size, kit.muted);
     }
 }
 
-fn drawLost(font: rl.Font, u: f32, w: f32, h: f32) void {
-    const v = theme.view();
+fn drawLost() void {
+    const v = theme.screenView();
     const title: [:0]const u8 = "CONNECTION LOST";
     const sub: [:0]const u8 = if (status == .rejected and reason == .no_room) "Room closed, opening a new one" else "Reconnecting to the server";
-    const ts = v.fs(34);
-    const ss = v.fs(20);
-    const pad = v.sp(32);
-    const spin = v.sp(24);
-    const gap = v.sp(12);
-    const tcap = theme.capHeight(theme.heavy, ts);
-    const scap = theme.capHeight(theme.body, ss);
-    const pw = @round(@max(theme.measure(theme.heavy, title, ts) + gap + spin, theme.measure(theme.body, sub, ss)) + pad * 2);
-    const ph = pad * 2 + tcap + gap + scap;
-    const x = @round((w - pw) / 2);
-    const y = @round(h * 0.3);
+    const title_size = v.fs(40);
+    const sub_size = v.fs(26);
+    const inset = v.sp(32);
+    const art = v.sp(64);
+    const gap = kit.gap(v);
+    const tcap = theme.capHeight(theme.heavy, title_size);
+    const scap = theme.capHeight(theme.body, sub_size);
+    const pw = v.down(@min(v.sp(640), v.width()));
+    const ph = inset + art + v.sp(24) + tcap + gap + scap + inset;
+    const r: rl.Rectangle = .{ .x = @round(v.cx() - pw / 2), .y = @round(v.top + (v.height() - ph) / 2), .width = pw, .height = ph };
+    const title_cy = r.y + inset + art + v.sp(24) + tcap / 2;
 
-    _ = font;
-    _ = u;
-
-    theme.scrim(0.45);
-    theme.panel(.{ .x = x, .y = y, .width = pw, .height = ph }, v.sp(16), theme.surface, 1);
-    theme.write(theme.heavy, title, x + pad, y + pad + tcap / 2, ts, theme.brick);
-    theme.write(theme.body, sub, x + pad, y + pad + tcap + gap + scap / 2, ss, theme.mist);
-    theme.spinner(x + pw - pad - spin / 2, y + pad + tcap / 2, spin / 2, theme.raised, theme.teal);
+    kit.shade(1);
+    kit.dialog(r, 1);
+    theme.spinner(v.cx(), r.y + inset + art / 2, art / 2, kit.line, kit.cream);
+    theme.center(theme.heavy, title, v.cx(), title_cy, theme.fit(theme.heavy, title, title_size, pw - inset * 2), kit.cream);
+    theme.center(theme.body, sub, v.cx(), title_cy + tcap / 2 + gap + scap / 2, theme.fit(theme.body, sub, sub_size, pw - inset * 2), kit.muted);
 }

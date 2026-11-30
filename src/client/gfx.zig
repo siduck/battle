@@ -1045,6 +1045,7 @@ pub const Renderer = struct {
     light_vp: rl.Matrix = .{},
     phase: Phase = .main,
     skip: bool = false,
+    keep_color: bool = false,
 
     pub fn init(sky_path: [:0]const u8, sky_mesh: rl.Mesh) Renderer {
         const lit = fastShader(lit_vs, lit_fs);
@@ -1371,7 +1372,8 @@ pub const Renderer = struct {
 
         if (r.in_post) r.fx.bindScene();
 
-        rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
+        if (!r.keep_color) rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
+
         rlgl.rlSetClipPlanes(near_plane, far_plane);
         rl.BeginMode3D(cam);
         r.haze_color = hazeColor(r, cam);

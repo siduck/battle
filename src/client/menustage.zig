@@ -3,6 +3,7 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const mesh = @import("mesh.zig");
+const rlgl = @import("rlgl");
 const soldier = @import("soldier.zig");
 const gunart = @import("gunart.zig");
 const assets = @import("assets.zig");
@@ -11,16 +12,23 @@ const theme = @import("theme.zig");
 const app = @import("main.zig");
 const settings = @import("settings.zig");
 const pack = @import("pack.zig");
+const plate = @import("plate.zig");
+const ride = @import("ride.zig");
+const homeview = @import("homeview.zig");
+const slant = @import("slant.zig");
+const kit_ui = @import("kit.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
 
 pub const backdrop = theme.navy;
+pub const studio_color = kit_ui.navy;
 
 pub var visible = false;
 pub var turning = false;
 pub var drag_yaw: f32 = 0;
-pub var head: ?rl.Vector2 = null;
+pub var scenic = false;
+pub var spot: ?homeview.Stand = null;
 pub var x_frac: f32 = 0.56;
 pub var top_px: f32 = 0;
 pub var bottom_px: f32 = 0;
@@ -40,6 +48,8 @@ const dist: f32 = 60.5;
 const lift: f32 = 4;
 const fog_density: f32 = 0.077;
 const stand: f32 = 0.06;
+const model_height: f32 = 1.86;
+const home_share: f32 = 0.755;
 
 pub fn weapon() u8 {
     return if (arsenal.slots[0]) |held| held.weapon else 0;
@@ -184,12 +194,10 @@ fn load(r: *gfx.Renderer) void {
 
     var b: mesh.Builder = .{};
 
-    b.style = .{ .color = .{ 58, 76, 104 } };
-    b.cylinder(.{ .y = -0.2 }, .{ .y = 0 }, 160, 64, true);
-    b.style = .{ .color = .{ 70, 90, 120 } };
-    b.cylinder(.{ .y = -0.1 }, .{ .y = stand - 0.02 }, 0.86, 48, true);
-    b.style = .{ .color = .{ 84, 106, 138 } };
-    b.cylinder(.{ .y = -0.1 }, .{ .y = stand }, 0.74, 48, true);
+    b.style = .{ .color = .{ kit_ui.slab.r, kit_ui.slab.g, kit_ui.slab.b } };
+    b.cylinder(.{ .y = -0.1 }, .{ .y = stand - 0.02 }, 0.72, 48, true);
+    b.style = .{ .color = .{ kit_ui.line.r, kit_ui.line.g, kit_ui.line.b } };
+    b.cylinder(.{ .y = -0.1 }, .{ .y = stand }, 0.62, 48, true);
     floor = b.finish();
 }
 
@@ -204,9 +212,160 @@ fn tone(c: rl.Color) [3]f32 {
     return .{ @as(f32, @floatFromInt(c.r)) / 255, @as(f32, @floatFromInt(c.g)) / 255, @as(f32, @floatFromInt(c.b)) / 255 };
 }
 
-pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
-    head = null;
+const View = struct {
+    camera: rl.Camera3D,
+    feet: f32,
+    facing: f32,
+    focus: f32,
+};
 
+fn studio(r: *const gfx.Renderer, w: f32, h: f32) View {
+    const room = @max(h * 0.4, h - top_px - bottom_px);
+    const span = tall * h / room;
+    const fovy = std.math.radiansToDegrees(2 * std.math.atan(span / (2 * dist)));
+    const look_y = tall - (h / 2 - top_px) * span / h;
+    const shift = -(x_frac - 0.5) * span * (w / h);
+    const azimuth = std.math.atan2(r.sun_dir.x, r.sun_dir.z) - 0.6;
+
+    return .{
+        .camera = .{
+            .position = spin(.{ .x = shift, .y = look_y + lift, .z = dist }, azimuth),
+            .target = spin(.{ .x = shift, .y = look_y, .z = 0 }, azimuth),
+            .up = .{ .x = 0, .y = 1, .z = 0 },
+            .fovy = fovy,
+            .projection = rl.CAMERA_PERSPECTIVE,
+        },
+        .feet = stand,
+        .facing = azimuth + std.math.atan2(shift, dist) + 0.8,
+        .focus = x_frac,
+    };
+}
+
+pub fn standing() homeview.Stand {
+    return spot orelse homeview.stand();
+}
+
+pub fn scene(w: f32, h: f32) rl.Rectangle {
+    const at = standing();
+
+    return if (spot == null) plate.place(w, h, at.feet) else plate.around(w, h, at.feet, at.height / home_share);
+}
+
+fn outdoors(w: f32, h: f32) View {
+    const at = standing();
+    const focal = plate.focal * scene(w, h).height;
+    const away = focal * model_height / at.height;
+    const eye = away * @tan(std.math.atan((at.feet.y - h / 2) / focal) + plate.pitch);
+    const shift = (w / 2 - at.feet.x) * away / focal;
+
+    return .{
+        .camera = .{
+            .position = .{ .x = shift, .y = eye, .z = away },
+            .target = .{ .x = shift, .y = eye - away * @tan(plate.pitch), .z = 0 },
+            .up = .{ .x = 0, .y = 1, .z = 0 },
+            .fovy = std.math.radiansToDegrees(2 * std.math.atan(h / (2 * focal))),
+            .projection = rl.CAMERA_PERSPECTIVE,
+        },
+        .feet = 0.045,
+        .facing = std.math.atan2(shift, away) + 0.45,
+        .focus = at.feet.x / w,
+    };
+}
+
+const stance_feet = [2]rl.Vector3{ .{ .x = 0.34, .y = 0, .z = 0.07 }, .{ .x = -0.32, .y = 0, .z = -0.06 } };
+const gun_aim: Vec3 = .{ .x = 0.74, .y = -0.57, .z = 0.35 };
+
+const Carry = struct {
+    stance: ride.Ready,
+    grip: Vec3,
+    aim: Vec3,
+};
+
+fn along(from: Vec3, aim: Vec3, by: f32, down: f32) rl.Vector3 {
+    const p = from.add(aim.scale(by));
+
+    return .{ .x = p.x, .y = p.y - down, .z = p.z };
+}
+
+fn carry(rig: *const soldier.Rig, art: gunart.Art, which: u8) Carry {
+    const spec = shared.weapons.specs[which];
+    const length = if (art.box) |b| b.max.z - b.min.z else spec.reach();
+    const chest = soldier.chestAt(rig, time);
+    const aim = gun_aim.normalize();
+    const grip: Vec3 = .{ .x = chest.x - 0.14, .y = chest.y - 0.025, .z = chest.z + 0.27 };
+    const fore = std.math.clamp((length - 0.25) * 0.55, 0.015, 0.32);
+
+    return .{
+        .grip = grip,
+        .aim = aim,
+        .stance = .{
+            .drop = 0.03,
+            .feet = stance_feet,
+            .toes = .{ 0.55, -0.3 },
+            .hands = .{ along(grip, aim, fore, 0.035), along(grip, aim, -0.01, 0.065) },
+            .fingers = .{ .{ .x = -0.45, .y = -0.15, .z = 0.88 }, .{ .x = 0.78, .y = -0.2, .z = 0.6 } },
+            .thumbs = .{ .{ .x = 0.8, .y = -0.4, .z = 0.42 }, .{ .x = 0.35, .y = 0.92, .z = -0.1 } },
+            .elbows = .{ .{ .x = 0.8, .y = -0.6, .z = -0.15 }, .{ .x = -0.85, .y = -0.5, .z = -0.25 } },
+            .head = 0.04,
+        },
+    };
+}
+
+fn planted(pos: Vec3, yaw: f32) [2]Vec3 {
+    const basis = Basis.yawed(yaw);
+    var out: [2]Vec3 = @splat(pos);
+
+    for (&out, stance_feet) |*at, foot| at.* = pos.add(basis.x.scale(foot.x * soldier.scale)).add(basis.z.scale((foot.z + 0.04) * soldier.scale));
+
+    return out;
+}
+
+fn shadow(camera: rl.Camera3D, feet: [2]Vec3) void {
+    const tall_px = standing().height;
+    var soles: [2]rl.Vector2 = undefined;
+
+    for (&soles, feet) |*at, foot| at.* = rl.GetWorldToScreen(.{ .x = foot.x, .y = foot.y, .z = foot.z }, camera);
+
+    const middle: rl.Vector2 = .{ .x = (soles[0].x + soles[1].x) / 2 + tall_px * 0.07, .y = (soles[0].y + soles[1].y) / 2 - tall_px * 0.008 };
+
+    slant.ellipse(middle, tall_px * 0.34, tall_px * 0.05, theme.fade(rl.BLACK, 0.55));
+
+    for (soles) |at| {
+        const sole: rl.Vector2 = .{ .x = at.x + tall_px * 0.012, .y = at.y + tall_px * 0.004 };
+
+        slant.ellipse(sole, tall_px * 0.11, tall_px * 0.024, theme.fade(rl.BLACK, 0.78));
+        slant.ellipse(sole, tall_px * 0.06, tall_px * 0.013, theme.fade(rl.BLACK, 0.7));
+    }
+}
+
+fn dusk(r: *gfx.Renderer) void {
+    r.sun_dir = (Vec3{ .x = -0.66, .y = 0.6, .z = 0.46 }).normalize();
+    r.sun_light = .{ 1.42, 1.12, 0.84 };
+    r.sky_fill = .{ 0.56, 0.66, 0.9 };
+    r.ground_fill = .{ 0.46, 0.4, 0.35 };
+    r.fog = 0;
+}
+
+fn rim(r: *gfx.Renderer) void {
+    r.sun_dir = (Vec3{ .x = 0.86, .y = 0.3, .z = -0.42 }).normalize();
+    r.sun_light = .{ 0.92, 1.1, 1.3 };
+    r.sky_fill = .{ 0, 0, 0 };
+    r.ground_fill = .{ 0, 0, 0 };
+}
+
+fn operator(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, arts: *const [shared.weapons.count]gunart.Art, feet: f32, yaw: f32, aim: Vec3, held: ?Carry) void {
+    const pos: Vec3 = .{ .y = feet };
+
+    if (held) |c| {
+        soldier.drawReady(r, rig, arts, settings.character, settings.outfit(), pos, yaw, time, c.stance, weapon(), c.grip, c.aim);
+
+        return;
+    }
+
+    _ = soldier.drawStill(r, rig, kit, arts, settings.character, settings.outfit(), pos, yaw, .idle, time, weapon(), aim);
+}
+
+pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
     if (!visible) return;
 
     load(r);
@@ -227,50 +386,65 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
     const arts = &app.kept_arts.?;
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
-    const room = @max(h * 0.4, h - top_px - bottom_px);
-    const span = tall * h / room;
-    const fovy = std.math.radiansToDegrees(2 * std.math.atan(span / (2 * dist)));
-    const look_y = tall - (h / 2 - top_px) * span / h;
-    const shift = -(x_frac - 0.5) * span * (w / h);
-    const azimuth = std.math.atan2(r.sun_dir.x, r.sun_dir.z) - 0.6;
-    const camera: rl.Camera3D = .{
-        .position = spin(.{ .x = shift, .y = look_y + lift, .z = dist }, azimuth),
-        .target = spin(.{ .x = shift, .y = look_y, .z = 0 }, azimuth),
-        .up = .{ .x = 0, .y = 1, .z = 0 },
-        .fovy = fovy,
-        .projection = rl.CAMERA_PERSPECTIVE,
-    };
+    const outside = scenic;
+    const view = if (outside) outdoors(w, h) else studio(r, w, h);
     const mouse = rl.GetMousePosition();
-    const want = std.math.clamp((mouse.x / @max(w, 1) - x_frac) * 0.9, -0.45, 0.45);
+    const want = std.math.clamp((mouse.x / @max(w, 1) - view.focus) * 0.9, -0.45, 0.45);
 
     time += dt;
     turn += (want - turn) * @min(1, dt * 3);
 
-    const yaw = azimuth + std.math.atan2(shift, dist) + 0.8 + drag_yaw + (if (turning) 0.61 * @sin(time * 0.5) else turn + 0.05 * @sin(time * 0.6));
+    const yaw = view.facing + drag_yaw + (if (turning) 0.61 * @sin(time * 0.5) else turn + 0.05 * @sin(time * 0.6));
     const aim = shared.math.lookDir(yaw - 0.1, -0.35);
-    const fog = r.fog;
-    const fog_color = r.fog_color;
-    const haze = r.haze;
+    const before = r.*;
 
-    r.fog = fog_density;
-    r.fog_color = tone(backdrop);
+    const held = carry(rig, arts[weapon()], weapon());
+
+    if (outside) {
+        shadow(view.camera, planted(.{ .y = view.feet }, yaw));
+        rlgl.rlDrawRenderBatchActive();
+        dusk(r);
+    } else {
+        r.fog = fog_density;
+        r.fog_color = tone(studio_color);
+    }
+
     r.haze = 0;
-    r.begin(camera, clock);
-    rl.ClearBackground(backdrop);
+    r.keep_color = outside;
+    r.begin(view.camera, clock);
+
+    if (!outside) rl.ClearBackground(studio_color);
+
     r.ambientBoost(1);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
 
-    if (floor) |f| r.draw(f, mesh.transform(.{}, Basis.world, 1), false);
+    if (!outside) if (floor) |f| r.draw(f, mesh.transform(.{}, Basis.world, 1), false);
 
-    const top = soldier.drawStill(r, rig, kit, arts, settings.character, settings.outfit(), .{ .y = stand }, yaw, .idle, time, weapon(), aim);
+    operator(r, rig, kit, arts, view.feet, yaw, aim, if (outside) held else null);
 
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.end();
-    r.fog = fog;
-    r.fog_color = fog_color;
-    r.haze = haze;
 
-    head = rl.GetWorldToScreen(.{ .x = top.x, .y = top.y + 0.34, .z = top.z }, camera);
+    if (outside) {
+        rim(r);
+        r.begin(view.camera, clock);
+        r.blend(true);
+        rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+
+        operator(r, rig, kit, arts, view.feet, yaw, aim, held);
+
+        rl.EndBlendMode();
+        r.end();
+    }
+
+    r.keep_color = false;
+    r.fog = before.fog;
+    r.fog_color = before.fog_color;
+    r.haze = before.haze;
+    r.sun_dir = before.sun_dir;
+    r.sun_light = before.sun_light;
+    r.sky_fill = before.sky_fill;
+    r.ground_fill = before.ground_fill;
 
     pump(dt);
 }

@@ -27,9 +27,11 @@ const fps: f32 = 60;
 const blend_time: f32 = 0.18;
 pub const scale: f32 = 0.95;
 
-pub const looks: [settings.character_count][]const u8 = .{ "swat", "heavy", "desertops", "arcticops", "jungleops", "nightops" };
-pub const look_names: [settings.character_count][:0]const u8 = .{ "SWAT", "Heavy", "Desert Ops", "Arctic Ops", "Jungle Ops", "Night Ops" };
+pub const looks: [settings.character_count][]const u8 = .{ "swat", "volt", "shade", "vagrant", "block", "ace", "apex", "relay", "warden", "moss" };
+pub const look_names: [settings.character_count][:0]const u8 = .{ "SWAT", "Volt", "Shade", "Vagrant", "Block", "Ace", "Apex", "Relay", "Warden", "Moss" };
 pub const auto_look: u8 = 255;
+
+const bot_colors = [_]u16{ 0x000, 0x112, 0x043, 0x011 };
 
 pub var near_pixels: f32 = 240;
 pub var far_pixels: f32 = 56;
@@ -124,7 +126,7 @@ pub const Rig = struct {
     aim_yaw: f32 = 0,
     aim_pitch: f32 = 0,
     looks: [looks.len]Look = @splat(.{}),
-    looks_loaded: u8 = 0,
+    looks_loaded: u16 = 0,
     shown: [16]u8 = @splat(255),
     warmed: bool = false,
     ok: bool,
@@ -229,7 +231,7 @@ pub const Rig = struct {
                 if (only != null and only.? != i) continue;
 
                 look.* = loadLook(dir, name);
-                rig.looks_loaded |= @as(u8, 1) << @intCast(i);
+                rig.looks_loaded |= @as(u16, 1) << @intCast(i);
             }
         }
 
@@ -239,7 +241,7 @@ pub const Rig = struct {
     }
 
     pub fn loadLookAt(rig: *Rig, path: [:0]const u8, i: usize) void {
-        const bit = @as(u8, 1) << @intCast(i);
+        const bit = @as(u16, 1) << @intCast(i);
 
         if (rig.looks_loaded & bit != 0 or oldWanted()) return;
 
@@ -249,11 +251,11 @@ pub const Rig = struct {
 
     pub fn loadMoreLooks(rig: *Rig, path: [:0]const u8) bool {
         for (0..looks.len) |i| {
-            if (rig.looks_loaded & (@as(u8, 1) << @intCast(i)) != 0) continue;
+            if (rig.looks_loaded & (@as(u16, 1) << @intCast(i)) != 0) continue;
 
             rig.loadLookAt(path, i);
 
-            return rig.looks_loaded & (@as(u8, 1) << @intCast(i)) != 0;
+            return rig.looks_loaded & (@as(u16, 1) << @intCast(i)) != 0;
         }
 
         return false;
@@ -423,23 +425,17 @@ pub fn undress(r: *gfx.Renderer) void {
     r.setParts(null, @splat(.{ 0, 0, 0, 0 }), .{ 0, 0, 0 });
 }
 
-fn mix() []const u8 {
-    return switch (shared.terrain.current) {
-        .desert, .conquest => &.{ 2, 2, 1, 2 },
-        .alpine => &.{ 3, 3, 1, 3 },
-        .forest => &.{ 4, 4, 5, 4 },
-        .lab, .scifi, .facility => &.{ 5, 5, 1, 5 },
-        .japan, .construction, .town => &.{ 0, 1, 0, 1, 0 },
-        else => &.{ 0, 2, 4, 1, 3, 5 },
-    };
-}
-
 pub fn lookOf(b: game_mod.Bot, slot: usize) usize {
+    if (b.look == auto_look) return slot % looks.len;
     if (b.look < looks.len) return b.look;
 
-    const m = mix();
+    return 0;
+}
 
-    return m[slot % m.len];
+pub fn colorsOf(b: game_mod.Bot, slot: usize) u16 {
+    if (b.look != auto_look or b.colors != 0) return b.colors;
+
+    return bot_colors[(slot / looks.len) % bot_colors.len];
 }
 
 fn levelFor(px: f32, last: u8) u8 {
@@ -737,7 +733,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const basis = Basis.yawed(b.yaw);
         const world = mesh.transform(pos, basis, scale);
         const look = lookOf(b, i);
-        const dressed = dress(r, rig, look, if (test_colors != 0) test_colors else b.colors);
+        const dressed = dress(r, rig, look, if (test_colors != 0) test_colors else colorsOf(b, i));
 
         if (parallel) {
             r.drawModel(rig.wear(look, level, &poses[n].bones), world);
@@ -814,6 +810,45 @@ pub fn drawStill(r: *gfx.Renderer, rig: *Rig, kit: Kit, arts: *const [shared.wea
     if (art.bare orelse art.body) |gun| r.drawModel(gun, mesh.transform(hand.sub(aim.scale(render.gripDepth(arts, weapon))), Basis.facing(aim), 1));
 
     return head;
+}
+
+pub fn chestAt(rig: *const Rig, time: f32) rl.Vector3 {
+    const p = rig.bonePos(.idle, time, rig.bones.chest);
+
+    return .{ .x = p.x, .y = p.y, .z = p.z };
+}
+
+pub fn drawReady(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, pos: Vec3, yaw: f32, time: f32, stance: ride.Ready, weapon: u8, grip: Vec3, aim: Vec3) void {
+    if (!rig.ok or !rig.sit.ok or rig.pose.len != rig.tier.len) return;
+
+    const basis = Basis.yawed(yaw);
+
+    sample(rig, .idle, time, rig.pose);
+    ride.ready(&rig.sit, rig.model.skeleton.bindPose[0..rig.pose.len], rig.pose, stance);
+
+    var tmp = rig.anim(.idle);
+
+    rig.pose_ptr[0] = rig.pose.ptr;
+    tmp.keyframeCount = 1;
+    tmp.keyframePoses = @ptrCast(&rig.pose_ptr);
+    rl.UpdateModelAnimationEx(rig.model, tmp, 0, tmp, 0, 0);
+
+    const dressed = dress(r, rig, look, colors);
+
+    r.drawModel(rig.wear(look, 0, rig.model.boneMatrices), mesh.transform(pos, basis, scale));
+
+    if (dressed) undress(r);
+
+    const toWorld = struct {
+        fn at(bs: Basis, v: Vec3) Vec3 {
+            return bs.x.scale(v.x).add(bs.y.scale(v.y)).add(bs.z.scale(v.z));
+        }
+    }.at;
+    const at = pos.add(toWorld(basis, grip).scale(scale));
+    const point = toWorld(basis, aim).normalize();
+    const art = arts[weapon];
+
+    if (art.bare orelse art.body) |gun| r.drawModel(gun, mesh.transform(at.sub(point.scale(render.gripDepth(arts, weapon))), Basis.facing(point), 1));
 }
 
 const Quat = rl.Quaternion;

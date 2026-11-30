@@ -42,7 +42,9 @@ const bench = @import("bench.zig");
 const jobs = @import("jobs.zig");
 const skyao = @import("skyao.zig");
 const menustage = @import("menustage.zig");
+const kit_ui = @import("kit.zig");
 const walkcam = @import("walkcam.zig");
+const menuscene = @import("menuscene.zig");
 const cliprec = @import("cliprec.zig");
 const tags = @import("tags.zig");
 
@@ -514,7 +516,7 @@ var pad_toast: f32 = 0;
 var pad_name: [64:0]u8 = @splat(0);
 var pad_name_len: usize = 0;
 
-fn padToast(font: rl.Font, on: bool, name: [:0]const u8, left: f32) void {
+fn padToast(on: bool, name: [:0]const u8, left: f32) void {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const s = h / 720;
@@ -522,34 +524,39 @@ fn padToast(font: rl.Font, on: bool, name: [:0]const u8, left: f32) void {
     const out = std.math.clamp(left / 0.4, 0, 1);
     const a = @min(in, out);
     const title: [:0]const u8 = if (on) "Controller connected" else "Controller disconnected";
-    const ts = 17 * s;
-    const ns = 13 * s;
-    const tw = ui.width(font, title, ts);
-    const nw = if (on and name.len > 0) ui.width(font, name, ns) else 0;
+    const ts = @round(16 * s);
+    const ns = @round(15 * s);
+    const named = on and name.len > 0;
+    const tw = theme.measure(theme.heavy, title, ts);
+    const nw = if (named) theme.measure(theme.body, name, ns) else 0;
     const iw = 34 * s;
-    const pw = iw + 14 * s + @max(tw, nw) + 34 * s;
-    const ph: f32 = if (nw > 0) 58 * s else 44 * s;
-    const x = (w - pw) / 2;
-    const y = h - 190 * s + (1 - in) * 16 * s;
-    const ix = x + 18 * s;
+    const edge = @round(4 * s);
+    const pad = @round(16 * s);
+    const pw = @round(edge + pad + iw + pad + @max(tw, nw) + pad);
+    const ph = @round(if (named) 60 * s else 48 * s);
+    const x = @round((w - pw) / 2);
+    const y = @round(h - 190 * s + (1 - in) * 16 * s);
+    const ix = x + edge + pad;
     const iy = y + ph / 2;
-    const accent = if (on) ui.rgba(120, 220, 150, 255) else ui.rgba(240, 120, 110, 255);
+    const accent = if (on) ui.rgba(120, 220, 150, 255) else kit_ui.red;
+    const ink = theme.fade(kit_ui.cream, a);
 
-    rl.DrawRectangleRounded(.{ .x = x, .y = y, .width = pw, .height = ph }, 0.5, 12, ui.fade(ui.ink, 0.78 * a));
-    rl.DrawRectangleRounded(.{ .x = ix, .y = iy - 8 * s, .width = iw, .height = 17 * s }, 0.8, 8, ui.fade(accent, a));
-    rl.DrawCircleV(.{ .x = ix + 8 * s, .y = iy + 6 * s }, 6 * s, ui.fade(accent, a));
-    rl.DrawCircleV(.{ .x = ix + iw - 8 * s, .y = iy + 6 * s }, 6 * s, ui.fade(accent, a));
-    rl.DrawCircleV(.{ .x = ix + 9 * s, .y = iy - 0.5 * s }, 2.2 * s, ui.fade(ui.ink, a));
-    rl.DrawCircleV(.{ .x = ix + iw - 9 * s, .y = iy - 0.5 * s }, 2.2 * s, ui.fade(ui.ink, a));
+    kit_ui.fill(.{ .x = x, .y = y, .width = pw, .height = ph }, kit_ui.navy, 0.96 * a);
+    kit_ui.fill(.{ .x = x, .y = y, .width = edge, .height = ph }, accent, a);
+    rl.DrawRectangleRounded(.{ .x = ix, .y = iy - 8 * s, .width = iw, .height = 17 * s }, 0.8, 8, ink);
+    rl.DrawCircleV(.{ .x = ix + 8 * s, .y = iy + 6 * s }, 6 * s, ink);
+    rl.DrawCircleV(.{ .x = ix + iw - 8 * s, .y = iy + 6 * s }, 6 * s, ink);
+    rl.DrawCircleV(.{ .x = ix + 9 * s, .y = iy - 0.5 * s }, 2.2 * s, theme.fade(kit_ui.navy, a));
+    rl.DrawCircleV(.{ .x = ix + iw - 9 * s, .y = iy - 0.5 * s }, 2.2 * s, theme.fade(kit_ui.navy, a));
 
-    const tx = ix + iw + 14 * s;
+    const tx = ix + iw + pad;
 
-    if (nw > 0) {
-        ui.text(font, title, tx, y + 9 * s, ts, ui.fade(ui.white, a));
-        ui.text(font, name, tx, y + 9 * s + ts + 4 * s, ns, ui.fade(ui.white, 0.6 * a));
-    } else {
-        ui.text(font, title, tx, iy - ts / 2, ts, ui.fade(ui.white, a));
-    }
+    if (!named) return theme.write(theme.heavy, title, tx, iy, ts, ink);
+
+    const at = theme.lines(iy, ts, ns, @round(8 * s));
+
+    theme.write(theme.heavy, title, tx, at.title, ts, ink);
+    theme.write(theme.body, name, tx, at.sub, ns, theme.fade(kit_ui.muted, a));
 }
 
 var boom_test = false;
@@ -1102,6 +1109,9 @@ fn session(ui_dir: []const u8) bool {
     gunart.tick = &loadTick;
     vehicleart.tick = &loadTick;
     loadStep("Building map", 0.1);
+
+    if (std.c.getenv("DF_MENUSCENE") != null) menuscene.activate();
+
     shared.terrain.configure();
     buildWorldAnimated();
 
@@ -1643,7 +1653,7 @@ fn session(ui_dir: []const u8) bool {
 
         if (!paused) resume_armed = false;
 
-        if (paused and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) resume_armed = rl.GetMousePosition().y < menu_mod.pauseSlot(0).y;
+        if (paused and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) resume_armed = !menu_mod.onPauseList(rl.GetMousePosition());
 
         const tapped = resume_armed and rl.IsMouseButtonReleased(rl.MOUSE_BUTTON_LEFT);
 
@@ -1881,9 +1891,9 @@ fn session(ui_dir: []const u8) bool {
             if (net.active and render.skip & 128 == 0) tags.draw(&game, cam, frame_dt);
 
             render.overlay(game, now, cam, font);
-            if (render.skip & 128 == 0) hud.draw(game, font, &icons, playing, pad.active and pad.id != null);
             hud.vehicleStatus(game, font, pad.active and pad.id != null);
             air.hud(game, font, cam);
+            if (render.skip & 128 == 0) hud.draw(game, font, &icons, playing, pad.active and pad.id != null);
             net.draw(game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active));
         }
 
@@ -1901,7 +1911,7 @@ fn session(ui_dir: []const u8) bool {
 
         if (pad_toast > 0) {
             pad_toast -= frame_dt;
-            padToast(font, pad_seen, pad_name[0..pad_name_len :0], pad_toast);
+            padToast(pad_seen, pad_name[0..pad_name_len :0], pad_toast);
         }
         if (bench.screen) bench.results() else if (bench.active) bench.overlay();
 
