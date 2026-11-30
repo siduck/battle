@@ -17,7 +17,7 @@ def clump(b, tones, sub, seed, jitter=0.13):
     k = 1.0 - jitter * 0.45 if sub else 1.04
     size = ((x1 - x0) / 2 * k, (y1 - y0) / 2 * k, (z1 - z0) / 2 * k)
 
-    return blob(at, size, tones, sub=sub, jitter=jitter, seed=seed)
+    return blob(at, size, tones, sub=sub, jitter=jitter, seed=seed, soft=True)
 
 
 def fence():
@@ -116,7 +116,7 @@ def hedge():
         for i, (x, y, z) in enumerate(spots[: 12 if lk.LOD == 0 else 5]):
             sy = min(0.105, 0.238 - abs(y))
             tones = ("hedge_lt", "hedge_lt" if i % 3 else "hedge", "hedge_dk")
-            out += blob((x, y, min(z, 0.775)), (0.155, sy * 0.95, 0.12), tones, sub=0, jitter=0.1, seed=i * 7 + 3)
+            out += blob((x, y, min(z, 0.775)), (0.155, sy * 0.95, 0.12), tones, sub=0, jitter=0.1, seed=i * 7 + 3, soft=True)
 
     return out
 
@@ -158,7 +158,7 @@ def shrub():
         for j, (rad, z) in enumerate(((0.47, 0.84), (0.40, 1.45), (0.32, 2.02), (0.21, 2.55))):
             for i in range(3):
                 a = 2.1 * i + j * 0.9
-                out += blob((math.cos(a) * rad * 0.8, math.sin(a) * rad * 0.8, z), (rad * 0.34, rad * 0.34, 0.13), ("pine_lt", "pine", "pine_dk"), sub=0, jitter=0.1, seed=j * 5 + i)
+                out += blob((math.cos(a) * rad * 0.8, math.sin(a) * rad * 0.8, z), (rad * 0.34, rad * 0.34, 0.13), ("pine_lt", "pine", "pine_dk"), sub=0, jitter=0.1, seed=j * 5 + i, soft=True)
 
     return out
 
@@ -201,7 +201,7 @@ def tree():
 
     if lk.LOD == 0:
         for i, at in enumerate(((-1.35, -1.15, 7.5), (1.4, 0.75, 7.7), (0.1, -1.7, 7.35), (-1.15, 1.45, 7.45), (2.1, -0.8, 6.95))):
-            out += blob(at, (0.72, 0.72, 0.52), LEAF_L if i % 2 == 0 else LEAF, sub=0, jitter=0.12, seed=60 + i)
+            out += blob(at, (0.72, 0.72, 0.52), LEAF_L if i % 2 == 0 else LEAF, sub=0, jitter=0.12, seed=60 + i, soft=True)
 
     return out
 
@@ -235,7 +235,7 @@ def tree2():
 
     if lk.LOD == 0:
         for i, at in enumerate(((-0.8, -0.7, 5.25), (0.95, 0.5, 5.2), (-0.4, 0.95, 5.15), (0.75, -0.85, 5.0))):
-            out += blob(at, (0.45, 0.45, 0.36), LEAF_L if i % 2 == 0 else LEAF, sub=0, jitter=0.12, seed=80 + i)
+            out += blob(at, (0.45, 0.45, 0.36), LEAF_L if i % 2 == 0 else LEAF, sub=0, jitter=0.12, seed=80 + i, soft=True)
 
     return out
 
@@ -281,7 +281,7 @@ def pit():
 
     if lk.LOD == 0:
         for i, at in enumerate(((-1.5, 0.2, 7.0), (1.2, -0.5, 7.0), (0.3, 0.9, 7.2), (-0.2, -1.2, 6.7), (1.75, 0.5, 6.5))):
-            out += blob(at, (0.5, 0.5, 0.4), OLIVE_L if i % 2 == 0 else OLIVE, sub=0, jitter=0.12, seed=110 + i)
+            out += blob(at, (0.5, 0.5, 0.4), OLIVE_L if i % 2 == 0 else OLIVE, sub=0, jitter=0.12, seed=110 + i, soft=True)
 
     return out
 
@@ -321,7 +321,7 @@ def flowers():
                 continue
 
             out += face([(x + math.cos(a0 + i * 1.571) * 0.09, y + math.sin(a0 + i * 1.571) * 0.09, h) for i in range(4)], col, towards=(0, 0, 1))
-            out += blob((x, y, 0.3), (0.12, 0.12, 0.08), ("leaf", "leaf_dk", "leaf_dk"), sub=0, jitter=0.1, seed=k)
+            out += blob((x, y, 0.3), (0.12, 0.12, 0.08), ("leaf", "leaf_dk", "leaf_dk"), sub=0, jitter=0.1, seed=k, soft=True)
 
             continue
 
@@ -385,11 +385,11 @@ def planter():
             for j, y in enumerate((-0.285, -0.095, 0.095, 0.285)):
                 inner = i in (1, 2) and j in (1, 2)
                 z = 0.74 + (0.045 if inner else 0.0) + r.random() * 0.02
-                out += blob((x, y, z), (0.11, 0.11, 0.105 + r.random() * 0.02), LEAF_L if (i + j) % 3 == 0 else LEAF, sub=0, jitter=0.09, seed=i * 4 + j)
+                out += blob((x, y, z), (0.11, 0.11, 0.105 + r.random() * 0.02), LEAF_L if (i + j) % 3 == 0 else LEAF, sub=0, jitter=0.09, seed=i * 4 + j, soft=True)
     else:
         for i, x in enumerate((-0.2, 0.2)):
             for j, y in enumerate((-0.2, 0.2)):
-                out += blob((x, y, 0.74), (0.22, 0.22, 0.14), LEAF_L if (i + j) % 2 == 0 else LEAF, sub=0, jitter=0.09, seed=i * 4 + j)
+                out += blob((x, y, 0.74), (0.22, 0.22, 0.14), LEAF_L if (i + j) % 2 == 0 else LEAF, sub=0, jitter=0.09, seed=i * 4 + j, soft=True)
 
     out += cup(0.03, -0.445, 0.67, 0.2, 0.048)
 
@@ -840,7 +840,7 @@ def wallp():
 
 
 OPTS = {"ao": 0.5, "reach": 1.0, "grime": 0.1, "grime_h": 0.5}
-LEAFY = {"ao": 0.42, "reach": 1.4, "grime": 0.0, "under": 0.18, "errors": (0.04, 0.11)}
+LEAFY = {"ao": 0.58, "reach": 1.4, "grime": 0.0, "under": 0.18, "errors": (0.04, 0.11)}
 
 ALL = {
     "fence": (fence, {"ao": 0.22, "reach": 0.5, "grime": 0.1, "grime_h": 0.4}),

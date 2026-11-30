@@ -537,8 +537,8 @@ def mesa(seed, w, d, h, layers):
         return out
 
     strata = ("rock_a", "rock_b", "rock_c", "rock_b", "rock_d", "rock_c", "rock_e")
-    rings = [ring(1.08, -5.0, 0), ring(1.0, 0.0, 0), ring(0.86, h * 0.13, 1), ring(0.7, h * 0.19, 2)]
-    cols = ["rock_b", "rock_a", "rock_a"]
+    rings = [ring(1.1, -6.0, 0, 0.2), ring(0.98, h * 0.05, 0, 0.18), ring(0.84, h * 0.12, 1, 0.16), ring(0.7, h * 0.19, 2)]
+    cols = ["rock_c", "rock_b", "rock_a"]
     prev = 0.19
     k = 3
 
@@ -566,15 +566,15 @@ def mesa(seed, w, d, h, layers):
     for i in range(3):
         a = 2 * math.pi * hash01(i, seed, 30)
         r = min(w, d) * 0.05
-        x, y = math.cos(a) * w * 0.47, math.sin(a) * d * 0.47
-        rock(m, x, y, 0.0, r, r * 0.8, ("rock_c", "rock_a"), seed + 40 + i, 8)
+        x, y = math.cos(a) * w * 0.5, math.sin(a) * d * 0.5
+        rock(m, x, y, h * 0.05, r, r * 0.8, ("rock_c", "rock_a"), seed + 40 + i, 8)
 
     for i in range(7):
         a = 2 * math.pi * hash01(i, seed, 20)
         q = 0.72 + 0.12 * hash01(i, seed, 21)
         r = min(w, d) * (0.07 + 0.05 * hash01(i, seed, 22))
-        x, y = math.cos(a) * (w / 2 - r) * q * 1.12, math.sin(a) * (d / 2 - r) * q * 1.12
-        rock(m, x, y, 0.0, r, r * (1.1 + hash01(i, seed, 23)), ("rock_b", "rock_d"), seed + i, 10)
+        x, y = math.cos(a) * (w / 2 - r) * q * 1.18, math.sin(a) * (d / 2 - r) * q * 1.18
+        rock(m, x, y, h * 0.05, r, r * (1.1 + hash01(i, seed, 23)), ("rock_b", "rock_d"), seed + i, 10)
 
     return m
 

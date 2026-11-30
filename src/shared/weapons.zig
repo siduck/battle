@@ -117,35 +117,20 @@ const raw_specs = [_]Spec{
     smg("Buzz", 13, 0.06, 36, 0.03, 0.005, .{ .body = 0.12, .barrel = 0.08, .stock = 0.06 }),
     smg("Hornet", 11, 0.05, 40, 0.04, 0.004, .{ .body = 0.11, .barrel = 0.06, .stock = 0.05, .mag = .curved }),
     smg("Whip", 12, 0.045, 33, 0.036, 0.0045, .{ .body = 0.1, .barrel = 0.05, .stock = 0.07, .optic = .dot }),
-    smg("Stinger", 16, 0.085, 30, 0.02, 0.006, .{ .body = 0.13, .barrel = 0.1, .stock = 0.08, .optic = .holo }),
 
     rifle("Liner", 19, 0.095, 30, 0.018, 0.007, .{ .body = 0.16, .barrel = 0.18, .stock = 0.12, .guard = true }),
     rifle("Brick", 25, 0.12, 30, 0.022, 0.011, .{ .body = 0.17, .height = 0.034, .barrel = 0.17, .stock = 0.14, .mag = .curved }),
     burst(rifle("Tri-Shot", 22, 0.3, 30, 0.014, 0.008, .{ .body = 0.16, .barrel = 0.2, .stock = 0.12, .guard = true, .optic = .dot }), 3),
-    rifle("Bullpup", 18, 0.085, 30, 0.016, 0.006, .{ .body = 0.2, .barrel = 0.1, .stock = 0, .optic = .holo }),
     rifle("Scout Carbine", 20, 0.09, 30, 0.017, 0.0065, .{ .body = 0.14, .barrel = 0.14, .stock = 0.1, .optic = .holo }),
-    rifle("Thunder", 23, 0.08, 30, 0.024, 0.009, .{ .body = 0.18, .barrel = 0.12, .stock = 0.0, .mag = .curved, .optic = .dot }),
     rifle("Bruiser", 31, 0.14, 20, 0.016, 0.012, .{ .body = 0.18, .height = 0.036, .barrel = 0.22, .stock = 0.14, .guard = true, .optic = .scope2 }),
 
     dmr("Marksman", 45, 0.25, 10, 0.022, .{ .body = 0.18, .barrel = 0.26, .stock = 0.14, .optic = .scope4, .guard = true }),
     dmr("Tapper", 38, 0.2, 20, 0.018, .{ .body = 0.17, .barrel = 0.22, .stock = 0.13, .optic = .scope2 }),
-    dmr("Pierce", 52, 0.3, 10, 0.026, .{ .body = 0.19, .barrel = 0.28, .stock = 0.15, .optic = .scope4, .mag = .curved }),
     dmr("Hunter", 62, 0.4, 5, 0.03, .{ .body = 0.19, .barrel = 0.3, .stock = 0.16, .optic = .scope4, .mag = .none }),
-    dmr("Needle", 34, 0.17, 20, 0.016, .{ .body = 0.16, .barrel = 0.24, .stock = 0.12, .optic = .dot, .guard = true }),
 
     sniper("Longshot", 115, 1.2, 5, 2.5, 0.06, .{ .body = 0.2, .barrel = 0.4, .stock = 0.18, .optic = .scope8 }),
-    sniper("Whisper", 92, 1.0, 5, 2.3, 0.045, .{ .body = 0.2, .barrel = 0.42, .stock = 0.17, .optic = .scope4 }),
-    sniper("Hailstone", 72, 0.45, 10, 2.6, 0.04, .{ .body = 0.21, .barrel = 0.36, .stock = 0.17, .optic = .scope4, .mag = .curved }),
 
     shotgun("Scatter", 9, 11, 0.75, 6, 2.2, 0.085, .{ .body = 0.13, .barrel = 0.3, .stock = 0.12, .mag = .tube }),
-    shotgun("Twins", 10, 12, 0.22, 2, 2.4, 0.1, .{ .body = 0.12, .height = 0.034, .barrel = 0.32, .stock = 0.13, .mag = .none }),
-    blk: {
-        var s = shotgun("Rattler", 8, 8, 0.24, 8, 2.4, 0.09, .{ .body = 0.15, .barrel = 0.22, .stock = 0.11, .mag = .box });
-
-        s.auto = true;
-
-        break :blk s;
-    },
     blk: {
         var s = shotgun("Barrel Roll", 6, 9, 0.3, 20, 3.0, 0.09, .{ .body = 0.16, .barrel = 0.2, .stock = 0.1, .mag = .drum });
 
@@ -165,7 +150,7 @@ const raw_specs = [_]Spec{
     },
     lmg("Anchor", 27, 0.12, 60, 3.4, 0.024, .{ .body = 0.22, .height = 0.04, .barrel = 0.26, .stock = 0.15, .mag = .box, .optic = .scope2, .guard = true }),
 
-    .{ .name = "Boomer", .class = .launcher, .fire = .rocket, .damage = 120, .interval = 0.9, .mag = 1, .reserve = 12, .reload = 1.3, .spread = 0, .ads_spread = 0, .recoil = 0.04, .splash = 4, .speed = 32, .knockback = 13, .look = .{ .body = 0.36, .barrel = 0.06, .mag = .none } },
+    .{ .name = "Boomer", .class = .launcher, .fire = .rocket, .damage = 120, .interval = 0.9, .mag = 1, .reserve = 12, .reload = 1.3, .spread = 0, .ads_spread = 0, .recoil = 0.065, .splash = 4, .speed = 125, .knockback = 13, .look = .{ .body = 0.36, .barrel = 0.06, .mag = .none } },
 
 
     blade("Scimitar", 52, 0.5, 2.8, 5, 0.95),

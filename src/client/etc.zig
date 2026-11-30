@@ -12,24 +12,40 @@ extern fn glGetError() callconv(.c) c_uint;
 const tex_2d: c_uint = 0x0DE1;
 
 pub fn apply(model: rl.Model, path: []const u8) void {
-    if (!assets.mobile or !std.mem.endsWith(u8, path, ".glb")) return;
+    if (!std.mem.endsWith(u8, path, ".glb")) return;
 
     const stem = path[0 .. path.len - 4];
 
     for (1..@intCast(model.materialCount)) |j| {
         const map = &model.materials[j].maps[rl.MATERIAL_MAP_ALBEDO];
 
-        var buf: [512]u8 = undefined;
-        const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}.etc", .{ stem, j }, 0) catch continue;
+        if (assets.mobile) compressed: {
+            var buf: [512]u8 = undefined;
+            const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}.etc", .{ stem, j }, 0) catch break :compressed;
 
-        if (!assets.exists(file)) continue;
+            if (!assets.exists(file)) break :compressed;
 
-        const texture = load(file) orelse continue;
+            const texture = load(file) orelse break :compressed;
 
-        if (map.texture.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(map.texture);
+            if (map.texture.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(map.texture);
 
-        map.texture = texture;
+            map.texture = texture;
+
+            continue;
+        }
+
+        filtered(&map.texture);
     }
+}
+
+fn filtered(texture: *allowzero rl.Texture2D) void {
+    if (texture.id == 0 or texture.id == rlgl.rlGetTextureIdDefault()) return;
+
+    if (texture.format >= rl.PIXELFORMAT_COMPRESSED_DXT1_RGB) return;
+
+    if (texture.mipmaps <= 1) rl.GenTextureMipmaps(texture);
+
+    rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_TRILINEAR);
 }
 
 const Header = struct {
@@ -105,7 +121,7 @@ fn upload(width: c_int, height: c_int, levels: []const []const u8, alpha: bool) 
     return texture;
 }
 
-fn load(path: [:0]const u8) ?rl.Texture2D {
+pub fn load(path: [:0]const u8) ?rl.Texture2D {
     var size: c_int = 0;
     const raw = rl.LoadFileData(path.ptr, &size) orelse return null;
 

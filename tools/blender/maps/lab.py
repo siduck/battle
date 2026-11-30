@@ -203,7 +203,7 @@ def densify(bm, size):
         bmesh.ops.subdivide_edges(bm, edges=long, cuts=1, use_grid_fill=True)
 
 
-def bake(bm, reach=2.2, strength=0.75, rays=16, floor=0.0, grime=0.9, seed=1):
+def bake(bm, reach=2.2, strength=0.75, rays=16, floor=0.0, grime=0.9, seed=1, least=0.0):
     bm.faces.ensure_lookup_table()
     bm.normal_update()
     tree = BVHTree.FromBMesh(bm)
@@ -243,7 +243,7 @@ def bake(bm, reach=2.2, strength=0.75, rays=16, floor=0.0, grime=0.9, seed=1):
                         if dist < reach:
                             occ += 1 - (dist / reach) ** 2
 
-                ao = 1 - strength * occ / len(dirs)
+                ao = max(least, 1 - strength * occ / len(dirs))
                 h = co.z - floor
                 g = 1 - grime * 0.22 * max(0, 1 - h / 0.9) if grime else 1
                 cache[key] = (ao * g, max(0, 1 - h / 0.9) * grime)
@@ -332,11 +332,11 @@ def export_split(bm, name, limit=18000):
     return {"file": os.environ["DIR"] + "/" + name + ".glb", "min": [min(v.x for v in vs), min(v.z for v in vs), -max(v.y for v in vs)], "max": [max(v.x for v in vs), max(v.z for v in vs), -min(v.y for v in vs)], "tris": tris}
 
 
-def finish(m, name, size=1.2, reach=2.2, strength=0.75):
+def finish(m, name, size=1.2, reach=2.2, strength=0.75, least=0.0):
     if size:
         densify(m.bm, size)
 
-    bake(m.bm, reach=reach, strength=strength)
+    bake(m.bm, reach=reach, strength=strength, least=least)
     info = export_split(m.bm, name)
     info["kind"] = "custom"
     info["group"] = "building"
@@ -809,6 +809,26 @@ def rail(m, x0, z0, x1, z1, y):
     rail_run(m, x0, z0, x1, z1, y)
 
 
+INNER = (0.8, 0.8, 0.77)
+
+
+def inner_walls(m, hx, hz, top):
+    for f in m.bm.faces:
+        f.normal_update()
+        n = f.normal
+        c = f.calc_center_median()
+
+        if c.z < 0.3 or c.z > top:
+            continue
+
+        side_x = abs(abs(c.x) - hx) < 0.01 and n.x * c.x < -0.9 * abs(c.x)
+        side_z = abs(abs(c.y) - hz) < 0.01 and n.y * c.y < -0.9 * abs(c.y)
+
+        if side_x or side_z:
+            for l in f.loops:
+                l[m.col] = (INNER[0], INNER[1], INNER[2], 1.0)
+
+
 def lab_building(name, W, D, nf, seed, roof=True, entry_z=True):
     reset()
     m = Mesh()
@@ -971,11 +991,12 @@ def lab_building(name, W, D, nf, seed, roof=True, entry_z=True):
 
     sx = X0 + W * 0.55
     m.box((sx, top, -1.2), (sx + 3.0, top + 0.5, 1.2), (0.6, 0.62, 0.62))
-    m.box((sx + 0.15, top + 0.5, -1.05), (sx + 2.85, top + 0.62, 1.05), (0.2, 0.36, 0.42))
+    m.box((sx + 0.15, top + 0.5, -1.05), (sx + 2.85, top + 0.62, 1.05), (0.15, 0.22, 0.31))
     m.solid((sx, top, -1.2), (sx + 3.0, top + 0.62, 1.2))
 
     ROOMS[name] = rooms
-    info = finish(m, name, size=None, reach=3.4, strength=0.85)
+    inner_walls(m, X1 - t, Z1 - t, levels[nf])
+    info = finish(m, name, size=None, reach=3.4, strength=0.85, least=0.72)
 
     return info
 
@@ -1112,8 +1133,13 @@ def main():
     root = os.environ.get("ROOT", os.getcwd())
     pf.OUT = os.path.join(root, "src/client/assets/props", "lab")
     os.makedirs(pf.OUT, exist_ok=True)
+    only = [n for n in os.environ.get("ONLY", "").split(",") if n]
 
-    for f in os.listdir(pf.OUT):
+    if only:
+        pf.OUT = os.environ.get("OUT", pf.OUT)
+        os.makedirs(pf.OUT, exist_ok=True)
+
+    for f in ([] if only else os.listdir(pf.OUT)):
         if f.endswith(".glb"):
             os.remove(os.path.join(pf.OUT, f))
 
@@ -1125,12 +1151,18 @@ def main():
         "lab_big": ((0.84, 0.84, 0.8), (0.76, 0.77, 0.74), (0.12, 0.46, 0.48), (0.3, 0.62, 0.62)),
         "lab_mid": ((0.62, 0.36, 0.27), (0.56, 0.32, 0.24), (0.88, 0.86, 0.8), (0.84, 0.8, 0.72)),
         "lab_low": ((0.88, 0.82, 0.68), (0.82, 0.76, 0.62), (0.84, 0.44, 0.16), (0.92, 0.6, 0.3)),
-        "lab_tall": ((0.38, 0.44, 0.52), (0.33, 0.39, 0.47), (0.9, 0.9, 0.86), (0.56, 0.78, 0.86)),
+        "lab_tall": ((0.66, 0.71, 0.78), (0.6, 0.65, 0.72), (0.9, 0.9, 0.86), (0.56, 0.78, 0.86)),
     }
 
     for name, W, D, nf, seed in (("lab_big", 40, 20, 2, 3), ("lab_mid", 32, 16, 2, 7), ("lab_low", 24, 16, 1, 11), ("lab_tall", 24, 16, 3, 5)):
+        if only and name not in only:
+            continue
+
         PANEL, PANEL_B, TEAL, TEAL_L = looks[name]
         infos[name] = lab_building(name, W, D, nf, seed)
+
+    if only:
+        return
 
     for name, kind in (("puddle", "puddle"),):
         infos[name] = decal(name, kind)

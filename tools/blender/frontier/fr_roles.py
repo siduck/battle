@@ -21,6 +21,8 @@ LAYER = {
     "rock": 24,
     "strata": 20,
     "iron": 15,
+    "leaf": 32,
+    "straw": 33,
 }
 
 TILE = {
@@ -36,13 +38,15 @@ TILE = {
     "rock": 3.0,
     "strata": 4.0,
     "iron": 1.0,
+    "leaf": 0.8,
+    "straw": 2.0,
 }
 
 BOARD_ALONG = 1.9
 PLANK_ALONG = 2.4
 BOARD_WIDE = 0.5
 
-SKIP = {"saguaro", "deadtree", "cactus", "pear", "sage", "tumbleweed"}
+SKIP = {"saguaro", "cactus", "pear"}
 STRATA = {"mesa_0": 12.0, "mesa_1": 12.0, "mesa_2": 12.0, "pillar": 4.0, "orebin": 1.6, "spoil": 2.0}
 ADOBE = {"house_4"}
 
@@ -57,6 +61,15 @@ def family(col):
 
 def resolve(model, col, tag):
     fam = family(col)
+
+    if model == "sage":
+        return "leaf" if fam == "scrub" else "straw" if fam == "straw" else "grain" if fam == "dead" else None
+
+    if model == "tumbleweed":
+        return "straw"
+
+    if model == "deadtree":
+        return "grain" if fam == "dead" else "strata" if fam == "rock" else None
 
     if fam in PLAIN or tag == "text":
         return None
@@ -192,6 +205,11 @@ def surface(model, pts, n, col, tag):
             return LAYER["grain"], [((p.dot(along) + shift) / 1.2, (v - min(t)) / 1.2 + lift) for p, v in zip(pts, t)]
 
         uv = board_uv(pts, n, mid, 6, PLANK_ALONG, True)
+    elif role == "grain":
+        along, across = long_axis(pts, n)
+        shift = hash01(mid.x, mid.y, mid.z, 3) * 7.0
+
+        return LAYER["grain"], [((p.dot(along) + shift) / 1.2, p.dot(across) / 1.2) for p in pts]
     elif role == "glass":
         uv = face_uv(pts, n)
     elif role == "stone":

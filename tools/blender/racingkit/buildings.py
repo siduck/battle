@@ -927,7 +927,7 @@ def ranch():
     if L() == 0:
         for i in range(10):
             x = -4.55 + i * 0.35
-            out += ck.blob((x, -3.2, 1.0), (0.2, 0.12, 0.1), ("leaf_lt", "leaf", "leaf_dk"), sub=0, seed=i)
+            out += ck.blob((x, -3.2, 1.0), (0.2, 0.12, 0.1), ("leaf_lt", "leaf", "leaf_dk"), sub=0, seed=i, soft=True)
 
     eave = a.rect(-6.0, -4.0, 6.0, 4.0)
     top = [(-2.7, -0.02), (2.7, -0.02), (2.7, 0.02), (-2.7, 0.02)]

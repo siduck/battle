@@ -4,18 +4,17 @@ const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const models = @import("models.zig");
 const propart = @import("propart.zig");
-const render = @import("render.zig");
 const assets = @import("assets.zig");
 const pack = @import("pack.zig");
 const theme = @import("theme.zig");
 const mesh = @import("mesh.zig");
 const game = @import("main.zig");
+const menustage = @import("menustage.zig");
 
 const Map = shared.terrain.Map;
 const Vec3 = shared.math.Vec3;
 
 const map: Map = .coast;
-const haze: rl.Color = .{ .r = 150, .g = 196, .b = 218, .a = 255 };
 const focus: Vec3 = .{ .x = -4, .y = 4, .z = -8 };
 
 const Stage = enum { idle, world, scenery, renderer, props, ready };
@@ -116,51 +115,20 @@ pub fn step() void {
     wait = 0.02;
 }
 
-fn view() render.Panorama {
-    const t = if (std.c.getenv("DF_MENUTIME")) |v| std.fmt.parseFloat(f32, std.mem.sliceTo(v, 0)) catch clock else clock;
-    const angle = 0.5 + 0.17 * @sin(t * std.math.tau / 76);
-    const reach = 65 + 4 * @sin(t * std.math.tau / 54);
-    const rise = 12.5 + 1.4 * @sin(t * std.math.tau / 43 + 1);
-    const eye: Vec3 = .{ .x = focus.x - @sin(angle) * reach, .y = rise, .z = focus.z - @cos(angle) * reach };
-    const yaw = angle + 0.17;
-    const pitch: f32 = -0.085;
-    const forward: Vec3 = .{ .x = @sin(yaw) * @cos(pitch), .y = @sin(pitch), .z = @cos(yaw) * @cos(pitch) };
-    const right = forward.cross(shared.math.up).normalize();
-
-    return .{ .eye = eye, .forward = forward, .right = right, .up = right.cross(forward), .muzzle = eye };
-}
-
 pub fn draw(dt: f32) void {
     wait -= dt;
-    rl.ClearBackground(haze);
+    rl.ClearBackground(menustage.backdrop);
 
     if (stage != .ready) return;
 
     clock += @min(dt, 0.05);
     shown += @min(dt, 0.05);
-
-    const v = view();
-    const w: f32 = @floatFromInt(rl.GetScreenWidth());
-    const h: f32 = @floatFromInt(rl.GetScreenHeight());
-    const wide = std.math.degreesToRadians(@as(f32, 74));
-    const fovy = std.math.radiansToDegrees(2 * std.math.atan(@tan(wide / 2) / @max(w / h, 1.55)));
-    const at = v.eye.add(v.forward);
-    const camera: rl.Camera3D = .{
-        .position = .{ .x = v.eye.x, .y = v.eye.y, .z = v.eye.z },
-        .target = .{ .x = at.x, .y = at.y, .z = at.z },
-        .up = .{ .x = 0, .y = 1, .z = 0 },
-        .fovy = fovy,
-        .projection = rl.CAMERA_PERSPECTIVE,
-    };
-
-    renderer.begin(camera, clock);
-    render.panorama(&renderer, set, &props, v);
-    renderer.end();
+    menustage.draw(&renderer, clock, dt);
 
     if (shown < 0.8) {
         const left = 1 - shown / 0.8;
 
-        rl.DrawRectangle(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), theme.fade(haze, left * left));
+        rl.DrawRectangle(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), theme.fade(menustage.backdrop, left * left));
     }
 }
 

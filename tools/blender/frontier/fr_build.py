@@ -20,9 +20,9 @@ ONLY = [n for n in os.environ.get("ONLY", "").split(",") if n]
 HOUSE = dict(ao=0.55, reach=1.5, dust=0.24, dust_h=1.1, bias=0.065)
 PROP = dict(ao=0.5, reach=0.6, dust=0.2, dust_h=0.5)
 ROCK = dict(ao=0.42, reach=1.1, dust=0.38, dust_h=0.7)
-PLANT = dict(ao=0.42, reach=0.5, dust=0.14, dust_h=0.4)
+PLANT = dict(ao=0.42, reach=0.5, dust=0.2, dust_h=0.7, lift=(0.8, 1.12), patch=0.16, patch_scale=0.9, sun=0.1)
 STONE = dict(ao=0.48, reach=1.1, dust=0.34, dust_h=0.6, lift=(0.82, 1.1), patch=0.13, patch_scale=0.6, sun=0.16)
-BRUSH = dict(ao=0.5, reach=0.5, dust=0.16, dust_h=0.3, lift=(0.78, 1.12), patch=0.12, patch_scale=0.25, sun=0.12)
+BRUSH = dict(ao=0.5, reach=0.5, dust=0.1, dust_h=0.3, lift=(0.78, 1.12), patch=0.12, patch_scale=0.25, sun=0.12)
 
 STYLE = {
     "watertower": dict(ao=0.5, reach=1.2, dust=0.2, dust_h=0.8),
@@ -36,15 +36,15 @@ STYLE = {
     "rock_4": STONE,
     "pillar": ROCK,
     "spoil": ROCK,
-    "mesa_0": dict(ao=0.4, reach=5.0, dust=0.36, dust_h=6.0, lift=(0.98, 1.06), dust_tone=0.95),
-    "mesa_1": dict(ao=0.4, reach=5.0, dust=0.36, dust_h=6.0, lift=(0.98, 1.06), dust_tone=0.95),
-    "mesa_2": dict(ao=0.4, reach=5.0, dust=0.36, dust_h=6.0, lift=(0.98, 1.06), dust_tone=0.95),
+    "mesa_0": dict(ao=0.4, reach=5.0, dust=0.6, dust_h=11.0, lift=(0.98, 1.06), dust_tone=1.0),
+    "mesa_1": dict(ao=0.4, reach=5.0, dust=0.6, dust_h=11.0, lift=(0.98, 1.06), dust_tone=1.0),
+    "mesa_2": dict(ao=0.4, reach=5.0, dust=0.6, dust_h=11.0, lift=(0.98, 1.06), dust_tone=1.0),
     "saguaro": PLANT,
     "cactus": PLANT,
     "pear": PLANT,
     "sage": BRUSH,
-    "deadtree": dict(ao=0.45, reach=0.8, dust=0.2, dust_h=0.8),
-    "tumbleweed": dict(ao=0.3, reach=0.3, dust=0.0, dust_h=0.4),
+    "deadtree": dict(ao=0.45, reach=0.8, dust=0.24, dust_h=1.2, lift=(0.82, 1.12), patch=0.16, patch_scale=0.8, sun=0.1),
+    "tumbleweed": dict(ao=0.3, reach=0.3, dust=0.0, dust_h=0.4, patch=0.14, patch_scale=1.5),
     "gravel": dict(ao=0.25, reach=0.3, dust=0.2, dust_h=0.2),
     "walk": dict(ao=0.3, reach=0.35, dust=0.1, dust_h=0.4, lift=(0.95, 1.02)),
     "drift": dict(ao=0.12, reach=0.5, dust=0.0, dust_h=0.4, lift=(0.99, 1.01)),
@@ -104,7 +104,7 @@ def write_glb(path, tris):
 
     for p, n, cols, uvs, layer in tris:
         gn = (n.x, n.z, -n.y)
-        alpha = 255 if layer is None else round(layer / 32 * 255)
+        alpha = 255 if layer is None else round(layer / 32 * 255) if layer < 32 else round(((layer - 32) * 2 + 1) / 64 * 255)
 
         for v, c, uv in zip(p, cols, uvs):
             g = (v.x, v.z, -v.y)

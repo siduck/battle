@@ -11,8 +11,9 @@ PLASTIC = {"barrier", "cone", "pedbar", "ibc", "sign"}
 PLY = {"hoarding", "formwork"}
 SOIL = {"spoil"}
 FRESH = {"crane", "silo", "barrier", "cone", "pedbar", "sign", "lights", "genset", "mixer", "lamp", "ibc"}
-SKIP = {"puddle", "tracks", "gravel"}
-PROPS = sorted(CONCRETE | CONTAINER | CLOTH | WOOD | STEEL | PLASTIC | PLY | SOIL | FRESH | {"cabins", "fence", "pilewall", "scaffold", "scafstack"})
+SKIP = {"puddle"}
+GROUND = {"tracks", "gravel"}
+PROPS = sorted(CONCRETE | CONTAINER | CLOTH | WOOD | STEEL | PLASTIC | PLY | SOIL | FRESH | {"cabins", "fence", "pilewall", "scaffold", "scafstack"} | GROUND)
 
 
 def hsv(rgb):
@@ -35,12 +36,30 @@ def yellow(rgb):
     return r > b * 1.8 and g > b * 1.4 and g > r * 0.62
 
 
+def woody(rgb):
+    r, g, b = rgb
+
+    return r > 0.05 and 0.43 < b / r < 0.68 and 0.66 < g / r < 0.88
+
+
 def classify(name, rgb, normal, centre):
     hi, lo, sat = hsv(rgb)
     up = normal[1] > 0.7
 
-    if hi < 0.09:
+    if hi < 0.09 or name in GROUND:
         return 0
+
+    if hi < 0.2 and sat < 0.3 and name not in CONTAINER:
+        return 0
+
+    if name in WOOD | {"scafstack", "drums"} and woody(rgb):
+        if name == "timber" and abs(normal[0]) > 0.9:
+            return 12
+
+        if name == "spool" and abs(normal[0]) > 0.9:
+            return 4
+
+        return 11
 
     if name in ("cabins", "crane") and rgb[2] > rgb[0] * 1.15 and hi < 0.3 and abs(normal[1]) < 0.3:
         return 10
@@ -64,7 +83,7 @@ def classify(name, rgb, normal, centre):
         return 15
 
     if name in PLASTIC:
-        return 15
+        return 15 if name == "sign" or rgb[2] >= rgb[0] * 0.98 else 1
 
     if name == "cabins":
         if sat < 0.18 and hi > 0.25:
@@ -90,6 +109,9 @@ def classify(name, rgb, normal, centre):
 
         return 15
 
+    if name == "tplate":
+        return 27
+
     if name in STEEL:
         if yellow(rgb) or sat > 0.55:
             return 15
@@ -113,8 +135,17 @@ def toward(c, amount):
 
 
 def recolour(name, c, layer, normal):
+    if name == "sandbags":
+        return toward(c, 0.85) * np.array([0.64, 0.6, 0.52])
+
     if name in FRESH and layer == 15:
         return toward(c, 0.88)
+
+    if layer in (11, 12):
+        return toward(c, 0.78) * np.array([1.02, 1.0, 0.96])
+
+    if layer == 1:
+        return toward(c, 0.92)
 
     if layer in (5, 26, 18):
         return toward(c, 0.72) * np.array([1.03, 1.0, 0.95])

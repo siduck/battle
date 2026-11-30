@@ -5,6 +5,8 @@ const assets = @import("assets.zig");
 const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
+const reload = @import("reload.zig");
+const gunmag = @import("gunmag.zig");
 
 const Vec3 = shared.math.Vec3;
 const weapons = shared.weapons;
@@ -25,6 +27,17 @@ pub const Clip = enum {
     nitro,
     launcher,
     rocket,
+    pistol_far,
+    magnum_far,
+    smg_far,
+    rifle_far,
+    lmg_far,
+    spinner_far,
+    dmr_far,
+    sniper_far,
+    shotgun_far,
+    launcher_far,
+    rocket_far,
     swing1,
     swing2,
     swing3,
@@ -37,9 +50,19 @@ pub const Clip = enum {
     blunt,
     block,
     parry,
-    reload_small,
-    reload_rifle,
+    mag_out,
+    mag_in,
+    mag_slap,
+    charge,
+    pistol_out,
+    pistol_in,
+    slide,
+    shell,
     pump,
+    bolt_open,
+    bolt_close,
+    rocket_in,
+    rocket_seat,
     swap,
     dry,
     pickup,
@@ -78,6 +101,7 @@ pub const Clip = enum {
     ui_back,
     ui_toast,
     ui_error,
+    horn,
 };
 
 pub const Ui = enum { hover, click, back, toast, err };
@@ -103,6 +127,10 @@ var engine: ?rl.Music = null;
 var tank_engine: ?rl.Music = null;
 var listener: Listener = .{};
 var rng = std.Random.DefaultPrng.init(0x5f3759df);
+var last_variant: usize = 0;
+var limiter_gain: f32 = 1;
+
+const variants = [_][2]f32{ .{ 1, 1 }, .{ 0.965, 0.92 }, .{ 1.035, 0.96 } };
 
 const Memory = struct {
     slot: u8 = 255,
@@ -133,6 +161,15 @@ const Memory = struct {
     proj: [96]bool = @splat(false),
     proj_vy: [96]f32 = @splat(0),
     feed: [8]f32 = @splat(0),
+    reload_t: f32 = -1,
+    reload_total: f32 = 1,
+    reload_kind: reload.Kind = .simple,
+    reload_empty: bool = false,
+    reload_shells: u16 = 0,
+    reload_pitch: f32 = 1,
+    bolt_t: f32 = -1,
+    bolt_cooldown: f32 = 0,
+    horn_cd: [vehicle.count]f32 = @splat(0),
 };
 
 var mem: Memory = .{};
@@ -147,9 +184,10 @@ fn fileName(c: Clip) []const u8 {
 fn polyphony(c: Clip) u8 {
     return switch (c) {
         .pistol, .magnum, .smg, .rifle, .lmg, .spinner, .dmr, .shotgun => voices,
+        .shell, .mag_out, .mag_in, .mag_slap, .charge, .pistol_out, .pistol_in, .slide, .bolt_open, .bolt_close, .rocket_in, .rocket_seat => 2,
         .step_sand_L1, .step_sand_L2, .step_sand_L3, .step_sand_R1, .step_sand_R2, .step_sand_R3 => 2,
         .step_stone_L1, .step_stone_L2, .step_stone_L3, .step_stone_R1, .step_stone_R2, .step_stone_R3 => 2,
-        .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .reload_small, .reload_rifle, .pump, .swap, .door_open, .door_close => 1,
+        .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .pump, .swap, .door_open, .door_close => 1,
         else => 3,
     };
 }
@@ -168,6 +206,8 @@ pub fn init() void {
     var buf: [512]u8 = undefined;
 
     for (std.enums.values(Clip), 0..) |c, i| {
+        if (c == .horn) continue;
+
         var sub: [64]u8 = undefined;
         const rel = std.fmt.bufPrint(&sub, "sounds/{s}.ogg", .{fileName(c)}) catch "";
         const path = assets.file(&buf, rel);
@@ -184,9 +224,82 @@ pub fn init() void {
         }
     }
 
+    hornSound();
     engine = loadLoop(&buf, "sounds/engine.ogg");
     tank_engine = loadLoop(&buf, "sounds/tank_engine.ogg");
+    rl.AttachAudioMixedProcessor(limiter);
     ready = true;
+}
+
+fn limiter(data: ?*anyopaque, frames: c_uint) callconv(.c) void {
+    const out: [*]f32 = @ptrCast(@alignCast(data orelse return));
+    const ceiling: f32 = 0.84;
+    const release: f32 = 0.0004;
+    var g = limiter_gain;
+    var i: usize = 0;
+
+    while (i < @as(usize, frames) * 2) : (i += 2) {
+        const peak = @max(@abs(out[i]), @abs(out[i + 1]));
+        const want = if (peak * g > ceiling) ceiling / peak else 1;
+
+        if (want < g) g = want else g += (want - g) * release;
+
+        out[i] *= g;
+        out[i + 1] *= g;
+    }
+
+    limiter_gain = g;
+}
+
+fn hornSound() void {
+    const rate = 22050;
+    const frames = rate / 2;
+    const samples = std.heap.page_allocator.alloc(i16, frames) catch return;
+    defer std.heap.page_allocator.free(samples);
+
+    for (samples, 0..) |*out, n| {
+        const t = @as(f32, @floatFromInt(n)) / rate;
+        const attack = math01(t / 0.012);
+        const release = math01((0.5 - t) / 0.06);
+        var tone: f32 = 0;
+
+        for ([_]f32{ 370, 466 }) |f| {
+            var k: f32 = 1;
+
+            while (k <= 5) : (k += 1) tone += @sin(std.math.tau * f * k * t) / k;
+        }
+
+        const shaped = std.math.tanh(tone * 0.9) * attack * release;
+
+        out.* = @intFromFloat(shaped * 0.8 * 32767);
+    }
+
+    const wave: rl.Wave = .{ .frameCount = frames, .sampleRate = rate, .sampleSize = 16, .channels = 1, .data = samples.ptr };
+    const base = rl.LoadSoundFromWave(wave);
+
+    if (base.frameCount == 0) return;
+
+    const bank = &banks[@intFromEnum(Clip.horn)];
+
+    bank.sounds[0] = base;
+    bank.sounds[1] = rl.LoadSoundAlias(base);
+    bank.count = 2;
+}
+
+fn math01(v: f32) f32 {
+    return std.math.clamp(v, 0, 1);
+}
+
+fn honk(g: *const Game, dt: f32) void {
+    for (g.vehicles, 0..) |v, i| {
+        mem.horn_cd[i] = @max(0, mem.horn_cd[i] - dt);
+
+        if (!driving.honking[i] or !v.alive() or mem.horn_cd[i] > 0) continue;
+
+        mem.horn_cd[i] = 0.42;
+
+        if (driving.seat == i) near(.horn, 0.14, 0) else at(.horn, v.center(), 0.16, 30, 0);
+    }
 }
 
 fn loadLoop(buf: []u8, rel: []const u8) ?rl.Music {
@@ -217,6 +330,7 @@ pub fn deinit() void {
 
     if (tank_engine) |m| rl.UnloadMusicStream(m);
 
+    rl.DetachAudioMixedProcessor(limiter);
     rl.CloseAudioDevice();
     ready = false;
 }
@@ -264,6 +378,60 @@ fn near(c: Clip, volume: f32, vary: f32) void {
     emit(c, volume * settings.volume(.sfx), 1 + (rand() - 0.5) * vary, 0);
 }
 
+fn variant() [2]f32 {
+    const k = (last_variant + 1 + rng.random().uintLessThan(usize, variants.len - 1)) % variants.len;
+
+    last_variant = k;
+
+    return variants[k];
+}
+
+fn shot(c: Clip, volume: f32) void {
+    const v = variant();
+
+    emit(c, volume * v[1] * settings.volume(.sfx), v[0] + (rand() - 0.5) * 0.015, 0);
+}
+
+fn shotAt(c: Clip, pos: Vec3, volume: f32) void {
+    const to = pos.sub(listener.pos);
+    const d = to.length();
+
+    if (d > 260) return;
+
+    const pan = if (d > 0.5) to.scale(1 / d).dot(listener.right) * 0.75 else 0;
+    const v = variant();
+    const pitch = v[0] + (rand() - 0.5) * 0.03;
+    const level = volume * v[1] * settings.volume(.sfx);
+    const far = smooth01((d - 5) / 40) * std.math.pi / 2;
+
+    emit(c, level / (1 + d / 15) * @cos(far), pitch, pan);
+
+    if (farClip(c)) |f| emit(f, level / (1 + d / 25) * @sin(far), pitch, pan * 0.6);
+}
+
+fn smooth01(v: f32) f32 {
+    const k = math01(v);
+
+    return k * k * (3 - 2 * k);
+}
+
+fn farClip(c: Clip) ?Clip {
+    return switch (c) {
+        .pistol => .pistol_far,
+        .magnum => .magnum_far,
+        .smg => .smg_far,
+        .rifle => .rifle_far,
+        .lmg => .lmg_far,
+        .spinner => .spinner_far,
+        .dmr => .dmr_far,
+        .sniper => .sniper_far,
+        .shotgun => .shotgun_far,
+        .launcher => .launcher_far,
+        .rocket => .rocket_far,
+        else => null,
+    };
+}
+
 pub fn ui(kind: Ui) void {
     const c: Clip = switch (kind) {
         .hover => .ui_hover,
@@ -295,23 +463,120 @@ fn gunClip(weapon: u8) Clip {
     };
 }
 
-fn gunVolume(c: Clip) f32 {
-    return switch (c) {
-        .spinner => 0.6,
-        .pistol, .smg => 0.85,
+const Cue = struct { t: f32, clip: Clip, volume: f32 = 1 };
+
+fn reloadCues(kind: reload.Kind, empty: bool, shells: u16, buf: *[8]Cue) []const Cue {
+    var n: usize = 0;
+
+    switch (kind) {
+        .mag => {
+            const k: f32 = if (empty) 0.84 else 1;
+
+            buf[0] = .{ .t = 0.22 * k, .clip = .mag_out };
+            buf[1] = .{ .t = 0.64 * k, .clip = .mag_in };
+            buf[2] = .{ .t = 0.72 * k, .clip = .mag_slap };
+            n = 3;
+
+            if (empty) {
+                buf[3] = .{ .t = 0.84 + 0.16 * 0.45, .clip = .charge };
+                n = 4;
+            }
+        },
+        .pistol => {
+            const k: f32 = if (empty) 0.86 else 1;
+
+            buf[0] = .{ .t = 0.24 * k, .clip = .pistol_out };
+            buf[1] = .{ .t = 0.69 * k, .clip = .pistol_in };
+            n = 2;
+
+            if (empty) {
+                buf[2] = .{ .t = 0.86 + 0.14 * 0.3, .clip = .slide };
+                n = 3;
+            }
+        },
+        .shells => {
+            const count = @min(@max(shells, 1), 4);
+            const span: f32 = 0.68;
+
+            while (n < count) : (n += 1) {
+                const slot = (@as(f32, @floatFromInt(n)) + 0.5) / @as(f32, @floatFromInt(count));
+
+                buf[n] = .{ .t = 0.12 + slot * span, .clip = .shell };
+            }
+
+            buf[n] = .{ .t = 0.82, .clip = .pump };
+            n += 1;
+        },
+        .rocket => {
+            buf[0] = .{ .t = 0.5, .clip = .rocket_in };
+            buf[1] = .{ .t = 0.73, .clip = .rocket_seat };
+            n = 2;
+        },
+        .bolt => {
+            buf[0] = .{ .t = 0.3, .clip = .bolt_open };
+            buf[1] = .{ .t = 0.58, .clip = .bolt_close };
+            n = 2;
+        },
+        .simple => {},
+    }
+
+    return buf[0..n];
+}
+
+fn handPitch(spec: weapons.Spec) f32 {
+    return switch (spec.class) {
+        .smg => 1.08,
+        .lmg, .special => 0.88,
+        .dmr, .sniper => 0.95,
+        .shotgun => 0.94,
+        .pistol => if (spec.damage >= 45) 0.93 else 1,
         else => 1,
     };
 }
 
-fn reloadClip(weapon: u8) ?Clip {
-    const s = weapons.specs[weapon];
+fn playCues(kind: reload.Kind, empty: bool, shells: u16, from: f32, to: f32, pitch: f32) void {
+    var buf: [8]Cue = undefined;
 
-    return switch (s.class) {
-        .pistol, .smg => .reload_small,
-        .shotgun => .pump,
-        .melee => null,
-        else => .reload_rifle,
-    };
+    for (reloadCues(kind, empty, shells, &buf)) |c| {
+        if (c.t > from and c.t <= to) emit(c.clip, c.volume * settings.volume(.sfx), pitch * (1 + (rand() - 0.5) * 0.04), 0);
+    }
+}
+
+fn reloadSounds(g: *const Game) void {
+    const a = g.arsenal;
+    const held = a.current();
+    const spec = weapons.specs[held.weapon];
+
+    if (a.reloading > 0) {
+        if (mem.reload_t < 0 or held.weapon != mem.weapon or a.active != mem.slot) {
+            mem.reload_t = 0;
+            mem.reload_total = @max(a.reloading, 0.05);
+            mem.reload_kind = reload.kind(spec, gunmag.found[held.weapon]);
+            mem.reload_empty = held.mag == 0;
+            mem.reload_shells = spec.mag -| held.mag;
+            mem.reload_pitch = handPitch(spec);
+        }
+
+        const t = math01(1 - a.reloading / mem.reload_total);
+
+        playCues(mem.reload_kind, mem.reload_empty, mem.reload_shells, mem.reload_t, t, mem.reload_pitch);
+        mem.reload_t = t;
+    } else {
+        mem.reload_t = -1;
+    }
+
+    if (reload.boltAction(spec) and a.reloading <= 0 and a.cooldown > 0) {
+        if (mem.bolt_t < 0 or a.cooldown > mem.bolt_cooldown + 0.001) mem.bolt_t = 0;
+
+        const t = math01(1 - a.cooldown / spec.interval);
+
+        playCues(.bolt, false, 0, mem.bolt_t, t, 1);
+        mem.bolt_t = t;
+    } else {
+        mem.bolt_t = -1;
+    }
+
+    mem.bolt_cooldown = a.cooldown;
 }
 
 fn swingClip() Clip {
@@ -359,16 +624,14 @@ fn player(g: *const Game, fire_pressed: bool) void {
         const c = gunClip(held.weapon);
         var k: u16 = 0;
 
-        while (k < shots) : (k += 1) near(c, gunVolume(c), 0.08);
+        while (k < shots) : (k += 1) shot(c, 1);
     }
 
-    if (weapons.specs[held.weapon].fire != .melee and fire_pressed and held.mag == 0 and held.reserve == 0) near(.dry, 0.7, 0.05);
+    if (weapons.specs[held.weapon].fire != .melee and fire_pressed and held.mag == 0 and held.reserve == 0) near(.dry, 0.9, 0.05);
 
     const reloading = a.reloading > 0;
 
-    if (reloading and !mem.reloading) {
-        if (reloadClip(held.weapon)) |c| near(c, 0.7, 0.04);
-    }
+    reloadSounds(g);
 
     const switching = a.switching > 0;
 
@@ -400,7 +663,7 @@ fn player(g: *const Game, fire_pressed: bool) void {
     }
 
     if (g.hit_marker > mem.hit_marker + 0.01) {
-        if (g.hit_kill) near(.headshot, 0.7, 0) else near(.hitmark, 0.65, 0.05);
+        if (g.hit_kill) near(.headshot, 1, 0) else near(.hitmark, 1, 0.05);
     }
 
     mem.hit_marker = g.hit_marker;
@@ -426,7 +689,7 @@ fn bots(g: *const Game) void {
         if (b.shot > mem.bot_shot[i] + 0.01) {
             const c = gunClip(b.weapon);
 
-            at(c, chest, gunVolume(c) * 0.9, 22, 0.1);
+            shotAt(c, chest, 0.8);
         }
 
         if (b.dead < 0 and b.hp < mem.bot_hp[i] - 0.5) at(.bot_hit, chest, 0.6, 14, 0.15);
@@ -525,6 +788,8 @@ fn feed(g: *const Game) void {
 fn vehicles(g: *const Game, dt: f32) void {
     const air = @import("air.zig");
 
+    honk(g, dt);
+
     if (air.flying()) {
         const k = air.engineLevel();
         const vol = settings.volume(.sfx);
@@ -572,7 +837,7 @@ fn vehicles(g: *const Game, dt: f32) void {
 
     const vol = settings.volume(.sfx);
 
-    loop(&engine, &tank_engine, 0.7 + frac * 1.0, 0.5 * vol);
+    if (v.twoWheeled()) loop(&engine, &tank_engine, 1.15 + frac * 1.25, 0.45 * vol) else loop(&engine, &tank_engine, 0.7 + frac * 1.0, 0.5 * vol);
 }
 
 fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {

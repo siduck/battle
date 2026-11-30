@@ -20,6 +20,8 @@ SNOW = 21
 SHINGLE = 22
 CANVAS = 23
 ROCK = 24
+LEAF = 32
+NEEDLE = 36
 
 ROLES = {
     "snow": (SNOW, 3.0, 1.0, False),
@@ -41,8 +43,14 @@ ROLES = {
     "louvre": (SHUTTER, 1.2, 1.12, False),
     "canvas": (CANVAS, 1.5, 1.0, True),
     "glass": (GLASS, 0.0, 1.0, False),
+    "leaf": (LEAF, 0.8, 1.2, False),
+    "leaf_s": (LEAF, 0.45, 1.2, False),
+    "needle": (NEEDLE, 0.5, 1.2, False),
+    "needle_s": (NEEDLE, 0.35, 1.2, False),
 }
 
+SMALL = {"dwarf"}
+CONIFERS = {"spruce", "pine", "pines", "dwarf"}
 NONE = {"spruce", "larch", "rowan", "pine", "pines", "dwarf"}
 LOGS = {"logcabin", "cabin", "logs", "cordwood", "lookout"}
 SNOWBLOCK = {"fort"}
@@ -142,9 +150,38 @@ def role(model, name):
     return "paint"
 
 
+def tree_role(name):
+    fam = family(name)
+
+    if fam in ("pine", "green", "moss"):
+        return "leaf"
+
+    if fam == "snow":
+        return "snow"
+
+    if fam in ("bark", "wood", "end"):
+        return "bark"
+
+    if fam in ("rock", "stone"):
+        return "rock"
+
+    return None
+
+
 def make(model):
     if model in NONE:
-        return None
+        def canopy(f, n, c, lo, hi):
+            r = tree_role(ident(f.col))
+
+            if r == "leaf" and model in CONIFERS:
+                r = "needle"
+
+            if r in ("leaf", "needle") and model in SMALL:
+                r = r + "_s"
+
+            return ROLES[r] if r else None
+
+        return canopy
 
     def assign(f, n, c, lo, hi):
         r = role(model, ident(f.col))

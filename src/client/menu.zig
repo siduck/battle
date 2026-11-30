@@ -339,35 +339,38 @@ pub const Menu = struct {
         const p = shift(l.panel, lift);
 
         theme.scrim(0.6 * e);
-        theme.panel(p, 36 * u, theme.cream, e);
+        theme.panel(p, theme.sp(32), theme.surface, e);
 
         const mid = shift(l.title, lift);
-        const size = 58 * u;
+        const size = theme.titleSize(theme.view());
+        const tile: rl.Rectangle = .{ .x = mid.x, .y = mid.y, .width = mid.height, .height = mid.height };
 
-        theme.dot(mid.x + 30 * u, mid.y + mid.height / 2, 30 * u, theme.fade(theme.coral, e));
-        theme.icon(.gear, mid.x + 30 * u, mid.y + mid.height / 2, 40 * u, theme.fade(theme.cream, e));
+        theme.round(tile, theme.sp(8), theme.fade(theme.raised, e));
+        theme.icon(.gear, tile.x + tile.width / 2, tile.y + tile.height / 2, @round(tile.height * 0.6), theme.fade(theme.cream, e));
+
         const bar = shift(l.tabs, lift);
+        const tx = tile.x + tile.width + theme.sp(16);
 
-        theme.write(theme.heavy, "SETTINGS", mid.x + 76 * u, mid.y + mid.height / 2, theme.fit(theme.heavy, "SETTINGS", size, bar.x - mid.x - 92 * u), theme.fade(theme.navy, e));
+        theme.write(theme.heavy, "SETTINGS", tx, mid.y + mid.height / 2, theme.fit(theme.heavy, "SETTINGS", size, mid.x + mid.width - theme.sp(16) - tx), theme.fade(theme.cream, e));
 
-        theme.round(bar, 22 * u, theme.fade(theme.navy, e));
+        theme.round(bar, theme.sp(16), theme.fade(theme.navy, e));
 
         const from = shift(tabRect(l, @intFromFloat(@floor(m.slide)), tabs.len), lift);
         const to = shift(tabRect(l, @min(tabs.len - 1, @as(usize, @intFromFloat(@ceil(m.slide)))), tabs.len), lift);
         const k = m.slide - @floor(m.slide);
-        const chip: rl.Rectangle = theme.grow(.{ .x = from.x + (to.x - from.x) * k, .y = from.y, .width = from.width + (to.width - from.width) * k, .height = from.height }, -7 * u);
+        const chip: rl.Rectangle = theme.grow(theme.snap(.{ .x = from.x + (to.x - from.x) * k, .y = from.y, .width = from.width + (to.width - from.width) * k, .height = from.height }), -theme.sp(4));
 
-        theme.round(chip, 17 * u, theme.fade(theme.sun, e));
+        theme.round(chip, theme.sp(12), theme.fade(theme.teal, e));
 
         for (tabs, 0..) |tab, i| {
             const r = shift(tabRect(l, i, tabs.len), lift);
             const active = i == m.tab;
             const hot = m.using_mouse and rl.CheckCollisionPointRec(rl.GetMousePosition(), r);
-            const ts = theme.fit(theme.heavy, tab.name, 32 * u, r.width - 28 * u);
+            const ts = theme.fit(theme.heavy, tab.name, theme.fs(26), r.width - theme.sp(24));
 
-            if (hot and !active) theme.round(theme.grow(r, -7 * u), 17 * u, theme.fade(theme.cream, 0.12 * e));
+            if (hot and !active) theme.round(theme.grow(r, -theme.sp(4)), theme.sp(12), theme.fade(theme.cream, 0.12 * e));
 
-            theme.center(theme.heavy, tab.name, r.x + r.width / 2, r.y + r.height / 2, ts, theme.fade(if (active) theme.navy else theme.cream, (if (active or hot) @as(f32, 1) else 0.78) * e));
+            theme.center(theme.heavy, tab.name, r.x + r.width / 2, r.y + r.height / 2, ts, theme.fade(theme.cream, (if (active or hot) @as(f32, 1) else 0.78) * e));
         }
 
         for (items[0..@min(items.len, max_rows)], 0..) |it, i| m.drawRow(l, it, i, lift, e);
@@ -381,20 +384,25 @@ pub const Menu = struct {
         const u = l.u;
         const row = shift(rowRect(l, i), dy);
         const g = m.glow[i];
-        const size = 34 * u;
+        const size = theme.fs(28);
         const cy = row.y + row.height / 2;
         const c = shift(controlRect(l, i), dy);
-        const room = c.x - row.x - 40 * u;
+        const label_x = row.x + theme.sp(24);
+        const room = c.x - label_x - theme.sp(16);
+        const ls = theme.fit(theme.heavy, it.label, size, room);
 
-        theme.round(row, 18 * u, theme.fade(theme.sand, (0.42 + 0.58 * g) * e));
+        theme.round(row, theme.sp(8), theme.fade(theme.mix(theme.navy, theme.raised, g), e));
 
-        if (g > 0.01) theme.round(.{ .x = row.x + 10 * u, .y = row.y + 12 * u, .width = 8 * u, .height = row.height - 24 * u }, 4 * u, theme.fade(theme.coral, g * e));
+        if (g > 0.01) theme.round(.{ .x = row.x + theme.sp(8), .y = row.y + theme.sp(12), .width = theme.sp(4), .height = row.height - theme.sp(24) }, theme.sp(4) / 2, theme.fade(theme.teal, g * e));
 
         if (it.note) |note| {
-            theme.write(theme.heavy, it.label, row.x + 32 * u, cy - 12 * u, theme.fit(theme.heavy, it.label, size, room), theme.fade(theme.navy, e));
-            theme.write(theme.body, note, row.x + 32 * u, cy + 19 * u, theme.fit(theme.body, note, 23 * u, room), theme.fade(theme.soft, e));
+            const ns = theme.fit(theme.body, note, theme.fs(20), room);
+            const at = theme.lines(cy, ls, ns, theme.sp(8));
+
+            theme.write(theme.heavy, it.label, label_x, at.title, ls, theme.fade(theme.cream, e));
+            theme.write(theme.body, note, label_x, at.sub, ns, theme.fade(theme.mist, e));
         } else {
-            theme.write(theme.heavy, it.label, row.x + 32 * u, cy, theme.fit(theme.heavy, it.label, size, room), theme.fade(theme.navy, e));
+            theme.write(theme.heavy, it.label, label_x, cy, ls, theme.fade(theme.cream, e));
         }
 
         switch (it.kind) {
@@ -408,79 +416,89 @@ pub const Menu = struct {
                     .times => std.fmt.bufPrintSentinel(&buf, "{d:.2}x", .{s.ptr.*}, 0),
                     .degrees => std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(i32, @intFromFloat(@round(s.ptr.*)))}, 0),
                 } catch "";
-                const vs = 32 * u;
+                const vs = theme.fs(26);
                 const active = m.drag != null and m.drag.? == i;
-                const knob = (if (active) @as(f32, 22.0) else 18.0) * u;
+                const knob = theme.sp(if (active) 20 else 16);
 
-                theme.round(track, track.height / 2, theme.fade(theme.dune, 0.75 * e));
-                theme.round(.{ .x = track.x, .y = track.y, .width = @max(track.height, track.width * f), .height = track.height }, track.height / 2, theme.fade(theme.coral, e));
-                theme.dot(kx, cy, knob, theme.fade(theme.coral, e));
-                theme.dot(kx, cy, knob - 6 * u, theme.fade(theme.cream, e));
+                theme.round(track, track.height / 2, theme.fade(theme.night, e));
+                theme.round(.{ .x = track.x, .y = track.y, .width = @max(track.height, track.width * f), .height = track.height }, track.height / 2, theme.fade(theme.teal, e));
+                theme.dot(kx, cy, knob, theme.fade(theme.teal, e));
+                theme.dot(kx, cy, knob - theme.sp(4), theme.fade(theme.cream, e));
 
-                const deg: f32 = if (s.fmt == .degrees) 14 * u else 0;
+                const deg: f32 = if (s.fmt == .degrees) theme.sp(12) else 0;
                 const lx = c.x + c.width - theme.measure(theme.heavy, label, vs) - deg;
 
-                theme.write(theme.heavy, label, lx, cy, vs, theme.fade(theme.navy, e));
+                theme.write(theme.heavy, label, lx, cy, vs, theme.fade(theme.cream, e));
 
-                if (deg > 0) rl.DrawRing(v2(lx + theme.measure(theme.heavy, label, vs) + 8 * u, cy - 8 * u), 2.5 * u, 5.5 * u, 0, 360, 20, theme.fade(theme.navy, e));
+                if (deg > 0) rl.DrawRing(v2(lx + theme.measure(theme.heavy, label, vs) + theme.sp(8), @round(cy - theme.capHeight(theme.heavy, vs) / 2 + 4 * u)), 2.5 * u, 5.5 * u, 0, 360, 20, theme.fade(theme.cream, e));
             },
             .toggle => {
                 const kn = m.knob[i];
-                const tw = 100 * u;
-                const th = 52 * u;
+                const tw = theme.sp(80);
+                const th = theme.sp(40);
                 const tx = c.x + c.width - tw;
+                const ty = @round(cy - th / 2);
                 const kx = tx + th / 2 + (tw - th) * kn;
 
-                theme.round(.{ .x = tx, .y = cy - th / 2, .width = tw, .height = th - 2 * u }, th / 2, theme.fade(theme.mix(.{ .r = 218, .g = 190, .b = 146, .a = 255 }, theme.teal, kn), e));
-                theme.dot(kx, cy - 1 * u, th / 2 - 6 * u, theme.fade(theme.cream, e));
-                theme.center(theme.heavy, if (kn > 0.5) "ON" else "OFF", tx - 40 * u, cy, 28 * u, theme.fade(if (kn > 0.5) theme.deep else theme.soft, e));
+                theme.round(.{ .x = tx, .y = ty, .width = tw, .height = th }, th / 2, theme.fade(theme.mix(theme.night, theme.teal, kn), e));
+                theme.dot(kx, ty + th / 2, th / 2 - theme.sp(4), theme.fade(theme.cream, e));
+                theme.writeRight(theme.heavy, if (kn > 0.5) "ON" else "OFF", tx - theme.sp(16), cy, theme.fs(22), theme.fade(if (kn > 0.5) theme.cream else theme.mist, e));
             },
             .choice => |ch| choiceDraw(c, cy, ch.names[@min(ch.ptr.*, ch.names.len - 1)], if (ch.swatch) settings.crosshairColor() else null, e, ch.ptr.*, ch.names.len, true),
             .preset => choiceDraw(c, cy, settings.preset_names[@backingInt(settings.preset)], null, e, @backingInt(settings.preset), 3, false),
             .reset_touch, .bench => {
-                const bw = 180 * u;
-                const r: rl.Rectangle = .{ .x = c.x + c.width - bw, .y = cy - row.height * 0.34, .width = bw, .height = row.height * 0.62 };
+                const bw = theme.sp(160);
+                const bh = row.height - theme.sp(16);
+                const r: rl.Rectangle = .{ .x = c.x + c.width - bw, .y = row.y + theme.sp(8), .width = bw, .height = bh };
 
-                theme.round(r, 16 * u, theme.fade(theme.coral, e));
-                theme.center(theme.heavy, if (it.kind == .bench) "RUN" else "RESET", r.x + bw / 2, r.y + r.height / 2, 30 * u, theme.fade(theme.cream, e));
+                theme.round(r, theme.sp(8), theme.fade(theme.lifted, e));
+                theme.center(theme.heavy, if (it.kind == .bench) "RUN" else "RESET", r.x + bw / 2, r.y + r.height / 2, theme.fs(24), theme.fade(theme.cream, e));
             },
         }
     }
 };
 
 fn choiceDraw(c: rl.Rectangle, cy: f32, name: [:0]const u8, swatch: ?rl.Color, e: f32, index: usize, count: usize, wraps: bool) void {
-    const u = theme.view().u;
-    const sw: f32 = if (swatch != null) 40 * u else 0;
-    const box = @min(c.height - 12 * u, 60 * u);
-    const size = theme.fit(theme.heavy, name, 32 * u, c.width - box * 2 - sw - 24 * u);
-    const nw = theme.measure(theme.heavy, name, size);
+    const v = theme.view();
+    const box = c.height - v.sp(16);
+    const sw: f32 = if (swatch != null) v.sp(24) + v.sp(8) else 0;
+    const size = theme.fit(theme.heavy, name, @round(24 * v.u), c.width - box * 2 - sw - v.sp(32));
+    const cap = theme.capHeight(theme.heavy, size);
+    const nw = @round(theme.measure(theme.heavy, name, size));
     const mid = c.x + c.width / 2;
+    const dot_r = v.sp(4) / 2 + 1;
+    const block = cap + v.sp(8) + dot_r * 2;
+    const top = @round(cy - block / 2);
+    const name_cy = top + cap / 2;
+    const dots_cy = top + cap + v.sp(8) + dot_r;
 
     for ([_]f32{ c.x, c.x + c.width - box }, 0..) |x, side| {
         const live = wraps or (if (side == 0) index > 0 else index + 1 < count);
-        const r: rl.Rectangle = .{ .x = x, .y = cy - box / 2 - 2 * u, .width = box, .height = box };
+        const r: rl.Rectangle = .{ .x = x, .y = c.y + v.sp(8), .width = box, .height = box };
         const a = (if (live) @as(f32, 1) else 0.35) * e;
 
-        theme.round(r, 16 * u, theme.fade(theme.teal, a));
-        theme.icon(if (side == 0) .back else .chevron, r.x + box / 2, r.y + box / 2, box * 0.58, theme.fade(theme.cream, a));
+        theme.round(r, v.sp(8), theme.fade(theme.lifted, a));
+        theme.icon(if (side == 0) .back else .chevron, r.x + box / 2, r.y + box / 2, @round(box * 0.5), theme.fade(theme.cream, a));
     }
+
+    const nx = @round(mid - (nw + sw) / 2);
 
     if (swatch) |col| {
-        const x = mid - (nw + sw) / 2 + 13 * u;
+        const r = v.sp(24) / 2;
 
-        theme.dot(x, cy - 5 * u, 15 * u, theme.fade(theme.navy, e));
-        theme.dot(x, cy - 5 * u, 11 * u, theme.fade(col, e));
+        theme.dot(nx + r, name_cy, r, theme.fade(theme.night, e));
+        theme.dot(nx + r, name_cy, r - v.sp(4), theme.fade(col, e));
     }
 
-    theme.write(theme.heavy, name, mid - (nw + sw) / 2 + sw, cy - 5 * u, size, theme.fade(theme.navy, e));
+    theme.write(theme.heavy, name, nx + sw, name_cy, size, theme.fade(theme.cream, e));
 
-    const step = 15 * u;
+    const step = v.sp(12);
     const dots_w = @as(f32, @floatFromInt(count)) * step;
 
     for (0..count) |k| {
-        const dx = mid - dots_w / 2 + @as(f32, @floatFromInt(k)) * step + step / 2;
+        const dx = @round(mid - dots_w / 2 + @as(f32, @floatFromInt(k)) * step + step / 2);
 
-        theme.dot(dx, cy + 21 * u, (if (k == index) @as(f32, 5) else 3.5) * u, theme.fade(if (k == index) theme.coral else theme.dune, e));
+        theme.dot(dx, dots_cy, if (k == index) dot_r + 1 else dot_r, theme.fade(if (k == index) theme.teal else theme.lifted, e));
     }
 }
 
@@ -513,7 +531,7 @@ fn layoutPreview(l: Layout, rows: usize, dy: f32, e: f32) void {
     if (box_h < 120 * u) return;
 
     theme.round(.{ .x = x, .y = top, .width = wdt, .height = box_h }, 20 * u, theme.fade(theme.navy, e));
-    theme.write(theme.heavy, "BUTTON LAYOUT", x + 28 * u, top + 28 * u, 28 * u, theme.fade(theme.sun, e));
+    theme.write(theme.heavy, "BUTTON LAYOUT", x + 28 * u, top + 28 * u, 28 * u, theme.fade(theme.mist, e));
 
     const col_w = (wdt - 56 * u) / @as(f32, @floatFromInt(cols));
 
@@ -526,30 +544,29 @@ fn layoutPreview(l: Layout, rows: usize, dy: f32, e: f32) void {
         const ks = 23 * u;
         const kw = theme.measure(theme.heavy, ln[0], ks) + 20 * u;
 
-        theme.round(.{ .x = cx, .y = ly - 16 * u, .width = kw, .height = 32 * u }, 9 * u, theme.fade(theme.cream, e));
-        theme.write(theme.heavy, ln[0], cx + 10 * u, ly, ks, theme.fade(theme.navy, e));
+        theme.round(.{ .x = cx, .y = ly - 16 * u, .width = kw, .height = 32 * u }, 9 * u, theme.fade(theme.raised, e));
+        theme.write(theme.heavy, ln[0], cx + 10 * u, ly, ks, theme.fade(theme.cream, e));
         theme.write(theme.body, ln[1], cx + kw + 12 * u, ly, theme.fit(theme.body, ln[1], 25 * u, col_w - kw - 18 * u), theme.fade(theme.cream, e));
     }
 }
 
 fn footer(m: *const Menu, l: Layout, dy: f32, e: f32, pad: bool) void {
-    const u = l.u;
     const mp = rl.GetMousePosition();
     const touching = theme.view().touch;
     const hint: [:0]const u8 = if (pad) "D-pad select   Left / Right adjust   A toggle   LB / RB tabs   X reset   B back" else if (touching) "Tap to change, drag the sliders" else "Arrows select   Left / Right adjust   Enter toggle   Q / E tabs   Esc back";
     const reset = shift(l.reset, dy);
     const back = shift(l.back, dy);
-    const room = reset.x - l.rows.x - 24 * u;
+    const room = reset.x - l.rows.x - theme.sp(24);
 
-    theme.write(theme.body, hint, l.rows.x + 6 * u, reset.y + reset.height / 2, theme.fit(theme.body, hint, 24 * u, room), theme.fade(theme.soft, e));
+    theme.write(theme.body, hint, l.rows.x, reset.y + reset.height / 2, theme.fit(theme.body, hint, theme.fs(20), room), theme.fade(theme.mist, e));
 
     const hot_reset = m.using_mouse and rl.CheckCollisionPointRec(mp, reset);
     const hot_back = m.using_mouse and rl.CheckCollisionPointRec(mp, back);
-    const first = theme.button(theme.tag("reset", 0), reset, 20 * u, theme.tones.sand_tone, hot_reset, .{ .a = e });
-    const second = theme.button(theme.tag("done", 0), back, 20 * u, theme.tones.coral_tone, hot_back, .{ .a = e });
+    const first = theme.button(theme.tag("reset", 0), reset, theme.sp(16), theme.tones.sand_tone, hot_reset, .{ .a = e });
+    const second = theme.button(theme.tag("done", 0), back, theme.sp(16), theme.tones.coral_tone, hot_back, .{ .a = e });
 
-    theme.center(theme.heavy, if (m.flash > 0) "DONE!" else "RESET ALL", first.face.x + first.face.width / 2, first.face.y + first.face.height / 2, 32 * u, theme.fade(theme.navy, e));
-    theme.center(theme.heavy, "BACK", second.face.x + second.face.width / 2, second.face.y + second.face.height / 2, 38 * u, theme.fade(theme.cream, e));
+    theme.center(theme.heavy, if (m.flash > 0) "DONE!" else "RESET ALL", first.face.x + first.face.width / 2, first.face.y + first.face.height / 2, theme.fs(26), theme.fade(theme.cream, e));
+    theme.center(theme.heavy, "BACK", second.face.x + second.face.width / 2, second.face.y + second.face.height / 2, theme.fs(30), theme.fade(theme.cream, e));
 }
 
 fn repeat(timer: *f32, last: *i32, dir: i32, dt: f32) bool {
@@ -665,9 +682,9 @@ const Grid = struct {
 fn grid(tab: Tab, room: f32, compact: bool) Grid {
     const v = theme.view();
     const count = @min(tab.items.len, max_rows);
-    const want = @max(v.tap(76), 76 * v.u);
+    const want = v.tap(72) + v.sp(8);
     const full = @as(f32, @floatFromInt(count)) * want;
-    const preview: f32 = if (hasPreview(tab)) 200 * v.u else 0;
+    const preview: f32 = if (hasPreview(tab)) v.sp(200) else 0;
     const cols: usize = if (full > room or (compact and full + preview > room)) 2 else 1;
     const per = (count + cols - 1) / cols;
 
@@ -677,34 +694,32 @@ fn grid(tab: Tab, room: f32, compact: bool) Grid {
 fn layout(tabs: []const Tab, at: usize) Layout {
     const v = theme.view();
     const u = v.u;
-    const compact = v.height() < 840 * u;
-    const pw = @min((if (compact) @as(f32, 1560) else 1160) * u, v.width());
-    const top = v.top - 14 * u;
-    const space = v.h - top - (v.h - v.bottom) + 14 * u;
-    const inset = 28 * u;
-    const tab_h = v.tap(68);
-    const title_w = 300 * u;
-    const head = if (compact) 16 * u + tab_h + 14 * u else 24 * u + 68 * u + 18 * u + tab_h + 22 * u;
-    const foot_h = v.tap(72);
-    const foot = foot_h + (if (compact) 18 * u else 24 * u) + 16 * u;
-    const room = @min(860 * u, space) - head - foot;
+    const compact = v.height() < 860 * u;
+    const pw = @min(@round((if (compact) @as(f32, 1560) else 1160) * u), v.width());
+    const inset = v.sp(24);
+    const tab_h = v.tap(56);
+    const title_w = v.sp(288);
+    const head = if (compact) inset + tab_h + v.sp(16) else inset + tab_h + v.sp(16) + tab_h + v.sp(16);
+    const foot_h = v.tap(64);
+    const foot = v.sp(16) + foot_h + inset;
+    const room = v.height() - head - foot;
     var content: f32 = 0;
 
     for (tabs) |t| content = @max(content, grid(t, room, compact).height);
 
     const g = grid(tabs[at], room, compact);
     const ph = head + content + foot;
-    const px = v.cx() - pw / 2;
-    const py = top + (space - ph) / 2;
-    const title: rl.Rectangle = .{ .x = px + inset, .y = py + (if (compact) 16 * u else 24 * u), .width = title_w, .height = if (compact) tab_h else 68 * u };
+    const px = @round(v.cx() - pw / 2);
+    const py = @round(v.top + (v.height() - ph) / 2);
+    const title: rl.Rectangle = .{ .x = px + inset, .y = py + inset, .width = title_w, .height = tab_h };
     const tabs_r: rl.Rectangle = if (compact)
         .{ .x = title.x + title_w, .y = title.y, .width = pw - inset * 2 - title_w, .height = tab_h }
     else
-        .{ .x = px + inset, .y = title.y + title.height + 18 * u, .width = pw - inset * 2, .height = tab_h };
+        .{ .x = px + inset, .y = title.y + tab_h + v.sp(16), .width = pw - inset * 2, .height = tab_h };
     const rows: rl.Rectangle = .{ .x = px + inset, .y = py + head, .width = pw - inset * 2, .height = content };
-    const foot_y = rows.y + content + 16 * u;
-    const row_h = @min(@max(v.tap(76), 76 * u), room / @as(f32, @floatFromInt(g.per)));
-    const bw = 210 * u;
+    const foot_y = rows.y + content + v.sp(16);
+    const row_h = @floor(@min(v.tap(72) + v.sp(8), room / @as(f32, @floatFromInt(g.per))));
+    const bw = v.sp(208);
 
     return .{
         .u = u,
@@ -712,7 +727,7 @@ fn layout(tabs: []const Tab, at: usize) Layout {
         .title = title,
         .tabs = tabs_r,
         .rows = rows,
-        .reset = .{ .x = px + pw - inset - bw * 2 - 18 * u, .y = foot_y, .width = bw, .height = foot_h },
+        .reset = .{ .x = px + pw - inset - bw * 2 - v.sp(16), .y = foot_y, .width = bw, .height = foot_h },
         .back = .{ .x = px + pw - inset - bw, .y = foot_y, .width = bw, .height = foot_h },
         .cols = g.cols,
         .per = g.per,
@@ -721,26 +736,29 @@ fn layout(tabs: []const Tab, at: usize) Layout {
 }
 
 fn tabRect(l: Layout, i: usize, n: usize) rl.Rectangle {
-    const tw = l.tabs.width / @as(f32, @floatFromInt(n));
+    const tw = @floor(l.tabs.width / @as(f32, @floatFromInt(n)));
+    const last = l.tabs.width - tw * @as(f32, @floatFromInt(n - 1));
 
-    return .{ .x = l.tabs.x + tw * @as(f32, @floatFromInt(i)), .y = l.tabs.y, .width = tw, .height = l.tabs.height };
+    return .{ .x = l.tabs.x + tw * @as(f32, @floatFromInt(i)), .y = l.tabs.y, .width = if (i + 1 == n) last else tw, .height = l.tabs.height };
 }
 
 fn rowRect(l: Layout, i: usize) rl.Rectangle {
-    const u = l.u;
-    const gap = 16 * u;
+    const v = theme.view();
+    const gap = v.sp(16);
     const cols: f32 = @floatFromInt(l.cols);
-    const cw = (l.rows.width - gap * (cols - 1)) / cols;
+    const cw = @floor((l.rows.width - gap * (cols - 1)) / cols);
+    const col: f32 = @floatFromInt(i / l.per);
+    const w = if (l.cols > 1 and i / l.per == l.cols - 1) l.rows.width - (cw + gap) * (cols - 1) else cw;
 
-    return .{ .x = l.rows.x + (cw + gap) * @as(f32, @floatFromInt(i / l.per)), .y = l.rows.y + l.row_h * @as(f32, @floatFromInt(i % l.per)), .width = cw, .height = l.row_h - 8 * u };
+    return .{ .x = l.rows.x + (cw + gap) * col, .y = l.rows.y + l.row_h * @as(f32, @floatFromInt(i % l.per)), .width = w, .height = l.row_h - v.sp(8) };
 }
 
 fn controlRect(l: Layout, i: usize) rl.Rectangle {
     const u = l.u;
     const row = rowRect(l, i);
-    const cw = @min(460 * u, row.width * 0.56);
+    const cw = @round(@min(460 * u, row.width * 0.56));
 
-    return .{ .x = row.x + row.width - cw - 20 * u, .y = row.y, .width = cw, .height = row.height };
+    return .{ .x = row.x + row.width - cw - theme.sp(24), .y = row.y, .width = cw, .height = row.height };
 }
 
 fn sliderTrack(l: Layout, i: usize) rl.Rectangle {
@@ -748,18 +766,21 @@ fn sliderTrack(l: Layout, i: usize) rl.Rectangle {
     const c = controlRect(l, i);
     const cy = c.y + c.height / 2;
 
-    return .{ .x = c.x + 22 * u, .y = cy - 7 * u, .width = c.width - 150 * u, .height = 14 * u };
+    const h = theme.sp(12);
+
+    _ = u;
+
+    return .{ .x = c.x + theme.sp(24), .y = @round(cy - h / 2), .width = c.width - theme.sp(144), .height = h };
 }
 
 pub fn pauseSlot(i: usize) rl.Rectangle {
     const v = theme.view();
-    const u = v.u;
-    const gap = 24 * u;
-    const bw = @min(310 * u, (v.width() - gap * 3) / 4);
-    const bh = v.tap(86);
-    const x = v.cx() - (bw * 4 + gap * 3) / 2;
+    const gap = v.sp(16);
+    const bw = v.down(@min(v.sp(304), (v.width() - gap * 3) / 4));
+    const bh = v.up(v.tap(72));
+    const x = @round(v.cx() - (bw * 4 + gap * 3) / 2);
 
-    return .{ .x = x + (bw + gap) * @as(f32, @floatFromInt(i)), .y = v.bottom - bh - 8 * u, .width = bw, .height = bh };
+    return .{ .x = x + (bw + gap) * @as(f32, @floatFromInt(i)), .y = v.bottom - bh, .width = bw, .height = bh };
 }
 
 pub fn homeRect() rl.Rectangle {
@@ -797,27 +818,29 @@ pub fn drawQuit(pad: bool, fade: f32) void {
 
 pub fn pauseButton(slot: usize, r: rl.Rectangle, icon: theme.Icon, label: [:0]const u8, hint: [:0]const u8, tone: theme.Tone, fade: f32) void {
     const v = theme.view();
-    const u = v.u;
     const a = std.math.clamp(1 - fade, 0, 1);
-    const b = theme.button(theme.tag("pause", slot), r, 22 * u, tone, rl.CheckCollisionPointRec(rl.GetMousePosition(), r), .{ .a = a });
+    const b = theme.button(theme.tag("pause", slot), r, v.sp(16), tone, rl.CheckCollisionPointRec(rl.GetMousePosition(), r), .{ .a = a });
     const f = b.face;
     const mid = f.y + f.height / 2;
     const keys = !v.touch;
-    const ks = 20 * u;
-    const kw = if (keys) theme.measure(theme.heavy, hint, ks) + 18 * u else 0;
-    const art = 40 * u;
-    const size = theme.fit(theme.heavy, label, 36 * u, f.width - art - kw - 50 * u);
-    const total = art + 10 * u + theme.measure(theme.heavy, label, size);
-    const x = f.x + (f.width - kw - total) / 2;
+    const ks = v.fs(18);
+    const pad = v.sp(16);
+    const key_h = v.sp(28);
+    const kw = if (keys) @max(key_h, v.up(theme.measure(theme.heavy, hint, ks)) + v.sp(16)) else 0;
+    const art = v.up(f.height * 0.42);
+    const room = f.width - pad * 2 - art - v.sp(12) - (if (keys) kw + v.sp(12) else 0);
+    const size = theme.fit(theme.heavy, label, v.fs(30), room);
+    const total = art + v.sp(12) + @round(theme.measure(theme.heavy, label, size));
+    const x = @round(f.x + pad + (room + art + v.sp(12) - total) / 2);
 
     theme.icon(icon, x + art / 2, mid, art, theme.fade(tone.ink, a));
-    theme.write(theme.heavy, label, x + art + 10 * u, mid, size, theme.fade(tone.ink, a));
+    theme.write(theme.heavy, label, x + art + v.sp(12), mid, size, theme.fade(tone.ink, a));
 
     if (!keys) return;
 
-    const key: rl.Rectangle = .{ .x = f.x + f.width - kw - 12 * u, .y = mid - 16 * u, .width = kw, .height = 32 * u };
+    const key: rl.Rectangle = .{ .x = f.x + f.width - pad - kw, .y = @round(mid - key_h / 2), .width = kw, .height = key_h };
 
-    theme.round(key, 9 * u, theme.fade(theme.navy, 0.14 * a));
+    theme.round(key, v.sp(8), theme.fade(theme.night, 0.5 * a));
     theme.center(theme.heavy, hint, key.x + kw / 2, mid, ks, theme.fade(tone.ink, 0.8 * a));
 }
 

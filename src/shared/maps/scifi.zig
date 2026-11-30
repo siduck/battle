@@ -14,6 +14,7 @@ const hp = api.half_pi;
 pub const def: api.Def = .{
     .name = "Spaceport",
     .note = "Landing pads, hangar and reactor on red rock",
+    .cars = &.{ 4, 7 },
     .tint = .{ 214, 126, 78 },
     .ready = false,
     .layers = true,

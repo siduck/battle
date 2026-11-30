@@ -78,9 +78,9 @@ pub const Icons = struct {
     view_loc: c_int,
     rim_loc: c_int,
     arts: *const [weapons.count]gunart.Art,
-    models: *const models_mod.Models,
+    models: ?*const models_mod.Models,
 
-    pub fn build(arts: *const [weapons.count]gunart.Art, models: *const models_mod.Models) Icons {
+    pub fn build(arts: *const [weapons.count]gunart.Art, models: ?*const models_mod.Models) Icons {
         const sh = if (assets.mobile) rl.LoadShaderFromMemory(comptime esSource(vs_src), comptime esSource(fs_src)) else rl.LoadShaderFromMemory(vs_src, fs_src);
         var icons: Icons = .{
             .tex = undefined,
@@ -170,12 +170,12 @@ pub const Icons = struct {
             icons.drawLit(body, mesh.identity);
 
             if (art.extra) |extra| icons.drawLit(extra.model, mesh.transform(extra.offset, mesh.Basis.world, 1));
-        } else {
+        } else if (icons.models) |models| {
             var m = rl.LoadMaterialDefault();
 
             m.shader = icons.shader;
             m.maps[0].color = .{ .r = 90, .g = 96, .b = 104, .a = 255 };
-            rl.DrawMesh(icons.models.guns[weapon], m, mesh.identity);
+            rl.DrawMesh(models.guns[weapon], m, mesh.identity);
         }
 
         rlgl.rlDrawRenderBatchActive();

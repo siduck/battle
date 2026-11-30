@@ -15,6 +15,7 @@ const rim: f32 = 40;
 pub const def: api.Def = .{
     .name = "Alpine",
     .note = "Ski village, piste and icefall ridge",
+    .cars = &.{ 6, 7, 3 },
     .tint = .{ 200, 214, 230 },
     .ready = true,
     .half = api.arena_half + rim,
@@ -32,12 +33,17 @@ pub const def: api.Def = .{
         .sun_tint = .{ 1.18, 1.06, 0.92 },
         .grade_tint = .{ 0.99, 1.0, 1.03 },
         .grade_sat = 1.16,
-        .fog = 0.0017,
+        .fog = 0.0013,
         .fog_color = .{ 0.8, 0.87, 0.96 },
         .amb_sky = .{ 0.82, 0.94, 1.2 },
         .amb_ground = .{ 0.86, 0.9, 1.0 },
         .shade_tint = .{ 0.78, 0.87, 1.12 },
         .zenith = .{ 0.08, 0.3, 0.7 },
+        .ao = 0.75,
+        .sun_light = .{ 0.86, 0.8, 0.7 },
+        .sky_fill = .{ 0.5, 0.58, 0.72 },
+        .ground_fill = .{ 0.66, 0.68, 0.72 },
+        .haze = 1.0,
     },
     .backdrop = .{ 214, 222, 234 },
     .grip = 0.8,
@@ -330,6 +336,10 @@ fn sink(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32, d: f32) void {
     b.putAt(kit.of(e), vec(x, t.height(x, z) - d, z), yaw, s);
 }
 
+fn bedrock(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
+    b.putAt(kit.of(e), vec(x, api.world.lowest(x, z, s * 0.9), z), yaw, s);
+}
+
 fn row(b: *Builder, e: K, x0: f32, z0: f32, x1: f32, z1: f32, step: f32, s: f32) void {
     const dx = x1 - x0;
     const dz = z1 - z0;
@@ -593,8 +603,8 @@ fn westRidge(b: *Builder) void {
         const cx = cliffX(z);
 
         b.putAt(kit.of(.falls), vec(cx + 1.2, t.height(cx + 6, z) - 0.6, z), -hp, 2.6 + @as(f32, @floatFromInt(i)) * 0.25);
-        sink(b, .outcrop, cx + 1.5, z + 6.5, b.rng.range(0, 6), 3.6, 1.2);
-        sink(b, .outcrop, cx + 1, z - 6, b.rng.range(0, 6), 2.8, 0.9);
+        bedrock(b, .outcrop, cx + 1.5, z + 6.5, b.rng.range(0, 6), 3.6);
+        bedrock(b, .outcrop, cx + 1, z - 6, b.rng.range(0, 6), 2.8);
         sink(b, .slab, cx + 7, z + 2, b.rng.range(0, 6), 1.6, 0.4);
     }
 

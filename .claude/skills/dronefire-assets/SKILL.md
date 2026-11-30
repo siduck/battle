@@ -90,7 +90,7 @@ Benchmark: POLYGON-style stylised low-to-mid poly (Synty POLYGON Military).
 | Weapon (first person) | 2,000 to 5,000 | 6,000 |
 | Vehicle | 5,000 to 12,000 | 15,000 |
 
-Then run `tools/lod.sh <props dir>` for the 25% LOD. Many instances of one prop matter more than
+Then run `tools/lod.sh <props dir>` for the far LOD (meshoptimizer, error-bounded, keeps colours and layers). Many instances of one prop matter more than
 one big asset: a 600-triangle crate placed 200 times is 120,000 triangles. Check the map's total
 with `DF_TRIS=1` (see `dronefire-performance`).
 

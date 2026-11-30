@@ -16,10 +16,21 @@ const Controls = game_mod.Controls;
 const View = game_mod.View;
 
 pub var seat: ?usize = null;
+pub var place: u8 = 0;
+pub var camera: Camera = .chase;
+pub var honking: [vehicle.count]bool = @splat(false);
+
+pub const Camera = enum { chase, hood };
+pub const max_seats = 4;
 
 var steer_smooth: f32 = 0;
 pub var autodrive = false;
+pub var start_place: u8 = 0;
+pub var stress_cars = false;
+pub var skip_bikes = false;
 pub var vtest = false;
+pub var vpace: f32 = 1;
+pub var vcircle: f32 = 0;
 var vclock: f32 = 0;
 var vlast_yaw: f32 = 0;
 var vprint: f32 = 0;
@@ -43,6 +54,105 @@ pub fn driving() bool {
     return seat != null;
 }
 
+pub fn driver() bool {
+    return seat != null and place == 0;
+}
+
+pub fn passenger() bool {
+    return seat != null and place > 0;
+}
+
+pub fn drives(i: usize) bool {
+    return seat == i and place == 0;
+}
+
+pub fn seats(v: vehicle.Vehicle) u8 {
+    return if (v.spec().length >= 4.6) max_seats else 2;
+}
+
+fn seatLocal(v: vehicle.Vehicle, slot: u8) Vec3 {
+    if (v.twoWheeled()) return bikeSeat(v, slot);
+
+    const s = v.spec();
+    const x: f32 = if (slot % 2 == 0) 0.36 else -0.36;
+    const back: f32 = if (slot >= 2) 0.95 else 0;
+
+    return .{ .x = x, .y = s.seat, .z = -s.length * 0.06 - back };
+}
+
+fn bikeSeat(v: vehicle.Vehicle, slot: u8) Vec3 {
+    const h = vehicleart.heroes[v.kind];
+
+    return if (slot == 0) h.saddle else h.pillion;
+}
+
+pub fn riderDrop(v: vehicle.Vehicle) f32 {
+    return if (v.twoWheeled()) vehicleart.heroes[v.kind].rider_drop else 0.82;
+}
+
+pub fn seatPoint(v: vehicle.Vehicle, alpha: f32, slot: u8) Vec3 {
+    const basis = vehicleart.bodyBasis(v);
+    const local = seatLocal(v, slot);
+    const pos = v.prev.lerp(v.pos, alpha).add(vehicleart.bikeLift(v));
+
+    return pos.add(basis.x.scale(local.x)).add(basis.y.scale(local.y)).add(basis.z.scale(local.z));
+}
+
+pub fn windowSide(slot: u8) f32 {
+    return if (slot % 2 == 0) 1 else -1;
+}
+
+pub fn canShoot(g: *const Game, dir: Vec3) bool {
+    const i = seat orelse return true;
+
+    if (place == 0) return false;
+
+    if (g.vehicles[i].twoWheeled()) return pillionClear(g.vehicles[i], dir);
+
+    const side = vehicleart.bodyBasis(g.vehicles[i]).x.scale(windowSide(place));
+
+    return dir.dot(side) > -0.25;
+}
+
+fn pillionClear(v: vehicle.Vehicle, dir: Vec3) bool {
+    const fwd = v.forward();
+    const flat = Vec3{ .x = dir.x, .z = dir.z };
+    const len = flat.length();
+
+    if (len < 0.2 or dir.y > 0.45) return true;
+
+    return flat.scale(1 / len).dot(fwd) < 0.93 or dir.y > 0.3;
+}
+
+pub fn taken(g: *const Game, i: usize, slot: u8) bool {
+    const v = g.vehicles[i];
+
+    if (seat == i and place == slot) return true;
+
+    if (slot == 0 and v.remote and v.occupied) return true;
+
+    for (g.bots.items) |b| {
+        const k = b.seat orelse continue;
+
+        if (b.active and b.riding and k == i and b.place == slot) return true;
+    }
+
+    return false;
+}
+
+fn freeSeat(g: *const Game, i: usize, from: u8) ?u8 {
+    const n = seats(g.vehicles[i]);
+    var k: u8 = 1;
+
+    while (k <= n) : (k += 1) {
+        const slot = (from + k) % n;
+
+        if (!taken(g, i, slot)) return slot;
+    }
+
+    return null;
+}
+
 pub fn current(g: *const Game) ?vehicle.Vehicle {
     const i = seat orelse return null;
 
@@ -55,7 +165,7 @@ pub fn tick(g: *Game, c: Controls) void {
     for (&g.vehicles, 0..) |*v, i| {
         if (!v.alive()) continue;
 
-        if (seat == i) {
+        if (drives(i)) {
             const auto: f32 = if (autodrive) 0.7 else 0;
 
             var cc = c;
@@ -63,6 +173,9 @@ pub fn tick(g: *Game, c: Controls) void {
             if (vtest) {
                 vclock += dt;
                 cc = scripted(vclock, c);
+                cc.forward *= vpace;
+
+                if (vcircle > 0) circle(&cc, v.*);
 
                 if (cc.reset) vehicle.reset(v);
                 trace(v.*, dt);
@@ -89,14 +202,41 @@ pub fn tick(g: *Game, c: Controls) void {
 
     collide(g);
     runOver(g);
+    ejectFallen(g);
 
     if (seat) |i| {
         const v = g.vehicles[i];
 
-        g.player.pos = v.seat().sub(.{ .y = 0.9 });
+        g.player.pos = seatPoint(v, 1, place).sub(.{ .y = 0.9 });
         g.player.vel = v.forward().scale(v.speed);
         g.player.grounded = true;
     }
+}
+
+fn ejectFallen(g: *Game) void {
+    for (&g.vehicles, 0..) |*v, i| {
+        if (!v.twoWheeled()) continue;
+
+        const fallen = v.thrown or (v.remote and @abs(v.roll + v.lean) > 1.0);
+
+        v.thrown = false;
+
+        if (!fallen or seat != i) continue;
+
+        const fling = v.forward().scale(v.speed * 0.6).add(v.right().scale(-v.down_side * 2)).add(.{ .y = 4.5 });
+
+        if (vtest) std.debug.print("VT eject t={d:.2} speed={d:.1} lean={d:.2} down={d:.1}\n", .{ vclock, v.speed, v.lean, v.down });
+
+        exit(g);
+        movement.launch(&g.player, fling);
+    }
+}
+
+fn circle(c: *Controls, v: vehicle.Vehicle) void {
+    c.forward = if (vclock < 1.2 or v.speed < vcircle) 0.6 else 0;
+    c.right = if (vclock < 1.2) 0 else 0.8;
+    c.jump = false;
+    c.reset = false;
 }
 
 fn scripted(t: f32, base: Controls) Controls {
@@ -142,7 +282,7 @@ fn trace(v: vehicle.Vehicle, dt: f32) void {
     const rate = std.math.atan2(@sin(v.yaw - vlast_yaw), @cos(v.yaw - vlast_yaw)) / vprint;
     const ground = terrain.height(v.pos.x, v.pos.z);
 
-    std.debug.print("VT t={d:.2} spd={d:.2} side={d:.2} yawr={d:.2} pitch={d:.3} roll={d:.3} y-terr={d:.2} vy={d:.2} gnd={} pos={d:.1},{d:.1}\n", .{ vclock, v.speed, v.side, rate, v.pitch, v.roll, v.pos.y - ground, v.vy, v.grounded, v.pos.x, v.pos.z });
+    std.debug.print("VT t={d:.2} spd={d:.2} side={d:.2} yawr={d:.2} pitch={d:.3} roll={d:.3} lean={d:.2} wheelie={d:.2} down={d:.1} y-terr={d:.2} vy={d:.2} gnd={} pos={d:.1},{d:.1}\n", .{ vclock, v.speed, v.side, rate, v.pitch, v.roll, v.lean, v.wheelie, v.down, v.pos.y - ground, v.vy, v.grounded, v.pos.x, v.pos.z });
     vlast_yaw = v.yaw;
     vprint = 0;
 }
@@ -329,6 +469,14 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
         if (seat != null) exit(g) else enter(g);
     }
 
+    if (c.seat) |want| {
+        if (seat != null and g.dead <= 0) move(g, want);
+    }
+
+    if (seat) |k| {
+        if (drives(k)) honking[k] = c.horn;
+    }
+
     const i = seat orelse {
         lean = 0;
         lean_hold = 0;
@@ -336,9 +484,13 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
         return;
     };
 
-    if (c.reset or (c.reload and lean < 0.3)) vehicle.reset(&g.vehicles[i]);
+    if (place == 0) {
+        if (c.reset or c.reload) vehicle.reset(&g.vehicles[i]);
 
-    const shooting = lean_test or g.ads > 0.3 or g.arsenal.flash > 0 or c.fire_down;
+        if (c.camera) camera = if (camera == .chase) .hood else .chase;
+    }
+
+    const shooting = place > 0 and canShoot(g, math.lookDir(g.yaw, g.pitch)) and (lean_test or g.ads > 0.3 or g.arsenal.flash > 0 or c.fire_down);
 
     lean_hold = if (shooting) 1 else @max(0, lean_hold - dt);
     lean += ((if (lean_hold > 0) @as(f32, 1) else 0) - lean) * @min(1, dt * (if (lean_hold > 0) @as(f32, 9) else 5));
@@ -348,7 +500,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 
     look_idle = if (turned) 0 else look_idle + dt;
 
-    if (look_idle > 1.2 and @abs(v.speed) > 3) {
+    if (place == 0 and look_idle > 1.2 and @abs(v.speed) > 3) {
         const diff = std.math.atan2(@sin(v.yaw - g.yaw), @cos(v.yaw - g.yaw));
         const back: f32 = if (v.speed < 0) std.math.pi else 0;
 
@@ -364,33 +516,58 @@ fn enter(g: *Game) void {
     var best: ?usize = null;
     var best_d: f32 = 1e9;
 
-    for (g.vehicles, 0..) |v, i| {
-        if (!v.alive() or v.remote or !vehicle.usableBy(at, v) or !vehicle.inView(at, g.yaw, v)) continue;
+    var best_slot: u8 = 0;
 
+    for (g.vehicles, 0..) |v, i| {
+        if (!v.alive() or !vehicle.usableBy(at, v) or !vehicle.inView(at, g.yaw, v)) continue;
+
+        const slot = freeSeat(g, i, seats(v) - 1) orelse continue;
         const d = at.distance(v.pos);
 
         if (d < best_d) {
             best_d = d;
             best = i;
+            best_slot = slot;
         }
     }
 
-    board(g, best orelse return);
+    board(g, best orelse return, best_slot);
 }
 
-fn board(g: *Game, i: usize) void {
+fn board(g: *Game, i: usize, slot: u8) void {
     seat = i;
-    g.vehicles[i].occupied = true;
+    place = slot;
+    honking[i] = false;
+
+    if (slot == 0) g.vehicles[i].occupied = true;
+
     cam_ready = false;
     last_yaw = g.yaw;
     look_idle = 0;
 }
 
+fn move(g: *Game, want: u8) void {
+    const i = seat orelse return;
+    const n = seats(g.vehicles[i]);
+    const slot = if (want < max_seats) want else freeSeat(g, i, place) orelse return;
+
+    if (slot >= n or slot == place or taken(g, i, slot)) return;
+
+    if (place == 0) {
+        g.vehicles[i].occupied = false;
+        honking[i] = false;
+    }
+
+    board(g, i, slot);
+}
+
 pub fn exit(g: *Game) void {
     const i = seat orelse return;
     const v = &g.vehicles[i];
-    const side = v.right().scale(v.spec().width * 0.5 + 0.9);
-    const options = [_]Vec3{ v.pos.sub(side), v.pos.add(side), v.pos.sub(v.forward().scale(v.spec().length * 0.5 + 1)), v.pos.add(.{ .y = v.spec().height + 0.3 }) };
+    const basis = vehicleart.bodyBasis(v.*);
+    const side = basis.x.scale((v.spec().width * 0.5 + 0.9) * windowSide(place));
+    const door = v.pos.add(v.forward().scale(seatLocal(v.*, place).z));
+    const options = [_]Vec3{ door.add(side), door.sub(side), v.pos.sub(v.forward().scale(v.spec().length * 0.5 + 1)), v.pos.add(.{ .y = v.spec().height + 0.3 }) };
     var spot = options[options.len - 1];
 
     for (options[0 .. options.len - 1]) |o| {
@@ -402,8 +579,13 @@ pub fn exit(g: *Game) void {
         }
     }
 
-    v.occupied = false;
+    if (place == 0) {
+        v.occupied = false;
+        honking[i] = false;
+    }
+
     seat = null;
+    place = 0;
     boost_view = false;
     speed_fov = 0;
     fov_extra = 0;
@@ -420,7 +602,7 @@ pub fn view(g: Game) ?View {
     const pos = v.prev.lerp(v.pos, alpha);
     const pitch = std.math.clamp(g.pitch + g.recoil, -0.7, 0.6);
     const dir = math.lookDir(g.yaw + g.recoil_yaw, pitch);
-    const target = pos.add(.{ .y = s.height * 0.6 + 0.35 });
+    const target = pos.add(.{ .y = (if (v.twoWheeled()) @max(s.height, 1.4) else s.height) * 0.6 + 0.35 });
     const pace = math.clamp01(@abs(v.speed) / @max(s.top_speed, 1));
     const dist: f32 = 5.6 + s.length * 0.25 + pace * 1.4;
     const orbit = math.lookDir(g.yaw, pitch - 0.1);
@@ -446,7 +628,11 @@ pub fn view(g: Game) ?View {
     eye.z = std.math.clamp(eye.z, -edge, edge);
     eye.y = @max(eye.y, terrain.height(eye.x, eye.z) + 0.5);
 
-    const right = dir.cross(math.up).normalize();
+    if (place == 0 and camera == .hood) eye = hoodEye(v, alpha);
+
+    const flat_right = dir.cross(math.up).normalize();
+    const tilt = if (v.twoWheeled()) leanRoll(v, dir) else 0;
+    const right = flat_right.scale(@cos(tilt)).add(dir.cross(flat_right).scale(@sin(tilt)));
     const up = right.cross(dir);
 
     return .{
@@ -454,8 +640,26 @@ pub fn view(g: Game) ?View {
         .forward = dir,
         .right = right,
         .up = up,
-        .muzzle = v.seat().add(.{ .y = 0.55 }).add(dir.scale(0.6)),
+        .muzzle = seatPoint(v, 1, place).add(.{ .y = 0.55 }).add(dir.scale(0.6)),
     };
+}
+
+pub const lean_roll_max: f32 = 0.14;
+
+fn leanRoll(v: vehicle.Vehicle, dir: Vec3) f32 {
+    const facing = std.math.clamp(dir.dot(v.forward()), -1, 1);
+
+    return std.math.clamp(v.lean * 0.3, -lean_roll_max, lean_roll_max) * facing;
+}
+
+fn hoodEye(v: vehicle.Vehicle, alpha: f32) Vec3 {
+    if (v.twoWheeled()) return seatPoint(v, alpha, 0).add(vehicleart.bodyBasis(v).y.scale(0.78));
+
+    const s = v.spec();
+    const basis = vehicleart.bodyBasis(v);
+    const pos = v.prev.lerp(v.pos, alpha);
+
+    return pos.add(basis.y.scale(s.height * 0.9)).add(v.forward().scale(s.length * 0.2));
 }
 
 var cam_time: f32 = 0;
@@ -600,7 +804,9 @@ pub fn smooth(raw: View, dt: f32) View {
 
     const gap = raw.eye.sub(cam_pos).length();
 
-    cam_pos = if (gap > 6) raw.eye else cam_pos.lerp(raw.eye, @min(1, dt * 16));
+    const attached = place == 0 and camera == .hood;
+
+    cam_pos = if (gap > 6 or attached) raw.eye else cam_pos.lerp(raw.eye, @min(1, dt * 16));
     cam_time += dt;
     const want_fov = (if (boost_view) @as(f32, 16) else 0) + speed_fov;
 
@@ -662,7 +868,7 @@ pub fn damage(g: *Game, i: usize, amount: f32, at: Vec3) void {
 
     if (!v.alive()) return;
 
-    if (seat != i) return;
+    if (seat != i or v.remote) return;
 
     v.hp -= amount;
     v.since_hurt = 0;
@@ -689,6 +895,11 @@ pub fn wreckRemote(g: *Game, i: usize) void {
 
     if (!v.alive()) return;
 
+    if (seat == i) {
+        exit(g);
+        movement.launch(&g.player, v.right().scale(-4).add(.{ .y = 7 }));
+    }
+
     v.hp = 0;
     v.wreck = vehicle.wreck_time;
     v.speed = 0;
@@ -712,6 +923,8 @@ pub fn splash(g: *Game, at: Vec3, radius: f32, amount: f32) void {
 
 pub fn absorb(g: *Game, amount: f32, from: Vec3) bool {
     const i = seat orelse return false;
+
+    if (place > 0 or g.vehicles[i].twoWheeled()) return false;
 
     damage(g, i, amount, from);
 
@@ -748,7 +961,7 @@ pub fn start(g: *Game, index: usize) void {
         g.yaw = v2.yaw;
     }
 
-    if (g.vehicles[index].alive()) board(g, index);
+    if (g.vehicles[index].alive()) board(g, index, @min(start_place, seats(g.vehicles[index]) - 1));
 }
 
 pub fn park(g: *Game) void {
@@ -759,7 +972,23 @@ pub fn park(g: *Game) void {
         v.wreck = 1e9;
     }
 
+    const listed: []const u8 = if (shared.maps.current()) |d| d.cars else &.{ 0, 1, 2 };
+    const stress = stress_cars;
+
+    if (stress) {
+        for (0..g.vehicles.len) |i| {
+            const fi: f32 = @floatFromInt(i / 2);
+            const lane: f32 = if (i % 2 == 0) -4 else 4;
+
+            _ = tryPark(g, i, .{ .x = -36 + fi * 10, .y = terrain.height(-36 + fi * 10, 54 + lane), .z = 54 + lane }, std.math.pi * 0.5, 1);
+        }
+    }
+
     for (0..g.vehicles.len) |i| {
+        if (stress or std.mem.indexOfScalar(u8, listed, @intCast(i)) == null) continue;
+
+        if (skip_bikes and vehicle.specs[i].class == .bike) continue;
+
         var tried: [256]bool = @splat(false);
 
         while (farthestSpot(g, spots, &tried)) |s| {
@@ -780,6 +1009,8 @@ pub fn park(g: *Game) void {
     }
 
     seat = null;
+    place = 0;
+    honking = @splat(false);
 }
 
 fn onRunway(p: Vec3) bool {

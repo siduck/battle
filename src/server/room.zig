@@ -47,6 +47,8 @@ const Ent = struct {
     pitch: f32 = 0,
     grounded: bool = true,
     aiming: bool = false,
+    look: u8 = net.none,
+    colors: u16 = 0,
     weapon: u8 = 0,
     shots: u8 = 0,
     hp: f32 = max_hp,
@@ -119,11 +121,11 @@ const Room = struct {
     }
 
     fn park(r: *Room, ride: net.Ride) void {
-        if (!ride.valid()) return;
+        if (!ride.valid() or !ride.carriesCar()) return;
 
         var rest = ride;
 
-        rest.flags &= ~net.RideFlag.occupied;
+        rest.flags &= ~(net.RideFlag.occupied | net.RideFlag.passenger | net.RideFlag.seat_bits | net.RideFlag.horn);
 
         const keep: ?net.Ride = if (ride.flags & net.RideFlag.wrecked != 0) null else rest;
 
@@ -411,6 +413,8 @@ const Room = struct {
         e.weapon = if (in.weapon < weapons.specs.len) in.weapon else 0;
         e.aiming = in.flags & net.InFlag.aiming != 0;
         e.grounded = in.flags & net.InFlag.grounded != 0;
+        e.look = in.look;
+        e.colors = in.colors;
         e.shots = in.shots;
     }
 
@@ -732,6 +736,8 @@ const Room = struct {
             w.u8v(@intCast(i));
             w.u8v(@intFromBool(e.bot));
             w.name(e.name);
+            w.u8v(e.look);
+            w.u16v(e.colors);
         }
 
         var parked: [net.max_parked]net.Ride = undefined;

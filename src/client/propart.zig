@@ -13,6 +13,7 @@ const Vec3 = shared.math.Vec3;
 const pvs = @import("pvs.zig");
 const assets = @import("assets.zig");
 const occlude = @import("occlude.zig");
+const propao = @import("propao.zig");
 const jobs = @import("jobs.zig");
 
 const glGenQueries = @import("glproc.zig").genQueries;
@@ -72,6 +73,7 @@ var batches: [kind_count * level_count]Batch = undefined;
 const Picks = struct {
     index: []u32 = &.{},
     level: []u8 = &.{},
+    scale: []f32 = &.{},
 
     fn alloc(gpa: std.mem.Allocator, total: usize) Picks {
         const index = gpa.alloc(u32, total) catch return .{};
@@ -80,16 +82,37 @@ const Picks = struct {
 
             return .{};
         };
+        const scale = gpa.alloc(f32, total) catch {
+            gpa.free(index);
+            gpa.free(level);
 
-        return .{ .index = index, .level = level };
+            return .{};
+        };
+
+        return .{ .index = index, .level = level, .scale = scale };
     }
 
     fn free(list: *Picks, gpa: std.mem.Allocator) void {
         gpa.free(list.index);
         gpa.free(list.level);
+        gpa.free(list.scale);
         list.* = .{};
     }
 };
+
+const none: u8 = 255;
+
+const Shown = struct {
+    level: u8 = none,
+    seen: u32 = 0,
+};
+
+var shown: []Shown = &.{};
+var shown_frame: u32 = 1;
+pub var hysteresis: f32 = 0.12;
+pub var near_start: f32 = 10;
+pub var near_ramp: f32 = 8;
+pub var shrink_band: f32 = 0.25;
 
 const Pass = struct {
     p: *Props,
@@ -125,6 +148,7 @@ pub var lod_pixels: f32 = 100;
 pub var lod_tolerance: f32 = 1;
 pub var far_tolerance: f32 = 8;
 pub var chain_min_pixels: f32 = 24;
+pub var lod_ref = false;
 const keep_near: f32 = 15;
 const near_occluders: f32 = 40;
 
@@ -444,7 +468,7 @@ fn isLocal(file: []const u8, local: []const props.Info) bool {
     return false;
 }
 
-fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, bound: *Bounds, solid: bool) void {
+fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, bound: *Bounds, solid: bool, ao: ?*propao.Source) void {
     var buf: [512]u8 = undefined;
     const errs_path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.lods", .{ dir, stem }, 0) catch return;
 
@@ -481,6 +505,8 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, b
 
         tint(model, file);
 
+        if (ao) |src| propao.transfer(model, src, path);
+
         if (solid) bound.rects[k + 1] = occlude.extract(std.heap.page_allocator, model);
 
         widen(bound, model);
@@ -492,12 +518,73 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, b
     }
 }
 
+fn tolerance(slot: *const Slot, flat: f32) f32 {
+    if (!slot.chain or flat <= near_start) return lod_tolerance;
+
+    const t = @min((flat - near_start) / @max(near_ramp, 0.001), 1);
+
+    return lod_tolerance + (far_tolerance - lod_tolerance) * t;
+}
+
+fn choose(slot: *const Slot, flat: f32, lod_from: f32, before: u8) usize {
+    const level = pickLevel(slot, flat, lod_from);
+
+    if (before == none or before == level) return level;
+
+    const nearer = pickLevel(slot, flat * (1 - hysteresis), lod_from);
+    const farther = pickLevel(slot, flat * (1 + hysteresis), lod_from);
+
+    return if (before >= nearer and before <= farther) before else level;
+}
+
+fn wanted(slot: *const Slot, model: rl.Model, sp: Sphere, eye: Vec3, lod_from: f32, limit: f32, f: *const Shown) u8 {
+    if (lod_ref) return 0;
+
+    const d = sp.center.sub(eye);
+    const flat = @sqrt(d.x * d.x + d.z * d.z) - sp.radius;
+    const before = if (f.seen +% 1 == shown_frame) f.level else none;
+    const keep: f32 = if (before == none) 1 else 1 + hysteresis;
+
+    if (flat > limit * keep) return none;
+
+    if (slot.size * keep < gfx.pixelAngle() * min_pixels * @max(flat, 1)) return none;
+
+    if (slot.chain and flat > keep_near and slot.size * keep < chain_min_pixels * gfx.pixelAngle() * flat) return none;
+
+    const level = choose(slot, flat, lod_from, before);
+
+    return if (levelModel(slot, model, level) == null) none else @intCast(level);
+}
+
+fn cellLevel(slot: *const Slot, model: rl.Model, level: u8) u8 {
+    return if (levelModel(slot, model, level) == null) none else level;
+}
+
+fn shrink(slot: *const Slot, sp: Sphere, eye: Vec3, limit: f32) f32 {
+    if (shrink_band <= 0 or lod_ref) return 1;
+
+    const d = sp.center.sub(eye);
+    const flat = @sqrt(d.x * d.x + d.z * d.z) - sp.radius;
+    const pixel = gfx.pixelAngle();
+    var cull = @min(limit, slot.size / (pixel * min_pixels));
+
+    if (slot.chain) cull = @min(cull, @max(keep_near, slot.size / (pixel * chain_min_pixels)));
+
+    return std.math.clamp((cull - flat) / (cull * shrink_band), 0, 1);
+}
+
+fn track(f: *Shown, want: u8) void {
+    f.level = want;
+    f.seen = shown_frame;
+}
+
 fn pickLevel(slot: *const Slot, flat: f32, lod_from: f32) usize {
+    if (lod_ref) return 0;
+
     if (!slot.chain and flat >= lod_from) return far_level;
 
     const scale = slot.size / @max(slot.extent, 0.001);
-    const tolerance = if (slot.chain and flat > keep_near) far_tolerance else lod_tolerance;
-    const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance;
+    const allowed = @max(flat, 0) * gfx.pixelAngle() * tolerance(slot, flat);
     var level: usize = 0;
 
     for (slot.steps, slot.step_err, 0..) |step, err, k| {
@@ -592,6 +679,8 @@ pub const Props = struct {
         gpa.free(stage);
         stage = &.{};
         picks.free(gpa);
+        gpa.free(shown);
+        shown = &.{};
         occluders.free(gpa);
 
         for (&stream) |*pair| {
@@ -609,6 +698,8 @@ pub const Props = struct {
 
     pub fn load(p: *Props, gpa: std.mem.Allocator, dir: []const u8) void {
         if (std.c.getenv("DF_FTOL")) |t| far_tolerance = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch far_tolerance;
+
+        lod_ref = std.c.getenv("DF_LODREF") != null;
 
         if (std.c.getenv("DF_MINPX")) |t| chain_min_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch chain_min_pixels;
 
@@ -630,6 +721,9 @@ pub const Props = struct {
 
             const file = props.info(@fromBackingInt(@intCast(i))).file;
             var own: ?[]occlude.Box = null;
+            var ao = propao.source(model, path);
+
+            defer if (ao) |*src| src.deinit();
 
             if (std.mem.endsWith(u8, std.mem.sliceTo(file, 0), ".glb")) {
                 var lod_buf: [512]u8 = undefined;
@@ -638,13 +732,15 @@ pub const Props = struct {
 
                 own = if (occluder(i)) authored(gpa, dir, name[0 .. name.len - 4]) else null;
 
-                loadSteps(slot, dir, name[0 .. name.len - 4], std.mem.sliceTo(file, 0), &bounds[i], occluder(i) and own == null);
+                loadSteps(slot, dir, name[0 .. name.len - 4], std.mem.sliceTo(file, 0), &bounds[i], occluder(i) and own == null, if (ao) |*src| src else null);
 
                 if (lod_path.len > 0 and assets.exists(lod_path)) {
                     const lod = rl.LoadModel(lod_path.ptr);
 
                     if (lod.meshCount > 0) {
                         tint(lod, std.mem.sliceTo(file, 0));
+
+                        if (ao) |*src| propao.transfer(lod, src, lod_path);
 
                         if (occluder(i) and own == null) bounds[i].rects[far_level] = occlude.extract(gpa, lod);
 
@@ -656,6 +752,8 @@ pub const Props = struct {
             }
 
             tint(model, std.mem.sliceTo(props.info(@fromBackingInt(@intCast(i))).file, 0));
+
+            if (ao) |*src| propao.shade(model, src);
 
             const box = rl.GetModelBoundingBox(model);
 
@@ -706,6 +804,8 @@ pub const Props = struct {
 
         stage = gpa.alloc([16]f32, total) catch &.{};
         picks = Picks.alloc(gpa, total);
+        shown = gpa.alloc(Shown, total) catch &.{};
+        @memset(shown, .{});
         occluders = Picks.alloc(gpa, total);
 
         var next: u32 = 0;
@@ -961,7 +1061,9 @@ pub const Props = struct {
 
             chosen[i][ci] = 255;
 
-            if (!(flat < limit and slot.size > pixel_limit * @max(flat, 1) and gfx.sphereVisible(c.bound, c.bound_radius) and pvs.visible(eye, c.bound, c.bound_radius))) continue;
+            const band: f32 = if (slot.chain) 1 + hysteresis else 1;
+
+            if (!(flat < limit * band and slot.size * band > pixel_limit * @max(flat, 1) and gfx.sphereVisible(c.bound, c.bound_radius) and pvs.visible(eye, c.bound, c.bound_radius))) continue;
 
             const level = pickLevel(slot, flat, lod_from);
 
@@ -1010,8 +1112,10 @@ pub const Props = struct {
         const low = Vec3{ .x = bound.min.x - bend, .y = bound.min.y, .z = bound.min.z - bend };
         const high = Vec3{ .x = bound.max.x + bend, .y = bound.max.y, .z = bound.max.z + bend };
         const lod_from = if (slot.lod != null) slot.size / (gfx.pixelAngle() * lod_pixels) else 1e9;
+        const limit = reach(info.group, false) * settings.view_dist;
         const out_index = picks.index[first_id[i]..][0..bound.spheres.len];
         const out_level = picks.level[first_id[i]..][0..bound.spheres.len];
+        const out_scale = picks.scale[first_id[i]..][0..bound.spheres.len];
         var found: u32 = 0;
 
         for (cells, 0..) |c, ci| {
@@ -1019,18 +1123,8 @@ pub const Props = struct {
 
             for (c.start..c.start + c.count) |k| {
                 const sp = bound.spheres[k];
-                var level: usize = chosen[i][ci];
 
-                if (slot.chain) {
-                    const d = sp.center.sub(eye);
-                    const flat = @sqrt(d.x * d.x + d.z * d.z) - sp.radius;
-
-                    if (flat > keep_near and slot.size < chain_min_pixels * gfx.pixelAngle() * flat) continue;
-
-                    level = pickLevel(slot, flat, lod_from);
-                }
-
-                if (levelModel(slot, model, level) == null or !gfx.sphereVisible(sp.center, sp.radius)) continue;
+                if (!gfx.sphereVisible(sp.center, sp.radius)) continue;
 
                 if (pass.seen) |sc| {
                     if (!Seen.has(sc, first_id[i] + k)) continue;
@@ -1038,8 +1132,17 @@ pub const Props = struct {
 
                 if (occlude.hidden(low, high, &bound.flat[k])) continue;
 
+                const f = &shown[first_id[i] + k];
+
+                track(f, if (slot.chain) wanted(slot, model, sp, eye, lod_from, limit, f) else cellLevel(slot, model, chosen[i][ci]));
+
+                const level = f.level;
+
+                if (level == none) continue;
+
                 out_index[found] = @intCast(k);
-                out_level[found] = @intCast(level);
+                out_level[found] = level;
+                out_scale[found] = if (slot.chain) @max(shrink(slot, sp, eye, limit), 0.001) else 1;
                 level_counts[i][level] += 1;
                 found += 1;
             }
@@ -1052,7 +1155,9 @@ pub const Props = struct {
         var batch_n: usize = 0;
         var n: usize = 0;
 
-        if (picks.index.len < stage.len) return;
+        if (picks.index.len < stage.len or shown.len < stage.len) return;
+
+        if (!late) shown_frame +%= 1;
 
         if (!late) {
             const w: f32 = @floatFromInt(@max(1, rlgl.rlGetFramebufferWidth()));
@@ -1092,17 +1197,24 @@ pub const Props = struct {
             const base = first_id[i];
             const kind_index = picks.index[base..][0..picked[i]];
             const kind_level = picks.level[base..][0..picked[i]];
+            const kind_scale = picks.scale[base..][0..picked[i]];
 
             for (0..level_count) |level| {
                 if (level_counts[i][level] == 0) continue;
 
                 const m = levelModel(slot, model, level) orelse continue;
+
                 const start = n;
 
-                for (kind_index, kind_level) |k, l| {
+                for (kind_index, kind_level, kind_scale) |k, l, scale| {
                     if (l != level or n >= stage.len) continue;
 
                     stage[n] = bound.flat[k];
+
+                    if (scale < 1) {
+                        for (stage[n][0..12]) |*v| v.* *= scale;
+                    }
+
                     n += 1;
                 }
 
@@ -1267,12 +1379,15 @@ const kit_mats = [_]KitMat{
 fn layered(info: props.Info) f32 {
     const d = shared.maps.current() orelse return 0;
 
-    if (!d.layers or info.foliage) return 0;
+    if (!d.layers) return 0;
+
+    if (info.foliage) return 4;
 
     return switch (info.group) {
         .building => 1,
         .street, .rock => 2,
         .road, .ground => 3,
+        .tree, .bush => 4,
         else => 0,
     };
 }

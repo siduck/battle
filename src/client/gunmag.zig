@@ -18,7 +18,9 @@ var frame_mats: [weapons.count][most]c_int = undefined;
 var part_meshes: [weapons.count][most]rl.Mesh = undefined;
 var part_mats: [weapons.count][most]c_int = undefined;
 
-const words = [_][]const u8{ "clip", "magazine", "magbox", "cartridge" };
+pub var found: [weapons.count]bool = @splat(false);
+
+const words = [_][]const u8{ "clip", "magazine", "magbox", "cartridge", "warhead" };
 
 pub fn split(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize) ?Mag {
     const count: usize = @intCast(model.meshCount);
@@ -70,6 +72,7 @@ pub fn split(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize) 
     part.meshes = &part_meshes[weapon];
     part.meshMaterial = &part_mats[weapon];
     part.meshCount = @intCast(np);
+    found[weapon] = true;
 
     return .{ .frame = frame, .part = part, .seat = lo.add(hi).scale(0.5) };
 }

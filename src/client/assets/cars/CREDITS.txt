@@ -1,3 +1,20 @@
-Vehicle models "Rescue Pickup", "Utility Carrier" and "Farm Tractor" (rescue, carrier, tractor)
-are built for Dronefire from our own Blender recipe (tools/blender/vehicles/codex/build.py),
-no third-party assets.
+Vehicle models "Rescue Pickup", "Utility Carrier", "Farm Tractor" and "Bastion Tank" (rescue, carrier,
+tractor, tank) are built for Dronefire from our own Blender recipes (tools/blender/vehicles/fleet:
+pickup.py, tractor.py, tank.py), no third-party assets.
+
+All vehicles are prepared for Dronefire with tools/blender/vehicles/fleet (prep.py, look.py):
+wheels split, brands and badges painted out, materials baked into one painted texture, LODs.
+
+"Swift GT" (swift) is based on "McLaren F1 1993 By Alex.Ka." by Alex.Ka.
+(https://sketchfab.com/Alex.Ka.), CC-BY-NC-4.0.
+"Marauder" (marauder) is based on "2012 Marussia B2 - Patrol" by Ddiaz Design
+(https://sketchfab.com/ddiaz-design), CC-BY-NC-SA-4.0. This modified model is shared under CC-BY-NC-SA-4.0.
+"Volt Roadster" (volt) is based on "2010 | Porsche 918 Spyder Concept Study updated" by kevin
+(https://sketchfab.com/sohyalebret), CC-BY-4.0.
+"Trekker SUV" (trekker) is based on "2015 Toyota Fortuner" by BHP3D (https://sketchfab.com/BHP3D), CC-BY-4.0.
+"Dune Buggy" (buggy) is based on "Sci - Fi Buggy" by TiyaMakes (https://sketchfab.com/tiyamakes), CC-BY-4.0.
+"Nomad Bike" (nomad) is based on "concept_bike" by AndreiV (https://sketchfab.com/vav206)
+(https://sketchfab.com/3d-models/concept-bike-fc620434ba24428fabf1454e301d2923), CC-BY-4.0.
+"Phantom Bike" (phantom) is based on "Concept Bike model" by Naveen Manja (https://sketchfab.com/naveen)
+(https://sketchfab.com/3d-models/concept-bike-model-c790563efa58462b83334ae4e5842aff), CC-BY-4.0.
+Bike wheels are split from the baked body with tools/blender/vehicles/fleet/bikesplit.py.

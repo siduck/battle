@@ -21,7 +21,7 @@ COVER = ("walk", "gravel", "tumbleweed")
 SMALL = ("barrel", "crate", "box", "chest", "bench", "fence", "lantern", "pole", "cactus", "pear", "sage", "saguaro", "deadtree")
 LEVELS = {"house": "0.042", "small": "0.016 0.05", "mid": "0.025 0.075", "mesa": "0.1"}
 SKIP_LOD = ("rock_0", "rock_4", "windmill")
-TILE = {0: 3.0, 11: 1.2, 4: 1.9, 10: 1.0, 14: 1.2, 15: 1.0, 16: 1.0, 17: 1.2, 18: 2.0, 19: 1.1, 20: 4.0, 22: 1.1, 23: 1.5, 24: 3.0, 30: 2.0}
+TILE = {0: 3.0, 11: 1.2, 4: 1.9, 10: 1.0, 14: 1.2, 15: 1.0, 16: 1.0, 17: 1.2, 18: 2.0, 19: 1.1, 20: 4.0, 22: 1.1, 23: 1.5, 24: 3.0, 30: 2.0, 32: 0.8, 33: 2.0}
 UV_SCALE = 64
 ROCK = {"mesa_0": 3.0, "mesa_1": 3.0, "mesa_2": 3.0, "orebin": 0.4, "spoil": 0.5, "pillar": 1.0}
 
@@ -75,7 +75,8 @@ def layer_lock(wpos, wcol):
 
 
 def box_uv(name, pos, nrm, col):
-    layer = np.round(col[:, 3] * 32).astype(np.int64)
+    code = np.round(col[:, 3] * 64).astype(np.int64)
+    layer = np.where(code % 2 == 1, 32 + (code - 1) // 2, code // 2)
     tile = np.array([TILE.get(int(k), 1.0) for k in layer], np.float32)
     tile *= np.where(layer == 20, ROCK.get(name, 0.65), 1.0).astype(np.float32)
     a = np.abs(nrm)

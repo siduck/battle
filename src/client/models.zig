@@ -96,6 +96,7 @@ pub const Models = struct {
     drone_body: rl.Mesh,
     drone_rotor: rl.Mesh,
     rocket: rl.Mesh,
+    rocket_motor: rl.Mesh,
     grenade: rl.Mesh,
     orb: rl.Mesh,
     blast: rl.Mesh,
@@ -131,6 +132,7 @@ pub const Models = struct {
         models.drone_body = buildDroneBody();
         models.drone_rotor = buildDroneRotor();
         models.rocket = buildRocket();
+        models.rocket_motor = buildRocketMotor();
         models.grenade = buildGrenade();
         models.orb = buildOrb(.orange, 255);
         models.blast = buildOrb(.yellow, 200);
@@ -1507,6 +1509,20 @@ fn buildRocket() rl.Mesh {
     b.box(vec(0, 0, 0.22), Basis.world, vec(0.008, 0.13, 0.05));
     b.glowing(.yellow, 255);
     b.sphere(vec(0, 0, 0.3), 0.06, 6, 8);
+
+    return b.finish();
+}
+
+fn buildRocketMotor() rl.Mesh {
+    var b: Builder = .{};
+
+    b.paint(.olive);
+    b.cylinder(vec(0, 0, 0.1), vec(0, 0, 0.3), 0.021, 10, false);
+    b.paint(.dark);
+    b.cylinder(vec(0, 0, 0.3), vec(0, 0, 0.37), 0.017, 10, true);
+    b.paint(.steel);
+    b.box(vec(0, 0, 0.345), Basis.world, vec(0.045, 0.003, 0.03));
+    b.box(vec(0, 0, 0.345), Basis.world, vec(0.003, 0.045, 0.03));
 
     return b.finish();
 }

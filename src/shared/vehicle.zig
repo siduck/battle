@@ -8,8 +8,11 @@ const props = @import("props.zig");
 
 const Vec3 = math.Vec3;
 
+pub const Class = enum { car, bike };
+
 pub const Spec = struct {
     name: [:0]const u8,
+    class: Class = .car,
     length: f32,
     width: f32,
     height: f32,
@@ -23,10 +26,22 @@ pub const Spec = struct {
 };
 
 pub const specs = [_]Spec{
-    .{ .name = "Rescue Pickup", .length = 5.30, .width = 2.62, .height = 2.30, .seat = 0.95, .wheel = 0.500, .top_speed = 37.0, .accel = 11.0, .steer = 0.52, .grip = 8.5, .hp = 800 },
-    .{ .name = "Utility Carrier", .length = 5.49, .width = 2.62, .height = 2.56, .seat = 0.95, .wheel = 0.500, .top_speed = 31.0, .accel = 8.0, .steer = 0.48, .grip = 8.5, .hp = 1000 },
-    .{ .name = "Farm Tractor", .length = 4.22, .width = 2.67, .height = 2.73, .seat = 1.45, .wheel = 0.407, .top_speed = 14.0, .accel = 9.0, .steer = 0.62, .grip = 11, .hp = 900 },
+    .{ .name = "Rescue Pickup", .length = 6.00, .width = 2.10, .height = 1.99, .seat = 0.95, .wheel = 0.437, .top_speed = 37.0, .accel = 11.0, .steer = 0.52, .grip = 8.5, .hp = 800 },
+    .{ .name = "Utility Carrier", .length = 4.70, .width = 2.03, .height = 1.97, .seat = 0.85, .wheel = 0.419, .top_speed = 31.0, .accel = 8.0, .steer = 0.48, .grip = 8.5, .hp = 1000 },
+    .{ .name = "Farm Tractor", .length = 3.23, .width = 1.71, .height = 1.43, .seat = 1.05, .wheel = 0.323, .top_speed = 14.0, .accel = 9.0, .steer = 0.62, .grip = 11, .hp = 900 },
+    .{ .name = "Swift GT", .length = 4.30, .width = 1.95, .height = 1.15, .seat = 0.32, .wheel = 0.316, .top_speed = 45.0, .accel = 14.5, .steer = 0.5, .grip = 10, .hp = 650 },
+    .{ .name = "Marauder", .length = 4.50, .width = 2.28, .height = 1.26, .seat = 0.34, .wheel = 0.334, .top_speed = 44.0, .accel = 14.0, .steer = 0.5, .grip = 9.8, .hp = 700 },
+    .{ .name = "Volt Roadster", .length = 4.65, .width = 1.99, .height = 1.15, .seat = 0.34, .wheel = 0.363, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 10.2, .hp = 620 },
+    .{ .name = "Trekker SUV", .length = 4.80, .width = 2.21, .height = 2.04, .seat = 0.78, .wheel = 0.404, .top_speed = 36.0, .accel = 10.5, .steer = 0.5, .grip = 8.8, .hp = 950 },
+    .{ .name = "Dune Buggy", .length = 4.12, .width = 2.84, .height = 1.62, .seat = 0.5, .wheel = 0.389, .top_speed = 38.0, .accel = 13.0, .steer = 0.6, .grip = 9.5, .hp = 700 },
+    .{ .name = "Bastion Tank", .length = 7.7, .width = 3.68, .height = 2.6, .seat = 2.1, .wheel = 0.36, .top_speed = 16.0, .accel = 6.0, .steer = 0.42, .grip = 12, .hp = 2600 },
+    .{ .name = "Nomad Bike", .class = .bike, .length = 2.10, .width = 0.71, .height = 1.09, .seat = 0.84, .wheel = 0.44, .top_speed = 50.0, .accel = 18.0, .steer = 0.5, .grip = 7.5, .hp = 320 },
+    .{ .name = "Phantom Bike", .class = .bike, .length = 2.10, .width = 0.47, .height = 0.69, .seat = 0.6, .wheel = 0.243, .top_speed = 54.0, .accel = 19.0, .steer = 0.48, .grip = 7.2, .hp = 280 },
 };
+
+pub const bike_cap: f32 = 1.2;
+pub const stand_lean: f32 = 0.1;
+pub const fall_time: f32 = 2.4;
 
 pub const regen_delay: f32 = 5;
 pub const regen_rate: f32 = 0.08;
@@ -83,9 +98,19 @@ pub const Vehicle = struct {
     tilt_time: f32 = 0,
     righting: f32 = 0,
     remote: bool = false,
+    lean: f32 = 0,
+    wheelie: f32 = 0,
+    down: f32 = 0,
+    down_side: f32 = 1,
+    slip: f32 = 0,
+    thrown: bool = false,
 
     pub fn alive(v: Vehicle) bool {
         return v.wreck <= 0;
+    }
+
+    pub fn twoWheeled(v: Vehicle) bool {
+        return v.spec().class == .bike;
     }
 
     pub fn spec(v: Vehicle) Spec {
@@ -123,6 +148,8 @@ pub const Vehicle = struct {
 const gravity: f32 = 22;
 
 fn climbLimit(s: Spec) f32 {
+    if (s.class == .bike) return @max(0.26, s.wheel);
+
     return @max(0.32, s.wheel * 1.15);
 }
 
@@ -174,11 +201,12 @@ const Contact = struct {
 fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
     const s = v.spec();
     const climb = climbLimit(s);
+    const two = s.class == .bike;
     const half_l = s.length * 0.34;
-    const half_w: f32 = s.width * 0.4;
+    const half_w: f32 = if (two) 0 else s.width * 0.4;
     const f = v.forward().scale(half_l);
     const r = v.right().scale(half_w);
-    const pr: f32 = 0.18;
+    const pr: f32 = if (two) 0.12 else 0.18;
     const fl = groundAt(pieces, base.add(f).sub(r), pr, climb);
     const fr = groundAt(pieces, base.add(f).add(r), pr, climb);
     const bl = groundAt(pieces, base.sub(f).sub(r), pr, climb);
@@ -190,7 +218,7 @@ fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
     const mean = (front + back) * 0.5;
     const high = @max(@max(fl.y, fr.y), @max(bl.y, br.y));
     const pitch = std.math.clamp(std.math.atan2(front - back, half_l * 2), -0.6, 0.6);
-    const roll = std.math.clamp(std.math.atan2(right_y - left, @max(half_w * 2, 0.5)), -0.5, 0.5);
+    const roll = if (two) 0 else std.math.clamp(std.math.atan2(right_y - left, @max(half_w * 2, 0.5)), -0.5, 0.5);
     const road = terrain.roadDistance(base.x, base.z) < terrain.road_half + 1;
 
     return .{
@@ -213,8 +241,8 @@ fn surfaceGrip(paved: bool) f32 {
     };
 }
 
-pub fn massOf(_: Vehicle) f32 {
-    return 1.5;
+pub fn massOf(v: Vehicle) f32 {
+    return if (v.twoWheeled()) 0.45 else 1.5;
 }
 
 fn massive(file: []const u8) bool {
@@ -273,6 +301,8 @@ fn hull(pieces: []const map.Piece, v: Vehicle, at: Vec3, dir_sign: f32) bool {
 
     if (seaward(pieces, v.pos, at) or seaward(pieces, v.pos.add(fwd.scale(half * dir_sign)), lead)) return true;
 
+    if (s.class == .bike) return false;
+
     const w = side.scale(s.width * 0.28);
 
     if (blocked(pieces, lead.add(w), r * 0.6, climb, h) or blocked(pieces, lead.sub(w), r * 0.6, climb, h)) return true;
@@ -283,7 +313,10 @@ fn hull(pieces: []const map.Piece, v: Vehicle, at: Vec3, dir_sign: f32) bool {
 pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void {
     if (rightingStep(v, pieces, dt)) return;
 
+    if (fallenStep(v, pieces, dt)) return;
+
     const s = v.spec();
+    const two = s.class == .bike;
     const throttle = std.math.clamp(input.throttle, -1, 1);
 
     v.prev = v.pos;
@@ -307,7 +340,7 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
 
     const mu = surfaceGrip(v.paved);
     const soft = 1 - mu;
-    const cruise = @min(s.top_speed, terrain.car_top);
+    const cruise = @min(s.top_speed, if (two) terrain.car_top * bike_cap else terrain.car_top);
     const top = (if (v.boosting) cruise * 1.35 else cruise) * (1 - soft * 0.5);
     const before = v.speed;
     var long_accel: f32 = 0;
@@ -336,7 +369,7 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
             v.speed = math.approach(v.speed, 0, (2.2 + soft * 4) * dt);
         }
 
-        if (input.brake) v.speed = math.approach(v.speed, 0, 3.5 * dt);
+        if (input.brake) v.speed = math.approach(v.speed, 0, (if (two) rear_brake else 3.5) * dt);
 
         v.speed = math.approach(v.speed, 0, (soft * 1.5 + v.speed * v.speed * 0.0004) * dt);
 
@@ -351,8 +384,8 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
     v.steer = math.approach(v.steer, steer_target, dt * (if (toward_center) @as(f32, 6) else 3.5));
 
     const wheelbase = @max(s.length * 0.6, 0.9);
-    const handbrake = input.brake and @abs(v.speed) > 4;
-    const lat_max = mu * gravity * 1.05;
+    const handbrake = input.brake and !two and @abs(v.speed) > 4;
+    const lat_max = mu * gravity * (if (two) @as(f32, 0.95) else 1.05);
     var target_rate: f32 = 0;
 
     if (v.grounded) {
@@ -365,7 +398,7 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
         if (handbrake) target_rate *= 1.7;
     }
 
-    const yaw_response: f32 = if (!v.grounded) 3 else if (handbrake) 3 else 9;
+    const yaw_response: f32 = if (!v.grounded) 3 else if (handbrake) 3 else if (two) 7 else 9;
 
     v.yaw_rate += (target_rate - v.yaw_rate) * @min(1, dt * yaw_response);
 
@@ -384,7 +417,8 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
 
     if (v.grounded) {
         const counter = v.side * v.steer < 0;
-        const lat_grip: f32 = if (handbrake) lat_max * 0.22 else if (counter) lat_max * 1.3 else lat_max;
+        const base_grip = if (two) lat_max * 1.5 else lat_max;
+        const lat_grip: f32 = if (handbrake) lat_max * 0.22 else if (counter) base_grip * 1.3 else base_grip;
         const slide = @abs(v.side);
 
         v.side = math.approach(v.side, 0, lat_grip * dt);
@@ -435,7 +469,7 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
         v.side *= -0.15;
         v.yaw_rate *= 0.3;
     } else if (normal_speed > 3) {
-        hit(v, normal_speed * dir_sign * 0.6, v.side);
+        hit(v, normal_speed * dir_sign * (if (two) @as(f32, 1) else 0.6), v.side);
     }
 
     if (v.grounded and !stopped) long_accel = (v.speed - before) / dt;
@@ -479,6 +513,8 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
             v.grounded = true;
             v.vy = 0;
 
+            if (two and landing > 13) fall(v);
+
             if (landing > 3) {
                 v.body_pitch_v -= landing * 0.05;
                 v.speed *= 1 - @min(0.25, landing * 0.015);
@@ -497,9 +533,9 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
         v.ground_roll += (0 - v.ground_roll) * @min(1, dt * 1.5);
     }
 
-    const soft_body: f32 = 0.012;
+    const soft_body: f32 = if (two) 0.006 else 0.012;
     const pitch_target = if (v.grounded) std.math.clamp(long_accel * soft_body, -0.09, 0.07) else 0;
-    const roll_target = if (v.grounded) std.math.clamp(lat_accel * soft_body * 0.55, -0.08, 0.08) else 0;
+    const roll_target = if (v.grounded and !two) std.math.clamp(lat_accel * soft_body * 0.55, -0.08, 0.08) else 0;
     const k: f32 = 90;
     const c: f32 = 13;
 
@@ -519,6 +555,8 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
     v.pitch = std.math.clamp(v.ground_pitch + v.body_pitch + v.jolt * (1 + wobble), -0.75, 0.75);
     v.roll = v.ground_roll + v.body_roll + v.jolt_roll * (1 - wobble);
 
+    if (two) bikeLean(v, input, lat_accel, mu, dt);
+
     const tilted = @abs(v.pitch) > 0.45 or @abs(v.roll) > 0.6;
     const slow = @abs(v.speed) < 0.6 and @abs(v.side) < 0.6;
 
@@ -529,6 +567,83 @@ pub fn step(v: *Vehicle, input: Input, pieces: []const map.Piece, dt: f32) void 
 }
 
 const brake_decel: f32 = 15;
+const rear_brake: f32 = 9;
+
+fn bikeLean(v: *Vehicle, input: Input, lat_accel: f32, mu: f32, dt: f32) void {
+    const moving = @abs(v.speed) > 1.5;
+    const rest: f32 = if (v.occupied or v.remote) 0 else stand_lean;
+    const turn = std.math.clamp(-std.math.atan2(lat_accel, gravity), -0.75, 0.75);
+    const target = if (moving) turn else rest;
+    const rate: f32 = if (moving) 7 else 3;
+
+    v.lean += (target - v.lean) * @min(1, dt * rate);
+
+    const lift_target: f32 = if (v.boosting and v.grounded and v.speed > 2 and v.speed < 22 and input.throttle > 0.5) 0.32 * (1 - v.speed / 22) + 0.06 else 0;
+
+    v.wheelie += (lift_target - v.wheelie) * @min(1, dt * (if (lift_target > v.wheelie) @as(f32, 3) else 5));
+
+    if (!v.grounded) v.wheelie *= 1 - @min(1, dt * 2);
+
+    const loose = mu < 0.9 and @abs(v.lean) > 0.68 and @abs(v.speed) > 10;
+
+    v.slip = if (loose) v.slip + dt else @max(0, v.slip - dt * 2);
+
+    if (v.slip > 0.6 or @abs(v.pitch + v.wheelie) > 0.62) fall(v);
+}
+
+pub fn fall(v: *Vehicle) void {
+    if (!v.twoWheeled() or v.down > 0 or v.righting > 0) return;
+
+    v.down = fall_time;
+    v.down_side = if (v.lean > 0.05) 1 else if (v.lean < -0.05) -1 else if (@sin(v.pos.x * 5.3 + v.pos.z * 2.9) > 0) 1 else -1;
+    v.thrown = true;
+    v.boosting = false;
+    v.wheelie = 0;
+    v.slip = 0;
+}
+
+fn fallenStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
+    if (v.down <= 0) return false;
+
+    v.prev = v.pos;
+    v.down = @max(0, v.down - dt);
+    v.lean += (v.down_side * 1.4 - v.lean) * @min(1, dt * 7);
+    v.wheelie = 0;
+    v.steer = 0;
+    v.yaw_rate *= 1 - @min(1, dt * 3);
+    v.speed = math.approach(v.speed, 0, 11 * dt);
+    v.side = math.approach(v.side, 0, 11 * dt);
+
+    const travel = v.forward().scale(v.speed * dt).add(v.right().scale(v.side * dt));
+    const next = Vec3{ .x = v.pos.x + travel.x, .y = v.pos.y, .z = v.pos.z + travel.z };
+
+    if (!hull(pieces, v.*, next, if (v.speed < 0) -1 else 1)) {
+        v.pos.x = next.x;
+        v.pos.z = next.z;
+    } else {
+        v.speed = 0;
+        v.side = 0;
+    }
+
+    const touch = contact(pieces, v.*, v.pos);
+
+    if (v.pos.y > touch.y + 0.05) {
+        v.vy -= gravity * dt;
+        v.pos.y = @max(touch.y, v.pos.y + v.vy * dt);
+    } else {
+        v.pos.y = touch.y;
+        v.vy = 0;
+    }
+
+    v.ground_pitch += (touch.pitch - v.ground_pitch) * @min(1, dt * 8);
+    v.pitch = v.ground_pitch;
+    v.roll = 0;
+    v.grounded = true;
+
+    if (v.down <= 0) reset(v);
+
+    return true;
+}
 
 fn slideAlong(v: *Vehicle, kept: Vec3, fwd: Vec3, right: Vec3, dt: f32) void {
     const scrub = 1 - dt * 1.5;
@@ -554,10 +669,17 @@ pub fn hit(v: *Vehicle, speed: f32, side: f32) void {
 
     const k = @min(1, force / 30);
     const glance = std.math.clamp(side / @max(force, 1) + @sin(v.pos.x * 3.1 + v.pos.z * 1.7) * 0.35, -1, 1);
-    v.jolt = -std.math.sign(speed) * k * 0.16;
-    v.jolt_roll = glance * k * 0.2;
+    const two = v.twoWheeled();
+
+    v.jolt = -std.math.sign(speed) * k * (if (two) @as(f32, 0.3) else 0.16);
+    v.jolt_roll = if (two) 0 else glance * k * 0.2;
     v.yaw_kick += glance * k * 2.5;
     v.impact = @max(v.impact, k);
+
+    if (two and force > 13) {
+        v.lean += glance * 0.4;
+        fall(v);
+    }
 
     if (force > 16 and v.grounded) v.vy = 0.6 + k * 1.6;
 }
@@ -581,6 +703,9 @@ pub fn settle(v: *Vehicle, pieces: []const map.Piece) void {
     v.grounded = true;
     v.vy = 0;
     v.prev = v.pos;
+    v.lean = if (v.twoWheeled() and !v.occupied) stand_lean else 0;
+    v.wheelie = 0;
+    v.down = 0;
 }
 
 pub fn reset(v: *Vehicle) void {
@@ -615,6 +740,9 @@ fn rightingStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
     v.jolt_roll = 0;
     v.pitch = v.ground_pitch;
     v.roll = v.ground_roll;
+    v.lean += (0 - v.lean) * k;
+    v.wheelie = 0;
+    v.down = 0;
 
     const touch = contact(pieces, v.*, v.pos);
 

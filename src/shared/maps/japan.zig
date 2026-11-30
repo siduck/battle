@@ -48,6 +48,7 @@ fn blockUse(i: usize, j: usize) Use {
 pub const def: api.Def = .{
     .name = "Suburb",
     .note = "Shop streets, blossoms and alleys",
+    .cars = &.{ 5, 6, 10, 7 },
     .tint = .{ 226, 150, 170 },
     .ready = true,
     .half = api.arena_half + api.arena_rim,
@@ -72,6 +73,11 @@ pub const def: api.Def = .{
         .amb_ground = .{ 0.82, 0.76, 0.7 },
         .shade_tint = .{ 0.97, 0.95, 1.0 },
         .zenith = .{ 0.12, 0.32, 0.66 },
+        .ao = 0.7,
+        .sun_light = .{ 0.9, 0.82, 0.68 },
+        .sky_fill = .{ 0.58, 0.62, 0.7 },
+        .ground_fill = .{ 0.57, 0.53, 0.48 },
+        .haze = 1.1,
     },
     .backdrop = .{ 170, 168, 176 },
     .grip = 0.86,
@@ -740,7 +746,7 @@ fn laundryPlot(b: *Builder, p: Plot) void {
     b.deco(vec(p.x0 + 0.8, 0.005, p.z0 + 0.8), vec(p.x1 - 0.8, 0.033, p.z1 - 0.8), .concrete);
     laundryPole(b, cx, cz - (if (along_x) d * 0.18 else 0), along_x);
     put(b, .wheelie, p.x0 + 0.8, p.z0 + 0.8, 0.2);
-    scatterPlot(b, p, &.{ .potted, .planter, .drum, .ac }, 2, 1);
+    scatterPlot(b, p, &.{ .potted, .planter, .drum, .crate }, 2, 1);
 }
 
 fn shedPlot(b: *Builder, p: Plot) void {
@@ -1012,7 +1018,7 @@ fn park(b: *Builder, x0: f32, z0: f32, x1: f32, z1: f32) void {
     put(b, .bench, px - 1.6, pz - 6.4, 0);
     put(b, .bench, px + 8.1, pz + 1.4, -hp);
     put(b, .bench, cx + 3.6, cz + 6.2, -hp * 0.5);
-    put(b, .lantern, px + 5.15, pz + 3.95, 0);
+    put(b, .rock, px + 5.15, pz + 3.95, 0.7);
     put(b, .lamp, cx + 4.4, cz - 7, hp);
     put(b, .lamp, cx - 2, cz + 11.4, pi);
     put(b, .bin, cx + 8.3, z0 + 2.4, 0);

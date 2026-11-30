@@ -116,10 +116,10 @@ def pergola(top):
         x = -1.75 + (k * 0.71) % 3.5
         y = -1.85 + (k * 0.53) % 2.1
         tones = ("bloom_lt", "bloom", "bloom_dk") if k % 3 == 0 else ("leaf_lt", "leaf", "leaf_dk")
-        out += ck.blob((x, y, top + 2.45), (0.34, 0.28, 0.15), tones, sub=0, seed=k + 3, d=2)
+        out += ck.blob((x, y, top + 2.45), (0.34, 0.28, 0.15), tones, sub=0, seed=k + 3, d=2, soft=True)
 
     for k in range(5):
-        out += ck.blob((-1.9 + 0.04 * (k % 2), -1.9, top + 2.18 - k * 0.27), (0.17 - k * 0.018, 0.17 - k * 0.018, 0.19), ("bloom_lt", "bloom", "leaf_dk"), sub=0, seed=40 + k, d=0)
+        out += ck.blob((-1.9 + 0.04 * (k % 2), -1.9, top + 2.18 - k * 0.27), (0.17 - k * 0.018, 0.17 - k * 0.018, 0.19), ("bloom_lt", "bloom", "leaf_dk"), sub=0, seed=40 + k, d=0, soft=True)
 
     return out
 

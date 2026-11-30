@@ -1,0 +1,184 @@
+const std = @import("std");
+const rl = @import("raylib");
+const rlgl = @import("rlgl");
+const shared = @import("shared");
+const game_mod = @import("game.zig");
+
+const Vec3 = shared.math.Vec3;
+const Game = game_mod.Game;
+const View = game_mod.View;
+const Controls = game_mod.Controls;
+
+pub const step: f32 = 1.0 / 30.0;
+
+const warm: u32 = 90;
+const Span = struct { from: u32, to: u32 };
+
+pub var active = false;
+var frames: u32 = 0;
+var frame: u32 = 0;
+var fires: [16]u32 = undefined;
+var fire_count: usize = 0;
+var aims: [8]Span = undefined;
+var aim_count: usize = 0;
+var sways: [8]Span = undefined;
+var sway_count: usize = 0;
+var cam: ?[5]f32 = null;
+var bot: ?[3]f32 = null;
+var base_yaw: f32 = 0;
+
+pub fn init() void {
+    const n = std.c.getenv("DF_REC") orelse return;
+
+    frames = std.fmt.parseInt(u32, std.mem.sliceTo(n, 0), 10) catch return;
+    active = frames > 0;
+
+    if (std.c.getenv("DF_RECPLAN")) |t| parsePlan(std.mem.sliceTo(t, 0));
+    if (std.c.getenv("DF_RECCAM")) |t| cam = floats(5, std.mem.sliceTo(t, 0));
+    if (std.c.getenv("DF_RECBOT")) |t| bot = floats(3, std.mem.sliceTo(t, 0));
+}
+
+fn floats(comptime n: usize, text: []const u8) [n]f32 {
+    var out: [n]f32 = @splat(0);
+    var it = std.mem.tokenizeScalar(u8, text, ',');
+
+    for (&out) |*v| v.* = std.fmt.parseFloat(f32, it.next() orelse "0") catch 0;
+
+    return out;
+}
+
+fn span(text: []const u8) Span {
+    var it = std.mem.tokenizeScalar(u8, text, '-');
+    const a = std.fmt.parseInt(u32, it.next() orelse "0", 10) catch 0;
+    const b = std.fmt.parseInt(u32, it.next() orelse "0", 10) catch a;
+
+    return .{ .from = a, .to = b };
+}
+
+fn parsePlan(text: []const u8) void {
+    var it = std.mem.tokenizeScalar(u8, text, ',');
+
+    while (it.next()) |tok| {
+        if (tok.len < 2) continue;
+
+        const rest = tok[1..];
+
+        switch (tok[0]) {
+            'F' => if (fire_count < fires.len) {
+                fires[fire_count] = std.fmt.parseInt(u32, rest, 10) catch continue;
+                fire_count += 1;
+            },
+            'A' => if (aim_count < aims.len) {
+                aims[aim_count] = span(rest);
+                aim_count += 1;
+            },
+            'S' => if (sway_count < sways.len) {
+                sways[sway_count] = span(rest);
+                sway_count += 1;
+            },
+            else => {},
+        }
+    }
+}
+
+fn inside(list: []const Span, f: u32) ?f32 {
+    for (list) |s| {
+        if (f >= s.from and f <= s.to) return @as(f32, @floatFromInt(f - s.from)) / @as(f32, @floatFromInt(@max(1, s.to - s.from)));
+    }
+
+    return null;
+}
+
+pub fn drive(g: *Game, c: *Controls) void {
+    if (!active) return;
+
+    @import("gfx.zig").clock = @as(f32, @floatFromInt(frame)) * step;
+    g.wave_break = 1e9;
+    g.to_spawn = 0;
+    g.hp = game_mod.max_hp;
+
+    if (frame == warm) base_yaw = g.yaw;
+
+    for (&g.arsenal.slots) |*slot| {
+        if (slot.*) |*h| h.reserve = shared.weapons.specs[h.weapon].reserve;
+    }
+
+    if (frame == 0) {
+        for (&g.vehicles, 0..) |*v, i| {
+            v.* = shared.vehicle.spawn(@intCast(i), .{ .y = -100 }, 0);
+            v.wreck = 1e9;
+        }
+    }
+
+    pinBot(g);
+
+    c.* = .{};
+
+    if (frame < warm) return;
+
+    const f = frame - warm;
+
+    for (fires[0..fire_count]) |at| {
+        if (f == at) {
+            c.fire_down = true;
+            c.fire_pressed = true;
+        }
+    }
+
+    if (inside(aims[0..aim_count], f) != null) c.aim = true;
+
+    if (inside(sways[0..sway_count], f)) |k| g.yaw = base_yaw + @sin(k * std.math.tau) * 0.35;
+}
+
+fn pinBot(g: *Game) void {
+    var kept = false;
+
+    for (&g.bots.items) |*d| {
+        if (!d.active) continue;
+
+        const b = bot orelse {
+            d.active = false;
+
+            continue;
+        };
+
+        if (kept or d.weapon != comptime shared.weapons.indexOf("Boomer")) {
+            d.active = false;
+
+            continue;
+        }
+
+        kept = true;
+        d.body.pos = .{ .x = b[0], .y = shared.terrain.height(b[0], b[1]), .z = b[1] };
+        d.body.vel = .{};
+        d.prev = d.body.pos;
+        d.yaw = b[2];
+        d.hp = d.max_hp;
+    }
+}
+
+pub fn view(v: View) View {
+    const c = cam orelse return v;
+    const forward = shared.math.lookDir(c[3], c[4]);
+    const right = forward.cross(shared.math.up).normalize();
+    const eye: Vec3 = .{ .x = c[0], .y = c[1] + shared.terrain.height(c[0], c[2]), .z = c[2] };
+
+    return .{ .eye = eye, .forward = forward, .right = right, .up = right.cross(forward), .muzzle = eye };
+}
+
+pub fn shoot() void {
+    if (!active) return;
+
+    frame += 1;
+
+    if (frame <= warm) return;
+
+    const dir = std.mem.sliceTo(std.c.getenv("DF_RECDIR") orelse "rec", 0);
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/f{d:0>4}.png", .{ dir, frame - warm - 1 }, 0) catch return;
+
+    rlgl.rlDrawRenderBatchActive();
+    rl.TakeScreenshot(path.ptr);
+
+    if (frame - warm >= frames) std.c.exit(0);
+}

@@ -4,6 +4,7 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
 const ui = @import("ui.zig");
+const theme = @import("theme.zig");
 const assets = @import("assets.zig");
 const settings = @import("settings.zig");
 const touch = @import("touch.zig");
@@ -128,6 +129,8 @@ var claim_count: usize = 0;
 var next_hit: u16 = 1;
 var names: [net.max_slots][net.name_len]u8 = @splat(@splat(0));
 var is_bot: [net.max_slots]bool = @splat(false);
+var looks: [net.max_slots]u8 = @splat(net.none);
+var outfits: [net.max_slots]u16 = @splat(0);
 var seen_shots: [net.max_slots]u8 = @splat(0);
 var seen_deaths: [net.max_slots]u8 = @splat(0);
 var known: [net.max_slots]bool = @splat(false);
@@ -533,11 +536,15 @@ fn onRoster(r: *net.Reader, h: net.Header) void {
         const s = r.u8v();
         const bot = r.u8v() != 0;
         const n = r.name();
+        const look = r.u8v();
+        const colors = r.u16v();
 
         if (!r.ok or s >= net.max_slots) return;
 
         names[s] = n;
         is_bot[s] = bot;
+        looks[s] = look;
+        outfits[s] = colors;
     }
 
     const n = @min(r.u8v(), net.max_parked);
@@ -740,7 +747,7 @@ fn blendRide(a: ?net.Ride, z: ?net.Ride, k: f32) ?net.Ride {
 fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
     switch (d.kind) {
         net.RideKind.ground => {
-            if (d.index >= g.vehicles.len or driving.seat == d.index) return;
+            if (d.index >= g.vehicles.len or driving.drives(d.index)) return;
 
             const v = &g.vehicles[d.index];
 
@@ -762,7 +769,9 @@ fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
             v.prev = d.pos;
             v.yaw = d.yaw;
             v.pitch = d.pitch;
-            v.roll = d.roll;
+            v.roll = if (v.twoWheeled()) 0 else d.roll;
+            v.lean = if (v.twoWheeled()) d.roll else 0;
+            v.wheelie = if (v.twoWheeled()) d.gun else 0;
             v.speed = d.speed;
             v.side = 0;
             v.vy = 0;
@@ -770,6 +779,7 @@ fn applyRide(g: *Game, d: net.Ride, dt: f32) void {
             v.occupied = d.flags & net.RideFlag.occupied != 0;
             v.boosting = d.flags & net.RideFlag.boosting != 0;
             v.grounded = d.flags & net.RideFlag.grounded != 0;
+            driving.honking[d.index] = d.flags & net.RideFlag.horn != 0;
             v.spin += d.speed * dt / @max(v.spec().wheel, 0.1);
             ground_was[d.index] = true;
         },
@@ -830,7 +840,9 @@ fn applyParked(g: *Game) void {
                 v.prev = d.pos;
                 v.yaw = d.yaw;
                 v.pitch = d.pitch;
-                v.roll = d.roll;
+                v.roll = if (v.twoWheeled()) 0 else d.roll;
+                v.lean = if (v.twoWheeled()) d.roll else 0;
+                v.wheelie = 0;
                 v.speed = 0;
                 v.side = 0;
                 v.vy = 0;
@@ -862,9 +874,10 @@ fn releaseRides(g: *Game) void {
     for (&g.vehicles, 0..) |*v, i| {
         if (i >= ground_was.len) break;
 
-        if (v.remote and !ground_was[i]) {
+        if (v.remote and !ground_was[i] and !driving.drives(i)) {
             v.remote = false;
             v.occupied = false;
+            driving.honking[i] = false;
             v.speed = 0;
             v.side = 0;
             v.vy = 0;
@@ -890,15 +903,20 @@ fn ownRide(g: *Game) net.Ride {
 
     if (driving.seat) |i| {
         d = groundRide(g, i);
-        d.flags |= net.RideFlag.occupied;
+
+        if (driving.place == 0 or g.vehicles[i].remote) d.flags |= net.RideFlag.occupied;
+
+        if (driving.drives(i) and driving.honking[i]) d.flags |= net.RideFlag.horn;
+
+        d.sitIn(driving.place);
     } else if (air.seat) |i| {
         d = airRide(i);
         d.flags |= net.RideFlag.occupied;
-    } else if (last_ride.kind != net.RideKind.none and now() - left_at < settle_after_exit) {
+    } else if (last_ride.kind != net.RideKind.none and now() - left_at < settle_after_exit and !stolen(g, last_ride)) {
         d = if (last_ride.kind == net.RideKind.ground) groundRide(g, last_ride.index) else airRide(last_ride.index);
     }
 
-    if (d.kind != net.RideKind.none and (driving.seat != null or air.seat != null)) {
+    if (d.kind != net.RideKind.none and d.carriesCar() and (driving.seat != null or air.seat != null)) {
         last_ride = d;
         left_at = now();
     }
@@ -906,11 +924,17 @@ fn ownRide(g: *Game) net.Ride {
     return d;
 }
 
+fn stolen(g: *Game, d: net.Ride) bool {
+    if (d.kind != net.RideKind.ground or d.index >= g.vehicles.len) return false;
+
+    return g.vehicles[d.index].remote;
+}
+
 fn groundRide(g: *Game, i: usize) net.Ride {
     if (i >= g.vehicles.len or i >= net.max_ground) return .{};
 
     const v = g.vehicles[i];
-    var d: net.Ride = .{ .kind = net.RideKind.ground, .index = @intCast(i), .pos = v.pos, .yaw = v.yaw, .pitch = v.pitch, .roll = v.roll, .speed = v.speed, .steer = v.steer };
+    var d: net.Ride = .{ .kind = net.RideKind.ground, .index = @intCast(i), .pos = v.pos, .yaw = v.yaw, .pitch = v.pitch, .roll = v.roll + v.lean, .speed = v.speed, .steer = v.steer, .gun = v.wheelie };
 
     if (v.grounded) d.flags |= net.RideFlag.grounded;
     if (v.boosting) d.flags |= net.RideFlag.boosting;
@@ -1048,6 +1072,7 @@ fn applyOthers(g: *Game, dt: f32) void {
 
         b.riding = false;
         b.seat = null;
+        b.place = 0;
 
         if (s == slot or s >= net.max_slots) {
             b.active = false;
@@ -1066,10 +1091,11 @@ fn applyOthers(g: *Game, dt: f32) void {
         const pos = a.pos.lerp(z.pos, span.k);
 
         if (blendRide(rideOf(a), rideOf(z), span.k)) |d| {
-            applyRide(g, d, dt);
+            if (d.carriesCar()) applyRide(g, d, dt);
 
-            if (d.flags & net.RideFlag.occupied != 0 and d.flags & net.RideFlag.wrecked == 0) {
+            if ((d.drives() or d.seat() > 0) and d.flags & net.RideFlag.wrecked == 0) {
                 b.riding = true;
+                b.place = d.seat();
 
                 if (d.kind == net.RideKind.ground) b.seat = d.index;
             }
@@ -1093,6 +1119,8 @@ fn applyOthers(g: *Game, dt: f32) void {
         b.prev = pos;
         b.body.vel = .{ .x = a.vel.x + (z.vel.x - a.vel.x) * span.k, .z = a.vel.z + (z.vel.z - a.vel.z) * span.k };
         b.body.grounded = a.flags & net.EntFlag.grounded != 0;
+        b.look = looks[i];
+        b.colors = outfits[i];
         b.yaw = lerpAngle(a.yaw, z.yaw, span.k);
         b.pitch = a.pitch + (z.pitch - a.pitch) * span.k;
         b.weapon = if (a.weapon < shared.weapons.specs.len) a.weapon else 0;
@@ -1184,6 +1212,9 @@ pub fn frame(g: *Game, dt: f32) void {
     if (g.dead <= 0) in.flags |= net.InFlag.alive;
     if (g.ads > 0.5) in.flags |= net.InFlag.aiming;
     if (g.player.grounded) in.flags |= net.InFlag.grounded;
+
+    in.look = settings.character;
+    in.colors = settings.outfit();
 
     in.ride = ownRide(g);
 
@@ -1432,6 +1463,13 @@ pub fn scoreboardHeld(pad: ?c_int) bool {
 pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool) void {
     board_rect = null;
 
+    if (std.c.getenv("DF_LOSTVIEW") != null) {
+        const w: f32 = @floatFromInt(rl.GetScreenWidth());
+        const h: f32 = @floatFromInt(rl.GetScreenHeight());
+
+        drawLost(font, 1, w, h);
+    }
+
     if (!active) return;
 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
@@ -1539,20 +1577,27 @@ fn drawBoard(font: rl.Font, u: f32, w: f32, h: f32) void {
 }
 
 fn drawLost(font: rl.Font, u: f32, w: f32, h: f32) void {
+    const v = theme.view();
     const title: [:0]const u8 = "CONNECTION LOST";
     const sub: [:0]const u8 = if (status == .rejected and reason == .no_room) "Room closed, opening a new one" else "Reconnecting to the server";
-    const ts = 34 * u;
-    const ss = 16 * u;
-    const pw = @max(ui.capsWidth(font, title, ts), ui.width(font, sub, ss)) + 80 * u;
-    const ph = 120 * u;
-    const x = (w - pw) / 2;
-    const y = h * 0.3;
-    const t: f32 = @floatCast(rl.GetTime());
-    const head = @mod(t * 320, 360);
+    const ts = v.fs(34);
+    const ss = v.fs(20);
+    const pad = v.sp(32);
+    const spin = v.sp(24);
+    const gap = v.sp(12);
+    const tcap = theme.capHeight(theme.heavy, ts);
+    const scap = theme.capHeight(theme.body, ss);
+    const pw = @round(@max(theme.measure(theme.heavy, title, ts) + gap + spin, theme.measure(theme.body, sub, ss)) + pad * 2);
+    const ph = pad * 2 + tcap + gap + scap;
+    const x = @round((w - pw) / 2);
+    const y = @round(h * 0.3);
 
-    rl.DrawRectangle(0, 0, @intFromFloat(w), @intFromFloat(h), ui.fade(ui.ink, 0.45));
-    ui.card(x, y, pw, ph, 0.95);
-    ui.caps(font, title, x + 40 * u, y + 24 * u, ts, ui.red);
-    ui.text(font, sub, x + 40 * u, y + 24 * u + ts + 14 * u, ss, ui.fade(ui.white, 0.6));
-    rl.DrawRing(.{ .x = x + pw - 34 * u, .y = y + 24 * u + ts / 2 }, 8 * u, 10 * u, head, head + 100, 24, ui.accent);
+    _ = font;
+    _ = u;
+
+    theme.scrim(0.45);
+    theme.panel(.{ .x = x, .y = y, .width = pw, .height = ph }, v.sp(16), theme.surface, 1);
+    theme.write(theme.heavy, title, x + pad, y + pad + tcap / 2, ts, theme.brick);
+    theme.write(theme.body, sub, x + pad, y + pad + tcap + gap + scap / 2, ss, theme.mist);
+    theme.spinner(x + pw - pad - spin / 2, y + pad + tcap / 2, spin / 2, theme.raised, theme.teal);
 }

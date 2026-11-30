@@ -296,4 +296,5 @@ def main():
         chain(root, name, steps)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -116,18 +116,9 @@ def solar():
         p = part()
         p += box(xa, 0.0, -0.04, xb, length, 0.012, "steel_dk", top="steel_lt")
         p += deck(xa + 0.045, xb - 0.045, 0.045, length - 0.045, 0.016, "glass_dd")
-        nx, ny = (2, 3) if lk.LOD == 0 else (1, 1)
-        cw = (xb - xa - 0.11) / nx
-        ch = (length - 0.11) / ny
-
-        for i in range(nx):
-            for j in range(ny):
-                cx0 = xa + 0.055 + i * cw + 0.014
-                cy0 = 0.055 + j * ch + 0.014
-                p += deck(cx0, cx0 + cw - 0.028, cy0, cy0 + ch - 0.028, 0.021, "solar_lt" if (i + j) % 2 else "solar")
-
-                if lk.LOD == 0:
-                    p += face([(cx0 + 0.04, cy0 + 0.04, 0.024), (cx0 + 0.12, cy0 + 0.04, 0.024), (cx0 + cw * 0.62, cy0 + ch - 0.07, 0.024), (cx0 + cw * 0.62 - 0.08, cy0 + ch - 0.07, 0.024)], "teal_lt", cast=False, towards=(0, 0, 1)) if (i + j) % 3 == 0 else part()
+        cx0, cx1 = xa + 0.07, xb - 0.07
+        cy0, cy1 = 0.07, length - 0.07
+        p += deck(cx0, cx1, cy0, cy1, 0.021, "solar")
 
         out += p.xform(m)
 

@@ -1,1 +1,9 @@
 rafale ("Kestrel"): our own model, built for Dronefire in Blender from photo reference, no third-party assets.
+
+All aircraft are prepared for Dronefire with tools/blender/vehicles/fleet (prep.py, look.py):
+markings painted out, materials baked into one painted texture, LODs.
+
+"Stingray" (stingray) is based on "F/A-18F Super Hornet Fighter Jet" by Muhamad Mirza Arrafi, CC-BY-4.0.
+"Wasp" (wasp) is based on "Low poly F18 super hornet" by SIpriv (https://sketchfab.com/S1Priv), CC-BY-4.0.
+"Vortex" (vortex) is based on "Low poly SU-30" by SIpriv (https://sketchfab.com/S1Priv), CC-BY-4.0.
+"Duskwing" (duskwing) is based on "Lowpoly B2 Spirit bomber" by SIpriv (https://sketchfab.com/S1Priv), CC-BY-4.0.

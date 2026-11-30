@@ -90,18 +90,10 @@ pub fn load(path: [*c]const u8) rl.Texture2D {
 }
 
 pub fn font(data: []const u8, px: c_int, points: [*c]c_int, count: c_int) rl.Font {
-    if (!assets.mobile) {
-        var out = rl.LoadFontFromMemory(".ttf", data.ptr, @intCast(data.len), px, points, count);
-
-        rl.GenTextureMipmaps(&out.texture);
-
-        return out;
-    }
-
     var out = std.mem.zeroes(rl.Font);
 
     out.baseSize = px;
-    out.glyphPadding = 4;
+    out.glyphPadding = @max(4, @divTrunc(px, 8));
     out.glyphs = rl.LoadFontData(data.ptr, @intCast(data.len), px, points, if (count > 0) count else 95, rl.FONT_DEFAULT, &out.glyphCount);
 
     if (out.glyphs == null) return rl.GetFontDefault();
@@ -109,6 +101,13 @@ pub fn font(data: []const u8, px: c_int, points: [*c]c_int, count: c_int) rl.Fon
     const atlas = rl.GenImageFontAtlas(out.glyphs, &out.recs, out.glyphCount, px, out.glyphPadding, 0);
 
     defer rl.UnloadImage(atlas);
+
+    if (!assets.mobile) {
+        out.texture = rl.LoadTextureFromImage(atlas);
+        rl.GenTextureMipmaps(&out.texture);
+
+        return out;
+    }
 
     out.texture = upload(atlas);
 

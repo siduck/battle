@@ -15,6 +15,9 @@ SHINGLE = 22
 CANVAS = 23
 ROCK = 24
 FLAG = 31
+LEAF = 32
+NEEDLE = 36
+PLASTER = 1
 
 KIT = "forest"
 PROPS = [
@@ -22,11 +25,14 @@ PROPS = [
     "dock", "bridge", "tent", "walltent", "dome", "firewood", "cordwood", "fallen", "stump", "roots",
     "rock", "boulder", "spire", "stone", "sign", "kiosk", "table", "bench", "barrel", "well",
     "lantern", "fence", "cooler", "rack", "lights", "firepit", "tripod",
+    "oak", "maple", "birch", "pine", "young", "pines", "dead", "bush", "fern", "lily", "toadstool",
 ]
+TREES = {"oak", "maple", "birch", "pine", "young", "pines", "dead", "bush", "fern", "lily"}
+CONIFERS = {"pine", "young", "pines"}
 EAVE = {"logcabin": 3.3, "porch": 3.2, "ranger": 3.2, "hiproof": 3.2, "washhouse": 3.1, "woodshed": 2.8, "outhouse": 2.6, "leanto": 2.1, "lookout": 11.2}
 ROCKS = {"rock", "boulder", "spire"}
 STONY = {"firepit", "well", "stone"}
-TILE = {0: 1.0}
+TILE = {0: 1.0, 32: 0.8, 24: 2.0, 36: 0.5}
 UV_SCALE = 64
 PANES = {8, 9, 10}
 DEBUG = os.environ.get("ROLES_DEBUG") == "1"
@@ -178,12 +184,23 @@ def caps(name):
 
 
 def classify(name, rgb, normal, centre):
+    if name in TREES:
+        r, g, b = rgb
+
+        if name == "dead" or (g <= r and b > r * 0.58):
+            return WOOD
+
+        return NEEDLE if name in CONIFERS else LEAF
+
+    if name == "toadstool":
+        return PLASTER
+
     f = family(np.asarray(rgb, np.float64))
     up = normal[1]
     warm = f in ("wood", "gray", "log")
 
     if name in ROCKS:
-        return STONE
+        return ROCK
 
     if (name in EAVE or name == "aframe") and abs(up) < 0.3 and max(rgb) < 0.085:
         return GLASS
@@ -248,8 +265,14 @@ WARM = (1.03, 1.0, 0.95)
 def look(name, layer, f):
     building = name in EAVE or name == "aframe"
 
+    if layer in (LEAF, NEEDLE):
+        return 1.0, 1.0, (1.0, 1.0, 1.0)
+
+    if name in TREES or name == "toadstool":
+        return 0.95, 1.0, (1.0, 1.0, 1.0)
+
     if name in ROCKS:
-        return (0.55, 0.92, (1.0, 1.0, 1.0)) if f == "moss" else (0.8, 0.9, (1.0, 1.0, 1.02))
+        return (0.6, 0.8, (1.0, 1.0, 1.0)) if f == "moss" else (0.7, 0.68, (1.0, 0.99, 0.96))
 
     if layer == SHINGLE:
         return 0.75, 1.05, SILVER

@@ -39,6 +39,10 @@ const gputime = @import("gputime.zig");
 const net = @import("net.zig");
 const bench = @import("bench.zig");
 const jobs = @import("jobs.zig");
+const skyao = @import("skyao.zig");
+const menustage = @import("menustage.zig");
+const walkcam = @import("walkcam.zig");
+const cliprec = @import("cliprec.zig");
 
 const Game = game_mod.Game;
 const Controls = game_mod.Controls;
@@ -157,10 +161,14 @@ fn readKeyboard(captured: bool, zooming: bool) Controls {
     if (!captured) return .{};
 
     const keys = [_]c_int{ rl.KEY_ONE, rl.KEY_TWO, rl.KEY_THREE, rl.KEY_FOUR, rl.KEY_FIVE };
+    const ctrl = rl.IsKeyDown(rl.KEY_LEFT_CONTROL) or rl.IsKeyDown(rl.KEY_RIGHT_CONTROL);
     var select: ?u8 = null;
+    var seat: ?u8 = null;
 
     for (keys, 0..) |k, i| {
-        if (rl.IsKeyPressed(k)) select = @intCast(i);
+        if (!rl.IsKeyPressed(k)) continue;
+
+        if (ctrl) seat = @intCast(i) else select = @intCast(i);
     }
 
     const wheel = rl.GetMouseWheelMove();
@@ -184,6 +192,9 @@ fn readKeyboard(captured: bool, zooming: bool) Controls {
         .throw_gun = rl.IsKeyPressed(rl.KEY_T),
         .sprint = rl.IsKeyDown(rl.KEY_LEFT_SHIFT),
         .enter = rl.IsKeyPressed(rl.KEY_F),
+        .horn = rl.IsKeyDown(rl.KEY_H),
+        .camera = rl.IsKeyPressed(rl.KEY_C),
+        .seat = seat,
     };
 }
 
@@ -192,7 +203,8 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool) Frame {
     const look_dead = if (p.hall and settings.deadzone == 0.12) 0.04 else settings.deadzone;
     const move = stick(id, rl.GAMEPAD_AXIS_LEFT_X, rl.GAMEPAD_AXIS_LEFT_Y, if (p.hall) 0.05 else move_deadzone);
     const look = stick(id, rl.GAMEPAD_AXIS_RIGHT_X, rl.GAMEPAD_AXIS_RIGHT_Y, look_dead);
-    const in_car = driving.driving() or air.flying();
+    const in_car = driving.driver() or air.flying();
+    const riding = driving.driving() or air.flying();
     const rt = trigger(id, rl.GAMEPAD_AXIS_RIGHT_TRIGGER);
     const lt = trigger(id, rl.GAMEPAD_AXIS_LEFT_TRIGGER);
     const fire = if (in_car) p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1) else rt > trigger_threshold;
@@ -222,7 +234,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool) Frame {
     var enter = false;
     var reset = false;
 
-    if (in_car and p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP)) {
+    if (riding and p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP)) {
         p.y_held += dt;
 
         if (p.y_held >= 0.7 and !p.y_used) {
@@ -230,13 +242,13 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool) Frame {
             p.y_used = true;
         }
     } else {
-        if (in_car and p.y_held > 0 and !p.y_used) enter = true;
+        if (riding and p.y_held > 0 and !p.y_used) enter = true;
 
         p.y_held = 0;
         p.y_used = false;
     }
 
-    if (!in_car and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP)) enter = true;
+    if (!riding and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP)) enter = true;
 
     var cycle: i32 = 0;
 
@@ -248,7 +260,8 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool) Frame {
     if (zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP)) zoom_step = 1;
     if (zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN)) zoom_step = -1;
 
-    const knife_button = (!in_car and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) or (!zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP));
+    const driver = driving.driver();
+    const knife_button = !driver and ((!in_car and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) or (!zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP)));
     const jump = p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
     const buttons = jump or p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT) or p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) or p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT);
 
@@ -271,10 +284,13 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool) Frame {
             .zoom_step = zoom_step,
             .steady = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
             .boost = in_car and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)),
-            .throw_gun = !zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
+            .throw_gun = !driver and !zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
             .sprint = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
             .enter = enter,
             .reset = reset,
+            .horn = driver and p.down(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
+            .camera = driver and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP),
+            .seat = if (riding and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_THUMB)) 255 else null,
         },
         .look = look,
         .aim_started = aim_started,
@@ -306,6 +322,9 @@ fn merge(a: Controls, b: Controls) Controls {
         .sprint = a.sprint or b.sprint,
         .enter = a.enter or b.enter,
         .reset = a.reset or b.reset,
+        .horn = a.horn or b.horn,
+        .camera = a.camera or b.camera,
+        .seat = a.seat orelse b.seat,
     };
 }
 
@@ -344,6 +363,26 @@ fn askFullRefresh(app: *AndroidApp) void {
     rl.TraceLog(rl.LOG_INFO, "%s", line.ptr);
 }
 
+fn bakeSky(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
+    ao_map = shared.terrain.current;
+
+    const strength = if (shared.maps.current()) |d| d.palette.ao else 0;
+
+    if (strength <= 0 or std.c.getenv("DF_NOSKYAO") != null) return;
+
+    var centre = now;
+    const a0 = rl.GetTime();
+
+    centre.eye = .{ .y = 10 };
+    skyao.bake(r, strength, .{ set, scenery, centre }, bakeStatics);
+    static_map = null;
+    logLine("sky ao {d:.0} ms", .{(rl.GetTime() - a0) * 1000});
+}
+
+fn bakeStatics(r: *gfx.Renderer, ctx: anytype) void {
+    render.statics(r, ctx[0], ctx[1], ctx[2]);
+}
+
 fn placeCamera(game: *Game, spec: []const u8) void {
     var it = std.mem.tokenizeScalar(u8, spec, ',');
     var v: [5]f32 = .{ 0, 0, 0, 0, 0 };
@@ -355,7 +394,12 @@ fn placeCamera(game: *Game, spec: []const u8) void {
         v[i] = std.fmt.parseFloat(f32, tok) catch 0;
     }
 
-    game.player.pos = .{ .x = v[0], .y = v[1], .z = v[2] };
+    const ground = shared.terrain.height(v[0], v[2]);
+
+    game.player.pos = .{ .x = v[0], .y = @max(v[1], ground), .z = v[2] };
+    game.prev_pos = game.player.pos;
+    game.player.vel = .{};
+    game.step_offset = 0;
     game.yaw = v[3];
     game.pitch = v[4];
     game.wave_break = 1e9;
@@ -463,6 +507,8 @@ fn openSessionLog() void {
 }
 
 var ads_test = false;
+var fire_test = false;
+var fire_log: u32 = 0;
 var gun_test_frames: u32 = 240;
 var pad_seen = false;
 var pad_log = false;
@@ -516,6 +562,7 @@ var loadout: loadout_mod.Loadout = .{};
 var no_pad = false;
 var shadows_cleared = false;
 var static_map: ?shared.terrain.Map = null;
+var ao_map: ?shared.terrain.Map = null;
 var vsync_on = true;
 var scene_rt: ?rl.RenderTexture2D = null;
 
@@ -616,11 +663,28 @@ pub fn frameStats(dt: f32, cpu: f32, swap: f32) void {
         propart.far_tolerance = if (__system_property_get("debug.df.ftol", &ftol) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&ftol, 0)) catch 8 else 8;
         propart.chain_min_pixels = if (__system_property_get("debug.df.minpx", &minpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&minpx, 0)) catch 24 else 24;
 
+        phone_cam = @splat(0);
+        phone_cam_len = @intCast(@max(__system_property_get("debug.df.cam", &phone_cam), 0));
+
         var gunpx: [92]u8 = @splat(0);
         var opticpx: [92]u8 = @splat(0);
 
         gunart.full_pixels = if (__system_property_get("debug.df.gunpx", &gunpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&gunpx, 0)) catch 32 else 32;
         gunart.optic_pixels = if (__system_property_get("debug.df.opticpx", &opticpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&opticpx, 0)) catch 16 else 16;
+
+        var charpx: [92]u8 = @splat(0);
+        var charfar: [92]u8 = @splat(0);
+        var charcap: [92]u8 = @splat(0);
+        var oldchar: [92]u8 = @splat(0);
+
+        soldier.near_pixels = if (__system_property_get("debug.df.charpx", &charpx) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&charpx, 0)) catch 240 else 240;
+        soldier.far_pixels = if (__system_property_get("debug.df.charfar", &charfar) > 0) std.fmt.parseFloat(f32, std.mem.sliceTo(&charfar, 0)) catch 56 else 56;
+        soldier.near_cap = if (__system_property_get("debug.df.charcap", &charcap) > 0) std.fmt.parseInt(usize, std.mem.sliceTo(&charcap, 0), 10) catch 4 else 4;
+        soldier.old_soldiers = __system_property_get("debug.df.oldchar", &oldchar) > 0 and oldchar[0] == '1';
+
+        var charcolors: [92]u8 = @splat(0);
+
+        soldier.test_colors = if (__system_property_get("debug.df.charcolors", &charcolors) > 0) std.fmt.parseInt(u16, std.mem.sliceTo(&charcolors, 0), 16) catch 0 else 0;
     }
     render.part_ms = @splat(0);
     stat_t = 0;
@@ -697,9 +761,12 @@ var bench_gpu: u32 = 0;
 pub var go_home = false;
 var first_session = true;
 var kept_renderer: ?gfx.Renderer = null;
-var kept_arts: ?[shared.weapons.count]gunart.Art = null;
-var kept_rig: ?soldier.Rig = null;
-var kept_kit: ?soldier.Kit = null;
+var shot_frames: u32 = 0;
+var phone_cam: [92]u8 = @splat(0);
+var phone_cam_len: usize = 0;
+pub var kept_arts: ?[shared.weapons.count]gunart.Art = null;
+pub var kept_rig: ?soldier.Rig = null;
+pub var kept_kit: ?soldier.Kit = null;
 
 fn benchRelaunch() void {
     go_home = true;
@@ -730,6 +797,20 @@ fn adaptScale(dt: f32) void {
         auto_scale = @min(1, auto_scale + 0.1);
         fast_time = 0;
     }
+}
+
+fn fireTest(game: *Game, controls: *game_mod.Controls) void {
+    controls.fire_down = true;
+    controls.fire_pressed = fire_log % 6 == 0;
+    fire_log += 1;
+
+    if (fire_log % 30 == 0) std.debug.print("FIRETEST seat={?d} place={d} can={} mag={d} pitch={d:.2}\n", .{ driving.seat, driving.place, driving.canShoot(game, shared.math.lookDir(game.yaw, game.pitch)), game.arsenal.current().mag, game.pitch });
+}
+
+fn shotFrame() u32 {
+    const at = std.c.getenv("DF_SHOTAT") orelse return 120;
+
+    return std.fmt.parseInt(u32, std.mem.sliceTo(at, 0), 10) catch 120;
 }
 
 fn rideTest(game: *Game) void {
@@ -869,6 +950,8 @@ fn releaseHeap() void {
 }
 
 pub fn main() void {
+    walkcam.lodSwitch();
+
     pack.install();
     theme.keepImmersive();
 
@@ -899,8 +982,9 @@ pub fn main() void {
         const vsync: c_uint = if (settings.vsync) rl.FLAG_VSYNC_HINT else 0;
 
         const unfocused: c_uint = if (std.c.getenv("DF_TEST") != null) rl.FLAG_WINDOW_UNFOCUSED else 0;
+        const hidden: c_uint = if (std.c.getenv("DF_HIDDEN") != null) rl.FLAG_WINDOW_HIDDEN else 0;
 
-        rl.SetConfigFlags(@intCast(vsync | rl.FLAG_WINDOW_RESIZABLE | msaa | unfocused));
+        rl.SetConfigFlags(@intCast(vsync | rl.FLAG_WINDOW_RESIZABLE | msaa | unfocused | hidden));
         openSessionLog();
         defer logLine("exit normal", .{});
         rl.InitWindow(winSize(0, 1280), winSize(1, 720), if (std.c.getenv("DF_TEST") != null) "dronefire-test" else "dronefire");
@@ -1022,6 +1106,13 @@ fn session(ui_dir: []const u8) bool {
     shared.terrain.configure();
     buildWorldAnimated();
 
+    if (std.c.getenv("DF_WORLDHASH") != null) {
+        const h = shared.worldhash.hashes();
+        const s = if (shared.world.spawns.len > 0) shared.world.spawns[0] else shared.math.Vec3{};
+
+        std.debug.print("worldhash {s} placements {x} pieces {x} spots {x} ground {x} spawn {d:.2} {d:.2} {d:.2}\n", .{ @tagName(shared.terrain.current), h.placements, h.pieces, h.spots, h.ground, s.x, s.y, s.z });
+    }
+
     defer {
         net.reset();
         audio.reset();
@@ -1031,6 +1122,7 @@ fn session(ui_dir: []const u8) bool {
         game_mod.net_fire = null;
         game_mod.net_boom = null;
         driving.seat = null;
+        driving.place = 0;
         driving.cam_shake = 0;
         driving.fov_extra = 0;
         driving.boost_view = false;
@@ -1075,6 +1167,7 @@ fn session(ui_dir: []const u8) bool {
     const pristine = renderer;
 
     static_map = null;
+    ao_map = null;
 
     defer {
         var next = pristine;
@@ -1203,12 +1296,28 @@ fn session(ui_dir: []const u8) bool {
     var cars_buf: [512]u8 = undefined;
     const cars_dir = assets.dir(&cars_buf, "cars");
     loadStep("Loading vehicles", 0.9);
+    driving.stress_cars = std.c.getenv("DF_STRESSCARS") != null;
+
+    if (assets.mobile) {
+        var stress: [92]u8 = @splat(0);
+
+        if (__system_property_get("debug.df.stresscars", &stress) > 0 and stress[0] == '1') driving.stress_cars = true;
+
+        var nobikes: [92]u8 = @splat(0);
+
+        driving.skip_bikes = __system_property_get("debug.df.nobikes", &nobikes) > 0 and nobikes[0] == '1';
+    } else {
+        driving.skip_bikes = std.c.getenv("DF_NOBIKES") != null;
+    }
+
     air.load();
 
     defer air.unload();
 
     const font = theme.body;
     var game = Game.init(if (bench.active) bench.seed else @intFromFloat(rl.GetTime() * 1000 + 7));
+
+    if (!bench.active) game.arsenal = menustage.arsenal;
 
     mesh_mod.releaseScratch();
     var pad: Pad = .{};
@@ -1243,7 +1352,31 @@ fn session(ui_dir: []const u8) bool {
 
     defer net.leave();
 
-    if (std.c.getenv("DF_SHOWCASE") != null) game.showcase(0);
+    if (std.c.getenv("DF_SHOWCASE") != null) game.showcase(0, if (std.c.getenv("DF_SHOWDIST")) |d| std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch 3.2 else 3.2);
+
+    if (std.c.getenv("DF_LOOK")) |look| {
+        const pick = std.fmt.parseInt(u8, std.mem.sliceTo(look, 0), 10) catch 0;
+
+        for (&game.bots.items) |*b| b.look = pick;
+    }
+
+    if (std.c.getenv("DF_COLORS")) |c| {
+        const colors = std.fmt.parseInt(u16, std.mem.sliceTo(c, 0), 16) catch 0;
+
+        for (&game.bots.items) |*b| b.colors = colors;
+    }
+
+    if (std.c.getenv("DF_SHOWTURN")) |t| {
+        const turn = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0;
+
+        for (&game.bots.items) |*b| b.yaw += turn;
+    }
+
+    soldier.old_soldiers = std.c.getenv("DF_OLDCHAR") != null;
+
+    if (std.c.getenv("DF_CHARPX")) |t| soldier.near_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch soldier.near_pixels;
+
+    if (std.c.getenv("DF_CHARFAR")) |t| soldier.far_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch soldier.far_pixels;
 
     if (std.c.getenv("DF_VEHCAM")) |pick| game.vehicleCamera(std.fmt.parseInt(u8, std.mem.sliceTo(pick, 0), 10) catch 0);
 
@@ -1257,7 +1390,11 @@ fn session(ui_dir: []const u8) bool {
 
     if (std.c.getenv("DF_GUN")) |name| game.gunTest(std.mem.sliceTo(name, 0));
 
+    if (std.c.getenv("DF_RELOADAT")) |t| render.force_reload = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
+    if (std.c.getenv("DF_LOOK")) |t| settings.character = @min(settings.character_count - 1, std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch 0);
+
     ads_test = std.c.getenv("DF_ADS") != null;
+    fire_test = std.c.getenv("DF_FIRETEST") != null;
 
     if (std.c.getenv("DF_VMYAW")) |t| render.yaw_side = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.yaw_side;
     if (std.c.getenv("DF_VMROLL")) |t| render.roll_side = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.roll_side;
@@ -1272,6 +1409,10 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_MTILT")) |t| render.melee_tilt = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.melee_tilt;
     if (std.c.getenv("DF_ARMSCALE")) |t| render.arm_scale = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.arm_scale;
     if (std.c.getenv("DF_ADSLIFT")) |t| render.ads_lift = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0;
+    if (std.c.getenv("DF_LREACH")) |t| render.launcher_reach = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.launcher_reach;
+    if (std.c.getenv("DF_LLIFT")) |t| render.launcher_lift = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.launcher_lift;
+    if (std.c.getenv("DF_LSIDE")) |t| render.launcher_side = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.launcher_side;
+    if (std.c.getenv("DF_LYAW")) |t| render.launcher_yaw = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.launcher_yaw;
     if (std.c.getenv("DF_PDOWN")) |t| render.pistol_down = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.pistol_down;
 
     if (std.c.getenv("DF_CAR")) |pick| game.spotlight(std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch 0);
@@ -1279,6 +1420,10 @@ fn session(ui_dir: []const u8) bool {
     render.clean_shot = std.c.getenv("DF_NOHUD") != null;
 
     driving.vtest = std.c.getenv("DF_VTEST") != null;
+    if (std.c.getenv("DF_VPACE")) |t| driving.vpace = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 1;
+    if (std.c.getenv("DF_VCIRCLE")) |t| driving.vcircle = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0;
+    if (std.c.getenv("DF_HOOD") != null) driving.camera = .hood;
+    if (std.c.getenv("DF_SEAT")) |pick| driving.start_place = std.fmt.parseInt(u8, std.mem.sliceTo(pick, 0), 10) catch 0;
     if (std.c.getenv("DF_DRIVE")) |pick| driving.start(&game, std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch 0);
 
     if (std.c.getenv("DF_FLY")) |pick| air.start(&game, std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch 0);
@@ -1290,6 +1435,8 @@ fn session(ui_dir: []const u8) bool {
     driving.lean_test = std.c.getenv("DF_LEAN") != null;
 
     boom_test = std.c.getenv("DF_BOOM") != null;
+    cliprec.init();
+    game_mod.bot_rockets = (walkcam.setting("DF_BOTRPG", "debug.df.botrpg") orelse 0) > 0;
     pad_log = std.c.getenv("DF_PADLOG") != null;
 
     if (std.c.getenv("DF_BLAST")) |pick| driving.blast_test = std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch null;
@@ -1323,6 +1470,11 @@ fn session(ui_dir: []const u8) bool {
 
     defer rumble.detach();
 
+    if (ao_map != shared.terrain.current) {
+        loadStep("Lighting the map", 0.97);
+        bakeSky(&renderer, &models, scenery, game.view());
+    }
+
     releaseHeap();
 
     if (bench.active) bench.configure();
@@ -1335,7 +1487,7 @@ fn session(ui_dir: []const u8) bool {
     defer rlgl.rlSetRenderBatchActive(null);
 
     while (!rl.WindowShouldClose() and !go_home) {
-        const frame_dt = rl.GetFrameTime();
+        const frame_dt = if (cliprec.active) cliprec.step else rl.GetFrameTime();
 
         if (rl.IsKeyPressed(rl.KEY_F5)) restart(app_dir);
 
@@ -1473,6 +1625,12 @@ fn session(ui_dir: []const u8) bool {
 
         if (ads_test) controls.aim = true;
 
+        if (fire_test) fireTest(&game, &controls);
+
+        air.probe(&game, &controls);
+
+        cliprec.drive(&game, &controls);
+
         if (gun_test_frames > 0) {
             gun_test_frames -= 1;
 
@@ -1531,7 +1689,7 @@ fn session(ui_dir: []const u8) bool {
             const swipe = @sqrt(tap.look_x * tap.look_x + tap.look_y * tap.look_y);
             const walking = @sqrt(controls.forward * controls.forward + controls.right * controls.right);
 
-            if (settings.touch_assist > 0.01 and !driving.driving() and !air.flying()) {
+            if (settings.touch_assist > 0.01 and !driving.driver() and !air.flying()) {
                 const raw = game.aimAssist(frame_dt, if (swipe > 0 or controls.fire_down) 1 else 0, walking, false, 0.22 * settings.touch_assist);
 
                 slow = 1 - (1 - raw) * 0.6 * settings.touch_assist;
@@ -1559,6 +1717,8 @@ fn session(ui_dir: []const u8) bool {
 
         if (bench.active) bench.place(&game);
 
+        if (phone_cam_len > 1) placeCamera(&game, phone_cam[0..phone_cam_len]);
+
         const view = game.view();
 
         game.update(sim_dt, controls, view);
@@ -1566,6 +1726,8 @@ fn session(ui_dir: []const u8) bool {
         const sim_took: f32 = @floatCast(rl.GetTime() - sim_start);
 
         stat_sim += sim_took;
+
+        walkcam.place(&game);
 
         if (std.c.getenv("DF_HOLDCAM") != null) {
             if (std.c.getenv("DF_CAM")) |spec| placeCamera(&game, std.mem.sliceTo(spec, 0));
@@ -1583,7 +1745,7 @@ fn session(ui_dir: []const u8) bool {
 
         rumble.update(frame_dt);
 
-        const now = if (air.flying()) air.smooth(game.view(), frame_dt) else if (driving.driving()) driving.smooth(game.view(), frame_dt) else game.view();
+        const now = cliprec.view(if (air.flying()) air.smooth(game.view(), frame_dt) else if (driving.driving()) driving.smooth(game.view(), frame_dt) else game.view());
         const cam = if (std.c.getenv("DF_RCAM")) |spec| rideCamera(&game, render.camera(game, now), std.mem.sliceTo(spec, 0)) else render.camera(game, now);
 
         renderer.shadows_on = settings.shadows > 0 and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility;
@@ -1604,6 +1766,8 @@ fn session(ui_dir: []const u8) bool {
                 renderer.endShadow();
             }
         }
+
+        if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
 
         if (settings.shadows == 0 and std.c.getenv("DF_NOSTATIC") == null and static_map != shared.terrain.current and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility) {
             var centre = now;
@@ -1663,7 +1827,7 @@ fn session(ui_dir: []const u8) bool {
         if (!render.clean_shot) {
             render.overlay(game, now, cam, font);
             if (render.skip & 128 == 0) hud.draw(game, font, &icons, playing, pad.active and pad.id != null);
-            hud.vehicleStatus(game, font);
+            hud.vehicleStatus(game, font, pad.active and pad.id != null);
             air.hud(game, font, cam);
             net.draw(game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active));
         }
@@ -1686,6 +1850,19 @@ fn session(ui_dir: []const u8) bool {
         if (bench.screen) bench.results() else if (bench.active) bench.overlay();
 
         const cpu_end = rl.GetTime();
+
+        walkcam.shoot();
+        cliprec.shoot();
+
+        if (std.c.getenv("DF_SHOT")) |shot_path| {
+            shot_frames += 1;
+
+            if (shot_frames == shotFrame()) {
+                rlgl.rlDrawRenderBatchActive();
+                rl.TakeScreenshot(shot_path);
+                std.c.exit(0);
+            }
+        }
 
         gputime.mark(2);
         dropDepth(true);

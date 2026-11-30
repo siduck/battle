@@ -145,16 +145,18 @@ def lamp():
 
 def nets():
     out = ck.Part()
-    out += ck.blob((0.0, 0.0, 0.1), (0.9, 0.67, 0.26), ("rope_dk", "net", "net"), sub=1, jitter=0.1, seed=501, flat=0.38)
-    piles = ((("terra_lt", "terra", "terra_dk"), (-0.35, 0.08, 0.27), (0.5, 0.42, 0.26)), (("rope", "rope_dk", "net"), (0.33, -0.1, 0.28), (0.48, 0.4, 0.27)), (("teal_lt", "teal", "teal_dk"), (0.12, 0.28, 0.3), (0.34, 0.28, 0.2)))
+    out += ck.blob((0.0, 0.0, 0.1), (0.9, 0.67, 0.26), ("rope_dk", "net", "net"), sub=1, jitter=0.1, seed=501, flat=0.38, soft=True)
+    piles = ((("net_g_lt", "net_g", "net_g_dk"), (-0.35, 0.08, 0.27), (0.5, 0.42, 0.26)), (("rope", "rope_dk", "net"), (0.33, -0.1, 0.28), (0.48, 0.4, 0.27)), (("net_b_lt", "net_b", "net_b_dk"), (0.12, 0.28, 0.3), (0.34, 0.28, 0.2)))
 
     for k, (tones, at, size) in enumerate(piles):
-        out += ck.blob(at, size, tones, sub=1, jitter=0.2, seed=502 + k, flat=0.55)
+        out += ck.blob(at, size, tones, sub=1, jitter=0.2, seed=502 + k, flat=0.55, soft=True)
 
     cords = (((-0.8, -0.22, 0.17), (-0.45, -0.15, 0.5), (-0.02, -0.05, 0.45), (0.35, -0.28, 0.54), (0.78, -0.2, 0.2)), ((-0.62, 0.4, 0.2), (-0.15, 0.2, 0.55), (0.25, 0.25, 0.52), (0.65, 0.35, 0.22)))
 
     for k, pts in enumerate(cords):
         out += ck.tube(pts, 0.018, 3, "blue" if k else "rope", caps=(False, False), smooth=False, d=1)
+
+    out += ck.torus((0.62, 0.42, 0.06), 0.2, 0.045, "rope", segs=8, sides=3, axis="Z", d=1)
 
     floats = ((-0.62, -0.3, 0.31), (-0.38, -0.2, 0.52), (-0.08, -0.12, 0.49), (0.28, -0.3, 0.56), (0.6, -0.26, 0.38), (0.4, 0.3, 0.47), (-0.78, 0.2, 0.17), (0.72, 0.2, 0.17))
 

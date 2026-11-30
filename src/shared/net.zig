@@ -5,7 +5,7 @@ const Vec3 = math.Vec3;
 
 pub const port: u16 = 27015;
 pub const magic: u16 = 0xDF1E;
-pub const version: u8 = 11;
+pub const version: u8 = 12;
 pub const max_slots = 16;
 pub const max_humans = 12;
 pub const max_packet = 1200;
@@ -241,6 +241,9 @@ pub const RideFlag = struct {
     pub const grounded: u8 = 2;
     pub const boosting: u8 = 4;
     pub const wrecked: u8 = 8;
+    pub const passenger: u8 = 16;
+    pub const seat_bits: u8 = 96;
+    pub const horn: u8 = 128;
 };
 
 pub const Ride = struct {
@@ -289,6 +292,28 @@ pub const Ride = struct {
         if (d.kind > RideKind.air) d.kind = RideKind.none;
 
         return d;
+    }
+
+    pub fn seat(d: Ride) u8 {
+        if (d.flags & RideFlag.passenger == 0) return 0;
+
+        return ((d.flags & RideFlag.seat_bits) >> 5) + 1;
+    }
+
+    pub fn sitIn(d: *Ride, slot: u8) void {
+        d.flags &= ~(RideFlag.passenger | RideFlag.seat_bits);
+
+        if (slot == 0) return;
+
+        d.flags |= RideFlag.passenger | (((slot - 1) << 5) & RideFlag.seat_bits);
+    }
+
+    pub fn drives(d: Ride) bool {
+        return d.flags & RideFlag.occupied != 0 and d.flags & RideFlag.passenger == 0;
+    }
+
+    pub fn carriesCar(d: Ride) bool {
+        return d.flags & RideFlag.passenger == 0 or d.flags & RideFlag.occupied == 0;
     }
 
     pub fn valid(d: Ride) bool {
@@ -416,6 +441,8 @@ pub const Input = struct {
     ride: Ride = .{},
     events: [max_out_events]Event = undefined,
     event_count: u8 = 0,
+    look: u8 = none,
+    colors: u16 = 0,
 
     pub fn write(in: Input, w: *Writer) void {
         w.u32v(in.time);
@@ -437,6 +464,9 @@ pub const Input = struct {
         w.u8v(in.event_count);
 
         for (in.events[0..in.event_count]) |e| e.write(w);
+
+        w.u8v(in.look);
+        w.u16v(in.colors);
     }
 
     pub fn read(r: *Reader) Input {
@@ -459,6 +489,9 @@ pub const Input = struct {
         in.event_count = @min(r.u8v(), max_out_events);
 
         for (in.events[0..in.event_count]) |*e| e.* = Event.read(r);
+
+        in.look = r.u8v();
+        in.colors = r.u16v();
 
         return in;
     }
@@ -652,4 +685,45 @@ test "snapshot rides and events" {
     try std.testing.expectEqual(@as(u16, 77), out.events[0].id);
     try std.testing.expectEqual(EventKind.boom, out.events[0].kind);
     try std.testing.expect(@abs(out.events[0].radius - 6.5) < 0.01);
+}
+
+test "passenger seats" {
+    var d: Ride = .{ .kind = RideKind.ground, .index = 3, .flags = RideFlag.occupied | RideFlag.horn };
+
+    try std.testing.expect(d.drives());
+    try std.testing.expect(d.carriesCar());
+    try std.testing.expectEqual(@as(u8, 0), d.seat());
+
+    d.sitIn(3);
+
+    try std.testing.expect(!d.drives());
+    try std.testing.expect(!d.carriesCar());
+    try std.testing.expectEqual(@as(u8, 3), d.seat());
+
+    d.flags &= ~RideFlag.occupied;
+
+    try std.testing.expect(d.carriesCar());
+
+    var w: Writer = .{};
+
+    w.start(.{ .kind = .input, .code = 0, .token = 1 });
+    d.write(&w);
+
+    var r: Reader = .{ .data = w.bytes() };
+
+    _ = r.header().?;
+
+    const out = Ride.read(&r);
+
+    try std.testing.expect(r.ok);
+    try std.testing.expectEqual(@as(u8, 3), out.seat());
+    try std.testing.expect(out.flags & RideFlag.horn != 0);
+
+    d.sitIn(1);
+
+    try std.testing.expectEqual(@as(u8, 1), d.seat());
+
+    d.sitIn(0);
+
+    try std.testing.expectEqual(@as(u8, 0), d.seat());
 }

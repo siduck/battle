@@ -11,6 +11,7 @@ import palette
 import roles
 
 LOD = 0
+SOFT = False
 SIZE_CUT = (0.0, 0.045, 0.16)
 SIDE_SCALE = (1.0, 0.62, 0.45)
 
@@ -62,14 +63,15 @@ def hash01(*vals):
 
 
 class Poly:
-    __slots__ = ("pts", "col", "smooth", "ao", "cast")
+    __slots__ = ("pts", "col", "smooth", "ao", "cast", "vcol")
 
-    def __init__(self, pts, col, smooth=False, ao=True, cast=True):
+    def __init__(self, pts, col, smooth=False, ao=True, cast=True, vcol=None):
         self.pts = [Vector(p) for p in pts]
         self.col = rgb(col)
         self.smooth = smooth
         self.ao = ao
         self.cast = cast
+        self.vcol = vcol
 
     def normal(self):
         n = Vector((0, 0, 0))
@@ -114,6 +116,9 @@ class Part(list):
             if flip:
                 f.pts.reverse()
 
+                if f.vcol:
+                    f.vcol = list(reversed(f.vcol))
+
         return self
 
     def rot(self, deg, axis="Z", pivot=(0, 0, 0)):
@@ -128,11 +133,12 @@ class Part(list):
         return self.xform(Matrix.Diagonal((s[0], s[1], s[2], 1.0)))
 
     def copy(self):
-        return Part(Poly(f.pts, f.col, f.smooth, f.ao, f.cast) for f in self)
+        return Part(Poly(f.pts, f.col, f.smooth, f.ao, f.cast, f.vcol) for f in self)
 
     def paint(self, col):
         for f in self:
             f.col = rgb(col)
+            f.vcol = None
 
         return self
 
@@ -571,7 +577,14 @@ def ico(level):
     return vs, fs
 
 
-def blob(at, size, tones, sub=1, jitter=0.14, seed=0, flat=None, d=None, smooth=False, accent=None, accent_p=0.0, spin=None):
+def blend3(tones, t):
+    if t < 0.5:
+        return mix(tones[2], tones[1], max(0.0, t) * 2)
+
+    return mix(tones[1], tones[0], min(1.0, (t - 0.5) * 2))
+
+
+def blob(at, size, tones, sub=1, jitter=0.14, seed=0, flat=None, d=None, smooth=False, accent=None, accent_p=0.0, spin=None, soft=None):
     out = Part()
 
     if not keep((size[0] * 2, size[1] * 2, size[2] * 2), d):
@@ -582,10 +595,14 @@ def blob(at, size, tones, sub=1, jitter=0.14, seed=0, flat=None, d=None, smooth=
     r = random.Random(seed)
     m = Matrix.Rotation(r.uniform(0, 6.28) if spin is None else spin, 4, "Z")
     pts = []
+    dirs = []
+    soft = SOFT if soft is None else soft
+    lumpy = jitter * 1.3 if soft else jitter
 
     for v in vs:
-        f = 1 + r.uniform(-jitter, jitter)
+        f = 1 + r.uniform(-lumpy, lumpy)
         n = m @ v
+        dirs.append(n.normalized())
         p = Vector((n.x * size[0] * f, n.y * size[1] * f, n.z * size[2] * f))
 
         if flat is not None and p.z < -flat * size[2]:
@@ -609,8 +626,16 @@ def blob(at, size, tones, sub=1, jitter=0.14, seed=0, flat=None, d=None, smooth=
 
         if accent and n.z > -0.1 and hash01(seed, k, 7.7) < accent_p:
             tone = accent
+            poly.col = rgb(tone)
+            out.append(poly)
+            continue
 
         poly.col = rgb(tone)
+
+        if soft:
+            poly.smooth = 2
+            poly.vcol = [blend3(tones, 0.5 + 0.55 * dirs[i].z + (hash01(seed, i, 5.3) - 0.5) * 1.1) for i in (a, b, c)]
+
         out.append(poly)
 
     return out
@@ -814,6 +839,10 @@ def vnoise(p, scale):
 SUN = Vector((0.5, -0.6, 0.62)).normalized()
 
 
+def slot(layer):
+    return int(round((layer * 2 if layer < 32 else (layer - 32) * 2 + 1) * 255 / 64.0))
+
+
 def surface(f, n, model):
     role = roles.role_of(model, getattr(f.col, "name", None))
 
@@ -844,7 +873,7 @@ def surface(f, n, model):
         flat = [((a - min(us)) / du, (b - min(vs)) / dv) for a, b in flat]
         tile = 1.0
 
-    return int(round(roles.LAYER[role] * 255 / 32.0)), [(round(a / tile, 4), round(b / tile, 4)) for a, b in flat]
+    return slot(roles.LAYER[role]), [(round(a / tile, 4), round(b / tile, 4)) for a, b in flat]
 
 
 STATS = {}
@@ -891,11 +920,11 @@ def render_mesh(polys, baker, opts):
                 lifted = c + n * 0.0
                 floor_k = baker.factor(lifted, n, f.ao) - spread
 
-        for p, uv in zip(f.pts, uvs):
+        for vi, (p, uv) in enumerate(zip(f.pts, uvs)):
             vn = n
 
             if f.smooth:
-                near = [m for m, _ in smooth_normals[(round(p.x, 4), round(p.y, 4), round(p.z, 4))] if m.dot(n) > 0.72]
+                near = [m for m, _ in smooth_normals[(round(p.x, 4), round(p.y, 4), round(p.z, 4))] if f.smooth == 2 or m.dot(n) > 0.72]
                 acc = Vector((0, 0, 0))
 
                 for m in near:
@@ -921,7 +950,7 @@ def render_mesh(polys, baker, opts):
                 lum = f.col[0] * 0.3 + f.col[1] * 0.59 + f.col[2] * 0.11
                 k *= 1 + (opts.get("gain", 1.0) - 1) * min(1.0, (1 - lum) * 2.2)
 
-            col = tuple(max(0, min(255, int(round(f.col[i] * k * 255 / 2.0)) * 2)) for i in range(3))
+            col = tuple(max(0, min(255, int(round((f.vcol[vi] if f.vcol else f.col)[i] * k * 255 / 2.0)) * 2)) for i in range(3))
             gp = (round(p.x, 4), round(p.z, 4), round(-p.y, 4))
             gn = (round(vn.x, 2), round(vn.z, 2), round(-vn.y, 2))
             key = (gp, gn, col, uv, layer)

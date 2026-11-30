@@ -29,6 +29,7 @@ const kit = dk.kit;
 pub const def: api.Def = .{
     .name = "Frontier Town",
     .note = "Western main street, mine camp",
+    .cars = &.{ 7, 9, 6, 3 },
     .tint = .{ 232, 168, 90 },
     .facet = 2.5,
     .configure = setup,
@@ -46,12 +47,17 @@ pub const def: api.Def = .{
         .sun_tint = .{ 1.18, 0.98, 0.78 },
         .grade_tint = .{ 1.05, 1, 0.92 },
         .grade_sat = 1.18,
-        .fog = 0.0042,
+        .fog = 0.002,
         .fog_color = .{ 0.86, 0.84, 0.78 },
         .amb_sky = .{ 0.95, 1, 1.18 },
         .amb_ground = .{ 0.88, 0.7, 0.52 },
         .shade_tint = .{ 0.9, 0.92, 1.05 },
         .zenith = .{ 0.05, 0.2, 0.58 },
+        .ao = 0.4,
+        .sun_light = .{ 0.8, 0.72, 0.56 },
+        .sky_fill = .{ 0.6, 0.61, 0.66 },
+        .ground_fill = .{ 0.74, 0.64, 0.5 },
+        .haze = 1.0,
     },
     .backdrop = .{ 206, 186, 146 },
     .floor_y = -3.5,
@@ -155,18 +161,12 @@ fn nearHouse(x: f32, z: f32, margin: f32) bool {
 }
 
 fn seatMesas(b: *Builder) void {
-    const inner = terrain.play + 9;
-    const outer = terrain.play + 16;
-
     for (b.placed.items) |*p| {
         if (p.kind != .kd_mesa_0 and p.kind != .kd_mesa_1 and p.kind != .kd_mesa_2) continue;
 
-        if (@abs(@abs(p.pos.x) - inner) < 0.1) p.pos.x = std.math.sign(p.pos.x) * outer;
-        if (@abs(@abs(p.pos.z) - inner) < 0.1) p.pos.z = std.math.sign(p.pos.z) * outer;
-
         const info = dk.table[@intFromEnum(dk.K.mesa_0) + @as(usize, @intFromEnum(p.kind)) - @intFromEnum(Kind.kd_mesa_0)];
 
-        p.pos.y = lowest(p.pos.x, p.pos.z, @max(info.max[0], info.max[2]) * p.scale) - 3;
+        p.pos.y = terrain.height(p.pos.x, p.pos.z) - 1.5 * @max(info.max[0], info.max[2]) * p.scale / 8;
     }
 }
 
@@ -913,7 +913,7 @@ fn edgeRocks(b: *Builder) void {
     };
 
     for (ring, 0..) |m, i| {
-        b.putAt(mesas[@intFromFloat(m[2])], vec(m[0], terrain.height(m[0], m[1]) - 3, m[1]), @as(f32, @floatFromInt(i)) * 1.7 + 0.4, m[3]);
+        b.putAt(mesas[@intFromFloat(m[2])], vec(m[0] * 0.9, terrain.height(m[0] * 0.9, m[1] * 0.9) - 3, m[1] * 0.9), @as(f32, @floatFromInt(i)) * 1.7 + 0.4, m[3]);
     }
 
     for ([_]f32{ -1, 1 }) |side| {

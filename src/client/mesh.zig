@@ -1,4 +1,5 @@
 const std = @import("std");
+const matlib = @import("matlib.zig");
 const rl = @import("raylib");
 const shared = @import("shared");
 const palette = @import("palette.zig");
@@ -264,7 +265,7 @@ pub const Builder = struct {
 
         positions[i * 3 ..][0..3].* = .{ p.x, p.y, p.z };
         normals[i * 3 ..][0..3].* = .{ n.x, n.y, n.z };
-        const alpha: u8 = if (b.style.layer) |l| @intFromFloat(@round(@as(f32, @floatFromInt(l)) * 255.0 / 32.0)) else 255 - b.style.glow;
+        const alpha: u8 = if (b.style.layer) |l| matlib.alpha(l) else 255 - b.style.glow;
 
         colors[i * 4 ..][0..4].* = .{ c[0], c[1], c[2], alpha };
         b.count += 1;

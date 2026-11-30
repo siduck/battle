@@ -60,7 +60,6 @@ An asset that looks like a basic Blender tutorial model is not finished.
 
 ## Other rules
 
-- Test on hidden Xvfb displays only, never the user's display. Kill only processes you started.
-  Run game tests, builds and Blender with `nice -n 19`, and game runs with `LP_NUM_THREADS=2`,
-  one at a time, so the user's desktop stays responsive.
+- Desktop game test runs: either a private Xvfb (`~/.cache/df-patches/xvfb/Xvfb :NN -screen 0 1280x720x24 -nolisten tcp`, pick your own display number 50 to 99, kill it when done; llvmpipe, so correctness and screenshots only), or the user's display `DISPLAY=:1` with the RX 6600 for GPU-heavy runs (`DF_TEST=1` or `DF_HIDDEN=1`, check `_NET_CURRENT_DESKTOP` is not 1). Run games through `tools/gamelock.sh`, capture only with the game's own screenshot hooks, never the X screen, kill only processes you started, use `nice -n 19`. FPS is measured on the A21s, not the PC.
+- Never build into the default `zig-out`: the user plays from it, and swapping its files under a running game crashes it. Always pass your own `-p ~/.cache/df-patches/<name>/out` (on disk, never under /tmp: /tmp is a 16 GB tmpfs shared by every agent and filled up once).
 - Map building rules live in `MAPS_HOWTO.md`.

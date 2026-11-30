@@ -35,15 +35,16 @@ pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool
     font_ref = font;
 
     const in_air = @import("air.zig").flying();
+    const at_wheel = @import("driving.zig").driver();
 
-    if (!in_air) crosshair(g, cx, cy, u);
+    if (!in_air and !at_wheel) crosshair(g, cx, cy, u);
 
     if (!playing) {} else if (touch.shown) {
         dock(g, font, icons, u, w, h, &buf);
     } else {
         vitals(g, font, u, 36 * u, h - 36 * u, &buf);
 
-        if (!in_air) inventory(g, font, icons, u, w, h, &buf);
+        if (!in_air and !at_wheel) inventory(g, font, icons, u, w, h, &buf);
     }
 
     if (!game_mod.online) topBar(g, font, u, w, &buf);
@@ -629,6 +630,51 @@ fn prompt(g: Game, font: rl.Font, u: f32, cx: f32, cy: f32, pad: bool, buf: []u8
     interact(font, u, cx, cy + 90 * u, key, verb, print(buf, "{s}", .{spec.name}), color);
 }
 
+const Key = struct { k: [:0]const u8, a: [:0]const u8 };
+
+const wheel_keys = [_]Key{
+    .{ .k = "W", .a = "Gas" },     .{ .k = "S", .a = "Brake" },  .{ .k = "Space", .a = "Handbrake" },
+    .{ .k = "Shift", .a = "Boost" }, .{ .k = "H", .a = "Horn" },   .{ .k = "C", .a = "Camera" },
+    .{ .k = "R", .a = "Reset" },   .{ .k = "Ctrl 1-4", .a = "Seat" }, .{ .k = "F", .a = "Exit" },
+};
+
+const wheel_pad = [_]Key{
+    .{ .k = "RT", .a = "Gas" },     .{ .k = "LT", .a = "Brake" },  .{ .k = "A", .a = "Handbrake" },
+    .{ .k = "B", .a = "Boost" },    .{ .k = "Down", .a = "Horn" }, .{ .k = "Up", .a = "Camera" },
+    .{ .k = "X", .a = "Reset" },    .{ .k = "R3", .a = "Seat" },   .{ .k = "Y", .a = "Exit" },
+};
+
+const ride_keys = [_]Key{ .{ .k = "Ctrl 1-4", .a = "Seat" }, .{ .k = "F", .a = "Exit" } };
+
+const ride_pad = [_]Key{ .{ .k = "R3", .a = "Seat" }, .{ .k = "Y", .a = "Exit" } };
+
+fn driveKeys(font: rl.Font, u: f32, w: f32, h: f32, pad: bool, wheel: bool) void {
+    const keys: []const Key = if (wheel) (if (pad) &wheel_pad else &wheel_keys) else if (pad) &ride_pad else &ride_keys;
+    const ks = 13 * u;
+    const ls = 12 * u;
+    const gap = 18 * u;
+    const pad_x = 14 * u;
+    const ph = 34 * u;
+    var total: f32 = pad_x * 2 - gap;
+
+    for (keys) |key| total += @max(ks * 1.4, ui.width(font, key.k, ks) + ks * 0.8) + 8 * u + ui.capsWidth(font, key.a, ls) + gap;
+
+    const right = w - 36 * u;
+    const x0 = if (wheel) right - total else w / 2 - total / 2;
+    const y = h - 36 * u - ph;
+    var x = x0 + pad_x;
+
+    ui.card(x0, y, total, ph, 0.85);
+
+    for (keys) |key| {
+        const kw = ui.keycap(font, key.k, x, y + (ph - ks * 1.4) / 2, ks, 1);
+
+        x += kw + 8 * u;
+        ui.caps(font, key.a, x, y + (ph - ls) / 2 - 1 * u, ls, ui.fade(ui.white, 0.6));
+        x += ui.capsWidth(font, key.a, ls) + gap;
+    }
+}
+
 pub fn interact(font: rl.Font, u: f32, cx: f32, y: f32, key: [:0]const u8, verb: [:0]const u8, name: [:0]const u8, color: rl.Color) void {
     const label: [:0]const u8 = if (touch.shown) "TAP" else key;
     const ks = 14 * u;
@@ -650,11 +696,10 @@ pub fn interact(font: rl.Font, u: f32, cx: f32, y: f32, key: [:0]const u8, verb:
 
 fn pause(pad: bool) void {
     const v = theme.view();
-    const u = v.u;
     const buttons = menu.pauseSlot(0);
     const touching = v.touch and !pad;
     const top = v.top;
-    const bottom = buttons.y - 24 * u;
+    const bottom = buttons.y - v.sp(24);
 
     theme.scrim(0.66);
 
@@ -678,57 +723,52 @@ fn pause(pad: bool) void {
     const binds: []const Bind = if (pad) &controller else &keyboard;
     const cols: usize = 3;
     const rows: f32 = @floatFromInt((binds.len + cols - 1) / cols);
-    const row_h = 46 * u;
-    const col_w = 290 * u;
-    const title_h = 170 * u;
-    const resume_h = v.tap(100);
-    const card_h = if (touching) 0 else rows * row_h + 40 * u;
-    const gap = 34 * u;
-    const total = title_h + resume_h + (if (touching) 0 else card_h + gap);
-    const y = top + @max(0, (bottom - top - total) * 0.55);
-    const title_y = y + 58 * u;
-    const size = 130 * u;
-
-    theme.extruded(theme.heavy, "PAUSED", v.cx() - theme.measure(theme.heavy, "PAUSED", size) / 2, title_y, size, theme.cream, 1);
-
+    const size = v.fs(96);
+    const how_size = v.fs(26);
+    const tcap = theme.capHeight(theme.heavy, size);
+    const hcap = theme.capHeight(theme.body, how_size);
+    const resume_h = v.up(v.tap(88));
+    const pad_in = v.sp(32);
+    const key_h = v.sp(36);
+    const row_h = key_h + v.sp(12);
+    const card_h = if (touching) 0 else pad_in * 2 + rows * row_h - v.sp(12);
+    const head_h = tcap + v.sp(16) + hcap;
+    const total = head_h + v.sp(32) + resume_h + (if (touching) 0 else v.sp(32) + card_h);
+    const y = top + v.down(@max(0, (bottom - top - total) / 2));
     const how: [:0]const u8 = if (pad) "Press Start to play" else if (touching) "Tap anywhere to play" else "Click anywhere to play";
 
-    theme.center(theme.body, how, v.cx(), title_y + 82 * u, 30 * u, theme.fade(theme.cream, 0.82));
+    theme.center(theme.heavy, "PAUSED", v.cx(), y + tcap / 2, size, theme.cream);
+    theme.center(theme.body, how, v.cx(), y + tcap + v.sp(16) + hcap / 2, how_size, theme.mist);
 
-    var at = y + title_h;
-    const bw = @min(460 * u, v.width());
-    const play: rl.Rectangle = .{ .x = v.cx() - bw / 2, .y = at, .width = bw, .height = resume_h - 8 * u };
-    const face = theme.button(theme.tag("resume", 0), play, 26 * u, theme.tones.coral_tone, rl.CheckCollisionPointRec(rl.GetMousePosition(), play), .{}).face;
-    const label_size = 58 * u;
-    const label_w = theme.measure(theme.heavy, "RESUME", label_size);
-    const mid = face.y + face.height / 2;
-    const x = face.x + face.width / 2 - (label_w + 68 * u) / 2;
+    var at = y + head_h + v.sp(32);
+    const bw = v.down(@min(v.sp(456), v.width()));
+    const play: rl.Rectangle = .{ .x = @round(v.cx() - bw / 2), .y = at, .width = bw, .height = resume_h };
 
-    theme.icon(.play, x + 26 * u, mid, 54 * u, theme.cream);
-    theme.write(theme.heavy, "RESUME", x + 68 * u, mid, label_size, theme.cream);
+    _ = theme.action(theme.tag("resume", 0), play, theme.tones.coral_tone, rl.CheckCollisionPointRec(rl.GetMousePosition(), play), .{}, .play, "RESUME", "", v.fs(52));
 
     if (touching) return;
 
-    at += resume_h + gap;
+    at += resume_h + v.sp(32);
 
-    const pw = @min(col_w * @as(f32, @floatFromInt(cols)) + 40 * u, v.width());
-    const cw = (pw - 40 * u) / @as(f32, @floatFromInt(cols));
-    const card: rl.Rectangle = .{ .x = v.cx() - pw / 2, .y = at, .width = pw, .height = card_h };
+    const pw = v.down(@min(v.sp(928), v.width()));
+    const cw = v.down((pw - pad_in * 2) / @as(f32, @floatFromInt(cols)));
+    const card: rl.Rectangle = .{ .x = @round(v.cx() - pw / 2), .y = at, .width = pw, .height = card_h };
+    const ks = v.fs(22);
+    const as = v.fs(26);
 
-    theme.panel(card, 28 * u, theme.cream, 1);
+    theme.panel(card, v.sp(24), theme.surface, 1);
 
     for (binds, 0..) |b, i| {
         const col: f32 = @floatFromInt(i % cols);
         const row: f32 = @floatFromInt(i / cols);
-        const bx = card.x + 32 * u + col * cw;
-        const by = card.y + 20 * u + row * row_h + row_h / 2;
-        const ks = 23 * u;
-        const kw = @max(36 * u, theme.measure(theme.heavy, b.k, ks) + 20 * u);
+        const bx = card.x + pad_in + col * cw;
+        const ky = card.y + pad_in + row * row_h;
+        const kw = @max(key_h, v.up(theme.measure(theme.heavy, b.k, ks)) + v.sp(24));
+        const mid = ky + key_h / 2;
 
-        theme.round(.{ .x = bx, .y = by - 17 * u + 3 * u, .width = kw, .height = 34 * u }, 9 * u, theme.night);
-        theme.round(.{ .x = bx, .y = by - 17 * u, .width = kw, .height = 34 * u }, 9 * u, theme.navy);
-        theme.center(theme.heavy, b.k, bx + kw / 2, by, ks, theme.cream);
-        theme.write(theme.body, b.a, bx + kw + 14 * u, by, theme.fit(theme.body, b.a, 27 * u, cw - kw - 30 * u), theme.navy);
+        theme.round(.{ .x = bx, .y = ky, .width = kw, .height = key_h }, v.sp(8), theme.raised);
+        theme.center(theme.heavy, b.k, bx + kw / 2, mid, ks, theme.cream);
+        theme.write(theme.body, b.a, bx + kw + v.sp(12), mid, theme.fit(theme.body, b.a, as, cw - kw - v.sp(24)), theme.cream);
     }
 }
 
@@ -754,7 +794,7 @@ fn speedLines(w: f32, h: f32, u: f32, k: f32) void {
     }
 }
 
-pub fn vehicleStatus(g: Game, font: rl.Font) void {
+pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
     const driving = @import("driving.zig");
     const vehicle = shared.vehicle;
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
@@ -810,6 +850,8 @@ pub fn vehicleStatus(g: Game, font: rl.Font) void {
         ui.text(font, "NITRO", bar_x + bar_w + 8 * u, ny - 3 * u, 12 * u, ui.fade(blue, if (v.nitro >= 0.999) 1 else 0.7));
 
         if (v.boosting) speedLines(w, h, u, @abs(v.speed) / @max(s.top_speed, 1));
+
+        if (!touch.shown) driveKeys(font, u, w, h, pad, driving.driver());
 
         return;
     }

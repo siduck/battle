@@ -23,14 +23,16 @@ const groups = [_]Group{
     .{ .name = "All", .classes = &.{ .pistol, .smg, .rifle, .dmr, .sniper, .shotgun, .lmg, .launcher, .special } },
     .{ .name = "Pistols", .classes = &.{.pistol} },
     .{ .name = "SMGs", .classes = &.{.smg} },
-    .{ .name = "Assault Rifles", .classes = &.{.rifle} },
+    .{ .name = "Rifles", .classes = &.{.rifle} },
     .{ .name = "Marksman", .classes = &.{.dmr} },
     .{ .name = "Snipers", .classes = &.{.sniper} },
     .{ .name = "Shotguns", .classes = &.{.shotgun} },
-    .{ .name = "Machine Guns", .classes = &.{.lmg} },
+    .{ .name = "MGs", .classes = &.{.lmg} },
     .{ .name = "Heavy", .classes = &.{ .launcher, .special } },
     .{ .name = "Knives", .classes = &.{.melee} },
 };
+
+pub var embedded = false;
 
 const max_cards = 64;
 const slot_count = game_mod.knife_slot + 1;
@@ -347,7 +349,7 @@ pub const Loadout = struct {
             }
         }
 
-        if (rl.CheckCollisionPointRec(mp, lay.back)) l.close();
+        if (!embedded and rl.CheckCollisionPointRec(mp, lay.back)) l.close();
     }
 
     fn equip(l: *Loadout, g: *Game, w: u8) void {
@@ -388,7 +390,7 @@ pub const Loadout = struct {
     pub fn drawButton(l: *const Loadout, pad: bool, hidden: f32) void {
         if (l.t > 0.99 or hidden > 0.99) return;
 
-        menu.pauseButton(0, buttonRect(), .blaster, "LOADOUT", if (pad) "LB" else "L", theme.tones.sun_tone, 1 - (1 - l.t) * (1 - hidden));
+        menu.pauseButton(0, buttonRect(), .blaster, "LOADOUT", if (pad) "LB" else "L", theme.tones.cream_tone, 1 - (1 - l.t) * (1 - hidden));
     }
 
     pub fn draw(l: *const Loadout, icons: *const icons_mod.Icons, g: *const Game, pad: bool) void {
@@ -396,35 +398,38 @@ pub const Loadout = struct {
 
         const w: f32 = @floatFromInt(rl.GetScreenWidth());
         const h: f32 = @floatFromInt(rl.GetScreenHeight());
-        const u = unit();
+        const v = theme.view();
         const e = ease(l.t);
         const lay = layout();
-        const dy = (1 - e) * 28 * u;
+        const dy = (1 - e) * v.sp(28);
         const title = shift(lay.title, dy);
         const list = listFor(l.tab);
         const mid = title.y + title.height / 2;
 
-        rl.DrawRectangle(0, 0, @intFromFloat(w), @intFromFloat(h), theme.fade(theme.navy, e));
-        theme.round(shift(lay.stage, dy), 32 * u, theme.fade(theme.night, 0.5 * e));
-        theme.dot(title.x + 30 * u, mid, 30 * u, theme.fade(theme.sun, e));
-        theme.icon(.blaster, title.x + 30 * u, mid, 42 * u, theme.fade(theme.navy, e));
-        theme.extruded(theme.heavy, "LOADOUT", title.x + 76 * u, mid, 60 * u, theme.cream, e);
+        if (!embedded) {
+            rl.DrawRectangle(0, 0, @intFromFloat(w), @intFromFloat(h), theme.fade(theme.navy, e));
+            theme.dot(title.x + v.sp(30), mid, v.sp(30), theme.fade(theme.raised, e));
+            theme.icon(.blaster, title.x + v.sp(30), mid, v.sp(42), theme.fade(theme.cream, e));
+            theme.extruded(theme.heavy, "LOADOUT", title.x + v.sp(76), mid, v.fs(60), theme.cream, e);
+        }
+
+        theme.round(shift(lay.stage, dy), v.sp(32), theme.fade(theme.night, 0.5 * e));
         l.drawRarity(lay, dy, e);
 
-        const bar = shift(.{ .x = tabRect(lay, 0).x, .y = tabRect(lay, 0).y, .width = tabRect(lay, 0).width * groups.len, .height = tabRect(lay, 0).height }, dy);
+        const bar = shift(lay.tabs, dy);
 
-        theme.round(bar, 22 * u, theme.fade(theme.night, 0.75 * e));
+        theme.round(bar, v.sp(22), theme.fade(theme.night, 0.75 * e));
 
         for (groups, 0..) |gr, i| {
             const r = shift(tabRect(lay, i), dy);
             const active = i == l.tab;
             const hot = l.using_mouse and rl.CheckCollisionPointRec(rl.GetMousePosition(), r);
-            const chip = theme.grow(r, -6 * u);
-            const fit = theme.fit(theme.heavy, gr.name, 30 * u, chip.width - 14 * u);
+            const chip = theme.grow(r, -v.sp(6));
+            const fit = tabSize(lay);
 
-            if (active) theme.round(chip, 17 * u, theme.fade(theme.sun, e)) else if (hot) theme.round(chip, 17 * u, theme.fade(theme.cream, 0.12 * e));
+            if (active) theme.round(chip, v.sp(17), theme.fade(theme.teal, e)) else if (hot) theme.round(chip, v.sp(17), theme.fade(theme.cream, 0.12 * e));
 
-            theme.center(theme.heavy, gr.name, chip.x + chip.width / 2, chip.y + chip.height / 2, fit, theme.fade(if (active) theme.navy else theme.cream, (if (active or hot) @as(f32, 1) else 0.8) * e));
+            theme.center(theme.heavy, gr.name, chip.x + chip.width / 2, chip.y + chip.height / 2, fit, theme.fade(theme.cream, (if (active or hot) @as(f32, 1) else 0.8) * e));
         }
 
         const equipped = heldIn(g, l.slot);
@@ -432,32 +437,33 @@ pub const Loadout = struct {
         l.drawCarousel(icons, lay, list, dy, e, equipped);
 
         l.drawSlots(icons, g, lay, dy, e);
-        footer(lay, dy, e, pad);
+
+        if (!embedded) footer(lay, dy, e, pad);
     }
 
     fn drawRarity(l: *const Loadout, lay: Layout, dy: f32, e: f32) void {
-        const u = unit();
+        const v = theme.view();
         const label: [:0]const u8 = "RARITY";
-        const ls = 24 * u;
+        const ls = v.fs(24);
         const first = shift(rarityRect(lay, 0), dy);
 
-        theme.write(theme.heavy, label, first.x - theme.measure(theme.heavy, label, ls) - 16 * u, first.y + first.height / 2, ls, theme.fade(theme.cream, 0.6 * e));
+        theme.write(theme.heavy, label, first.x - theme.measure(theme.heavy, label, ls) - v.sp(16), first.y + first.height / 2, ls, theme.fade(theme.cream, 0.6 * e));
 
         for (weapons.rarity_names, 0..) |name, i| {
             const r = shift(rarityRect(lay, i), dy);
             const col = ui.rarity[i];
             const on = i == l.rarity;
-            const size = theme.fit(theme.heavy, name, 25 * u, r.width - 14 * u);
+            const size = theme.fit(theme.heavy, name, v.fs(25), r.width - v.sp(14));
 
-            if (on) theme.round(theme.grow(r, 5 * u), 19 * u, theme.fade(theme.cream, e));
+            if (on) theme.round(theme.grow(r, theme.view().unit), v.sp(15) + theme.view().unit, theme.fade(theme.teal, e));
 
-            theme.round(r, 15 * u, theme.fade(if (on) col else theme.night, (if (on) @as(f32, 1) else 0.75) * e));
-            theme.center(theme.heavy, name, r.x + r.width / 2, r.y + r.height / 2, size, theme.fade(if (on) theme.navy else col, e));
+            theme.round(r, v.sp(15), theme.fade(if (on) theme.raised else theme.night, (if (on) @as(f32, 1) else 0.75) * e));
+            theme.center(theme.heavy, name, r.x + r.width / 2, r.y + r.height / 2, size, theme.fade(col, e));
         }
     }
 
     fn drawCarousel(l: *const Loadout, icons: *const icons_mod.Icons, lay: Layout, list: List, dy: f32, e: f32, equipped: ?Held) void {
-        const u = unit();
+        const v = theme.view();
         const car = carouselShift(carousel(lay), dy);
 
         if (list.len == 0) return;
@@ -470,7 +476,7 @@ pub const Loadout = struct {
         const cy = car.center.y + car.center.height * 0.57;
 
         theme.dot(cx, cy, @min(car.center.height * 0.43, car.center.width * 0.34), theme.fade(theme.slate, 0.55 * e));
-        rl.DrawEllipse(@intFromFloat(cx), @intFromFloat(car.center.y + car.center.height * 0.93), car.center.width * 0.3, 14 * u, theme.fade(theme.night, 0.5 * e));
+        rl.DrawEllipse(@intFromFloat(cx), @intFromFloat(car.center.y + car.center.height * 0.93), car.center.width * 0.3, v.sp(14), theme.fade(theme.night, 0.5 * e));
 
         if (n > 1) {
             const lw = list.items[(l.sel + n - 1) % n];
@@ -490,7 +496,7 @@ pub const Loadout = struct {
 
         const tex = icons.live.texture;
         const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(tex.width), .height = -@as(f32, @floatFromInt(tex.height)) };
-        const bob = @sin(t * 1.6) * 4 * u;
+        const bob = @sin(t * 1.6) * v.sp(4);
         const iw = @min(car.center.width, car.center.height * 2.1);
         const ih = iw / 2;
         const dst = rl.Rectangle{ .x = cx - iw / 2, .y = cy - ih / 2 + bob, .width = iw, .height = ih };
@@ -500,18 +506,18 @@ pub const Loadout = struct {
         var name_buf: [64:0]u8 = @splat(0);
         const nm = std.ascii.upperString(name_buf[0..@min(s.name.len, 63)], s.name[0..@min(s.name.len, 63)]);
         const name: [:0]const u8 = name_buf[0..nm.len :0];
-        const ns = 50 * u;
+        const ns = v.fs(50);
         const rname = weapons.rarity_names[l.rarity];
-        const rs = 26 * u;
+        const rs = v.fs(26);
         const nw = theme.measure(theme.heavy, name, ns);
-        const rw = theme.measure(theme.heavy, rname, rs) + 28 * u;
-        const ny = car.center.y + 30 * u;
-        const nx = cx - (nw + 16 * u + rw) / 2;
-        const chip: rl.Rectangle = .{ .x = nx + nw + 16 * u, .y = ny - 19 * u, .width = rw, .height = 38 * u };
+        const rw = theme.measure(theme.heavy, rname, rs) + v.sp(28);
+        const ny = car.center.y + v.sp(30);
+        const nx = cx - (nw + v.sp(16) + rw) / 2;
+        const chip: rl.Rectangle = .{ .x = nx + nw + v.sp(16), .y = ny - v.sp(19), .width = rw, .height = v.sp(38) };
 
         theme.extruded(theme.heavy, name, nx, ny, ns, theme.cream, e);
-        theme.round(chip, 12 * u, theme.fade(col, e));
-        theme.center(theme.heavy, rname, chip.x + rw / 2, ny, rs, theme.fade(theme.navy, e));
+        theme.round(chip, v.sp(12), theme.fade(theme.raised, e));
+        theme.center(theme.heavy, rname, chip.x + rw / 2, ny, rs, theme.fade(col, e));
 
         const melee = s.class == .melee;
         const pw = icons_mod.power(s, l.rarity);
@@ -524,16 +530,16 @@ pub const Loadout = struct {
         const px = car.stats.x;
         const card: rl.Rectangle = .{ .x = px, .y = sy, .width = car.stats.width, .height = car.stats.height };
 
-        theme.panel(card, 22 * u, theme.cream, e);
-        theme.write(theme.body, "POWER", px + 24 * u, sy + 22 * u, 24 * u, theme.fade(theme.soft, e));
-        theme.write(theme.heavy, ptxt, px + 24 * u, sy + 60 * u, 52 * u, theme.fade(theme.navy, e));
+        theme.panel(card, v.sp(22), theme.raised, e);
+        theme.write(theme.body, "POWER", px + v.sp(24), sy + v.sp(22), v.fs(24), theme.fade(theme.mist, e));
+        theme.write(theme.heavy, ptxt, px + v.sp(24), sy + v.sp(60), v.fs(52), theme.fade(theme.cream, e));
 
-        const pww = theme.measure(theme.heavy, ptxt, 52 * u);
-        const mw = theme.measure(theme.heavy, mtxt, 22 * u) + 18 * u;
-        const max_chip: rl.Rectangle = .{ .x = px + 34 * u + pww, .y = sy + 46 * u, .width = mw, .height = 30 * u };
+        const pww = theme.measure(theme.heavy, ptxt, v.fs(52));
+        const mw = theme.measure(theme.heavy, mtxt, v.fs(22)) + v.sp(18);
+        const max_chip: rl.Rectangle = .{ .x = px + v.sp(34) + pww, .y = sy + v.sp(46), .width = mw, .height = v.sp(30) };
 
-        theme.round(max_chip, 9 * u, theme.fade(theme.sun, e));
-        theme.center(theme.heavy, mtxt, max_chip.x + mw / 2, max_chip.y + 15 * u, 22 * u, theme.fade(theme.navy, e));
+        theme.round(max_chip, v.sp(9), theme.fade(theme.teal, e));
+        theme.center(theme.heavy, mtxt, max_chip.x + mw / 2, max_chip.y + v.sp(15), v.fs(22), theme.fade(theme.cream, e));
 
         const dmg = s.damage * @as(f32, @floatFromInt(@max(s.pellets, 1))) * weapons.rarity_damage[l.rarity];
         const acc: u32 = @intFromFloat(std.math.clamp((1 - s.spread / 0.11) * 100, 5, 100));
@@ -546,43 +552,43 @@ pub const Loadout = struct {
         const v3 = if (melee) std.fmt.bufPrintSentinel(&b3, "{d}", .{@as(u32, @intFromFloat(s.range * 10))}, 0) catch "" else std.fmt.bufPrintSentinel(&b3, "{d}", .{s.mag}, 0) catch "";
         const labels = if (melee) [3][:0]const u8{ "DAMAGE", "SPEED", "REACH" } else [3][:0]const u8{ "ACCURACY", "RANGE", "MAGAZINE" };
         const vals = [3][:0]const u8{ v1, v2s, v3 };
-        const start = @max(250 * u, pww + mw + 70 * u);
+        const start = @max(v.sp(250), pww + mw + v.sp(70));
         const colw = (car.stats.width - start) / 3;
 
         for (0..3) |k| {
             const x = px + start + colw * @as(f32, @floatFromInt(k));
 
-            theme.write(theme.body, labels[k], x, sy + 22 * u, theme.fit(theme.body, labels[k], 24 * u, colw - 8 * u), theme.fade(theme.soft, e));
-            theme.write(theme.heavy, vals[k], x, sy + 60 * u, 46 * u, theme.fade(theme.navy, e));
+            theme.write(theme.body, labels[k], x, sy + v.sp(22), theme.fit(theme.body, labels[k], v.fs(24), colw - v.sp(8)), theme.fade(theme.mist, e));
+            theme.write(theme.heavy, vals[k], x, sy + v.sp(60), v.fs(46), theme.fade(theme.cream, e));
         }
 
         const on = equipped != null and equipped.?.weapon == wpn and @backingInt(equipped.?.rarity) == l.rarity;
         const eb = car.equip;
         const hot = l.using_mouse and rl.CheckCollisionPointRec(rl.GetMousePosition(), eb);
         const tone = if (on) theme.tones.navy_tone else theme.tones.coral_tone;
-        const face = theme.button(theme.tag("equip", 0), eb, 24 * u, tone, hot and !on, .{ .a = e }).face;
+        const face = theme.button(theme.tag("equip", 0), eb, v.sp(24), tone, hot and !on, .{ .a = e }).face;
         const label: [:0]const u8 = if (on) "ACTIVE" else "EQUIP";
-        const ls = 48 * u;
+        const ls = v.fs(48);
         const lw = theme.measure(theme.heavy, label, ls);
-        const lx = face.x + face.width / 2 - (lw + (if (on) 52 * u else 0)) / 2;
+        const lx = face.x + face.width / 2 - (lw + (if (on) v.sp(52) else 0)) / 2;
         const lm = face.y + face.height / 2;
 
-        if (on) theme.icon(.check, lx + 18 * u, lm, 40 * u, theme.fade(theme.sun, e));
+        if (on) theme.icon(.check, lx + v.sp(18), lm, v.sp(40), theme.fade(theme.teal, e));
 
-        theme.write(theme.heavy, label, lx + (if (on) 52 * u else 0), lm, ls, theme.fade(tone.ink, e));
+        theme.write(theme.heavy, label, lx + (if (on) v.sp(52) else 0), lm, ls, theme.fade(tone.ink, e));
 
         var cbuf: [24:0]u8 = @splat(0);
         const ctxt = std.fmt.bufPrintSentinel(&cbuf, "{d} / {d}", .{ l.sel + 1, n }, 0) catch "";
 
-        theme.write(theme.body, ctxt, lay.stage.x + 24 * u, lay.stage.y + 30 * u + dy, 26 * u, theme.fade(theme.cream, 0.6 * e));
+        theme.write(theme.body, ctxt, lay.stage.x + v.sp(24), lay.stage.y + v.sp(30) + dy, v.fs(26), theme.fade(theme.cream, 0.6 * e));
     }
 
     fn drawSlots(l: *const Loadout, icons: *const icons_mod.Icons, g: *const Game, lay: Layout, dy: f32, e: f32) void {
-        const u = unit();
+        const v = theme.view();
         const title: [:0]const u8 = "SLOTS";
         const first = shift(slotRect(lay, 0), dy);
 
-        theme.write(theme.heavy, title, first.x, first.y - 22 * u, 24 * u, theme.fade(theme.cream, 0.6 * e));
+        theme.write(theme.heavy, title, first.x, first.y - v.sp(12) - theme.capHeight(theme.heavy, v.fs(24)) / 2, v.fs(24), theme.fade(theme.cream, 0.6 * e));
 
         for (0..slot_count) |i| {
             const r = shift(slotRect(lay, i), dy);
@@ -591,42 +597,42 @@ pub const Loadout = struct {
             var buf: [8]u8 = undefined;
             const key = std.fmt.bufPrintSentinel(&buf, "{d}", .{i + 1}, 0) catch "";
             const pop = if (l.flash > 0 and l.flash_slot == i) l.flash else 0;
-            const box = theme.grow(r, pop * 6 * u);
+            const box = theme.grow(r, pop * v.sp(6));
 
-            if (gl > 0.01) theme.round(theme.grow(box, 5 * u * gl), 23 * u, theme.fade(theme.sun, gl * e));
+            if (gl > 0.01) theme.round(theme.grow(box, theme.view().unit), v.sp(18) + theme.view().unit, theme.fade(theme.teal, gl * e));
 
-            theme.round(box, 18 * u, theme.fade(theme.slate, e));
+            theme.round(box, v.sp(18), theme.fade(theme.slate, e));
 
-            if (pop > 0) theme.round(box, 18 * u, theme.fade(theme.cream, pop * 0.3 * e));
+            if (pop > 0) theme.round(box, v.sp(18), theme.fade(theme.cream, pop * 0.3 * e));
 
-            theme.write(theme.heavy, key, box.x + 14 * u, box.y + 18 * u, 24 * u, theme.fade(theme.cream, (0.55 + gl * 0.45) * e));
+            theme.write(theme.heavy, key, box.x + v.sp(14), box.y + v.sp(18), v.fs(24), theme.fade(theme.cream, (0.55 + gl * 0.45) * e));
 
             if (i == game_mod.knife_slot) {
                 const mt: [:0]const u8 = "MELEE";
 
-                theme.write(theme.body, mt, box.x + box.width - theme.measure(theme.body, mt, 18 * u) - 12 * u, box.y + 18 * u, 18 * u, theme.fade(theme.cream, 0.5 * e));
+                theme.write(theme.body, mt, box.x + box.width - theme.measure(theme.body, mt, v.fs(18)) - v.sp(12), box.y + v.sp(18), v.fs(18), theme.fade(theme.cream, 0.5 * e));
             }
 
             const hd = held orelse {
-                theme.center(theme.body, "Empty", box.x + box.width / 2, box.y + box.height / 2, 24 * u, theme.fade(theme.cream, 0.4 * e));
+                theme.center(theme.body, "Empty", box.x + box.width / 2, box.y + box.height / 2, v.fs(24), theme.fade(theme.cream, 0.4 * e));
 
                 continue;
             };
             const tex = icons.tex[hd.weapon].texture;
-            const pad = 10 * u;
-            const ih = box.height - pad * 2 - 18 * u;
+            const pad = v.sp(10);
+            const ih = box.height - pad * 2 - v.sp(18);
             const iw = @min(box.width - pad * 2, ih * 2);
-            const dst = rl.Rectangle{ .x = box.x + box.width / 2 - iw / 2, .y = box.y + pad + 4 * u, .width = iw, .height = iw / 2 };
+            const dst = rl.Rectangle{ .x = box.x + box.width / 2 - iw / 2, .y = box.y + pad + v.sp(4), .width = iw, .height = iw / 2 };
             const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(tex.width), .height = -@as(f32, @floatFromInt(tex.height)) };
 
             rl.DrawTexturePro(tex, src, dst, v2(0, 0), 0, ui.fade(ui.white, (0.7 + gl * 0.3) * e));
-            theme.round(.{ .x = box.x + 14 * u, .y = box.y + box.height - 10 * u, .width = box.width - 28 * u, .height = 5 * u }, 2.5 * u, theme.fade(ui.rarity[@backingInt(hd.rarity)], e));
+            theme.round(.{ .x = box.x + v.sp(14), .y = box.y + box.height - v.sp(10), .width = box.width - v.sp(28), .height = v.sp(5) }, v.sp(2.5), theme.fade(ui.rarity[@backingInt(hd.rarity)], e));
 
             const name = weapons.specs[hd.weapon].name;
             var name_z: [48]u8 = undefined;
             const text = std.fmt.bufPrintSentinel(&name_z, "{s}", .{name}, 0) catch "";
 
-            theme.center(theme.body, text, box.x + box.width / 2, box.y + box.height - 26 * u, theme.fit(theme.body, text, 20 * u, box.width - 16 * u), theme.fade(theme.cream, (0.7 + gl * 0.3) * e));
+            theme.center(theme.body, text, box.x + box.width / 2, box.y + box.height - v.sp(26), theme.fit(theme.body, text, v.fs(20), box.width - v.sp(16)), theme.fade(theme.cream, (0.7 + gl * 0.3) * e));
         }
     }
 };
@@ -671,15 +677,15 @@ fn statsFor(s: weapons.Spec, rarity: u8) Stats {
 }
 
 fn footer(lay: Layout, dy: f32, e: f32, pad: bool) void {
-    const u = unit();
+    const v = theme.view();
     const b = shift(lay.back, dy);
     const hint: [:0]const u8 = if (pad) "LB / RB class   LT / RT slot   A equip   X rarity   B back" else "Q / E class   1-5 slot   Enter or click equip   R rarity   Esc back";
     const hot = rl.CheckCollisionPointRec(rl.GetMousePosition(), b);
-    const face = theme.button(theme.tag("loadout-done", 0), b, 20 * u, theme.tones.sun_tone, hot, .{ .a = e }).face;
+    const face = theme.button(theme.tag("loadout-done", 0), b, v.sp(20), theme.tones.cream_tone, hot, .{ .a = e }).face;
 
-    theme.center(theme.heavy, "DONE", face.x + face.width / 2, face.y + face.height / 2, 40 * u, theme.fade(theme.navy, e));
+    theme.center(theme.heavy, "DONE", face.x + face.width / 2, face.y + face.height / 2, v.fs(40), theme.fade(theme.cream, e));
 
-    if (!theme.view().touch or pad) theme.write(theme.body, hint, lay.panel.x + 30 * u, b.y + b.height / 2, 24 * u, theme.fade(theme.cream, 0.65 * e));
+    if (!theme.view().touch or pad) theme.write(theme.body, hint, lay.panel.x, b.y + b.height / 2, v.fs(24), theme.fade(theme.cream, 0.65 * e));
 }
 
 const Layout = struct {
@@ -694,13 +700,6 @@ const Layout = struct {
     touch: bool,
 };
 
-fn unit() f32 {
-    const w: f32 = @floatFromInt(rl.GetScreenWidth());
-    const h: f32 = @floatFromInt(rl.GetScreenHeight());
-
-    return @min(h / 900, w / 1500);
-}
-
 fn ease(t: f32) f32 {
     const k = 1 - t;
 
@@ -712,57 +711,81 @@ fn shift(r: rl.Rectangle, dy: f32) rl.Rectangle {
 }
 
 fn layout() Layout {
-    const w: f32 = @floatFromInt(rl.GetScreenWidth());
-    const h: f32 = @floatFromInt(rl.GetScreenHeight());
-    const u = unit();
     const v = theme.view();
-    const least: f32 = if (v.touch) 9.2 * v.mm else 0;
-    const pw = @min(1380 * u, w - (v.left + w - v.right) + 20 * u);
-    const ph = @min(880 * u, h - 24 * u);
-    const px = (w - pw) / 2;
-    const py = (h - ph) / 2;
-    const inner = pw - 40 * u;
-    const head_h = @max(66 * u, least);
-    const title: rl.Rectangle = .{ .x = px + 20 * u, .y = py + 8 * u, .width = 340 * u, .height = head_h };
-    const tabs: rl.Rectangle = .{ .x = px + 20 * u, .y = title.y + head_h + 14 * u, .width = inner, .height = @max(62 * u, least) };
-    const foot: f32 = if (v.touch) 0 else 72 * u;
-    const slots_h = @max(116 * u, least);
-    const slots_y = py + ph - foot - slots_h - 10 * u;
-    const done_w: f32 = if (v.touch) 200 * u else 0;
-    const slots: rl.Rectangle = .{ .x = px + 20 * u, .y = slots_y, .width = inner - (if (v.touch) done_w + 20 * u else 0), .height = slots_h };
-    const stage_y = tabs.y + tabs.height + 14 * u;
-    const stage: rl.Rectangle = .{ .x = px + 20 * u, .y = stage_y, .width = inner, .height = slots_y - 48 * u - stage_y };
+    const least: f32 = if (v.touch) v.up(9.2 * v.mm) else 0;
+    const pw = v.down(@min(v.sp(1340), v.width()));
+    const ph = v.down(@min(v.sp(864), v.height()));
+    const px = @round(v.left + (v.width() - pw) / 2);
+    const py = v.top + v.down((v.height() - ph) / 2);
+    const head_h = @max(v.sp(64), least);
+    const title: rl.Rectangle = .{ .x = px, .y = py, .width = v.sp(340), .height = head_h };
+    const tabs: rl.Rectangle = .{ .x = px, .y = title.y + head_h + v.sp(16), .width = pw, .height = @max(v.sp(60), least) };
+    const done_h = v.up(v.tap(56));
+    const foot: f32 = if (v.touch or embedded) 0 else done_h + v.sp(16);
+    const slots_h = @max(v.sp(116), least);
+    const slots_y = py + ph - foot - slots_h;
+    const done_w: f32 = if (v.touch) v.sp(200) else v.sp(192);
+    const slots: rl.Rectangle = .{ .x = px, .y = slots_y, .width = pw - (if (v.touch and !embedded) done_w + v.sp(16) else 0), .height = slots_h };
+    const label = theme.capHeight(theme.heavy, v.fs(24));
+    const stage_y = tabs.y + tabs.height + v.sp(16);
+    const stage: rl.Rectangle = .{ .x = px, .y = stage_y, .width = pw, .height = slots_y - v.sp(12) - label - v.sp(16) - stage_y };
 
     return .{
         .panel = .{ .x = px, .y = py, .width = pw, .height = ph },
         .title = title,
         .tabs = tabs,
         .stage = stage,
-        .cards = theme.grow(stage, -12 * u),
+        .cards = theme.grow(stage, -v.sp(16)),
         .slots = slots,
         .back = if (v.touch)
-            .{ .x = px + pw - 20 * u - done_w, .y = slots_y, .width = done_w, .height = slots_h }
+            .{ .x = px + pw - done_w, .y = slots_y, .width = done_w, .height = slots_h }
         else
-            .{ .x = px + pw - 20 * u - 190 * u, .y = py + ph - foot + 6 * u, .width = 190 * u, .height = 56 * u },
-        .rarity_h = @max(44 * u, least),
+            .{ .x = px + pw - done_w, .y = py + ph - done_h, .width = done_w, .height = done_h },
+        .rarity_h = @max(v.sp(44), least),
         .touch = v.touch,
     };
 }
 
-fn tabRect(lay: Layout, i: usize) rl.Rectangle {
-    const tw = lay.tabs.width / @as(f32, groups.len);
+fn tabSize(lay: Layout) f32 {
+    const v = theme.view();
+    const size = v.fs(30);
+    var text: f32 = 0;
 
-    return .{ .x = lay.tabs.x + tw * @as(f32, @floatFromInt(i)), .y = lay.tabs.y, .width = tw, .height = lay.tabs.height };
+    for (groups) |gr| text += theme.measure(theme.heavy, gr.name, size);
+
+    const room = lay.tabs.width - v.sp(32) * @as(f32, @floatFromInt(groups.len));
+
+    return if (text > room) @floor(size * room / text) else size;
+}
+
+fn tabRect(lay: Layout, i: usize) rl.Rectangle {
+    const size = tabSize(lay);
+    var text: f32 = 0;
+    var before: f32 = 0;
+
+    for (groups, 0..) |gr, k| {
+        const w = theme.measure(theme.heavy, gr.name, size);
+
+        if (k < i) before += w;
+
+        text += w;
+    }
+
+    const pad = (lay.tabs.width - text) / @as(f32, @floatFromInt(groups.len));
+    const x0 = @round(lay.tabs.x + before + pad * @as(f32, @floatFromInt(i)));
+    const x1 = @round(lay.tabs.x + before + theme.measure(theme.heavy, groups[i].name, size) + pad * @as(f32, @floatFromInt(i + 1)));
+
+    return .{ .x = x0, .y = lay.tabs.y, .width = x1 - x0, .height = lay.tabs.height };
 }
 
 fn rarityRect(lay: Layout, i: usize) rl.Rectangle {
-    const u = unit();
-    const cw = 124 * u;
-    const gap = 12 * u;
+    const v = theme.view();
+    const cw = v.sp(124);
+    const gap = v.sp(12);
     const n: f32 = @floatFromInt(weapons.rarity_names.len);
-    const x0 = lay.panel.x + lay.panel.width - 24 * u - (cw * n + gap * (n - 1));
+    const x0 = lay.panel.x + lay.panel.width - (cw * n + gap * (n - 1));
 
-    return .{ .x = x0 + (cw + gap) * @as(f32, @floatFromInt(i)), .y = lay.title.y + (lay.title.height - lay.rarity_h) / 2, .width = cw, .height = lay.rarity_h };
+    return .{ .x = x0 + (cw + gap) * @as(f32, @floatFromInt(i)), .y = lay.title.y + v.down((lay.title.height - lay.rarity_h) / 2), .width = cw, .height = lay.rarity_h };
 }
 
 const Carousel = struct {
@@ -776,28 +799,29 @@ const Carousel = struct {
 };
 
 fn carousel(lay: Layout) Carousel {
-    const u = unit();
+    const v = theme.view();
     const c = lay.cards;
-    const eq_w = 300 * u;
-    const eq_h = if (lay.touch) @max(104 * u, 9.2 * theme.view().mm) else 104 * u;
+    const gap = v.sp(24);
+    const eq_w = v.sp(300);
+    const eq_h = if (lay.touch) @max(v.sp(96), v.up(9.2 * v.mm)) else v.sp(96);
     const row_y = c.y + c.height - eq_h;
-    const ch = c.height - eq_h - 16 * u;
-    const cw = c.width * 0.52;
-    const side_w = c.width * 0.18;
-    const side_h = ch * 0.5;
-    const mid_y = c.y + ch * 0.57;
-    const arrow_s = @max(72 * u, if (lay.touch) 9.2 * theme.view().mm else 0);
-    const stats_w = @min(820 * u, c.width - eq_w - 24 * u);
-    const row_x = c.x + (c.width - stats_w - eq_w - 24 * u) / 2;
+    const ch = c.height - eq_h - v.sp(16);
+    const cw = v.down(c.width * 0.52);
+    const side_w = v.down(c.width * 0.18);
+    const side_h = v.down(ch * 0.5);
+    const mid_y = @round(c.y + ch * 0.57);
+    const arrow_s = @max(v.sp(72), if (lay.touch) v.up(9.2 * v.mm) else 0);
+    const stats_w = v.down(@min(v.sp(820), c.width - eq_w - gap));
+    const row_x = c.x + v.down((c.width - stats_w - eq_w - gap) / 2);
 
     return .{
-        .center = .{ .x = c.x + c.width / 2 - cw / 2, .y = c.y, .width = cw, .height = ch },
-        .left = .{ .x = c.x + arrow_s + 24 * u, .y = mid_y - side_h / 2, .width = side_w, .height = side_h },
-        .right = .{ .x = c.x + c.width - arrow_s - 24 * u - side_w, .y = mid_y - side_h / 2, .width = side_w, .height = side_h },
-        .arrow_l = .{ .x = c.x + 6 * u, .y = mid_y - arrow_s / 2, .width = arrow_s, .height = arrow_s },
-        .arrow_r = .{ .x = c.x + c.width - arrow_s - 6 * u, .y = mid_y - arrow_s / 2, .width = arrow_s, .height = arrow_s },
-        .stats = .{ .x = row_x, .y = row_y + (eq_h - 94 * u) / 2, .width = stats_w, .height = 94 * u },
-        .equip = .{ .x = row_x + stats_w + 24 * u, .y = row_y, .width = eq_w, .height = eq_h - 8 * u },
+        .center = .{ .x = @round(c.x + c.width / 2 - cw / 2), .y = c.y, .width = cw, .height = ch },
+        .left = .{ .x = c.x + arrow_s + gap, .y = mid_y - side_h / 2, .width = side_w, .height = side_h },
+        .right = .{ .x = c.x + c.width - arrow_s - gap - side_w, .y = mid_y - side_h / 2, .width = side_w, .height = side_h },
+        .arrow_l = .{ .x = c.x, .y = mid_y - arrow_s / 2, .width = arrow_s, .height = arrow_s },
+        .arrow_r = .{ .x = c.x + c.width - arrow_s, .y = mid_y - arrow_s / 2, .width = arrow_s, .height = arrow_s },
+        .stats = .{ .x = row_x, .y = row_y, .width = stats_w, .height = eq_h },
+        .equip = .{ .x = row_x + stats_w + gap, .y = row_y, .width = eq_w, .height = eq_h },
     };
 }
 
@@ -806,7 +830,7 @@ fn carouselShift(c: Carousel, dy: f32) Carousel {
 }
 
 fn neighbour(icons: *const icons_mod.Icons, r: rl.Rectangle, w: u8, rarity: u8, e: f32) void {
-    const u = unit();
+    const v = theme.view();
     const tex = icons.tex[w].texture;
     const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(tex.width), .height = -@as(f32, @floatFromInt(tex.height)) };
     const iw = r.width;
@@ -821,25 +845,26 @@ fn neighbour(icons: *const icons_mod.Icons, r: rl.Rectangle, w: u8, rarity: u8, 
     const cx = r.x + r.width / 2;
 
     rl.DrawTexturePro(tex, src, dst, v2(0, 0), 0, ui.fade(ui.white, (if (hot) @as(f32, 0.9) else 0.6) * e));
-    theme.center(theme.heavy, name, cx, dst.y - 12 * u, theme.fit(theme.heavy, name, 30 * u, r.width), theme.fade(theme.cream, 0.85 * e));
-    theme.center(theme.body, ptxt, cx, dst.y + dst.height + 16 * u, 24 * u, theme.fade(theme.cream, 0.65 * e));
+    theme.center(theme.heavy, name, cx, dst.y - v.sp(12), theme.fit(theme.heavy, name, v.fs(30), r.width), theme.fade(theme.cream, 0.85 * e));
+    theme.center(theme.body, ptxt, cx, dst.y + dst.height + v.sp(16), v.fs(24), theme.fade(theme.cream, 0.65 * e));
 }
 
 fn arrow(r: rl.Rectangle, dir: f32, e: f32) void {
-    const u = unit();
+    const v = theme.view();
     const hot = rl.CheckCollisionPointRec(rl.GetMousePosition(), r);
-    const face = theme.button(theme.tag("arrow", if (dir < 0) 0 else 1), r, 20 * u, theme.tones.cream_tone, hot, .{ .a = e }).face;
+    const face = theme.button(theme.tag("arrow", if (dir < 0) 0 else 1), r, v.sp(20), theme.tones.cream_tone, hot, .{ .a = e }).face;
 
-    theme.icon(if (dir < 0) .back else .chevron, face.x + face.width / 2, face.y + face.height / 2, face.width * 0.6, theme.fade(theme.navy, e));
+    theme.icon(if (dir < 0) .back else .chevron, face.x + face.width / 2, face.y + face.height / 2, face.width * 0.6, theme.fade(theme.cream, e));
 }
 
 fn slotRect(lay: Layout, i: usize) rl.Rectangle {
-    const u = unit();
-    const gap = 14 * u;
+    const v = theme.view();
+    const gap = v.sp(16);
     const n: f32 = @floatFromInt(slot_count);
-    const sw = (lay.slots.width - gap * (n - 1)) / n;
+    const x0 = @round(lay.slots.x + (lay.slots.width + gap) * @as(f32, @floatFromInt(i)) / n);
+    const x1 = @round(lay.slots.x + (lay.slots.width + gap) * @as(f32, @floatFromInt(i + 1)) / n) - gap;
 
-    return .{ .x = lay.slots.x + (sw + gap) * @as(f32, @floatFromInt(i)), .y = lay.slots.y, .width = sw, .height = lay.slots.height };
+    return .{ .x = x0, .y = lay.slots.y, .width = x1 - x0, .height = lay.slots.height };
 }
 
 pub fn buttonRect() rl.Rectangle {

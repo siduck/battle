@@ -22,6 +22,8 @@ PRECAST = 13
 STONE = 14
 PAINT = 15
 BRICK = 16
+PLANKS = 17
+LEAF = 32
 SHINGLE = 22
 CANVAS = 23
 ROCK = 24
@@ -44,12 +46,17 @@ ROLES = {
     "flatroof": (CONCRETE, 2.0, False),
     "stone": (STONE, 1.0, False),
     "rock": (ROCK, 1.6, False),
-    "paving": (DETAIL, 1.6, False),
+    "paving": (STONE, 1.6, False),
     "canvas": (CANVAS, 1.5, False),
     "cloth": (FABRIC, 0.6, False),
     "metal": (METAL, 1.0, False),
     "glass": (GLASS, 0.0, False),
     "grain": (DETAIL, 1.2, False),
+    "ice": (PLASTER, 0.6, False),
+    "planks": (PLANKS, 1.2, False),
+    "void": (DETAIL, 0.8, False),
+    "leaf": (LEAF, 0.8, False),
+    "leaf_s": (LEAF, 0.45, False),
 }
 
 STUCCO = {"terrace_a", "terrace_c", "toilets", "arcade"}
@@ -63,6 +70,12 @@ NONE = {"tree", "pine", "shrub", "tamarisk", "marram", "foam", "ripple", "line"}
 WALLS = ("cream", "sage", "coral", "ochre", "blue", "teal")
 LUMBER = ("wood", "pier", "drift")
 WEATHERBOARD = {"hut", "hmhut"}
+GREENS = ("leaf", "pine", "tam")
+ICED = {"fishcrate"}
+TREES = {"tree", "pine", "shrub", "tamarisk"}
+PLANTED = {"planter"}
+SMALL = {"shrub"}
+VBOARDS = {"shed"}
 
 
 def _rgb(h):
@@ -101,12 +114,36 @@ def family(name):
     return name.split("_")[0]
 
 
-def role(model, name, n):
+def role(model, name, n, z=0.0):
     fam = family(name)
     slope = 0.18 < n.z < 0.93
 
-    if fam in SKIP or name == "glass_warm":
+    if name == "glass_warm":
+        return "glass"
+
+    if model in WEATHERBOARD and fam in GREENS + ("ripple",) and abs(n.z) < 0.18:
+        return "boards"
+
+    if fam == "ripple":
+        return "paint"
+
+    if fam in GREENS + ("bloom",):
+        return "leaf_s" if model in PLANTED else "grain"
+
+    if fam == "foam" and model in ICED:
+        return "ice"
+
+    if fam == "void" and model not in NONE:
+        return "void"
+
+    if fam in SKIP:
         return None
+
+    if model == "boatshed" and abs(n.z) < 0.18 and fam in ("stone", "rock") and z > 0.3:
+        return "planks"
+
+    if model in VBOARDS and fam in WALLS and abs(n.z) < 0.18:
+        return "planks"
 
     if model == "boatshed" and fam in ("slate", "wood", "iron") and abs(n.z) < 0.18:
         return "boards"
@@ -155,6 +192,21 @@ def role(model, name, n):
 
 
 def make(model):
+    if model in TREES:
+        def canopy(f, n, c, lo, hi):
+            fam = family(ident(f.col))
+
+            if fam in GREENS + ("bloom",):
+                layer, tile, along = ROLES["leaf_s" if model in SMALL else "leaf"]
+            elif fam == "trunk":
+                layer, tile, along = ROLES["timber"]
+            else:
+                layer, tile, along = ROLES["leaf_s" if model in SMALL else "leaf"]
+
+            return layer, tile, 1.0, along
+
+        return canopy
+
     if model in NONE:
         return None
 
@@ -162,7 +214,7 @@ def make(model):
 
     def assign(f, n, c, lo, hi):
         name = ident(f.col)
-        r = role(model, name, n)
+        r = role(model, name, n, c.z)
 
         if r is None:
             return None
@@ -171,6 +223,9 @@ def make(model):
             r = "endgrain"
 
         layer, tile, along = ROLES[r]
+
+        if r == "void":
+            return layer, tile, lift * 1.6, along
 
         return layer, tile, lift, along
 

@@ -83,17 +83,20 @@ const shells_close = [_]Key{
     .{ .t = 1 },
 };
 
-const rocket_away: Vec3 = .{ .x = -0.12, .y = -0.32, .z = -0.25 };
+const rocket_away: Vec3 = .{ .x = -0.07, .y = -0.6, .z = 0.12 };
+const rocket_low: Offset = .{ .x = -0.035, .y = -0.07, .rise = 0.16, .cant = -0.2 };
 
 const rocket_load = [_]Key{
     .{ .t = 0, .item = rocket_away },
-    .{ .t = 0.16, .gun = .{ .x = -0.04, .y = 0.03, .rise = 0.18, .cant = 0.2 }, .item = rocket_away },
-    .{ .t = 0.3, .gun = .{ .x = -0.04, .y = 0.03, .rise = 0.18, .cant = 0.2 }, .item = rocket_away, .hand = 1 },
-    .{ .t = 0.52, .gun = .{ .x = -0.04, .y = 0.03, .rise = 0.18, .cant = 0.2 }, .item = .{ .z = -0.26 }, .hand = 1 },
-    .{ .t = 0.72, .gun = .{ .x = -0.04, .y = 0.02, .z = 0.02, .rise = 0.16, .cant = 0.2 }, .item = .{ .z = 0.2 }, .hand = 1 },
-    .{ .t = 0.8, .gun = .{ .x = -0.03, .y = 0.015, .rise = 0.1, .cant = 0.12 }, .item = .{ .z = 0.2 } },
-    .{ .t = 0.9, .gun = .{ .x = -0.02, .y = 0.01, .rise = 0.06, .cant = 0.08 }, .item = .{ .z = 0.2 } },
-    .{ .t = 1, .item = .{ .z = 0.2 } },
+    .{ .t = 0.13, .gun = .{ .x = -0.02, .y = -0.045, .rise = 0.1, .cant = -0.12 }, .item = rocket_away, .hand = 0.45 },
+    .{ .t = 0.27, .gun = rocket_low, .item = .{ .x = -0.07, .y = -0.2, .z = -0.32 }, .hand = 1 },
+    .{ .t = 0.41, .gun = rocket_low, .item = .{ .x = -0.004, .y = 0.012, .z = -0.19 }, .hand = 1 },
+    .{ .t = 0.5, .gun = rocket_low, .item = .{ .y = 0.004, .z = -0.12 }, .hand = 1 },
+    .{ .t = 0.66, .gun = .{ .x = -0.035, .y = -0.068, .rise = 0.15, .cant = -0.19 }, .item = .{ .z = -0.025 }, .hand = 1 },
+    .{ .t = 0.73, .gun = .{ .x = -0.033, .y = -0.06, .z = 0.018, .rise = 0.19, .cant = -0.17 }, .hand = 1 },
+    .{ .t = 0.81, .gun = .{ .x = -0.025, .y = -0.05, .rise = 0.11, .cant = -0.12 } },
+    .{ .t = 0.92, .gun = .{ .x = -0.006, .y = -0.012, .rise = 0.025, .cant = -0.03 } },
+    .{ .t = 1 },
 };
 
 const bolt_cycle = [_]Key{
@@ -122,6 +125,10 @@ pub fn kind(spec: weapons.Spec, has_mag: bool) Kind {
     };
 }
 
+pub fn rocketSeated(p: Pose) bool {
+    return p.hand <= 0.05 and p.item.length() < 0.01;
+}
+
 pub fn boltAction(spec: weapons.Spec) bool {
     return spec.class == .sniper and spec.interval >= 0.8;
 }
@@ -131,7 +138,7 @@ pub fn sample(k: Kind, t: f32, empty: bool, shells: u16) Pose {
         .mag => if (empty) split(&mag_swap, &charge, 0.84, t) else play(&mag_swap, t),
         .pistol => if (empty) split(&pistol_swap, &slide, 0.86, t) else play(&pistol_swap, t),
         .shells => shellLoop(t, @max(shells, 1)),
-        .rocket => play(&rocket_load, t),
+        .rocket => flow(&rocket_load, t),
         .bolt => play(&bolt_cycle, t),
         .simple => play(&simple_dip, t),
     };
@@ -171,6 +178,58 @@ pub fn play(keys: []const Key, t: f32) Pose {
         .gun = Offset.mix(a.gun, b.gun, k),
         .item = a.item.lerp(b.item, k),
         .hand = a.hand + (b.hand - a.hand) * k,
+    };
+}
+
+pub fn flow(keys: []const Key, t: f32) Pose {
+    const at = std.math.clamp(t, 0, 1);
+    var i: usize = 0;
+
+    while (i + 2 < keys.len and keys[i + 1].t <= at) i += 1;
+
+    const a = keys[i];
+    const b = keys[i + 1];
+    const span = @max(b.t - a.t, 1e-4);
+    const before = keys[i -| 1];
+    const after = keys[@min(i + 2, keys.len - 1)];
+    const k = std.math.clamp((at - a.t) / span, 0, 1);
+    const p0 = values(a);
+    const p1 = values(b);
+    const m0 = if (i == 0) @as([13]f32, @splat(0)) else slope(before, b, span);
+    const m1 = if (i + 2 >= keys.len) @as([13]f32, @splat(0)) else slope(a, after, span);
+    const k2 = k * k;
+    const k3 = k2 * k;
+    var out: [13]f32 = undefined;
+
+    for (&out, p0, p1, m0, m1) |*o, v0, v1, s0, s1| {
+        o.* = (2 * k3 - 3 * k2 + 1) * v0 + (k3 - 2 * k2 + k) * s0 + (-2 * k3 + 3 * k2) * v1 + (k3 - k2) * s1;
+    }
+
+    return pose(out);
+}
+
+fn slope(a: Key, b: Key, span: f32) [13]f32 {
+    const va = values(a);
+    const vb = values(b);
+    const dt = @max(b.t - a.t, 1e-4);
+    var out: [13]f32 = undefined;
+
+    for (&out, va, vb) |*o, x, y| o.* = (y - x) / dt * span;
+
+    return out;
+}
+
+fn values(k: Key) [13]f32 {
+    const g = k.gun;
+
+    return .{ g.x, g.y, g.z, g.pitch, g.yaw, g.roll, g.cant, g.tip, g.rise, k.item.x, k.item.y, k.item.z, k.hand };
+}
+
+fn pose(v: [13]f32) Pose {
+    return .{
+        .gun = .{ .x = v[0], .y = v[1], .z = v[2], .pitch = v[3], .yaw = v[4], .roll = v[5], .cant = v[6], .tip = v[7], .rise = v[8] },
+        .item = .{ .x = v[9], .y = v[10], .z = v[11] },
+        .hand = std.math.clamp(v[12], 0, 1),
     };
 }
 

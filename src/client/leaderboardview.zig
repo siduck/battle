@@ -51,86 +51,86 @@ fn medal(place: u32) ?rl.Color {
 }
 
 fn row(r: rl.Rectangle, place: u32, e: stats.Entry, mine: bool, a: f32) void {
-    const u = theme.view().u;
+    const v = theme.view();
     const h = r.height;
     const mid = r.y + h / 2;
-    const ink = if (mine) theme.fade(theme.navy, a) else theme.fade(theme.cream, a);
-    const rank_w = h * 1.25;
+    const ink = theme.fade(theme.cream, a);
+    const pad = v.sp(16);
+    const disc = @round(h * 0.6);
+    const rank_cx = r.x + pad + disc / 2;
     const rank = if (place == 0) z(0, "-", .{}) else if (place < 1000) z(0, "{d}", .{place}) else z(0, "{d}k", .{place / 1000});
     var vbuf: [24]u8 = undefined;
     const value = z(1, "{s}", .{leaderboard.board.sort.format(&vbuf, e.value)});
     const name = z(2, "{s}", .{wire.nameSlice(&e.name)});
-    const name_size = @min(36 * u, h * 0.5);
-    const value_size = @min(42 * u, h * 0.56);
-    const value_w = theme.measure(theme.heavy, value, value_size);
+    const size = @min(v.fs(28), @round(h * 0.44));
+    const value_w = theme.measure(theme.heavy, value, size);
     const level = stats.progress(e.xp).level;
-    const nx = r.x + rank_w + 10 * u;
-    const name_room = r.x + r.width - h * 0.5 - value_w - 24 * u - h * 0.9 - nx;
-    const shown_size = theme.fit(theme.heavy, name, name_size, name_room);
+    const nx = r.x + pad + disc + v.sp(16);
+    const chip = @round(@min(h * 0.56, size * 1.6));
+    const name_room = r.x + r.width - pad - value_w - v.sp(24) - chip - v.sp(12) - nx;
+    const shown_size = theme.fit(theme.heavy, name, size, name_room);
 
-    theme.round(r, h / 2, if (mine) theme.fade(theme.sun, a) else theme.fade(theme.navy, 0.9 * a));
+    theme.round(r, v.sp(12), if (mine) theme.fade(theme.teal, a) else theme.fade(theme.navy, 0.9 * a));
 
     if (medal(place)) |m| {
-        theme.dot(r.x + rank_w / 2 + 4 * u, mid, h * 0.34, theme.fade(if (mine) theme.navy else m, a));
-        theme.center(theme.heavy, rank, r.x + rank_w / 2 + 4 * u, mid, h * 0.36, if (mine) theme.fade(m, a) else theme.fade(theme.navy, a));
+        theme.dot(rank_cx, mid, disc / 2, theme.fade(m, a));
+        theme.center(theme.heavy, rank, rank_cx, mid, @round(disc * 0.5), theme.fade(theme.navy, a));
     } else {
-        theme.center(theme.heavy, rank, r.x + rank_w / 2 + 4 * u, mid, theme.fit(theme.heavy, rank, h * 0.4, rank_w - 8 * u), if (mine) ink else muted(a));
+        theme.center(theme.heavy, rank, rank_cx, mid, theme.fit(theme.heavy, rank, @round(disc * 0.56), disc), if (mine) ink else muted(a));
     }
 
     theme.write(theme.heavy, name, nx, mid, shown_size, ink);
-    profileview.levelChip(nx + theme.measure(theme.heavy, name, shown_size) + h * 0.45, mid, h * 0.62, level, mine, a);
-    theme.write(theme.heavy, value, r.x + r.width - h * 0.5 - value_w, mid, value_size, ink);
+    profileview.levelChip(@round(nx + theme.measure(theme.heavy, name, shown_size) + v.sp(12) + chip * 0.43), mid, chip, level, mine, a);
+    theme.writeRight(theme.heavy, value, r.x + r.width - pad, mid, size, ink);
+}
+
+fn sortRect(v: View) rl.Rectangle {
+    const s = theme.headerHeight(v);
+    const w = @min(v.sp(320), @round(v.width() * 0.3));
+
+    return .{ .x = v.right - s - v.sp(16) - w, .y = v.top, .width = w, .height = s };
 }
 
 fn header(v: View) Action {
-    const u = v.u;
     const e = theme.reveal(0);
-    const s = v.tap(72);
-    const h = theme.headerHeight(v);
-    const y = v.top + (h - s) / 2;
-    const back_r: rl.Rectangle = .{ .x = v.left, .y = y, .width = s, .height = s };
-    const b = theme.button(theme.tag("back", 0), back_r, 20 * u, tones.cream_tone, theme.pointer.over(back_r), e);
+    const s = theme.headerHeight(v);
+    const b = theme.backButton(v, e);
     var out: Action = .none;
-
-    theme.icon(.back, b.face.x + b.face.width * 0.47, b.face.y + b.face.height / 2, s * 0.52, theme.fade(theme.navy, e.a));
 
     if (b.click) out = .back;
 
-    const tile: rl.Rectangle = e.move(.{ .x = back_r.x + s + 22 * u, .y = y, .width = s, .height = s });
+    const tile: rl.Rectangle = e.move(.{ .x = v.left + s + v.sp(16), .y = v.top, .width = s, .height = s });
 
-    theme.round(tile, 20 * u, theme.fade(theme.sun, e.a));
-    theme.icon(.trophy, tile.x + s / 2, tile.y + s / 2, s * 0.62, theme.fade(theme.navy, e.a));
+    theme.round(tile, v.sp(16), theme.fade(theme.raised, e.a));
+    theme.icon(.trophy, tile.x + s / 2, tile.y + s / 2, @round(s * 0.56), theme.fade(theme.sun, e.a));
 
-    const tx = tile.x + s + 22 * u;
-    const mid = v.top + h / 2 + e.dy;
     const sub = if (leaderboard.state == .ready) z(3, "Top {d} of {d} players by {s}", .{ leaderboard.board.len, leaderboard.board.total, leaderboard.board.sort.label() }) else z(3, "Best players on the server", .{});
-    const compact = v.cramped();
 
-    theme.write(theme.heavy, "LEADERBOARD", tx, if (compact) mid else mid - 14 * u, if (compact) 54 * u else 60 * u, theme.fade(theme.cream, e.a));
+    theme.headerTitle(v, tile.x + s + v.sp(24), "LEADERBOARD", if (v.cramped()) "" else sub, e);
 
-    if (!compact) theme.write(theme.body, sub, tx + 2 * u, mid + 32 * u, 26 * u, muted(e.a));
-
-    const refresh_r: rl.Rectangle = .{ .x = v.right - s, .y = y, .width = s, .height = s };
-    const rb = theme.button(theme.tag("lb-refresh", 0), refresh_r, 20 * u, tones.navy_tone, theme.pointer.over(refresh_r), e);
+    const refresh_r: rl.Rectangle = .{ .x = v.right - s, .y = v.top, .width = s, .height = s };
+    const rb = theme.button(theme.tag("lb-refresh", 0), refresh_r, v.sp(16), tones.navy_tone, theme.pointer.over(refresh_r), e);
 
     if (leaderboard.state == .waiting) {
-        theme.spinner(rb.face.x + s / 2, rb.face.y + s / 2, s * 0.3, theme.fade(theme.cream, 0.15 * e.a), theme.fade(theme.sun, e.a));
+        theme.spinner(rb.face.x + s / 2, rb.face.y + s / 2, @round(s * 0.3), theme.fade(theme.cream, 0.15 * e.a), theme.fade(theme.teal, e.a));
     } else {
-        theme.icon(.refresh, rb.face.x + s / 2, rb.face.y + s / 2, s * 0.52, theme.fade(theme.cream, e.a));
+        theme.icon(.refresh, rb.face.x + s / 2, rb.face.y + s / 2, @round(s * 0.5), theme.fade(theme.cream, e.a));
     }
 
     if (rb.click) leaderboard.fetch(leaderboard.sort, true);
 
-    const sort_w = @min(330 * u, v.width() * 0.3);
-    const sort_r: rl.Rectangle = .{ .x = refresh_r.x - 16 * u - sort_w, .y = y, .width = sort_w, .height = s };
-    const sb = theme.button(theme.tag("lb-sort", 0), sort_r, 20 * u, tones.navy_tone, menu_open or theme.pointer.over(sort_r), e);
+    const sort_r = sortRect(v);
+    const sb = theme.button(theme.tag("lb-sort", 0), sort_r, v.sp(16), tones.navy_tone, menu_open or theme.pointer.over(sort_r), e);
     const label = leaderboard.sort.label();
     const sf = sb.face;
     const smid = sf.y + sf.height / 2;
+    const small = v.fs(20);
+    const lx = sf.x + v.sp(16) + @round(theme.measure(theme.body, "Sort", small)) + v.sp(12);
+    const caret_r = v.sp(8);
 
-    theme.write(theme.body, "Sort", sf.x + 22 * u, smid, 24 * u, muted(e.a));
-    theme.write(theme.heavy, label, sf.x + 22 * u + theme.measure(theme.body, "Sort", 24 * u) + 14 * u, smid, theme.fit(theme.heavy, label, 34 * u, sf.width - 130 * u), theme.fade(theme.sun, e.a));
-    caret(sf.x + sf.width - 32 * u, smid, 11 * u, theme.fade(theme.cream, e.a));
+    theme.write(theme.body, "Sort", sf.x + v.sp(16), smid, small, muted(e.a));
+    theme.write(theme.heavy, label, lx, smid, theme.fit(theme.heavy, label, v.fs(28), sf.x + sf.width - v.sp(16) - caret_r * 2 - v.sp(12) - lx), theme.fade(theme.cream, e.a));
+    caret(sf.x + sf.width - v.sp(16) - caret_r, smid, caret_r, theme.fade(theme.cream, e.a));
 
     if (sb.click) menu_open = !menu_open;
 
@@ -138,30 +138,27 @@ fn header(v: View) Action {
 }
 
 fn caret(cx: f32, cy: f32, r: f32, color: rl.Color) void {
-    rl.DrawTriangle(.{ .x = cx - r, .y = cy - r * 0.5 }, .{ .x = cx, .y = cy + r * 0.6 }, .{ .x = cx + r, .y = cy - r * 0.5 }, color);
+    rl.DrawTriangle(.{ .x = cx - r, .y = cy - r * 0.5 }, .{ .x = cx, .y = cy + r * 0.5 }, .{ .x = cx + r, .y = cy - r * 0.5 }, color);
 }
 
 fn dropdown(v: View) void {
-    const u = v.u;
-    const s = v.tap(72);
-    const sort_w = @min(330 * u, v.width() * 0.3);
-    const x = v.right - s - 16 * u - sort_w;
-    const top = v.top + (theme.headerHeight(v) + s) / 2 + 10 * u;
-    const ih = v.tap(60);
-    const pad = 10 * u;
-    const panel: rl.Rectangle = .{ .x = x, .y = top, .width = sort_w, .height = pad * 2 + ih * @as(f32, @floatFromInt(sorts.len)) };
+    const sort_r = sortRect(v);
+    const top = sort_r.y + sort_r.height + v.sp(8);
+    const ih = v.tap(48);
+    const pad = v.sp(8);
+    const panel: rl.Rectangle = .{ .x = sort_r.x, .y = top, .width = sort_r.width, .height = pad * 2 + (ih + pad) * @as(f32, @floatFromInt(sorts.len)) - pad };
     var inside = theme.pointer.over(panel);
 
-    theme.round(panel, 24 * u, theme.fade(theme.night, 0.97));
+    theme.round(panel, v.sp(16), theme.fade(theme.night, 0.97));
 
     for (sorts, 0..) |srt, i| {
-        const r: rl.Rectangle = .{ .x = x + pad, .y = top + pad + ih * @as(f32, @floatFromInt(i)), .width = sort_w - pad * 2, .height = ih - 4 * u };
+        const r: rl.Rectangle = .{ .x = panel.x + pad, .y = top + pad + (ih + pad) * @as(f32, @floatFromInt(i)), .width = panel.width - pad * 2, .height = ih };
         const on = srt == leaderboard.sort;
         const label = srt.label();
 
-        if (on) theme.round(r, r.height / 2, theme.sun);
+        if (on) theme.round(r, v.sp(8), theme.teal);
 
-        theme.write(theme.heavy, label, r.x + 20 * u, r.y + r.height / 2, 32 * u, if (on) theme.navy else theme.cream);
+        theme.write(theme.heavy, label, r.x + v.sp(16), r.y + r.height / 2, v.fs(26), theme.cream);
 
         if (theme.press(theme.tag("lb-pick", i), r)) {
             pick(srt);
@@ -169,7 +166,7 @@ fn dropdown(v: View) void {
         }
     }
 
-    if (theme.pointer.released and !inside and !theme.pointer.over(.{ .x = x, .y = v.top, .width = sort_w, .height = top - v.top })) menu_open = false;
+    if (theme.pointer.released and !inside and !theme.pointer.over(.{ .x = panel.x, .y = v.top, .width = panel.width, .height = top - v.top })) menu_open = false;
 }
 
 pub fn draw(v: View, dx: i32, dy: i32) Action {
@@ -185,12 +182,12 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
         pick(sorts[@intCast(@mod(at + dx, @as(i32, sorts.len)))]);
     }
 
-    const list_w = @min(1180 * u, v.width());
-    const x = v.cx() - list_w / 2;
-    const top = v.top + theme.headerHeight(v) + 18 * u;
-    const bottom = v.bottom - (if (v.keyed()) 52 * u else 0);
-    const rh = @max(v.tap(64), 64 * u);
-    const gap = 10 * u;
+    const list_w = v.width();
+    const x = v.left;
+    const top = theme.bodyTop(v);
+    const bottom = theme.bodyBottom(v);
+    const rh = v.tap(56);
+    const gap = v.sp(8);
     const step = rh + gap;
     const board = &leaderboard.board;
     const ready = leaderboard.state == .ready or (leaderboard.state == .waiting and board.sort == leaderboard.sort and board.len > 0);
@@ -199,7 +196,7 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
         state(v, x, top, list_w, bottom - top);
     } else {
         const you_y = bottom - rh;
-        const area: rl.Rectangle = .{ .x = x, .y = top, .width = list_w, .height = you_y - gap * 1.6 - top };
+        const area: rl.Rectangle = .{ .x = x, .y = top, .width = list_w, .height = you_y - v.sp(16) - top };
         const content = @as(f32, @floatFromInt(board.len)) * step - gap;
         const max_scroll = @max(0, content - area.height);
         const e = theme.reveal(1);
@@ -211,7 +208,7 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
             theme.center(theme.heavy, "NO RANKED PLAYERS YET", v.cx(), top + 80 * u, 44 * u, theme.fade(theme.cream, e.a));
             theme.center(theme.body, "Play an online match to get on the board", v.cx(), top + 130 * u, 26 * u, muted(e.a));
         } else {
-            rl.BeginScissorMode(@intFromFloat(area.x - 4 * u), @intFromFloat(area.y), @intFromFloat(area.width + 8 * u), @intFromFloat(area.height));
+            rl.BeginScissorMode(@intFromFloat(area.x - v.sp(4)), @intFromFloat(area.y), @intFromFloat(area.width + v.sp(8)), @intFromFloat(area.height));
 
             const first: usize = @intFromFloat(@max(0, @floor(scroll / step)));
             const last = @min(board.len, first + @as(usize, @intFromFloat(@ceil(area.height / step))) + 1);
@@ -233,7 +230,7 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
                 const knob_h = @max(40 * u, track_h * area.height / content);
                 const knob_y = area.y + (track_h - knob_h) * (scroll / max_scroll);
 
-                theme.round(.{ .x = x + list_w + 6 * u, .y = knob_y, .width = 6 * u, .height = knob_h }, 3 * u, theme.fade(theme.cream, 0.35));
+                theme.round(.{ .x = x + list_w + v.sp(8), .y = @round(knob_y), .width = v.sp(4), .height = @round(knob_h) }, v.sp(4) / 2, theme.fade(theme.cream, 0.35));
             }
         }
 
@@ -286,14 +283,14 @@ fn you(v: View, r: rl.Rectangle) void {
     const moved = e.move(r);
 
     if (leaderboard.me()[0] == 0) {
-        theme.round(moved, r.height / 2, theme.fade(theme.slate, e.a));
+        theme.round(moved, v.sp(12), theme.fade(theme.slate, e.a));
         theme.center(theme.heavy, "LOG IN TO GET RANKED", moved.x + moved.width / 2, moved.y + moved.height / 2, 32 * u, theme.fade(theme.cream, e.a));
 
         return;
     }
 
     if (board.you_rank == 0) {
-        theme.round(moved, r.height / 2, theme.fade(theme.slate, e.a));
+        theme.round(moved, v.sp(12), theme.fade(theme.slate, e.a));
         theme.center(theme.heavy, z(4, "{s}: NOT RANKED FOR {s} YET", .{ wire.nameSlice(&board.you.name), board.sort.label() }), moved.x + moved.width / 2, moved.y + moved.height / 2, 30 * u, theme.fade(theme.cream, e.a));
 
         return;

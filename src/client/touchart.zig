@@ -1,7 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 
-pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint };
+pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint, gas, pedal, horn, camera, flip, seat };
 
 const Shape = union(enum) {
     disc: i32,
@@ -309,20 +309,9 @@ fn glyph(kind: Icon, p: P) f32 {
         },
         .boost => return poly(p, &.{ .{ 0.16, -0.94 }, .{ -0.56, 0.14 }, .{ -0.08, 0.14 }, .{ -0.16, 0.94 }, .{ 0.56, -0.16 }, .{ 0.08, -0.16 } }) - 0.02,
         .reload => {
-            const from = -std.math.pi / 9.0;
-            const span = std.math.pi * 1.52;
-            const end = from + span;
-            const at: P = .{ @cos(end) * 0.72, @sin(end) * 0.72 };
-            const along: P = .{ -@sin(end), @cos(end) };
-            const out: P = .{ @cos(end), @sin(end) };
-            const head = poly(p, &.{
-                .{ at[0] + along[0] * 0.4, at[1] + along[1] * 0.4 },
-                .{ at[0] + out[0] * 0.26, at[1] + out[1] * 0.26 },
-                .{ at[0] - out[0] * 0.26, at[1] - out[1] * 0.26 },
-            });
             const round = cartridge(.{ x / 0.46, (y - 0.02) / 0.46 }) * 0.46;
 
-            return @min(@min(sweep(p, 0.72, 0.16, from, span), head), round);
+            return @min(circleArrow(p), round);
         },
         .swap => {
             const top = @min(line(p, .{ -0.68, -0.38 }, .{ 0.38, -0.38 }, 0.2), poly(p, &.{ .{ 0.86, -0.38 }, .{ 0.3, -0.74 }, .{ 0.3, -0.02 } }));
@@ -376,5 +365,68 @@ fn glyph(kind: Icon, p: P) f32 {
             return d;
         },
         .sprint => return @min(path(p, &.{ .{ -0.56, -0.08 }, .{ 0, -0.62 }, .{ 0.56, -0.08 } }, 0.2), path(p, &.{ .{ -0.56, 0.52 }, .{ 0, -0.02 }, .{ 0.56, 0.52 } }, 0.2)),
+        .gas => {
+            const plate = poly(p, &.{ .{ -0.32, 0.86 }, .{ -0.44, -0.62 }, .{ -0.3, -0.86 }, .{ 0.3, -0.86 }, .{ 0.44, -0.62 }, .{ 0.32, 0.86 } });
+            var ribs: f32 = 1e9;
+
+            for ([_]f32{ -0.5, -0.17, 0.16, 0.49 }) |row| ribs = @min(ribs, box(p, 0, row, 0.22, 0.06, 0.03));
+
+            return @max(plate, -ribs);
+        },
+        .pedal => {
+            const plate = box(p, 0, 0, 0.86, 0.52, 0.18);
+            var ribs: f32 = 1e9;
+
+            for ([_]f32{ -0.22, 0, 0.22 }) |row| ribs = @min(ribs, box(p, 0, row, 0.6, 0.05, 0.03));
+
+            return @max(plate, -ribs);
+        },
+        .horn => {
+            const tube = box(p, -0.5, 0, 0.36, 0.1, 0.04);
+            const bell = poly(p, &.{ .{ -0.2, -0.1 }, .{ 0.24, -0.56 }, .{ 0.34, -0.56 }, .{ 0.34, 0.56 }, .{ 0.24, 0.56 }, .{ -0.2, 0.1 } });
+            const mouth = box(p, -0.86, 0, 0.06, 0.2, 0.03);
+            const q: P = .{ x - 0.3, y };
+            const wave = sweep(q, 0.5, 0.13, -0.55, 1.1);
+
+            return @min(@min(tube, bell), @min(mouth, wave));
+        },
+        .camera => {
+            const body = @abs(box(p, 0, 0.12, 0.84, 0.56, 0.16)) - 0.075;
+            const lens = hoop(p, 0, 0.12, 0.27, 0.15);
+            const top = box(p, -0.3, -0.5, 0.24, 0.1, 0.04);
+
+            return @min(@min(body, lens), top);
+        },
+        .flip => {
+            const car = box(p, 0, 0.12, 0.36, 0.13, 0.05);
+            const roof = box(p, 0, -0.06, 0.19, 0.1, 0.04);
+            const wheels = @min(circle(p, -0.2, 0.3, 0.1), circle(p, 0.2, 0.3, 0.1));
+
+            return @min(circleArrow(p), @min(@min(car, roof), wheels));
+        },
+        .seat => {
+            const back = line(p, .{ -0.42, -0.5 }, .{ -0.22, 0.32 }, 0.26);
+            const cushion = line(p, .{ -0.2, 0.42 }, .{ 0.56, 0.42 }, 0.26);
+            const head = box(p, -0.48, -0.78, 0.2, 0.12, 0.08);
+            const rail = line(p, .{ -0.3, 0.78 }, .{ 0.6, 0.78 }, 0.12);
+
+            return @min(@min(back, cushion), @min(head, rail));
+        },
     }
+}
+
+fn circleArrow(p: P) f32 {
+    const from = -std.math.pi / 9.0;
+    const span = std.math.pi * 1.52;
+    const end = from + span;
+    const at: P = .{ @cos(end) * 0.72, @sin(end) * 0.72 };
+    const along: P = .{ -@sin(end), @cos(end) };
+    const out: P = .{ @cos(end), @sin(end) };
+    const head = poly(p, &.{
+        .{ at[0] + along[0] * 0.4, at[1] + along[1] * 0.4 },
+        .{ at[0] + out[0] * 0.26, at[1] + out[1] * 0.26 },
+        .{ at[0] - out[0] * 0.26, at[1] - out[1] * 0.26 },
+    });
+
+    return @min(sweep(p, 0.72, 0.16, from, span), head);
 }

@@ -7,7 +7,7 @@ import ck
 
 
 def clump(at, size, tones, seed, sub=1, d=None, flat=0.7, jitter=0.2, accent=None, accent_p=0.0):
-    return ck.blob(at, size, tones, sub=sub, jitter=jitter, seed=seed, flat=flat, d=d, accent=accent, accent_p=accent_p)
+    return ck.blob(at, size, tones, sub=sub, jitter=jitter, seed=seed, flat=flat, d=d, accent=accent, accent_p=accent_p, soft=True)
 
 
 def limb(pts, radii, sides=6, col="trunk", seed=0, d=2):
@@ -27,10 +27,41 @@ def gem(at, rx, rz, col, d=0):
     top = c + Vector((0, 0, rz))
     low = c - Vector((0, 0, rz))
 
+    lit = ck.rgb(col)
+    dim = ck.shade(col, 0.8)
+    mid = ck.mix(lit, dim, 0.5)
+
     for i in range(4):
         a, b = ring[i], ring[(i + 1) % 4]
-        out.append(ck.Poly([a, b, top], col, False, True, False))
-        out.append(ck.Poly([b, a, low], ck.shade(col, 0.84), False, True, False))
+        out.append(ck.Poly([a, b, top], col, 2, True, False, [mid, mid, lit]))
+        out.append(ck.Poly([b, a, low], col, 2, True, False, [mid, mid, dim]))
+
+    return out
+
+
+def lattice(rings, tones, seed, top=None):
+    out = ck.Part()
+    n = len(rings[0])
+    span = max(len(rings) - 1, 1)
+    vc = [[ck.blend3(tones, 0.25 + 0.6 * j / span + (ck.hash01(seed, i, j) - 0.5) * 0.7) for i in range(n)] for j in range(len(rings))]
+
+    for j in range(len(rings) - 1):
+        for i in range(n):
+            k = (i + 1) % n
+
+            if j % 2 == 0:
+                quads = (((j, i), (j, k), (j + 1, i)), ((j, k), (j + 1, k), (j + 1, i)))
+            else:
+                quads = (((j, i), (j, k), (j + 1, k)), ((j, i), (j + 1, k), (j + 1, i)))
+
+            for tri in quads:
+                out.append(ck.Poly([rings[a][b] for a, b in tri], tones[1], False, True, True, [vc[a][b] for a, b in tri]))
+
+    if top is not None:
+        cap = ck.blend3(tones, 1.0)
+
+        for i in range(n):
+            out.append(ck.Poly([rings[-1][i], rings[-1][(i + 1) % n], top], tones[0], False, True, True, [vc[-1][i], vc[-1][(i + 1) % n], cap]))
 
     return out
 
@@ -78,25 +109,10 @@ def cypress():
 
         rings.append(ring)
 
-    tones = ("cypress", "cypress", "cypress_dk", "cypress_lt")
-
-    for j in range(len(rings) - 1):
-        for i in range(sides):
-            k = (i + 1) % sides
-
-            if j % 2 == 0:
-                tris = ((rings[j][i], rings[j][k], rings[j + 1][i]), (rings[j][k], rings[j + 1][k], rings[j + 1][i]))
-            else:
-                tris = ((rings[j][i], rings[j][k], rings[j + 1][k]), (rings[j][i], rings[j + 1][k], rings[j + 1][i]))
-
-            for t, tri in enumerate(tris):
-                out.append(ck.Poly(list(tri), tones[int(ck.hash01(j, i, t + 3.0) * 4) % 4]))
-
-    tip = Vector((0.0, 0.0, 8.0))
+    out += lattice(rings, ("cypress_lt", "cypress", "cypress_dk"), 5, Vector((0.0, 0.0, 8.0)))
 
     for i in range(sides):
         k = (i + 1) % sides
-        out.append(ck.Poly([rings[-1][i], rings[-1][k], tip], "cypress_lt" if i % 2 else "cypress"))
         out.append(ck.Poly([rings[0][k], rings[0][i], Vector((0.0, 0.0, 0.72))], "cypress_dk"))
 
     return out
@@ -113,12 +129,12 @@ def lemon():
     for k, (at, size) in enumerate(blobs):
         out += clump(at, size, tones, 50 + k, flat=0.75, jitter=0.15)
 
-    for k in range(16):
+    for k in range(9):
         at, size = blobs[k % len(blobs)]
         a = k * 2.4
         e = -0.35 + 0.9 * ck.hash01(k, 6.0)
-        p = (at[0] + math.cos(a) * math.cos(e) * size[0] * 0.98, at[1] + math.sin(a) * math.cos(e) * size[1] * 0.98, at[2] + math.sin(e) * size[2] * 0.9)
-        out += gem(p, 0.12, 0.15, "lemon" if k % 3 else "lemon_dk")
+        p = (at[0] + math.cos(a) * math.cos(e) * size[0] * 1.14, at[1] + math.sin(a) * math.cos(e) * size[1] * 1.14, at[2] + math.sin(e) * size[2] * 1.0)
+        out += ck.blob(p, (0.09, 0.09, 0.11), ("lemon", "lemon", "lemon_dk"), sub=0, jitter=0.03, seed=600 + k, d=0, soft=True)
 
     return out
 
@@ -169,13 +185,13 @@ def shrub():
     out += ck.box(-0.5, -0.5, 0.17, 0.5, 0.5, 0.2, "soil", skip="d")
     tones = ("leaf_lt", "leaf", "leaf_dk")
     out += ck.bar((0, 0, 0.18), (0, 0, 0.5), 0.08, "trunk", sides=4, caps=(False, False), d=2)
-    out += ck.blob((0.0, 0.0, 0.78), (0.56, 0.54, 0.5), tones, sub=1, jitter=0.1, seed=120)
+    out += ck.blob((0.0, 0.0, 0.78), (0.56, 0.54, 0.5), tones, sub=1, jitter=0.1, seed=120, soft=True)
 
     for k in range(6):
         a = k * 1.05 + 0.4
-        out += ck.blob((math.cos(a) * 0.4, math.sin(a) * 0.4, 0.62 + 0.38 * (k % 2)), (0.25, 0.25, 0.22), tones, sub=0, jitter=0.1, seed=121 + k, d=1)
+        out += ck.blob((math.cos(a) * 0.4, math.sin(a) * 0.4, 0.62 + 0.38 * (k % 2)), (0.25, 0.25, 0.22), tones, sub=0, jitter=0.1, seed=121 + k, d=1, soft=True)
 
-    out += ck.blob((0.05, -0.03, 1.15), (0.28, 0.28, 0.2), tones, sub=0, jitter=0.1, seed=130, d=1)
+    out += ck.blob((0.05, -0.03, 1.15), (0.28, 0.28, 0.2), tones, sub=0, jitter=0.1, seed=130, d=1, soft=True)
 
     return out
 
@@ -192,8 +208,8 @@ def bougain():
         bloom = k % 3 != 2
         tones = ("bloom_lt", "bloom", "bloom_dk") if bloom else ("leaf_lt", "leaf", "leaf_dk")
         s = 0.34 + 0.1 * ck.hash01(k, 8.0)
-        out += ck.blob((x, 0.01 * (k % 3), z), (min(s, 0.34 if abs(x) > 1.7 else s), 0.19, s * 0.78), tones, sub=1 if k < 5 else 0, jitter=0.24, seed=140 + k, d=2 if k < 8 else 1)
-        out += ck.blob((x + 0.24 * (-1) ** k, -0.07, z - 0.24), (0.17, 0.11, 0.14), ("leaf_lt", "leaf", "leaf_dk") if bloom else ("bloom_lt", "bloom", "bloom_dk"), sub=0, jitter=0.2, seed=170 + k, d=0)
+        out += ck.blob((x, 0.01 * (k % 3), z), (min(s, 0.34 if abs(x) > 1.7 else s), 0.19, s * 0.78), tones, sub=1 if k < 5 else 0, jitter=0.24, seed=140 + k, d=2 if k < 8 else 1, soft=True)
+        out += ck.blob((x + 0.24 * (-1) ** k, -0.07, z - 0.24), (0.17, 0.11, 0.14), ("leaf_lt", "leaf", "leaf_dk") if bloom else ("bloom_lt", "bloom", "bloom_dk"), sub=0, jitter=0.2, seed=170 + k, d=0, soft=True)
 
     return out
 
@@ -213,10 +229,10 @@ def geranium():
     tones = ("leaf_lt", "leaf", "leaf_dk")
 
     for k, (x, y, z, s) in enumerate(((0.0, 0.0, 0.73, 0.24), (-0.2, 0.08, 0.68, 0.17), (0.2, -0.07, 0.7, 0.18), (0.08, 0.14, 0.78, 0.15), (-0.1, -0.15, 0.74, 0.16))):
-        out += ck.blob((x, y, z), (s, s, s * 0.7), tones, sub=0, jitter=0.2, seed=200 + k, d=2 if k < 3 else 1)
+        out += ck.blob((x, y, z), (s, s, s * 0.7), tones, sub=0, jitter=0.2, seed=200 + k, d=2 if k < 3 else 1, soft=True)
 
     for k, (x, y, z) in enumerate(((-0.2, -0.1, 0.82), (0.02, 0.02, 0.94), (0.21, 0.05, 0.83), (0.09, -0.18, 0.8), (-0.11, 0.15, 0.86))):
-        out += ck.blob((x, y, z), (0.11, 0.11, 0.08), ("red_lt", "red", "red"), sub=0, jitter=0.18, seed=210 + k, d=2)
+        out += ck.blob((x, y, z), (0.11, 0.11, 0.08), ("red_lt", "red", "red"), sub=0, jitter=0.18, seed=210 + k, d=2, soft=True)
 
     return out
 
@@ -225,11 +241,11 @@ def basil():
     out = ck.lathe([(0.2, 0.0, "clay_dk"), (0.25, 0.06, "clay"), (0.34, 0.42, "clay"), (0.355, 0.43, "wall"), (0.365, 0.52, "wall"), (0.3, 0.53, "soil")], 10, smooth=False)
     out.append(ck.Poly([(p[0], p[1], 0.53) for p in ck.ngon(0.3, 10, phase=0.0)], "soil"))
     tones = ("leaf_lt", "leaf", "leaf_dk")
-    out += ck.blob((0.0, 0.0, 0.7), (0.3, 0.3, 0.25), tones, sub=1, jitter=0.17, seed=220, flat=0.8)
+    out += ck.blob((0.0, 0.0, 0.7), (0.3, 0.3, 0.25), tones, sub=1, jitter=0.17, seed=220, flat=0.8, soft=True)
 
     for k in range(6):
         a = k * 1.07
-        out += ck.blob((math.cos(a) * 0.23, math.sin(a) * 0.23, 0.64 + 0.1 * (k % 2)), (0.13, 0.13, 0.11), tones, sub=0, jitter=0.2, seed=221 + k, d=1)
+        out += ck.blob((math.cos(a) * 0.23, math.sin(a) * 0.23, 0.64 + 0.1 * (k % 2)), (0.13, 0.13, 0.11), tones, sub=0, jitter=0.2, seed=221 + k, d=1, soft=True)
 
     return out
 
@@ -243,7 +259,7 @@ def rock():
     out += boulder((-0.68, 0.1, 0.34), (0.52, 0.55, 0.62), 302)
     out += boulder((-0.1, -0.55, 0.15), (0.34, 0.28, 0.3), 303, d=1, sub=0)
     out += boulder((0.92, -0.38, 0.14), (0.24, 0.26, 0.24), 304, d=0, sub=0)
-    out += ck.blob((-0.5, -0.38, 0.04), (0.3, 0.22, 0.14), ("sage_lt", "sage", "sage_dk"), sub=0, seed=305, flat=0.3, d=0)
+    out += ck.blob((-0.5, -0.38, 0.04), (0.3, 0.22, 0.14), ("sage_lt", "sage", "sage_dk"), sub=0, seed=305, flat=0.3, d=0, soft=True)
 
     return out
 
@@ -299,7 +315,7 @@ def outcrop():
         out += boulder((x, y, s * 0.4), (s, s, s * 0.8), 410 + k, d=1, sub=0)
 
     for k, (x, y, z, s) in enumerate(((-0.9, -1.15, 0.12, 0.32), (1.65, -0.15, 0.14, 0.28), (-0.35, -0.6, 1.2, 0.22))):
-        out += ck.blob((x, y, z), (s, s, s * 0.6), ("sage_lt", "sage", "sage_dk"), sub=0, seed=420 + k, d=0)
+        out += ck.blob((x, y, z), (s, s, s * 0.6), ("sage_lt", "sage", "sage_dk"), sub=0, seed=420 + k, d=0, soft=True)
 
     return out
 
@@ -417,37 +433,28 @@ def haystack():
 
         for i in range(n):
             a = math.tau * (i + 0.5 * (j % 2)) / n
-            k = 0.93 + 0.08 * ck.hash01(i, j, 15.0)
-            lift = (ck.hash01(i, j, 16.0) - 0.5) * 0.09 if j else 0.0
+            k = 0.86 + 0.2 * ck.hash01(i, j, 15.0) if j else 0.97 + 0.06 * ck.hash01(i, j, 15.0)
+            lift = (ck.hash01(i, j, 16.0) - 0.5) * 0.16 if j else 0.0
             ring.append(Vector((math.cos(a) * radius * k, math.sin(a) * radius * k, z + lift)))
 
         rings.append(ring)
 
-    out = ck.Part()
-    tones = ("straw", "straw", "straw_dk", "straw_lt")
+    out = lattice(rings, ("straw_lt", "straw", "straw_dk"), 17, Vector((0.04, 0.0, 1.69)))
 
-    for j in range(len(rings) - 1):
-        for i in range(n):
-            k = (i + 1) % n
-
-            if j % 2 == 0:
-                tris = ((rings[j][i], rings[j][k], rings[j + 1][i]), (rings[j][k], rings[j + 1][k], rings[j + 1][i]))
-            else:
-                tris = ((rings[j][i], rings[j][k], rings[j + 1][k]), (rings[j][i], rings[j + 1][k], rings[j + 1][i]))
-
-            for t, tri in enumerate(tris):
-                out.append(ck.Poly(list(tri), tones[int(ck.hash01(j, i, t + 17.0) * 4) % 4]))
-
-    tip = Vector((0.04, 0.0, 1.69))
-
-    for i in range(n):
-        out.append(ck.Poly([rings[-1][i], rings[-1][(i + 1) % n], tip], "straw_lt" if i % 3 else "straw"))
+    if ck.LOD == 0:
+        for t, (a, r0, z0) in enumerate(((0.4, 0.97, 0.0), (2.3, 0.95, 0.0), (4.1, 0.98, 0.0))):
+            c, s = math.cos(a), math.sin(a)
+            base = Vector((c * r0, s * r0, z0 + 0.02))
+            side = Vector((-s, c, 0.0)) * 0.13
+            tip = base + Vector((c * 0.34, s * 0.34, 0.16 if z0 else 0.03))
+            out.append(ck.Poly([base - side, base + side, tip], "straw_lt", False, True, False))
+            out.append(ck.Poly([base + side, base - side, tip], "straw_dk", False, True, False))
 
     return out
 
 
-PLANT = {"reach": 0.9, "ao": 0.45, "grime": 0.1, "grime_h": 0.5, "under": 0.1}
-CANOPY = {"reach": 1.4, "ao": 0.42, "grime": 0.0, "under": 0.12, "speckle": 0.03}
+PLANT = {"reach": 0.9, "ao": 0.6, "grime": 0.1, "grime_h": 0.5, "under": 0.1}
+CANOPY = {"reach": 1.4, "ao": 0.58, "grime": 0.0, "under": 0.12, "speckle": 0.03}
 STONE = {"reach": 0.8, "ao": 0.5, "grime": 0.16, "grime_h": 0.5}
 
 ALL = {

@@ -89,17 +89,47 @@ fn scaled(c: palette.Rgb, k: f32) palette.Rgb {
     };
 }
 
+fn stoneFace(b: *mesh.Builder, p0: Vec3, p1: Vec3, p2: Vec3, mid: Vec3) void {
+    const n = p1.sub(p0).cross(p2.sub(p0)).normalize();
+    const out = p0.add(p1).add(p2).scale(1.0 / 3.0).sub(mid);
+
+    b.tri(p0, p1, p2, n, n, n, out);
+}
+
 fn pebbleModel(base: palette.Rgb) rl.Model {
     var b: mesh.Builder = .{};
 
     for (0..3) |i| {
         const fi: f32 = @floatFromInt(i);
-        const x = @cos(fi * 2.1) * 0.12 * fi;
-        const z = @sin(fi * 2.1) * 0.1 * fi;
-        const s = 0.08 - fi * 0.018;
+        const cx = @cos(fi * 2.1) * 0.13 * fi;
+        const cz = @sin(fi * 2.1) * 0.11 * fi;
+        const s = 0.1 - fi * 0.022;
+        const h = s * (0.5 + hash(@intCast(i), 41, 7) * 0.25);
+        const tint = 0.82 + hash(@intCast(i), 43, 7) * 0.22;
+        const mid: Vec3 = .{ .x = cx, .y = h * 0.3, .z = cz };
+        var low: [4]Vec3 = undefined;
+        var high: [4]Vec3 = undefined;
 
-        b.style = .{ .color = scaled(base, 0.78 + fi * 0.08) };
-        b.box(.{ .x = x, .y = s * 0.35, .z = z }, mesh.Basis.yawed(fi * 1.3), .{ .x = s, .y = s * 0.55, .z = s * 0.8 });
+        for (0..4) |k| {
+            const a = @as(f32, @floatFromInt(k)) * 1.5708 + fi * 1.3 + hash(@intCast(i), @intCast(k), 47) * 0.6;
+            const r = s * (0.85 + hash(@intCast(i), @intCast(k), 49) * 0.4);
+            const t = 0.5 + hash(@intCast(i), @intCast(k), 51) * 0.2;
+
+            low[k] = .{ .x = cx + @cos(a) * r, .y = -0.025, .z = cz + @sin(a) * r * 0.8 };
+            high[k] = .{ .x = cx + @cos(a + 0.2) * r * t, .y = h * (0.55 + hash(@intCast(i), @intCast(k), 53) * 0.3), .z = cz + @sin(a + 0.2) * r * t * 0.8 };
+        }
+
+        const apex: Vec3 = .{ .x = cx + s * 0.12, .y = h, .z = cz - s * 0.08 };
+
+        for (0..4) |k| {
+            const j = (k + 1) % 4;
+
+            b.style = .{ .color = scaled(base, tint * (0.6 + 0.06 * @as(f32, @floatFromInt(k)))) };
+            stoneFace(&b, low[k], low[j], high[j], mid);
+            stoneFace(&b, low[k], high[j], high[k], mid);
+            b.style = .{ .color = scaled(base, tint * (0.92 + 0.05 * @as(f32, @floatFromInt(k % 2)))) };
+            stoneFace(&b, high[k], high[j], apex, mid);
+        }
     }
 
     return rl.LoadModelFromMesh(b.finish());

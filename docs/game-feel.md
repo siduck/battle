@@ -73,7 +73,9 @@ To try values quickly, edit the defaults and rebuild; nothing else needs to chan
 | `bolt` | snipers with `interval >= 0.8` | after each shot the hand works the bolt while `cooldown` runs. |
 | `simple` | anything else | a plain dip. |
 
-Timing comes from the real reload: `feel.State` records `reloading` when a reload starts, so rarity speed-ups stay in sync with the reload sound, which starts on the same frame.
+Timing comes from the real reload: `feel.State` records `reloading` when a reload starts, so rarity speed-ups stay in sync.
+
+Reload sounds follow the same phase. `audio.reloadCues` lists, per kind, the point in the reload (0 to 1) where each sound plays: mag out, mag in and slap for `mag`; mag out, mag in and slide release from empty for `pistol`; one shell per missing round, then the pump, for `shells`; slide in and seat for `rocket`; bolt open and close for `bolt`. If you move a key in a table here, move its cue in `audio.zig` too.
 
 To add a kind, write a table, add it to `Kind`, `kind()` and `sample()`, and give it an anchor in `render.reloadAnchor` (where the item sits on the gun).
 

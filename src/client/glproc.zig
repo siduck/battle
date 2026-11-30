@@ -39,3 +39,21 @@ pub fn texImage3D(target: c_uint, level: c_int, internal: c_int, w: c_int, h: c_
 pub fn generateMipmap(target: c_uint) void {
     proc("glGenerateMipmap", fn (c_uint) callconv(.c) void)(target);
 }
+
+pub fn genSamplers(n: c_int, ids: [*]c_uint) void {
+    proc("glGenSamplers", fn (c_int, [*]c_uint) callconv(.c) void)(n, ids);
+}
+
+pub fn bindSampler(unit: c_uint, id: c_uint) void {
+    proc("glBindSampler", fn (c_uint, c_uint) callconv(.c) void)(unit, id);
+}
+
+pub fn samplerParameteri(id: c_uint, name: c_uint, value: c_int) void {
+    proc("glSamplerParameteri", fn (c_uint, c_uint, c_int) callconv(.c) void)(id, name, value);
+}
+
+pub fn depthRange(near: f32, far: f32) void {
+    if (builtin.abi.isAndroid()) return proc("glDepthRangef", fn (f32, f32) callconv(.c) void)(near, far);
+
+    proc("glDepthRange", fn (f64, f64) callconv(.c) void)(near, far);
+}

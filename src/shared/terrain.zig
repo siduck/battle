@@ -3,8 +3,11 @@ const math = @import("math.zig");
 
 const Vec3 = math.Vec3;
 
-pub var half: f32 = 112;
-pub var play: f32 = 98;
+const fresh_half: f32 = 112;
+const fresh_play: f32 = 98;
+
+pub var half: f32 = fresh_half;
+pub var play: f32 = fresh_play;
 pub const town: f32 = 54;
 pub const road_half: f32 = 7;
 
@@ -126,13 +129,18 @@ pub fn flatness(x: f32, z: f32) f32 {
     return @max(in_town, near_road);
 }
 
-pub var oasis = [2]f32{ -70, 56 };
+const fresh_oasis = [2]f32{ -70, 56 };
+const fresh_town_center = [2]f32{ 4, -8 };
+const fresh_town_half = [2]f32{ 58, 48 };
+const fresh_market = [3]f32{ 30, 6, 13 };
 
-pub var town_center = [2]f32{ 4, -8 };
+pub var oasis = fresh_oasis;
 
-pub var town_half = [2]f32{ 58, 48 };
+pub var town_center = fresh_town_center;
 
-pub var market = [3]f32{ 30, 6, 13 };
+pub var town_half = fresh_town_half;
+
+pub var market = fresh_market;
 
 pub const District = struct {
     name: [:0]const u8,
@@ -149,7 +157,9 @@ pub const districts = [_]District{
     .{ .name = "E", .x = 0, .z = 10, .r = 46 },
 };
 
-pub var runway = [4]f32{ 300, -425, 165, 15 };
+const fresh_runway = [4]f32{ 300, -425, 165, 15 };
+
+pub var runway = fresh_runway;
 
 pub fn pocketMask(x: f32, z: f32) f32 {
     if (current != .desert) return 0;
@@ -207,7 +217,15 @@ fn facilityHeight(x: f32, z: f32) f32 {
 
 pub fn configure() void {
     registry.activate();
+    half = fresh_half;
+    play = fresh_play;
+    facet = fresh_facet;
     car_top = 1e9;
+    runway = fresh_runway;
+    oasis = fresh_oasis;
+    town_center = fresh_town_center;
+    town_half = fresh_town_half;
+    market = fresh_market;
     baked_n = 0;
 
     if (registry.current()) |d| {
@@ -501,7 +519,9 @@ fn valley(x: f32, z: f32) f32 {
     return tr.floor * (1 - base) + rock + ripple - channel;
 }
 
-pub var facet: f32 = 3.5;
+const fresh_facet: f32 = 3.5;
+
+pub var facet: f32 = fresh_facet;
 pub var car_top: f32 = 1e9;
 
 pub fn rawHeight(x: f32, z: f32) f32 {

@@ -188,7 +188,7 @@ def outcrop():
 
 
 def lump(p, r, tones, seed, squash=0.82):
-    return ck.blob(p, (r, r * 0.9, r * squash), tones, sub=0, jitter=0.2, seed=seed, d=9)
+    return ck.blob(p, (r, r * 0.9, r * squash), tones, sub=0, jitter=0.2, seed=seed, d=9, soft=True)
 
 
 def josh_clump(p, k, seed):
@@ -420,7 +420,7 @@ def saguaro():
 ALL = {
     "mesa": (mesa, {"errors": (0.05, 0.3), "reach": 5.0, "ao": 0.45, "grime": 0.1, "grime_h": 3.0, "speckle": 0.02}),
     "outcrop": (outcrop, {"errors": (0.012, 0.05), "patch": 0.12, "patch_scale": 0.8, "sun": 0.14, "grime": 0.18, "grime_h": 1.0}),
-    "joshua": (joshua, {"errors": (0.012, 0.045), "ao": 0.4}),
-    "creosote": (creosote, {"errors": (0.008, 0.03), "ao": 0.35}),
+    "joshua": (joshua, {"errors": (0.012, 0.045), "ao": 0.55}),
+    "creosote": (creosote, {"errors": (0.008, 0.03), "ao": 0.5}),
     "saguaro": (saguaro, {"errors": (0.01, 0.04), "ao": 0.4}),
 }

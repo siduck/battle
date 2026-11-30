@@ -1,7 +1,8 @@
 const std = @import("std");
 
 pub const size: usize = 256;
-pub const layers: usize = 32;
+pub const layers: usize = 37;
+pub const slices: usize = layers;
 
 fn hash(x: u32, y: u32, seed: u32) f32 {
     var h = x *% 374761393 +% y *% 668265263 +% seed *% 2246822519;
@@ -80,21 +81,75 @@ fn detail(u: f32, v: f32, ix: usize, iy: usize) f32 {
     return 0.5 + (fbm(u, v, 3, 4, 11) - 0.5) * 0.7;
 }
 
+fn crackLine(u: f32, v: f32, n: u32, seed: u32, w: f32) f32 {
+    const c = cellular(u, v, n, seed);
+
+    return 1 - soft(0, w, c.d2 - c.d1);
+}
+
+fn streaks(u: f32, v: f32, seed: u32) f32 {
+    const line = noise2(u, v, 24, 1, seed);
+    const reach = fbm(u, v, 2, 2, seed + 1);
+
+    return std.math.clamp((line - 0.45) * 2, 0, 1) * soft(0.45, 0.7, reach);
+}
+
+fn scratches(u: f32, v: f32, seed: u32) f32 {
+    const a = noise2(u * 0.7 + v * 0.3, v, 3, 90, seed);
+    const b = noise2(u, v * 0.8 + u * 0.4, 90, 3, seed + 1);
+
+    const short = soft(0.62, 0.72, noise(u, v, 24, seed + 2));
+
+    return (soft(0.8, 0.9, a) + soft(0.82, 0.92, b)) * short;
+}
+
+fn strands(u: f32, v: f32, ix: usize, iy: usize, seed: u32) f32 {
+    const line = noise2(u + v * 0.3, v, 120, 12, seed);
+    const pick = hash(@intCast(ix / 6), @intCast(iy / 2), seed + 1);
+
+    return if (pick > 0.93) soft(0.6, 0.75, line) else 0;
+}
+
+fn weathered(u: f32, v: f32, ix: usize, iy: usize, seed: u32) f32 {
+    const split = noise2(u, v, 3, 140, seed);
+    const chip = fbm(u, v, 9, 2, seed + 1);
+    var d: f32 = soft(0.78, 0.86, split) * soft(0.55, 0.7, noise(u, v, 6, seed + 2)) * 0.14;
+
+    d += soft(0.7, 0.74, chip) * 0.06;
+    d += streaks(u, v, seed + 3) * 0.06;
+    d += grain(ix, iy, seed + 4) * 0.03;
+
+    return d;
+}
+
+fn fallen(u: f32, v: f32, ix: usize, iy: usize, seed: u32) f32 {
+    const mask = fbm(u, v, 3, 3, seed);
+
+    if (mask < 0.7) return 0;
+
+    const y = v * 14;
+    const row = @floor(y);
+    const fy = y - row;
+    const x = u * 5 + @mod(row, 2) * 0.5;
+    const fx = x - @floor(x);
+    var d: f32 = 0.06 + (hash(@intFromFloat(@mod(@floor(x), 5)), @intFromFloat(row), seed + 1) - 0.5) * 0.06;
+
+    if (fy < 0.12 or fx < 0.05) d += 0.07;
+
+    return d * std.math.clamp((mask - 0.7) * 20, 0, 1) + grain(ix, iy, seed + 2) * 0.01;
+}
+
 fn plaster(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    var g: f32 = 0.5;
+    var g: f32 = 0.5 + (fbm(u, v, 2, 4, 21) - 0.5) * 0.16;
 
-    g += (fbm(u, v, 2, 3, 21) - 0.5) * 0.08;
-    g += (fbm(u, v, 8, 2, 23) - 0.5) * 0.03;
-    g += grain(ix, iy, 25) * 0.025;
+    g += (noise2(u + noise(u, v, 3, 22) * 0.25, v, 6, 3, 23) - 0.5) * 0.08;
+    g += grain(ix, iy, 24) * 0.06 + (noise(u, v, 48, 25) - 0.5) * 0.05;
+    g -= streaks(u, v, 26) * 0.12;
+    g -= crackLine(u, v, 4, 28, 0.015) * soft(0.55, 0.65, fbm(u, v, 3, 2, 29)) * 0.1;
 
-    const wear = fbm(u, v, 6, 3, 27);
+    const patch = cellular(u, v, 3, 30);
 
-    g += soft(0.75, 0.83, wear) * 0.03 - soft(0.72, 0.76, wear) * (1 - soft(0.78, 0.82, wear)) * 0.02;
-
-    const drip = noise(u, 0, 14, 29);
-    const run = noise2(u, v, 3, 2, 31);
-
-    if (drip > 0.8 and run > 0.62) g -= (drip - 0.8) * 0.35 * (run - 0.62) * 4;
+    if (patch.id > 0.8) g += soft(0.42, 0.3, patch.d1) * 0.03;
 
     return g;
 }
@@ -126,11 +181,14 @@ fn metal(u: f32, v: f32, ix: usize, iy: usize) f32 {
     var g: f32 = 0.45 + (fx - 0.5) * 0.06;
 
     if (fx < 0.04) g = 0.58 else if (fx < 0.08) g = 0.33;
-    g += (fbm(u, v, 3, 3, 51) - 0.5) * 0.08 + grain(ix, iy, 53) * 0.015;
+    g += (fbm(u, v, 3, 3, 51) - 0.5) * 0.1 + grain(ix, iy, 53) * 0.04;
+    g += (noise2(u, v, 2, 60, 56) - 0.5) * 0.05;
+    g -= scratches(u, v, 57) * 0.08;
+    g -= streaks(u, v, 58) * 0.12;
 
     const rust = fbm(u, v, 5, 3, 55);
 
-    if (rust > 0.68) g -= (rust - 0.68) * 0.6;
+    if (rust > 0.66) g -= (rust - 0.66) * 0.7;
 
     return g;
 }
@@ -148,15 +206,27 @@ fn wood(u: f32, v: f32, ix: usize, iy: usize) f32 {
     if (fy > 0.9) g = 0.3;
     if (fy < 0.06) g += 0.06;
 
+    g += (noise2(u, v, 2, 90, 68) - 0.5) * 0.08;
+    g -= weathered(u, v, ix, iy, 69);
+
     return g;
 }
 
 fn concrete(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    var g: f32 = 0.5 + (fbm(u, v, 2, 4, 71) - 0.5) * 0.14 + grain(ix, iy, 73) * 0.05;
+    var g: f32 = 0.5 + (fbm(u, v, 2, 4, 71) - 0.5) * 0.16 + grain(ix, iy, 73) * 0.07;
     const x = u * 2 - @floor(u * 2);
-    const y = v * 2 - @floor(v * 2);
+    const y = v * 3 - @floor(v * 3);
 
-    g -= (band(x, 0.012) + band(y, 0.012)) * 0.06;
+    g += (noise(u, v, 32, 74) - 0.5) * 0.06;
+    g -= (band(x, 0.01) * 0.1 + band(y, 0.008) * 0.07);
+    g -= streaks(u, v, 75) * 0.1;
+
+    if (hash(@intCast(ix), @intCast(iy), 76) > 0.975) g -= 0.12;
+
+    const hx = u * 4 - @floor(u * 4) - 0.5;
+    const hy = v * 3 - @floor(v * 3) - 0.5;
+
+    if (hx * hx + hy * hy < 0.0025) g -= 0.15;
 
     return g;
 }
@@ -169,9 +239,14 @@ fn shutter(u: f32, v: f32, ix: usize, iy: usize) f32 {
 }
 
 fn fabric(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    const weave = if ((ix / 2 + iy / 2) % 2 == 0) @as(f32, 0.015) else -0.015;
+    const weave: f32 = if ((ix / 2 + iy / 2) % 2 == 0) 0.035 else -0.035;
+    var g: f32 = 0.52 + weave + (fbm(u, v, 3, 2, 91) - 0.5) * 0.1 + grain(ix, iy, 92) * 0.03;
+    const fold = noise2(u + noise(u, v, 2, 93) * 0.3, v, 6, 2, 94);
 
-    return 0.52 + weave + (fbm(u, v, 3, 2, 91) - 0.5) * 0.08;
+    g += (fold - 0.5) * 0.12;
+    g -= streaks(u, v, 95) * 0.08;
+
+    return g;
 }
 
 fn pane(u: f32, v: f32) f32 {
@@ -346,6 +421,8 @@ fn planks(u: f32, v: f32, ix: usize, iy: usize) f32 {
 
     if (nail) g -= 0.12;
 
+    g -= weathered(v, u, ix, iy, 186);
+
     return g;
 }
 
@@ -375,6 +452,13 @@ fn adobe(u: f32, v: f32, ix: usize, iy: usize) f32 {
 
     if (crack.d2 - crack.d1 < 0.025 and fbm(u, v, 3, 2, 204) > 0.6) g -= 0.07;
 
+    const bump = fbm(u, v, 8, 3, 205);
+    const rough = soft(0.45, 0.68, fbm(u, v, 2, 3, 208));
+
+    g += (bump - fbm(u + 0.01, v + 0.01, 8, 3, 205)) * 0.45 * (0.3 + rough * 0.7);
+    g += strands(u, v, ix, iy, 206) * 0.06;
+    g -= streaks(u, v, 207) * 0.08;
+
     return g;
 }
 
@@ -387,16 +471,19 @@ fn corrugated(u: f32, v: f32, ix: usize, iy: usize) f32 {
 
     const streak = noise2(u, v, 48, 3, 215);
 
-    g -= std.math.clamp(streak - 0.55, 0, 0.3) * 0.35 * (1.1 - v);
+    g -= std.math.clamp(streak - 0.72, 0, 0.3) * 0.18 * (1.1 - v);
 
     const rust = fbm(u, v, 5, 3, 217);
+    const low = 1 - soft(0.0, 0.14, v);
 
-    if (rust > 0.66) g -= (rust - 0.66) * 0.7;
+    if (rust > 0.6) g -= (rust - 0.6) * 0.6 * low;
     if (u < 0.015 or u > 0.995) g -= 0.1;
 
     const fixing = (@abs(v - 0.08) < 0.01 or @abs(v - 0.92) < 0.01) and @mod(u * ribs * 0.5, 1) < 0.08;
 
     if (fixing) g += 0.08;
+
+    if ((@abs(v - 0.08) < 0.03 or @abs(v - 0.92) < 0.03) and @mod(u * ribs * 0.5, 1) < 0.12) g -= rust * 0.06;
 
     return g;
 }
@@ -421,12 +508,15 @@ fn strata(u: f32, v: f32, ix: usize, iy: usize) f32 {
 }
 
 fn snow(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    var g: f32 = 0.5 + (fbm(u, v, 2, 4, 241) - 0.5) * 0.08;
-    const ripple = @sin((v * 9 + fbm(u, v, 3, 3, 243) * 3) * std.math.tau);
+    var g: f32 = 0.5 + (fbm(u, v, 2, 4, 241) - 0.5) * 0.14;
+    const warp = fbm(u, v, 3, 3, 243) * 3;
+    const ripple = @sin((v * 9 + warp) * std.math.tau);
+    const fine = @sin((v * 31 + warp * 2.3 + u * 2) * std.math.tau);
 
-    g += ripple * 0.012 + grain(ix, iy, 245) * 0.02;
+    g += ripple * 0.025 + fine * 0.01 + grain(ix, iy, 245) * 0.03;
+    g += (fbm(u, v, 12, 2, 246) - 0.5) * 0.06;
 
-    if (hash(@intCast(ix), @intCast(iy), 247) > 0.993) g += 0.06;
+    if (hash(@intCast(ix), @intCast(iy), 247) > 0.99) g += 0.09;
 
     return g;
 }
@@ -446,6 +536,8 @@ fn shingle(u: f32, v: f32, ix: usize, iy: usize) f32 {
     g += grain(ix, iy, 255) * 0.07 + (fbm(u, v, 6, 2, 257) - 0.5) * 0.06;
     if (fy < 0.12) g -= (0.12 - fy) * 1.6;
     if (fx < 0.03 and fy > 0.12) g = 0.3;
+
+    g -= streaks(u, v, 258) * 0.1;
 
     return g + wash(u, v, 259);
 }
@@ -601,14 +693,17 @@ fn logs(u: f32, v: f32, ix: usize, iy: usize) f32 {
 }
 
 fn stucco(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    var g: f32 = 0.5 + (fbm(u, v, 2, 3, 361) - 0.5) * 0.08;
-    g += (noise2(u + noise(u, v, 6, 363) * 0.3, v, 4, 26, 365) - 0.5) * 0.03;
-    g += grain(ix, iy, 367) * 0.025 + (noise(u, v, 64, 369) - 0.5) * 0.025;
+    var g: f32 = 0.5 + (fbm(u, v, 2, 3, 361) - 0.5) * 0.12;
+    const rough = soft(0.45, 0.68, fbm(u, v, 2, 3, 362));
+    const bump = fbm(u, v, 8, 3, 363);
+    const lit = bump - fbm(u + 0.01, v + 0.01, 8, 3, 363);
 
-    const drip = noise(u, 0, 18, 371);
-    const run = noise2(u, v, 3, 2, 373);
-
-    if (drip > 0.78 and run > 0.6) g -= (drip - 0.78) * 0.15 * (run - 0.6) * 4;
+    g += (noise2(u + noise(u, v, 2, 364) * 0.3, v, 4, 2, 365) - 0.5) * 0.06;
+    g += ((bump - 0.5) * 0.06 + lit * 0.5) * (0.3 + rough * 0.7);
+    g += grain(ix, iy, 367) * 0.035 + (noise(u, v, 64, 369) - 0.5) * 0.02;
+    g -= fallen(u, v, ix, iy, 376);
+    g -= streaks(u, v, 371) * 0.1;
+    g -= crackLine(u, v, 3, 373, 0.012) * soft(0.6, 0.7, fbm(u, v, 2, 2, 374)) * 0.07;
 
     return g;
 }
@@ -664,9 +759,11 @@ fn endgrain(u: f32, v: f32, ix: usize, iy: usize) f32 {
 }
 
 fn precast(u: f32, v: f32, ix: usize, iy: usize) f32 {
-    var g: f32 = 0.52 + (fbm(u, v, 2, 3, 421) - 0.5) * 0.08 + grain(ix, iy, 423) * 0.035;
+    var g: f32 = 0.52 + (fbm(u, v, 2, 3, 421) - 0.5) * 0.12 + grain(ix, iy, 423) * 0.06;
 
-    g += (noise(u, v, 48, 425) - 0.5) * 0.03;
+    g += (noise(u, v, 48, 425) - 0.5) * 0.05;
+
+    if (hash(@intCast(ix), @intCast(iy), 426) > 0.97) g -= 0.1;
 
     const fy = v * 2 - @floor(v * 2);
     const fx = u - @floor(u);
@@ -685,33 +782,208 @@ fn precast(u: f32, v: f32, ix: usize, iy: usize) f32 {
     return g;
 }
 
+fn blade(c: Cell, extent: f32) f32 {
+    const a = c.id * std.math.tau;
+    const rx = c.cx * @cos(a) - c.cy * @sin(a);
+    const ry = c.cx * @sin(a) + c.cy * @cos(a);
+    const r = @sqrt(rx * rx + ry * ry * 2.6) / extent;
+
+    if (r > 1) return -1;
+
+    return (1 - r) * 0.5 + rx / extent * 0.35 - (1 - soft(0, 0.06, @abs(ry))) * 0.12;
+}
+
+fn leaf(u: f32, v: f32, ix: usize, iy: usize) f32 {
+    const front = cellular(u + 0.37, v + 0.21, 16, 443);
+    const back = cellular(u, v, 11, 441);
+    const near = blade(front, 0.95);
+    const far = blade(back, 1.0);
+    var g: f32 = 0.22;
+
+    if (near >= 0) {
+        g = 0.48 + near * 0.5 + (front.id - 0.5) * 0.16;
+    } else if (far >= 0) {
+        g = 0.36 + far * 0.4 + (back.id - 0.5) * 0.14;
+    }
+
+    return g + (fbm(u, v, 3, 3, 445) - 0.5) * 0.14 + grain(ix, iy, 447) * 0.03;
+}
+
+fn straw(u: f32, v: f32, ix: usize, iy: usize) f32 {
+    const bend = noise(u, v, 4, 451) * 0.06;
+    var g: f32 = 0.5 + (noise2(u + bend, v, 150, 3, 453) - 0.5) * 0.3;
+
+    g += (noise2(u + bend * 2, v, 60, 2, 455) - 0.5) * 0.14;
+    g -= soft(0.75, 0.85, noise2(u * 0.8 + v * 0.6, v, 40, 30, 457)) * 0.1;
+    g += (fbm(u, v, 3, 2, 459) - 0.5) * 0.12 + grain(ix, iy, 461) * 0.05;
+
+    return g;
+}
+
+fn pvcell(u: f32, v: f32, ix: usize, iy: usize) f32 {
+    const x = u * 6;
+    const y = v * 10;
+    const fx = x - @floor(x);
+    const fy = y - @floor(y);
+    const id = hash(@intFromFloat(@floor(x)), @intFromFloat(@floor(y)), 471);
+    var g: f32 = 0.34 + (id - 0.5) * 0.04 + (fx + fy) * 0.03;
+
+    if (@abs(fx - 0.33) < 0.012 or @abs(fx - 0.66) < 0.012) g = 0.62;
+    if (fx < 0.03 or fy < 0.03) g = 0.78;
+
+    return g + grain(ix, iy, 473) * 0.015;
+}
+
+fn netmesh(u: f32, v: f32, ix: usize, iy: usize) f32 {
+    const a = (u + v) * 8;
+    const b = (u - v) * 8;
+    const da = @abs(a - @round(a));
+    const db = @abs(b - @round(b));
+    const cord = @max(1 - soft(0.04, 0.09, da), 1 - soft(0.04, 0.09, db));
+    const knot = (1 - soft(0.06, 0.14, da)) * (1 - soft(0.06, 0.14, db));
+    var g: f32 = 0.3 + cord * 0.35 + knot * 0.15;
+
+    g += (noise2(a, b, 64, 64, 481) - 0.5) * 0.06 * cord + grain(ix, iy, 483) * 0.03;
+
+    return g;
+}
+
+fn spray(c: Cell, extent: f32, seed: u32) f32 {
+    const dx = -c.cx;
+    const dy = -c.cy + 0.3;
+    const r = @sqrt(dx * dx + dy * dy) / extent;
+    const angle = std.math.atan2(dx, @max(dy, 0.001));
+
+    if (r > 1 or dy < 0 or @abs(angle) > 1.15) return -1;
+
+    const id: u32 = @intFromFloat(c.id * 977);
+    const a = angle / std.math.tau + 0.5;
+    const reach = 0.55 + noise2(a, 0, 48, 1, seed + 3 + id % 5) * 0.45;
+
+    if (r > reach) return -1;
+
+    const stroke = noise2(a, r * 0.15, 180, 1, seed + id % 7);
+    const strand = soft(0.5, 0.7, stroke);
+
+    return strand * (0.45 + r / reach * 0.45) - (1 - strand) * 0.2;
+}
+
+fn needle(u: f32, v: f32, ix: usize, iy: usize) f32 {
+    const front = cellular(u + 0.21, v + 0.13, 9, 491);
+    const back = cellular(u, v, 6, 493);
+    const near = spray(front, 0.85, 495);
+    const far = spray(back, 0.95, 497);
+    var g: f32 = 0.3;
+
+    if (near >= 0) {
+        g = 0.3 + near * 0.45 + (front.id - 0.5) * 0.1;
+    } else if (far >= 0) {
+        g = 0.26 + far * 0.36 + (back.id - 0.5) * 0.08;
+    }
+
+    return g + (fbm(u, v, 2, 3, 499) - 0.5) * 0.14 + grain(ix, iy, 501) * 0.03;
+}
+
 const Painter = *const fn (f32, f32, usize, usize) f32;
 
-const painters = [layers]Painter{ detail, plaster, tile, metal, wood, concrete, shutter, fabric, shopglass, winglass, plainglass, woodgrain, endgrain, precast, stone, paintmetal, brick, planks, adobe, corrugated, strata, snow, shingle, canvas, rock, cinder, osb, rustplate, barrel, logs, stucco, flagstone };
+const painters = [layers]Painter{ detail, plaster, tile, metal, wood, concrete, shutter, fabric, shopglass, winglass, plainglass, woodgrain, endgrain, precast, stone, paintmetal, brick, planks, adobe, corrugated, strata, snow, shingle, canvas, rock, cinder, osb, rustplate, barrel, logs, stucco, flagstone, leaf, straw, pvcell, netmesh, needle };
 
-const centred = [layers]bool{ false, false, false, false, false, false, false, false, false, false, false, true, true, true, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true };
+const glass = [_]usize{ 8, 9, 10, 34 };
+
+fn weather(g: f32, mean: f32, u: f32, v: f32, ix: usize, iy: usize, l: usize) f32 {
+    if (l == 0) return g;
+
+    for (glass) |k| {
+        if (k == l) return g;
+    }
+
+    const seed: u32 = @intCast(l * 101);
+    const stain = fbm(u, v, 2, 3, seed) - 0.5;
+    const mottle = fbm(u, v, 7, 2, seed + 7) - 0.5;
+    const speck: f32 = if (hash(@intCast(ix), @intCast(iy), seed + 13) > 0.985) -0.1 else 0;
+
+    const clean: f32 = if (l == 19) 0.35 else 1;
+
+    return mean + (g - mean) * 1.25 + (stain * 0.12 + mottle * 0.06) * clean + grain(ix, iy, seed + 19) * 0.05 + speck;
+}
+
+const centred = [layers]bool{ false, false, false, false, false, false, false, false, false, false, false, true, true, true, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, true, false };
 
 pub fn paint(pixels: []u8) void {
+    @memset(pixels, 128);
+
+    for (0..layers) |l| paintLayer(pixels, l);
+}
+
+pub fn paintLayer(pixels: []u8, l: usize) void {
     const n = size * size;
-    var values: [size * size]f32 = undefined;
+    const step = 8;
+    const p = painters[l];
+    const layer = pixels[slice(l) * n ..][0..n];
+    const values = std.heap.page_allocator.alloc(f32, n) catch return;
 
-    for (painters, 0..) |p, l| {
-        const layer = pixels[l * n ..][0..n];
-        var sum: f32 = 0;
+    defer std.heap.page_allocator.free(values);
 
-        for (0..size) |iy| {
-            for (0..size) |ix| {
-                const u = (@as(f32, @floatFromInt(ix)) + 0.5) / @as(f32, @floatFromInt(size));
-                const v = (@as(f32, @floatFromInt(iy)) + 0.5) / @as(f32, @floatFromInt(size));
-                const g = p(u, v, ix, iy);
+    var mean: f32 = 0;
 
-                values[iy * size + ix] = g;
-                sum += g;
-            }
+    for (0..size / step) |sy| {
+        for (0..size / step) |sx| mean += p(coord(sx * step), coord(sy * step), sx * step, sy * step);
+    }
+
+    mean /= @floatFromInt((size / step) * (size / step));
+
+    var sum: f32 = 0;
+
+    for (0..size) |iy| {
+        for (0..size) |ix| {
+            const u = coord(ix);
+            const v = coord(iy);
+            const g = weather(p(u, v, ix, iy), mean, u, v, ix, iy, l);
+
+            values[iy * size + ix] = g;
+            sum += g;
+        }
+    }
+
+    const shift: f32 = if (centred[l]) 0.5 - sum / @as(f32, @floatFromInt(n)) else 0;
+
+    for (values, 0..) |g, i| layer[i] = @intFromFloat(std.math.clamp(g + shift, 0, 1) * 255);
+}
+
+pub fn key() u64 {
+    var h = std.hash.Wyhash.init(size * 131 + slices * 7 + layers);
+
+    for (0..layers) |l| {
+        for (0..16) |k| {
+            const ix = (k * 97 + l * 13) % size;
+            const iy = (k * 61 + l * 29) % size;
+            const u = coord(ix);
+            const v = coord(iy);
+            const g = weather(painters[l](u, v, ix, iy), 0.5, u, v, ix, iy, l);
+
+            h.update(std.mem.asBytes(&g));
         }
 
-        const shift: f32 = if (centred[l]) 0.5 - sum / @as(f32, @floatFromInt(n)) else 0;
-
-        for (values, 0..) |g, i| layer[i] = @intFromFloat(std.math.clamp(g + shift, 0, 1) * 255);
+        h.update(std.mem.asBytes(&centred[l]));
     }
+
+    return h.final();
+}
+
+pub fn slice(l: usize) usize {
+    return l;
+}
+
+fn code(l: usize) usize {
+    return if (l < 32) l * 2 else (l - 32) * 2 + 1;
+}
+
+pub fn alpha(l: u8) u8 {
+    if (l >= layers) return 255;
+
+    return @intFromFloat(@round(@as(f32, @floatFromInt(code(l))) * 255.0 / 64.0));
+}
+
+fn coord(i: usize) f32 {
+    return (@as(f32, @floatFromInt(i)) + 0.5) / @as(f32, @floatFromInt(size));
 }

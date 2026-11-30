@@ -27,6 +27,7 @@ LAYER = {
     "stucco": 30,
     "flagstone": 31,
     "rubber": 0,
+    "leaf": 32,
 }
 
 TILE = {
@@ -52,6 +53,7 @@ TILE = {
     "stucco": 2.0,
     "flagstone": 2.0,
     "rubber": 0.5,
+    "leaf": 0.8,
 }
 
 ROLE = {}
@@ -66,7 +68,7 @@ assign("stucco", "white", "white_lt", "white_dk", "tan", "tan_dk", "char", "char
 assign("concrete", "conc", "conc_lt", "conc_dk", "footing", "paver", "paver_lt", "paver_dk", "joint", "stone", "stone_dk", "mortar", "char_trim")
 assign("brick", "brick", "brick_lt", "brick_dk", "brick_deep")
 assign("barrel", "tile")
-assign("detail", "tar", "tar_lt", "tar_dk", "black", "sign")
+assign("detail", "tar", "tar_lt", "tar_dk", "black", "sign", "void")
 assign("shingle", "shingle", "shingle_lt")
 assign("metal", "steel_lt", "steel", "steel_dk")
 assign("rustplate", "rust", "rust_dk")
@@ -77,17 +79,22 @@ assign("planks", "ranch_red", "ranch_red_dk")
 assign("woodgrain", "wood", "wood_lt", "wood_dk", "plank", "timber")
 assign("fabric", "awn_rust", "awn_red", "awn_blue", "awn_green")
 assign("canvas", "canvas")
+assign("leaf", "leaf", "leaf_lt", "leaf_dk", "josh", "josh_lt", "josh_dk", "dry")
+assign("detail", "cactus", "cactus_lt", "cactus_dk")
+assign("woodgrain", "bark", "bark_lt", "bark_dk")
 assign("rubber", "rubber", "rubber_lt", "rubber_dk", "dust_rubber")
 assign("strata", "rock", "rock_lt", "rock_dk", "rock_deep", "rock_band", "rock_sand", "rock_cap")
 assign("glass", "glass", "glass_lt", "glass_sky")
 
-SKIP = {"cactus", "cactus_lt", "cactus_dk", "leaf", "leaf_lt", "leaf_dk", "josh", "josh_lt", "josh_dk", "dry", "bark", "bark_lt", "bark_dk", "bloom", "void", "lamp_glass", "lens_red", "lens_amber", "lens_green"}
+SKIP = {"bloom", "lamp_glass", "lens_red", "lens_amber", "lens_green"}
 
 MODEL = {
     "jersey": {"conc": "precast", "conc_lt": "precast", "conc_dk": "precast"},
+    "line": {"off_white": "detail"},
+    "start": {"off_white": "detail", "black": "detail"},
 }
 
-OFF = {"joshua", "creosote", "saguaro", "line", "start"}
+OFF = set()
 
 
 def role_of(model, name):

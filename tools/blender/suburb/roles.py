@@ -12,7 +12,7 @@ DEFAULT = {
     "firewood": 4,
     "fence": 4,
     "shed": 4,
-    "toolshed": 4,
+    "toolshed": 19,
     "ramen": 4,
     "compost": 4,
     "bed": 4,
@@ -23,13 +23,17 @@ DEFAULT = {
     "shutter": 6,
 }
 PROPS = ["ac", "crate", "bikerack", "blockwall", "mirror", "awning", "planter", "rock", "guardrail", "meter", "noren", "lantern", "drum", "potted", "ramen", "postbox", "shutter", "board", "stonefence", "bin", "lamp", "cone", "signal", "pole", "vending", "kanji", "bench", "wheelie", "shed", "toolshed", "fence", "laundry", "bed", "greenhouse", "grill", "barrow", "firewood", "compost", "olive"]
-LEAF = 26
+LEAF = 32
+TREES = {"cherry": 2.4, "tree": 3.4, "maple": 2.6, "bush": -1.0}
+CANOPY = {"olive": 1.2, "potted": 0.7}
+_leaves = set()
 PLANTS = {"potted", "planter", "bed", "greenhouse", "olive"}
-TILE = {0: 1.2, 4: 0.9, 5: 1.6, 6: 2.4, 7: 0.6, 10: 1.1, 14: 1.0, 15: 1.0, 24: 4.0, LEAF: 0.8}
+TILE = {11: 1.2, 0: 1.2, 4: 0.9, 5: 1.6, 6: 2.4, 7: 0.6, 10: 1.1, 14: 1.0, 15: 1.0, 24: 4.0, LEAF: 0.8}
 TOPS = np.array([0.48, 0.55, 0.32])
 UNDERS = np.array([0.27, 0.40, 0.31])
 MIDS = np.array([0.38, 0.50, 0.27])
 STONE_BASE = np.array([0.42, 0.39, 0.34])
+ZINC = np.array([0.95, 0.99, 1.04])
 MOSS = np.array([0.40, 0.43, 0.31])
 
 
@@ -46,7 +50,34 @@ def leafy(name, rgb):
     return g > r * 1.03 and g > b * 1.08 and (hi - lo) / max(hi, 1e-4) > floor
 
 
+SMALL_LEAF = {"potted": 0.4, "olive": 0.45, "bed": 0.35, "planter": 0.35, "greenhouse": 0.35, "bush": 0.45}
+
+
+def tile(name, layer, base):
+    if layer == LEAF and name in SMALL_LEAF:
+        return SMALL_LEAF[name]
+
+    if name == "toolshed" and layer == 19:
+        return 3.0
+
+    return base
+
+
+def _key(rgb, normal):
+    return tuple(np.round(np.asarray(rgb, np.float64), 3)) + tuple(np.round(np.asarray(normal, np.float64), 3))
+
+
 def classify(name, rgb, normal, centre):
+    if name in TREES:
+        r, g, b = rgb
+        hi = max(r, g, b)
+        axis = (float(centre[0]) ** 2 + float(centre[2]) ** 2) ** 0.5
+
+        if centre[1] < TREES[name] and axis < 0.6 and r > b * 1.1 and hi < 0.5:
+            return 11
+
+        return LEAF
+
     base = DEFAULT.get(name, 15)
     r, g, b = rgb
     hi = max(r, g, b)
@@ -56,7 +87,9 @@ def classify(name, rgb, normal, centre):
     if hi < 0.12:
         return 0
 
-    if leafy(name, rgb):
+    if leafy(name, rgb) or (name in CANOPY and centre[1] > CANOPY[name] and sat < 0.2 and hi > 0.12):
+        _leaves.add(_key(rgb, normal))
+
         return LEAF
 
     if name in STONE:
@@ -75,7 +108,12 @@ def classify(name, rgb, normal, centre):
 
 
 def recolour(name, rgb, layer, normal):
-    if layer == LEAF:
+    if name == "toolshed":
+        lum = rgb.mean(1, keepdims=True)
+
+        return np.minimum(lum, 0.92) * ZINC[None, :] * 0.72
+
+    if layer == LEAF and _key(rgb.mean(0), normal) in _leaves:
         lum = float(rgb.mean())
         up = 0.5 + 0.5 * float(normal[1])
         hue = np.where(up > 0.5, MIDS + (TOPS - MIDS) * (up - 0.5) * 2, UNDERS + (MIDS - UNDERS) * up * 2)

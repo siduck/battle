@@ -831,7 +831,7 @@ def skis():
 def flame(x, y, z, r, h, col, seed):
     n = (6, 5, 4)[ak.LOD]
     rings = [ring(r * 0.6, r * 0.6, z, n, seed, 0.1, x, y), ring(r, r, z + h * 0.24, n, seed + 1, 0.2, x, y, 0.4), ring(r * 0.52, r * 0.52, z + h * 0.58, n, seed + 2, 0.22, x + r * 0.25, y, 0.8)]
-    part = loft(rings, [col, col], apex=(x - r * 0.15, y - r * 0.1, z + h), top=col, cast=False)
+    part = loft(rings, [col[0], col[1]], apex=(x - r * 0.15, y - r * 0.1, z + h), top=col[2], cast=False)
 
     for f in part:
         f.ao = False
@@ -862,9 +862,9 @@ def firepit():
     for i, a in enumerate((0.3, 1.9, 3.6, 5.0)):
         out.append(log((math.cos(a) * 0.46, math.sin(a) * 0.46, 0.12), (math.cos(a) * -0.04, math.sin(a) * -0.04, 0.38), 0.06, "wood_k", "end_d", sides=5))
 
-    out.append(flame(-0.04, -0.03, 0.18, 0.15, 0.88, "flame", 4))
-    out.append(flame(0.09, 0.03, 0.18, 0.11, 0.6, "flame_h", 9))
-    out.append(flame(-0.1, 0.09, 0.16, 0.09, 0.44, "orange", 14))
+    out.append(flame(-0.04, -0.03, 0.18, 0.15, 0.88, ("orange", "flame", "flame_h"), 4))
+    out.append(flame(0.09, 0.03, 0.18, 0.11, 0.6, ("flame", "flame_h", "lamp"), 9))
+    out.append(flame(-0.1, 0.09, 0.16, 0.09, 0.44, ("orange_d", "orange", "flame"), 14))
 
     return out
 

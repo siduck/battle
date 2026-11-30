@@ -8,20 +8,26 @@ const game_mod = @import("game.zig");
 const audio = @import("audio.zig");
 const theme = @import("theme.zig");
 const backdrop = @import("backdrop.zig");
+const menustage = @import("menustage.zig");
+const leaderboard_data = @import("leaderboard.zig");
 const menu_mod = @import("menu.zig");
 const app = @import("main.zig");
 const profile = @import("profile.zig");
 const profileview = @import("profileview.zig");
 const leaderboardview = @import("leaderboardview.zig");
+const loadout_mod = @import("loadout.zig");
+const icons_mod = @import("icons.zig");
+const soldier = @import("soldier.zig");
+const settings = @import("settings.zig");
 
 const Map = shared.terrain.Map;
 const net_shared = shared.net;
 const View = theme.View;
 const tones = theme.tones;
 
-const Screen = enum { home, difficulty, name, online, join, connecting, code, profile, leaderboard };
+const Screen = enum { home, difficulty, name, online, join, connecting, code, profile, leaderboard, loadout };
 
-const Home = enum { play, online, settings, profile, leaderboard, exit };
+const Home = enum { play, online, settings, profile, leaderboard, exit, loadout };
 
 const Option = struct {
     name: [:0]const u8,
@@ -43,8 +49,8 @@ const difficulty_options = [_]Option{
 };
 
 const online_options = [_]Option{
-    .{ .name = "CREATE ROOM", .note = "Pick a map, share the code", .tint = theme.coral, .edge = theme.rust, .art = .{ .icon = .flag } },
-    .{ .name = "JOIN ROOM", .note = "Type a friend's 3 digit code", .tint = theme.teal, .edge = theme.deep, .art = .{ .icon = .join } },
+    .{ .name = "CREATE ROOM", .note = "Pick a map, share the code", .tint = theme.teal, .edge = theme.deep, .art = .{ .icon = .flag } },
+    .{ .name = "JOIN ROOM", .note = "Type a friend's 3 digit code", .tint = theme.cream, .edge = theme.raised, .art = .{ .icon = .join } },
 };
 
 const keypad = [_][:0]const u8{ "1", "2", "3", "4", "5", "6", "7", "8", "9", "DEL", "0", "JOIN" };
@@ -307,163 +313,279 @@ fn reasonText(r: shared.net.Reason) [:0]const u8 {
 }
 
 fn footer(v: View, keys: []const theme.Hint, pad: []const theme.Hint) void {
-    if (!v.keyed()) return;
-
-    const items = if (theme.pad_live) pad else keys;
-    const size = 19 * v.u;
-
-    theme.hints(items, v.cx() - theme.hintsWidth(items, size) / 2, v.bottom - 16 * v.u, size, theme.reveal(4).a);
+    theme.footer(v, keys, pad);
 }
 
 fn bodyTop(v: View) f32 {
-    return v.top + theme.headerHeight(v) + 22 * v.u;
+    return theme.bodyTop(v);
 }
 
 fn bodyBottom(v: View) f32 {
-    return v.bottom - (if (v.keyed()) 52 * v.u else 0);
+    return theme.bodyBottom(v);
 }
 
 fn wide(key: u32, r: rl.Rectangle, tone: theme.Tone, focused: bool, e: theme.Reveal, icon: theme.Icon, title: [:0]const u8, sub: [:0]const u8, title_size: f32) theme.Hit {
-    const u = theme.view().u;
-    const b = theme.button(key, r, 26 * u, tone, focused, e);
-    const f = b.face;
-    const mid = f.y + f.height / 2;
-    const disc = @min(f.height * 0.62, 86 * u);
-    const ix = f.x + 24 * u + disc / 2;
-    const tx = f.x + 24 * u + disc + 24 * u;
-    const room = f.x + f.width - tx - 18 * u;
-
-    theme.dot(ix, mid, disc / 2, theme.fade(tone.edge, e.a * 0.55));
-    theme.icon(icon, ix, mid, disc * 0.66, theme.fade(tone.ink, e.a));
-
-    if (sub.len == 0) {
-        theme.write(theme.heavy, title, tx, mid, theme.fit(theme.heavy, title, title_size, room), theme.fade(tone.ink, e.a));
-    } else {
-        const small = @min(30 * u, title_size * 0.6);
-
-        theme.write(theme.heavy, title, tx, mid - small * 0.55, theme.fit(theme.heavy, title, title_size, room), theme.fade(tone.ink, e.a));
-        theme.write(theme.body, sub, tx, mid + title_size * 0.4, theme.fit(theme.body, sub, small, room), theme.fade(tone.ink, e.a * 0.86));
-    }
-
-    return b;
+    return theme.action(key, r, tone, focused, e, icon, title, sub, title_size);
 }
 
 fn plain(key: u32, r: rl.Rectangle, tone: theme.Tone, focused: bool, e: theme.Reveal, title: [:0]const u8, size: f32) theme.Hit {
-    const b = theme.button(key, r, 20 * theme.view().u, tone, focused, e);
+    const v = theme.view();
+    const b = theme.button(key, r, v.sp(16), tone, focused, e);
     const f = b.face;
 
-    theme.center(theme.heavy, title, f.x + f.width / 2, f.y + f.height / 2, theme.fit(theme.heavy, title, size, f.width - 20 * theme.view().u), theme.fade(tone.ink, e.a));
+    theme.center(theme.heavy, title, f.x + f.width / 2, f.y + f.height / 2, theme.fit(theme.heavy, title, size, f.width - v.sp(24)), theme.fade(tone.ink, e.a));
 
     return b;
 }
 
-fn home(v: View, sel: *usize) ?Home {
-    const u = v.u;
-    const exits = !builtin.abi.isAndroid();
-    const play_h = v.tap(128);
-    const online_h = v.tap(100);
-    const row_h = v.tap(76);
-    const gap = 22 * u;
-    const hint_h: f32 = if (v.keyed()) 56 * u else 0;
-    const buttons = play_h + online_h + row_h + gap * 2 + 12 * u;
-    const space = 52 * u;
-    const room = v.height() - hint_h - buttons - space - 8 * u;
-    var title_w = @min(590 * u, v.width() * 0.46);
+const home_order = [_]Home{ .profile, .leaderboard, .settings, .loadout, .online, .play, .exit };
 
-    title_w = @min(title_w, title_w * room / theme.lockupHeight(title_w));
+fn homeStep(sel: usize, by: i32) usize {
+    var order: [home_order.len]Home = undefined;
+    var n: usize = 0;
+    var at: usize = 0;
 
-    const title_h = theme.lockupHeight(title_w);
-    const total = title_h + space + buttons;
-    const top = v.top + @max(0, (v.height() - hint_h - total) * 0.46);
-    const x = v.left + 12 * u;
-    const bw = @min(500 * u, v.width() * 0.46);
-    var chosen: ?Home = null;
+    for (home_order) |h| {
+        if (h == .exit and builtin.abi.isAndroid()) continue;
 
-    rl.DrawRectangleGradientH(0, 0, @intFromFloat(v.w * 0.62), @intFromFloat(v.h), theme.fade(theme.night, 0.36), theme.fade(theme.night, 0));
-    theme.lockup(x, top, title_w, theme.reveal(0), theme.reveal(1.2));
+        if (@backingInt(h) == sel) at = n;
 
-    var y = top + title_h + space;
-    const play = wide(theme.tag("home", 0), .{ .x = x, .y = y, .width = bw, .height = play_h }, tones.coral_tone, sel.* == 0, theme.reveal(3), .play, "PLAY", "Offline against bots", 70 * u);
-
-    y += play_h + gap + 6 * u;
-
-    const online = wide(theme.tag("home", 1), .{ .x = x, .y = y, .width = bw, .height = online_h }, tones.teal_tone, sel.* == 1, theme.reveal(4), .signal, "ONLINE", "Rooms with friends", 50 * u);
-
-    y += online_h + gap + 6 * u;
-
-    const half = if (exits) (bw - 18 * u) / 2 else bw;
-    const gear = wide(theme.tag("home", 2), .{ .x = x, .y = y, .width = half, .height = row_h }, tones.navy_tone, sel.* == 2, theme.reveal(5), .gear, "SETTINGS", "", 36 * u);
-
-    if (play.hot) sel.* = 0;
-    if (online.hot) sel.* = 1;
-    if (gear.hot) sel.* = 2;
-    if (play.click) chosen = .play;
-    if (online.click) chosen = .online;
-    if (gear.click) chosen = .settings;
-
-    if (exits) {
-        const leave = wide(theme.tag("home", 3), .{ .x = x + half + 18 * u, .y = y, .width = half, .height = row_h }, tones.navy_tone, sel.* == 5, theme.reveal(5.6), .exit, "EXIT", "", 36 * u);
-
-        if (leave.hot) sel.* = 5;
-        if (leave.click) chosen = .exit;
+        order[n] = h;
+        n += 1;
     }
 
-    const who = account(v, sel.* == 3);
-
-    if (who.hot) sel.* = 3;
-    if (who.click) chosen = .profile;
-
-    const best = ranking(v, sel.* == 4);
-
-    if (best.hot) sel.* = 4;
-    if (best.click) chosen = .leaderboard;
-
-    if (v.keyed()) {
-        const items: []const theme.Hint = if (theme.pad_live) &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "Y", .label = "Settings" } } else &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "TAB", .label = "Settings" } };
-
-        theme.hints(items, x, v.bottom - 16 * u, 19 * u, theme.reveal(6).a);
-    }
-
-    place(v);
-
-    return chosen;
+    return @backingInt(order[@intCast(@mod(@as(i32, @intCast(at)) + by, @as(i32, @intCast(n))))]);
 }
+
+const ghost_tone: theme.Tone = .{ .face = theme.fade(theme.night, 0), .edge = theme.night, .ink = theme.cream, .ring = theme.sun };
+
+const Picker = struct {
+    sel: *usize,
+    chosen: ?Home = null,
+
+    fn take(p: *Picker, which: Home, hit: theme.Hit) void {
+        if (hit.hot) p.sel.* = @backingInt(which);
+
+        if (hit.click) p.chosen = which;
+    }
+
+    fn on(p: Picker, which: Home) bool {
+        return p.sel.* == @backingInt(which);
+    }
+};
 
 var who_buf: [40]u8 = undefined;
 
-fn account(v: View, focused: bool) theme.Hit {
-    const u = v.u;
-    const h = v.tap(76);
-    const w = @min(380 * u, v.width() * 0.4);
+const Who = struct {
+    name: [:0]const u8,
+    level: ?u32 = null,
+    frac: f32 = 0,
+    note: [:0]const u8 = "",
+};
+
+fn who() Who {
     const c = &profile.card;
+    const name = std.fmt.bufPrintSentinel(&who_buf, "{s}", .{net.nameText()}, 0) catch "";
+
+    if (!profile.signedIn()) return .{ .name = name, .note = "Log in for stats" };
+
     const known = profile.state == .ready and std.ascii.eqlIgnoreCase(net_shared.nameSlice(&c.name), net.nameText());
-    const sub: [:0]const u8 = if (!profile.signedIn()) "Log in for stats" else if (known) std.fmt.bufPrintSentinel(&who_buf, "{s}   LV {d}", .{ net.nameText(), shared.profile.progress(c.totals.xp()).level }, 0) catch "" else std.fmt.bufPrintSentinel(&who_buf, "{s}", .{net.nameText()}, 0) catch "";
 
-    return wide(theme.tag("home", 4), .{ .x = v.right - w, .y = v.top, .width = w, .height = h }, tones.navy_tone, focused, theme.reveal(5.3), .rank, "PROFILE", sub, 36 * u);
+    if (!known) return .{ .name = name, .note = "Open profile for stats" };
+
+    const prog = shared.profile.progress(c.totals.xp());
+
+    return .{ .name = name, .level = prog.level, .frac = prog.fraction() };
 }
 
-fn ranking(v: View, focused: bool) theme.Hit {
-    const u = v.u;
-    const h = v.tap(76);
-    const w = @min(380 * u, v.width() * 0.4);
+fn hexInk(height: f32) [2]f32 {
+    const size = @round(height / 0.94);
 
-    return wide(theme.tag("home", 6), .{ .x = v.right - w, .y = v.top + h + 14 * u, .width = w, .height = h }, tones.navy_tone, focused, theme.reveal(5.5), .trophy, "LEADERBOARD", "Top 50 players", 36 * u);
+    return .{ size, @round(size * 0.86) };
 }
 
-fn place(v: View) void {
-    const label = backdrop.name();
-    const u = v.u;
-    const e = theme.reveal(7);
-    const size = 28 * u;
-    const h = 56 * u;
-    const w = theme.measure(theme.body, label, size) + 80 * u;
-    const r: rl.Rectangle = .{ .x = v.right - w, .y = v.bottom - h + e.dy, .width = w, .height = h };
+fn emblem(cx: f32, cy: f32, height: f32, level: ?u32, a: f32) void {
+    const size = hexInk(height)[0];
 
-    if (label.len == 0) return;
+    if (level) |l| {
+        profileview.levelChip(cx, cy, size, l, false, a);
+    } else {
+        theme.icon(.hexagon, cx, cy, size, theme.fade(theme.slate, a));
+        theme.icon(.rank, cx, cy, @round(size * 0.46), theme.fade(theme.cream, 0.85 * a));
+    }
+}
 
-    theme.round(r, h / 2, theme.fade(theme.navy, 0.92 * e.a));
-    theme.icon(.pin, r.x + 34 * u, r.y + h / 2, 34 * u, theme.fade(theme.coral, e.a));
-    theme.write(theme.body, label, r.x + 58 * u, r.y + h / 2, size, theme.fade(theme.cream, e.a));
+fn playerChip(v: View, r: rl.Rectangle, focused: bool, e: theme.Reveal) theme.Hit {
+    const b = theme.button(theme.tag("home", 4), r, v.sp(12), ghost_tone, focused, e);
+    const f = b.face;
+    const pad = v.sp(8);
+    const hex = f.height - pad * 2;
+    const ink = hexInk(hex);
+    const mid = f.y + f.height / 2;
+    const tx = f.x + pad + ink[1] + v.sp(12);
+    const room = f.x + f.width - pad - tx;
+    const w = who();
+    const name_size = theme.fit(theme.heavy, w.name, v.fs(28), room);
+
+    emblem(f.x + pad + ink[1] / 2, mid, hex, w.level, e.a);
+
+    if (w.level != null) {
+        const cap = theme.capHeight(theme.heavy, name_size);
+        const bar_h = v.sp(8);
+        const top = @round(mid - (cap + v.sp(8) + bar_h) / 2);
+        const bar: rl.Rectangle = .{ .x = tx, .y = top + cap + v.sp(8), .width = room, .height = bar_h };
+
+        theme.write(theme.heavy, w.name, tx, top + cap / 2, name_size, theme.fade(theme.cream, e.a));
+        theme.round(bar, bar_h / 2, theme.fade(theme.cream, 0.16 * e.a));
+        theme.round(.{ .x = bar.x, .y = bar.y, .width = @round(@max(bar_h, room * w.frac)), .height = bar_h }, bar_h / 2, theme.fade(theme.sun, e.a));
+    } else {
+        const note_size = v.fs(20);
+        const at = theme.lines(mid, name_size, note_size, v.sp(8));
+
+        theme.write(theme.heavy, w.name, tx, at.title, name_size, theme.fade(theme.cream, e.a));
+        theme.write(theme.body, w.note, tx, at.sub, note_size, theme.fade(theme.sun, e.a));
+    }
+
+    return b;
+}
+
+fn navIcon(v: View) f32 {
+    return v.up(theme.capHeight(theme.heavy, v.fs(30)) * 1.5);
+}
+
+fn navEntry(v: View, p: *Picker, which: Home, icon: theme.Icon, title: [:0]const u8, r: rl.Rectangle, e: theme.Reveal) void {
+    const focused = p.on(which);
+    const hit = theme.press(theme.tag("nav", @backingInt(which)), r);
+    const hot = theme.pointer.over(r) and theme.pointer.moved;
+    const mid = r.y + e.dy + r.height / 2;
+    const size = v.fs(30);
+    const icon_s = navIcon(v);
+    const ink = if (focused) theme.cream else theme.fade(theme.cream, 0.6);
+    const bar_h = icon_s + v.sp(8);
+
+    if (focused) theme.round(.{ .x = r.x - v.sp(16), .y = @round(mid - bar_h / 2), .width = v.sp(4), .height = bar_h }, v.sp(4) / 2, theme.fade(theme.teal, e.a));
+
+    theme.icon(icon, r.x + icon_s / 2, mid, icon_s, theme.fade(if (focused) theme.teal else ink, e.a));
+    theme.write(theme.heavy, title, r.x + icon_s + v.sp(16), mid, size, theme.fade(ink, e.a));
+
+    if (hot) p.sel.* = @backingInt(which);
+
+    if (hit) p.chosen = which;
+}
+
+fn nameTag(v: View, at: rl.Vector2, a: f32) void {
+    const w = who();
+    const size = v.fs(22);
+    const h = v.sp(32);
+    const hex = h - v.sp(8);
+    const ink = hexInk(hex);
+    const tw = @round(theme.measure(theme.heavy, w.name, size));
+    const width = v.sp(4) + ink[1] + v.sp(8) + tw + v.sp(12);
+    const r: rl.Rectangle = .{ .x = @round(at.x - width / 2), .y = @round(at.y - h), .width = width, .height = h };
+
+    theme.round(r, h / 2, theme.fade(theme.night, 0.72 * a));
+    emblem(r.x + v.sp(4) + ink[1] / 2, r.y + h / 2, hex, w.level, a);
+    theme.write(theme.heavy, w.name, r.x + v.sp(4) + ink[1] + v.sp(8), r.y + h / 2, size, theme.fade(theme.cream, a));
+}
+
+const chip_tone: theme.Tone = .{ .face = theme.fade(theme.night, 0.72), .edge = theme.night, .ink = theme.cream, .ring = theme.sun };
+
+fn loadoutChip(v: View, p: *Picker, r: rl.Rectangle, e: theme.Reveal) void {
+    const b = theme.button(theme.tag("home", 5), r, v.sp(12), chip_tone, p.on(.loadout), e);
+    const f = b.face;
+    const mid = f.y + f.height / 2;
+    const icon = v.up(f.height * 0.5);
+    const chevron = v.up(f.height * 0.4);
+    const ix = f.x + v.sp(16);
+    const label_size = v.fs(18);
+    const name = menustage.weaponName();
+    const tx = ix + icon + v.sp(12);
+    const right = f.x + f.width - v.sp(16);
+    const label_x = right - chevron - v.sp(8);
+    const name_size = theme.fit(theme.heavy, name, v.fs(26), label_x - theme.measure(theme.body, "PRIMARY", label_size) - v.sp(12) - tx);
+
+    theme.icon(.blaster, ix + icon / 2, mid, icon, theme.fade(theme.cream, e.a));
+    theme.write(theme.heavy, name, tx, mid, name_size, theme.fade(theme.cream, e.a));
+    theme.writeRight(theme.body, "PRIMARY", label_x, mid, label_size, theme.fade(theme.cream, 0.6 * e.a));
+    theme.icon(.chevron, right - chevron / 2, mid, chevron, theme.fade(theme.cream, 0.6 * e.a));
+    p.take(.loadout, b);
+}
+
+fn home(v: View, sel: *usize) ?Home {
+    var p: Picker = .{ .sel = sel };
+    const chip_h = v.up(@max(v.sp(56), v.tap(48)));
+    const pad = v.sp(12);
+    const bar_h = chip_h + pad * 2;
+    const be = theme.reveal(0);
+
+    rl.DrawRectangle(0, 0, @intFromFloat(v.w), @intFromFloat(bar_h), theme.fade(theme.night, 0.9 * be.a));
+
+    const chip = playerChip(v, .{ .x = v.left - v.sp(8), .y = pad, .width = v.sp(320), .height = chip_h }, false, theme.reveal(0.5));
+
+    if (chip.click) p.chosen = .profile;
+
+    var right = v.right + @floor((chip_h - @round(chip_h * 0.5)) / 2);
+
+    if (!builtin.abi.isAndroid()) {
+        const r: rl.Rectangle = .{ .x = right - chip_h, .y = pad, .width = chip_h, .height = chip_h };
+
+        p.take(.exit, theme.iconButton(theme.tag("home", 3), r, ghost_tone, p.on(.exit), theme.reveal(1), .exit));
+        right = r.x;
+    }
+
+    const gear: rl.Rectangle = .{ .x = right - chip_h, .y = pad, .width = chip_h, .height = chip_h };
+
+    if (theme.iconButton(theme.tag("home", 2), gear, ghost_tone, false, theme.reveal(1), .gear).click) p.chosen = .settings;
+
+    const col_w = v.sp(288);
+    const logo_y = bar_h + v.sp(32);
+
+    theme.lockup(v.left, logo_y, col_w, theme.reveal(0.5), theme.reveal(1));
+
+    const row_h = v.up(@max(v.sp(56), v.tap(48)));
+    var y = logo_y + theme.lockupHeight(col_w) + v.sp(24) - @round((row_h - navIcon(v)) / 2);
+
+    for ([_]Home{ .profile, .leaderboard, .settings }, [_]theme.Icon{ .rank, .trophy, .gear }, [_][:0]const u8{ "PROFILE", "LEADERBOARD", "SETTINGS" }, 0..) |which, icon, title, i| {
+        navEntry(v, &p, which, icon, title, .{ .x = v.left, .y = y, .width = col_w, .height = row_h }, theme.reveal(1.5 + @as(f32, @floatFromInt(i)) * 0.5));
+        y += row_h;
+    }
+
+    const cw = @min(v.sp(384), v.up(v.width() * 0.32));
+    const x = v.right - cw;
+    const play_h = v.up(v.tap(96));
+    const online_h = v.up(v.tap(64));
+    const loadout_h = v.up(v.tap(48));
+    const mode_size = v.fs(20);
+    const mode_cap = theme.capHeight(theme.body, mode_size);
+    const play_y = v.bottom - play_h;
+    const mode_cy = play_y - v.sp(12) - mode_cap / 2;
+    const online_y = play_y - v.sp(12) - mode_cap - v.sp(24) - online_h;
+    const loadout_y = online_y - v.sp(12) - loadout_h;
+    const pe = theme.reveal(3);
+
+    loadoutChip(v, &p, .{ .x = x, .y = loadout_y, .width = cw, .height = loadout_h }, theme.reveal(2.5));
+    p.take(.online, theme.action(theme.tag("home", 1), .{ .x = x, .y = online_y, .width = cw, .height = online_h }, tones.navy_tone, p.on(.online), theme.reveal(2.8), .signal, "ONLINE", "", v.fs(30)));
+    theme.write(theme.body, "OFFLINE VS BOTS", x, mode_cy + pe.dy, mode_size, theme.fade(theme.cream, 0.7 * pe.a));
+    p.take(.play, theme.action(theme.tag("home", 0), .{ .x = x, .y = play_y, .width = cw, .height = play_h }, tones.coral_tone, p.on(.play), pe, .play, "PLAY", "", v.fs(60)));
+
+    const free_l = v.left + col_w;
+    const free_r = x;
+
+    menustage.x_frac = ((free_l + free_r) / 2) / v.w;
+    menustage.bottom_px = v.sp(48);
+    menustage.top_px = v.h - menustage.bottom_px - @round(v.h * 0.76);
+
+    if (menustage.head) |at| {
+        if (at.y > bar_h + v.sp(32)) nameTag(v, .{ .x = at.x, .y = at.y }, theme.reveal(2).a);
+    }
+
+    if (v.keyed()) {
+        const items: []const theme.Hint = if (theme.pad_live) &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "Y", .label = "Settings" } } else &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "L", .label = "Loadout" }, .{ .key = "TAB", .label = "Settings" } };
+
+        theme.hints(items, v.left, v.bottom - theme.hintHeight(v) / 2, 0, theme.reveal(6).a);
+    }
+
+    return p.chosen;
 }
 
 fn art(a: Art, cx: f32, cy: f32, s: f32, ink: rl.Color, off: rl.Color) void {
@@ -484,23 +606,27 @@ fn art(a: Art, cx: f32, cy: f32, s: f32, ink: rl.Color, off: rl.Color) void {
 }
 
 fn cards(v: View, options: []const Option, sel: *usize, reserve: f32) bool {
-    const u = v.u;
-    const gap = 36 * u;
+    const gap = v.sp(24);
     const n: f32 = @floatFromInt(options.len);
-    const cw = @min((if (options.len == 2) @as(f32, 440) else 370) * u, (v.width() - gap * (n - 1)) / n);
+    const cw = v.down(@min(v.sp(if (options.len == 2) 440 else 368), (v.width() - gap * (n - 1)) / n));
     const space = bodyBottom(v) - bodyTop(v) - reserve;
-    const ch = @min(430 * u, space - 12 * u);
-    const gx = v.cx() - (cw * n + gap * (n - 1)) / 2;
-    const gy = bodyTop(v) + (space - ch) * 0.45;
+    const ch = v.down(@min(v.sp(432), space - v.sp(16)));
+    const gx = @round(v.cx() - (cw * n + gap * (n - 1)) / 2);
+    const gy = bodyTop(v) + v.down((space - ch) / 2);
+    const inset = v.sp(16);
     var chosen = false;
 
     for (options, 0..) |o, i| {
         const r: rl.Rectangle = .{ .x = gx + (cw + gap) * @as(f32, @floatFromInt(i)), .y = gy, .width = cw, .height = ch };
         const e = theme.reveal(1 + @as(f32, @floatFromInt(i)));
-        const b = theme.button(theme.tag("card", i + options.len * 8), r, 30 * u, tones.cream_tone, i == sel.*, e);
+        const b = theme.button(theme.tag("card", i + options.len * 8), r, v.sp(24), tones.cream_tone, i == sel.*, e);
         const f = b.face;
-        const inset = 18 * u;
-        const tile: rl.Rectangle = .{ .x = f.x + inset, .y = f.y + inset, .width = f.width - inset * 2, .height = f.height * 0.56 };
+        const tile: rl.Rectangle = .{ .x = f.x + inset, .y = f.y + inset, .width = f.width - inset * 2, .height = v.down(f.height * 0.56) };
+        const room = f.y + f.height - (tile.y + tile.height);
+        const name_size = theme.fit(theme.heavy, o.name, @min(v.fs(56), @round(room * 0.4)), tile.width);
+        const note_size = theme.fit(theme.body, o.note, @min(v.fs(24), @round(room * 0.2)), tile.width);
+        const at = theme.lines(tile.y + tile.height + room / 2, name_size, note_size, v.sp(16));
+        const cx = f.x + f.width / 2;
 
         if (b.hot) sel.* = i;
 
@@ -509,61 +635,62 @@ fn cards(v: View, options: []const Option, sel: *usize, reserve: f32) bool {
             chosen = true;
         }
 
-        theme.round(tile, 20 * u, theme.fade(o.tint, e.a));
-        art(o.art, tile.x + tile.width / 2, tile.y + tile.height / 2, @min(tile.height * 0.62, 150 * u), theme.fade(theme.cream, e.a), theme.fade(theme.night, 0.22 * e.a));
-
-        const room = f.y + f.height - (tile.y + tile.height);
-        const name_size = @min(62 * u, room * 0.5);
-        const note_size = @min(28 * u, room * 0.24);
-
-        theme.center(theme.heavy, o.name, f.x + f.width / 2, tile.y + tile.height + room * 0.37, theme.fit(theme.heavy, o.name, name_size, tile.width), theme.fade(theme.navy, e.a));
-        theme.center(theme.body, o.note, f.x + f.width / 2, tile.y + tile.height + room * 0.74, theme.fit(theme.body, o.note, note_size, tile.width), theme.fade(theme.soft, e.a));
+        theme.round(tile, v.sp(16), theme.fade(theme.surface, e.a));
+        art(o.art, tile.x + tile.width / 2, tile.y + tile.height / 2, @round(@min(tile.height * 0.62, v.sp(152))), theme.fade(o.tint, e.a), theme.fade(theme.raised, e.a));
+        theme.center(theme.heavy, o.name, cx, at.title, name_size, theme.fade(theme.cream, e.a));
+        theme.center(theme.body, o.note, cx, at.sub, note_size, theme.fade(theme.mist, e.a));
     }
 
     return chosen;
 }
 
 fn pill(cx: f32, y: f32, text: [:0]const u8, face: rl.Color, ink: rl.Color, e: theme.Reveal) void {
-    const u = theme.view().u;
-    const size = 28 * u;
-    const w = theme.measure(theme.body, text, size) + 52 * u;
-    const r: rl.Rectangle = .{ .x = cx - w / 2, .y = y + e.dy, .width = w, .height = 52 * u };
+    const v = theme.view();
+    const size = v.fs(24);
+    const h = v.sp(48);
+    const w = v.up(theme.measure(theme.body, text, size)) + v.sp(48);
+    const r: rl.Rectangle = .{ .x = @round(cx - w / 2), .y = @round(y + e.dy), .width = w, .height = h };
 
-    theme.round(r, 26 * u, theme.fade(face, e.a));
-    theme.center(theme.body, text, cx, r.y + r.height / 2, size, theme.fade(ink, e.a));
+    theme.round(r, h / 2, theme.fade(face, e.a));
+    theme.center(theme.body, text, cx, r.y + h / 2, size, theme.fade(ink, e.a));
 }
 
-fn drawField(f: rl.Rectangle, u: f32, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8) void {
-    const size = @min(44 * u, f.height * 0.5);
+fn drawField(f: rl.Rectangle, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8) void {
+    const v = theme.view();
+    const radius = v.sp(16);
+    const size = @min(v.fs(40), @round(f.height * 0.5));
     const mid = f.y + f.height / 2;
-    const tx = f.x + 24 * u;
+    const tx = f.x + v.sp(24);
+    const cap = theme.capHeight(theme.heavy, size);
+    const cap_size = v.fs(20);
 
-    theme.panel(f, 22 * u, theme.cream, a);
+    if (focused) theme.round(theme.grow(f, v.unit), radius + v.unit, theme.fade(theme.teal, a));
 
-    if (text.len == 0) theme.write(theme.body, hint, tx, mid, size * 0.8, theme.fade(theme.soft, 0.7 * a));
+    theme.panel(f, radius, theme.surface, a);
+
+    if (text.len == 0) theme.write(theme.body, hint, tx, mid, @round(size * 0.8), theme.fade(theme.mist, a));
 
     var end = tx;
 
     if (secret) {
-        const d = size * 0.34;
+        const d = v.up(size * 0.34);
+        const step = d + v.sp(8);
         const shown = @min(text.len, 14);
 
-        for (0..shown) |i| {
-            const x = tx + @as(f32, @floatFromInt(i)) * (d + 7 * u);
+        for (0..shown) |i| theme.round(.{ .x = tx + @as(f32, @floatFromInt(i)) * step, .y = @round(mid - d / 2), .width = d, .height = d }, d / 2, theme.fade(theme.cream, a));
 
-            theme.round(.{ .x = x, .y = mid - d / 2, .width = d, .height = d }, d / 2, theme.fade(theme.navy, a));
-        }
-
-        end = tx + @as(f32, @floatFromInt(shown)) * (d + 7 * u);
+        end = tx + @as(f32, @floatFromInt(shown)) * step - v.sp(8);
     } else {
-        theme.write(theme.heavy, text, tx, mid, size, theme.fade(theme.navy, a));
+        theme.write(theme.heavy, text, tx, mid, size, theme.fade(theme.cream, a));
 
-        end = tx + theme.measure(theme.heavy, text, size);
+        end = tx + @round(theme.measure(theme.heavy, text, size));
     }
 
-    if (focused and @mod(rl.GetTime(), 1.0) < 0.55) theme.round(.{ .x = end + 4 * u, .y = mid - size * 0.38, .width = 5 * u, .height = size * 0.76 }, 2 * u, theme.fade(theme.coral, a));
+    const caret_h = v.up(cap * 1.4);
 
-    if (focused) theme.write(theme.body, cap_text, f.x + f.width - 20 * u - theme.measure(theme.body, cap_text, 22 * u), mid, 22 * u, theme.fade(theme.soft, a));
+    if (focused and @mod(rl.GetTime(), 1.0) < 0.55) theme.round(.{ .x = end + v.sp(4), .y = @round(mid - caret_h / 2), .width = v.sp(4), .height = caret_h }, v.sp(4) / 2, theme.fade(theme.teal, a));
+
+    if (focused) theme.writeRight(theme.body, cap_text, f.x + f.width - v.sp(24), mid, cap_size, theme.fade(theme.mist, a));
 }
 
 var pass_draw: [40]u8 = undefined;
@@ -571,37 +698,40 @@ var count_draw: [16]u8 = undefined;
 var pass_draw_count: [8]u8 = undefined;
 
 fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usize {
-    const u = v.u;
     const compact = v.cramped();
-    const gap = 12 * u;
+    const gap = v.sp(12);
     const head = theme.headerHeight(v);
-    const field_h = if (compact) head else v.tap(94);
-    const top = if (compact) v.top + head + 20 * u else bodyTop(v) + field_h + 24 * u;
+    const field_h = if (compact) head else v.up(v.tap(88));
     const rows: f32 = key_rows.len + 1;
-    const fit_h = (bodyBottom(v) - top - gap * (rows - 1) - 10 * u) / rows;
-    const kh = @min(@max(v.tap(84), 84 * u), fit_h);
-    const kw = @min(kh * 1.5, (v.width() - gap * (key_cols - 1)) / key_cols);
+    const keys_top = if (compact) v.top + head + v.sp(24) else bodyTop(v) + field_h + v.sp(24);
+    const fit_h = (bodyBottom(v) - keys_top - gap * (rows - 1)) / rows;
+    const kh = v.down(@min(@max(v.tap(80), v.sp(80)), fit_h));
+    const spare = bodyBottom(v) - keys_top - kh * rows - gap * (rows - 1);
+    const lift = if (compact) 0 else v.down(spare / 2);
+    const top = keys_top + lift;
+    const kw = v.down(@min(kh * 1.5, (v.width() - gap * (key_cols - 1)) / key_cols));
     const span = kw * key_cols + gap * (key_cols - 1);
-    const kx = v.cx() - span / 2;
+    const kx = @round(v.cx() - span / 2);
+    const title_x = v.left + head + v.sp(24);
+    const title_size = theme.titleSize(v);
     var press: ?usize = null;
 
     back.* = theme.header(if (compact) "" else "ACCOUNT", err orelse (if (compact) "" else "A new name creates your account"));
 
-    const title_w = theme.measure(theme.heavy, "ACCOUNT", 66 * u);
-    const field_x = if (compact) v.left + v.tap(72) + 30 * u + title_w + 36 * u else kx;
+    const field_x = if (compact) title_x + v.up(theme.measure(theme.heavy, "ACCOUNT", title_size)) + v.sp(32) else kx;
     const field_w = if (compact) v.right - field_x else span;
-    const field: rl.Rectangle = .{ .x = field_x, .y = if (compact) v.top else bodyTop(v), .width = field_w, .height = field_h - 8 * u };
+    const field: rl.Rectangle = .{ .x = field_x, .y = if (compact) v.top else bodyTop(v) + lift, .width = field_w, .height = field_h };
     const e = theme.reveal(1);
     const f = e.move(field);
-    const name_w = f.width * 0.52;
+    const name_w = v.down((f.width - gap) * 0.52);
     const name_box: rl.Rectangle = .{ .x = f.x, .y = f.y, .width = name_w, .height = f.height };
-    const pass_box: rl.Rectangle = .{ .x = f.x + name_w + 12 * u, .y = f.y, .width = f.width - name_w - 12 * u, .height = f.height };
+    const pass_box: rl.Rectangle = .{ .x = f.x + name_w + gap, .y = f.y, .width = f.width - name_w - gap, .height = f.height };
     const shown = std.fmt.bufPrintSentinel(&name_draw, "{s}", .{entry.text[0..entry.len]}, 0) catch "";
     const hidden = std.fmt.bufPrintSentinel(&pass_draw, "{s}", .{entry.pass[0..entry.pass_len]}, 0) catch "";
     const name_count = std.fmt.bufPrintSentinel(&count_draw, "{d} / {d}", .{ entry.len, entry.text.len }, 0) catch "";
     const pass_count = std.fmt.bufPrintSentinel(&pass_draw_count, "{d}+", .{shared.login.pass_min}, 0) catch "";
 
-    if (compact) theme.extruded(theme.heavy, "ACCOUNT", v.left + v.tap(72) + 30 * u, v.top + head / 2 + e.dy, 66 * u, theme.cream, e.a);
+    if (compact) theme.write(theme.heavy, "ACCOUNT", title_x, v.top + head / 2 + e.dy, title_size, theme.fade(theme.cream, e.a));
 
     if (theme.pointer.pressed and theme.settled()) {
         if (theme.pointer.over(name_box) and entry.field != 0) entry.select(0);
@@ -609,21 +739,21 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
         if (theme.pointer.over(pass_box) and entry.field != 1) entry.select(1);
     }
 
-    drawField(name_box, u, e.a, entry.field == 0, "Name", shown, false, name_count);
-    drawField(pass_box, u, e.a, entry.field == 1, "Password", hidden, true, pass_count);
+    drawField(name_box, e.a, entry.field == 0, "Name", shown, false, name_count);
+    drawField(pass_box, e.a, entry.field == 1, "Password", hidden, true, pass_count);
 
     for (keyboard, 0..) |k, i| {
         const r: rl.Rectangle = .{
             .x = kx + (kw + gap) * @as(f32, @floatFromInt(k.col)),
             .y = top + (kh + gap) * @as(f32, @floatFromInt(k.row)),
             .width = kw * @as(f32, @floatFromInt(k.span)) + gap * @as(f32, @floatFromInt(k.span - 1)),
-            .height = kh - 6 * u,
+            .height = kh,
         };
         const is_done = k.action == .done;
         const tone = if (is_done) (if (entry.ready()) tones.coral_tone else tones.dim_tone) else if (k.action == .shift and entry.upper) tones.teal_tone else if (k.action != .char) tones.sand_tone else tones.cream_tone;
         const in = theme.reveal(1.4 + @as(f32, @floatFromInt(k.row)) * 0.5 + @as(f32, @floatFromInt(k.col)) * 0.06);
 
-        if (theme.pointer.over(.{ .x = r.x, .y = r.y, .width = r.width, .height = kh })) {
+        if (theme.pointer.over(r)) {
             if (entry.age > 0.3 and theme.pointer.moved) entry.focus = i;
 
             if (theme.pointer.pressed and theme.settled()) {
@@ -639,7 +769,7 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
             break :blk one[0..1 :0];
         };
 
-        _ = plain(theme.tag("key", i), r, tone, i == entry.focus and v.keyed(), in, label, if (k.action != .char) 32 * u else 42 * u);
+        _ = plain(theme.tag("key", i), r, tone, i == entry.focus and v.keyed(), in, label, if (k.action != .char) v.fs(26) else v.fs(36));
     }
 
     footer(v, &.{ .{ .key = "ENTER", .label = "Done" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "Y", .label = "Shift" }, .{ .key = "START", .label = "Done" }, .{ .key = "B", .label = "Back" } });
@@ -648,50 +778,51 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
 }
 
 fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]const u8) ?usize {
-    const u = v.u;
-    const gap = 16 * u;
+    const gap = v.sp(16);
     const top = bodyTop(v);
     const space = bodyBottom(v) - top;
-    const kh = @min(@max(v.tap(98), 98 * u), (space - gap * 3 - 12 * u) / 4);
-    const kw = kh * 1.55;
+    const kh = v.down(@min(@max(v.tap(96), v.sp(96)), (space - gap * 3) / 4));
+    const kw = v.down(kh * 1.5);
     const grid_w = kw * 3 + gap * 2;
     const grid_h = kh * 4 + gap * 3;
-    const right = v.cx() + v.width() * 0.23;
-    const kx = right - grid_w / 2;
-    const ky = top + (space - grid_h) * 0.45;
-    const left = v.cx() - v.width() * 0.2;
-    const bw = @min(158 * u, v.width() * 0.13);
-    const bh = bw * 1.28;
-    const bgap = 22 * u;
-    const bx = left - (bw * 3 + bgap * 2) / 2;
-    const by = ky + grid_h / 2 - bh / 2;
+    const kx = @round(v.cx() + v.width() * 0.23 - grid_w / 2);
+    const ky = top + v.down((space - grid_h) / 2);
+    const left = @round(v.cx() - v.width() * 0.2);
+    const bw = v.down(@min(v.sp(160), v.width() * 0.13));
+    const bh = v.down(bw * 1.28);
+    const bgap = v.sp(24);
+    const bx = @round(left - (bw * 3 + bgap * 2) / 2);
+    const by = @round(ky + grid_h / 2 - bh / 2);
+    const label_size = v.fs(32);
+    const label_cap = theme.capHeight(theme.heavy, label_size);
+    const radius = v.sp(24);
     var press: ?usize = null;
 
     const e = theme.reveal(1);
 
-    theme.center(theme.heavy, "ROOM CODE", left, by - 52 * u + e.dy, 38 * u, theme.fade(theme.sun, e.a));
+    theme.center(theme.heavy, "ROOM CODE", left, by - v.sp(24) - label_cap / 2 + e.dy, label_size, theme.fade(theme.mist, e.a));
 
     for (0..3) |i| {
         const in = theme.reveal(1.4 + @as(f32, @floatFromInt(i)) * 0.5);
         const r = in.move(.{ .x = bx + (bw + bgap) * @as(f32, @floatFromInt(i)), .y = by, .width = bw, .height = bh });
 
-        if (i == typed) theme.round(theme.grow(r, 7 * u), 31 * u, theme.fade(theme.sun, in.a));
+        if (i == typed) theme.round(theme.grow(r, v.unit), radius + v.unit, theme.fade(theme.teal, in.a));
 
-        theme.panel(r, 24 * u, theme.cream, in.a);
+        theme.panel(r, radius, theme.surface, in.a);
 
         if (i < typed) {
             var one = [2:0]u8{ '0' + digits[i], 0 };
 
-            theme.center(theme.heavy, one[0..1 :0], r.x + bw / 2, r.y + bh / 2, bh * 0.82, theme.fade(theme.navy, in.a));
+            theme.center(theme.heavy, one[0..1 :0], r.x + bw / 2, r.y + bh / 2, @round(bh * 0.6), theme.fade(theme.cream, in.a));
         }
     }
 
-    if (err) |msg| pill(left, by + bh + 40 * u, msg, theme.brick, theme.cream, theme.reveal(0));
+    if (err) |msg| pill(left, by + bh + v.sp(32), msg, theme.brick, theme.cream, theme.reveal(0));
 
     for (keypad, 0..) |label, i| {
         const col: f32 = @floatFromInt(i % 3);
         const row: f32 = @floatFromInt(i / 3);
-        const r: rl.Rectangle = .{ .x = kx + (kw + gap) * col, .y = ky + (kh + gap) * row, .width = kw, .height = kh - 6 * u };
+        const r: rl.Rectangle = .{ .x = kx + (kw + gap) * col, .y = ky + (kh + gap) * row, .width = kw, .height = kh };
         const tone = if (i == 11) (if (typed == 3) tones.coral_tone else tones.dim_tone) else if (i == 9) tones.sand_tone else tones.cream_tone;
 
         if (theme.pointer.over(r)) {
@@ -703,7 +834,7 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
             }
         }
 
-        _ = plain(theme.tag("pad", i), r, tone, i == focus.* and v.keyed(), theme.reveal(1.6 + row * 0.6 + col * 0.15), label, if (label.len > 1) 36 * u else 52 * u);
+        _ = plain(theme.tag("pad", i), r, tone, i == focus.* and v.keyed(), theme.reveal(1.6 + row * 0.6 + col * 0.15), label, if (label.len > 1) v.fs(32) else v.fs(48));
     }
 
     footer(v, &.{ .{ .key = "0-9", .label = "Type" }, .{ .key = "BKSP", .label = "Delete" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "B", .label = "Back" } });
@@ -714,41 +845,47 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
 const Connect = enum { none, retry, cancel };
 
 fn connecting(v: View, joining: bool) Connect {
-    const u = v.u;
     const e = theme.reveal(0);
-    const pw = @min(700 * u, v.width());
-    const ph = 440 * u;
-    const r = e.move(.{ .x = v.cx() - pw / 2, .y = v.top + (v.height() - ph) * 0.45, .width = pw, .height = ph });
     const failed = net.status == .timeout or net.status == .rejected;
     const label: [:0]const u8 = if (net.status == .timeout) "SERVER NOT REACHABLE" else if (net.status == .rejected) "COULD NOT JOIN" else if (joining) "JOINING ROOM" else "CREATING ROOM";
+    const note: [:0]const u8 = if (net.status == .rejected) reasonText(net.reason) else if (net.status == .timeout) "Check the connection and try again" else "Talking to the server";
+    const pw = v.down(@min(v.sp(704), v.width()));
+    const pad = v.sp(32);
+    const art_s = v.sp(96);
+    const title_size = theme.fit(theme.heavy, label, v.fs(48), pw - pad * 2);
+    const note_size = v.fs(24);
+    const tcap = theme.capHeight(theme.heavy, title_size);
+    const ncap = theme.capHeight(theme.body, note_size);
+    const bh = v.up(v.tap(80));
+    const bgap = v.sp(16);
+    const bw = v.down(@min(v.sp(248), (pw - pad * 2 - bgap) / 2));
+    const ph = pad + art_s + v.sp(24) + tcap + v.sp(12) + ncap + v.sp(32) + bh + pad;
+    const r = e.move(.{ .x = @round(v.cx() - pw / 2), .y = v.top + v.down((v.height() - ph) / 2), .width = pw, .height = ph });
+    const art_cy = r.y + pad + art_s / 2;
+    const title_cy = r.y + pad + art_s + v.sp(24) + tcap / 2;
+    const note_cy = title_cy + tcap / 2 + v.sp(12) + ncap / 2;
+    const by = r.y + ph - pad - bh;
     var out: Connect = .none;
 
-    theme.panel(r, 34 * u, theme.cream, e.a);
+    theme.panel(r, v.sp(32), theme.surface, e.a);
 
     if (failed) {
-        theme.dot(v.cx(), r.y + 108 * u, 54 * u, theme.fade(theme.brick, e.a));
-        theme.icon(.signal, v.cx(), r.y + 106 * u, 70 * u, theme.fade(theme.cream, e.a));
+        theme.dot(v.cx(), art_cy, art_s / 2, theme.fade(theme.brick, e.a));
+        theme.icon(.signal, v.cx(), art_cy, @round(art_s * 0.62), theme.fade(theme.cream, e.a));
     } else {
-        theme.spinner(v.cx(), r.y + 112 * u, 56 * u, theme.fade(theme.sand, e.a), theme.fade(theme.coral, e.a));
+        theme.spinner(v.cx(), art_cy, art_s / 2, theme.fade(theme.raised, e.a), theme.fade(theme.teal, e.a));
     }
 
-    theme.center(theme.heavy, label, v.cx(), r.y + 220 * u, theme.fit(theme.heavy, label, 52 * u, pw - 60 * u), theme.fade(theme.navy, e.a));
-
-    const note: [:0]const u8 = if (net.status == .rejected) reasonText(net.reason) else if (net.status == .timeout) "Check the connection and try again" else "Talking to the server";
-
-    theme.center(theme.body, note, v.cx(), r.y + 270 * u, 28 * u, theme.fade(theme.soft, e.a));
-
-    const bh = v.tap(88);
-    const bw = @min(250 * u, (pw - 90 * u) / 2);
-    const by = r.y + ph - bh - 36 * u;
+    theme.center(theme.heavy, label, v.cx(), title_cy, title_size, theme.fade(theme.cream, e.a));
+    theme.center(theme.body, note, v.cx(), note_cy, note_size, theme.fade(theme.mist, e.a));
 
     if (failed) {
-        if (plain(theme.tag("connect", 0), .{ .x = v.cx() - bw - 12 * u, .y = by, .width = bw, .height = bh }, tones.coral_tone, true, e, "RETRY", 42 * u).click) out = .retry;
-        if (plain(theme.tag("connect", 1), .{ .x = v.cx() + 12 * u, .y = by, .width = bw, .height = bh }, tones.sand_tone, false, e, "BACK", 42 * u).click) out = .cancel;
+        if (plain(theme.tag("connect", 0), .{ .x = v.cx() - bgap / 2 - bw, .y = by, .width = bw, .height = bh }, tones.coral_tone, true, e, "RETRY", v.fs(36)).click) out = .retry;
+        if (plain(theme.tag("connect", 1), .{ .x = v.cx() + bgap / 2, .y = by, .width = bw, .height = bh }, tones.sand_tone, false, e, "BACK", v.fs(36)).click) out = .cancel;
 
         footer(v, &.{ .{ .key = "ENTER", .label = "Retry" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "A", .label = "Retry" }, .{ .key = "B", .label = "Back" } });
     } else {
-        if (plain(theme.tag("connect", 2), .{ .x = v.cx() - bw / 2, .y = by, .width = bw, .height = bh }, tones.sand_tone, false, e, "CANCEL", 42 * u).click) out = .cancel;
+        if (plain(theme.tag("connect", 2), .{ .x = @round(v.cx() - bw / 2), .y = by, .width = bw, .height = bh }, tones.sand_tone, false, e, "CANCEL", v.fs(36)).click) out = .cancel;
 
         footer(v, &.{.{ .key = "ESC", .label = "Cancel" }}, &.{.{ .key = "B", .label = "Cancel" }});
     }
@@ -759,58 +896,65 @@ fn connecting(v: View, joining: bool) Connect {
 const Code = enum { none, start, close };
 
 fn codeScreen(v: View) Code {
-    const u = v.u;
     var out: Code = .none;
 
     if (theme.header("ROOM READY", "Share this code with your friends")) out = .close;
 
-    const back: rl.Rectangle = .{ .x = v.left, .y = v.top, .width = v.tap(72) + 14 * u, .height = theme.headerHeight(v) };
-    const bh = v.tap(106);
+    const head = theme.headerHeight(v);
+    const back: rl.Rectangle = .{ .x = v.left, .y = v.top, .width = head, .height = head };
+    const bh = v.up(v.tap(104));
     const top = bodyTop(v);
     const space = bodyBottom(v) - top;
-    const pw = @min(1120 * u, v.width());
-    const ph = @min(400 * u, space - bh - 48 * u);
-    const y = top + @max(0, (space - ph - bh - 36 * u) * 0.45);
+    const pw = v.down(@min(v.sp(1120), v.width()));
+    const ph = v.down(@min(v.sp(400), space - bh - v.sp(32)));
+    const y = top + v.down(@max(0, (space - ph - bh - v.sp(32)) / 2));
     const e = theme.reveal(1);
-    const r = e.move(.{ .x = v.cx() - pw / 2, .y = y, .width = pw, .height = ph });
-    const inset = 20 * u;
-    const shot_w = pw * 0.4;
-    const shot: rl.Rectangle = .{ .x = r.x + inset, .y = r.y + inset, .width = shot_w, .height = ph - inset * 2 - 56 * u };
+    const r = e.move(.{ .x = @round(v.cx() - pw / 2), .y = y, .width = pw, .height = ph });
+    const inset = v.sp(24);
+    const name_size = v.fs(36);
+    const name_cap = theme.capHeight(theme.heavy, name_size);
+    const shot_w = v.down(pw * 0.4);
+    const shot: rl.Rectangle = .{ .x = r.x + inset, .y = r.y + inset, .width = shot_w, .height = ph - inset * 2 - v.sp(16) - name_cap };
 
-    theme.panel(r, 34 * u, theme.cream, e.a);
+    theme.panel(r, v.sp(32), theme.surface, e.a);
 
     if (net.map < std.enums.values(Map).len) {
         const m: Map = @fromBackingInt(@intCast(net.map));
 
-        mapselect.picture(m, shot, 20 * u, theme.cream, rl.WHITE, e.a);
+        mapselect.picture(m, shot, v.sp(16), theme.surface, rl.WHITE, e.a);
 
-        if (shared.maps.get(m)) |d| theme.center(theme.heavy, d.name, shot.x + shot.width / 2, shot.y + shot.height + 38 * u, 40 * u, theme.fade(theme.navy, e.a));
+        if (shared.maps.get(m)) |d| theme.center(theme.heavy, d.name, shot.x + shot.width / 2, shot.y + shot.height + v.sp(16) + name_cap / 2, name_size, theme.fade(theme.cream, e.a));
     }
 
-    const right = r.x + inset * 2 + shot_w;
+    const right = shot.x + shot_w + inset;
     const rw = r.x + pw - inset - right;
     const mid = right + rw / 2;
-    const tw = @min(164 * u, (rw - 36 * u) / 3);
-    const th = @min(tw * 1.34, ph - 140 * u);
-    const tx = mid - (tw * 3 + 36 * u) / 2;
-    const ty = r.y + (ph - th) / 2 + 30 * u;
+    const tgap = v.sp(16);
+    const label_size = v.fs(32);
+    const label_cap = theme.capHeight(theme.heavy, label_size);
+    const tw = v.down(@min(v.sp(164), (rw - tgap * 2) / 3));
+    const th = v.down(@min(tw * 1.34, ph - inset * 2 - label_cap - v.sp(24)));
+    const block_top = r.y + v.down((ph - label_cap - v.sp(24) - th) / 2);
+    const tx = @round(mid - (tw * 3 + tgap * 2) / 2);
+    const ty = block_top + label_cap + v.sp(24);
     var buf: [8]u8 = undefined;
     const room = std.fmt.bufPrintSentinel(&buf, "{d:0>3}", .{net.code}, 0) catch "---";
-    const font = theme.displayFont(th * 0.96);
+    const font = theme.displayFont(th * 0.8);
 
-    theme.center(theme.heavy, "ROOM CODE", mid, ty - 42 * u, 40 * u, theme.fade(theme.teal, e.a));
+    theme.center(theme.heavy, "ROOM CODE", mid, block_top + label_cap / 2, label_size, theme.fade(theme.teal, e.a));
 
     for (0..3) |i| {
         const in = theme.reveal(2 + @as(f32, @floatFromInt(i)));
-        const tile = in.move(.{ .x = tx + (tw + 18 * u) * @as(f32, @floatFromInt(i)), .y = ty, .width = tw, .height = th });
+        const tile = in.move(.{ .x = tx + (tw + tgap) * @as(f32, @floatFromInt(i)), .y = ty, .width = tw, .height = th });
         var one = [2:0]u8{ room[@min(i, room.len - 1)], 0 };
 
-        theme.round(tile, 22 * u, theme.fade(theme.navy, in.a));
-        theme.center(font, one[0..1 :0], tile.x + tw / 2, tile.y + th / 2, th * 0.96, theme.fade(theme.sun, in.a));
+        theme.round(tile, v.sp(16), theme.fade(theme.raised, in.a));
+        theme.center(font, one[0..1 :0], tile.x + tw / 2, tile.y + th / 2, @round(th * 0.8), theme.fade(theme.cream, in.a));
     }
 
-    const bw = @min(520 * u, pw);
-    _ = wide(theme.tag("start", 0), .{ .x = v.cx() - bw / 2, .y = y + ph + 34 * u, .width = bw, .height = bh }, tones.coral_tone, true, theme.reveal(5), .play, "START MATCH", "", 52 * u);
+    const bw = v.down(@min(v.sp(520), pw));
+
+    _ = wide(theme.tag("start", 0), .{ .x = @round(v.cx() - bw / 2), .y = y + ph + v.sp(32), .width = bw, .height = bh }, tones.coral_tone, true, theme.reveal(5), .play, "START MATCH", "", v.fs(48));
 
     if (!theme.pointer.over(back) and theme.press(theme.tag("anywhere", 0), .{ .x = 0, .y = 0, .width = v.w, .height = v.h })) out = .start;
 
@@ -819,8 +963,91 @@ fn codeScreen(v: View) Code {
     return out;
 }
 
+var kit: loadout_mod.Loadout = .{};
+var test_gun = false;
+var kit_icons: ?icons_mod.Icons = null;
+var stand_in: game_mod.Game = undefined;
+
+fn openLoadout() bool {
+    menustage.loadArts();
+
+    if (app.kept_arts == null) return false;
+
+    if (kit_icons == null) kit_icons = icons_mod.Icons.build(&app.kept_arts.?, null);
+
+    stand_in.arsenal = menustage.arsenal;
+    kit.show(&stand_in, false);
+
+    return true;
+}
+
+fn gunsTab(v: View, entered: bool) void {
+    if (entered or kit_icons == null) {
+        if (!openLoadout()) return;
+    }
+
+    const area = profileview.body(v);
+
+    loadout_mod.embedded = true;
+    theme.region = area;
+
+    defer {
+        theme.region = null;
+        loadout_mod.embedded = false;
+    }
+
+    if (!profileview.in_content and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and rl.CheckCollisionPointRec(rl.GetMousePosition(), area)) profileview.in_content = true;
+
+    kit.open = true;
+    kit.t = 1;
+
+    if (profileview.in_content) {
+        kit.update(rl.GetFrameTime(), padId(), &stand_in);
+
+        if (!kit.open) profileview.in_content = false;
+
+        kit.open = true;
+        menustage.arsenal = stand_in.arsenal;
+    }
+
+    kit.draw(&(kit_icons orelse return), &stand_in, theme.pad_live);
+
+    if (profileview.in_content) footer(theme.screenView(), &.{ .{ .key = "Q / E", .label = "Class" }, .{ .key = "ENTER", .label = "Equip" }, .{ .key = "R", .label = "Rarity" }, .{ .key = "ESC", .label = "Tabs" } }, &.{ .{ .key = "LB / RB", .label = "Class" }, .{ .key = "A", .label = "Equip" }, .{ .key = "X", .label = "Rarity" }, .{ .key = "B", .label = "Tabs" } });
+}
+
+fn leaveGuns() void {
+    kit.open = false;
+    kit.t = 0;
+}
+
+fn openTestLoadout() void {
+    const name = std.mem.sliceTo(std.c.getenv("DF_GUN") orelse "", 0);
+
+    for (shared.weapons.specs, 0..) |spec, i| {
+        if (std.ascii.eqlIgnoreCase(spec.name, name)) menustage.arsenal.slots[0] = game_mod.Held.fresh(@intCast(i), .common);
+    }
+
+    menustage.arsenal.active = 0;
+    _ = openLoadout();
+}
+
+fn dropLoadout() void {
+    if (kit_icons) |i| i.unload();
+
+    kit_icons = null;
+    kit = .{};
+}
+
 pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
+    defer dropLoadout();
+
     mapselect.setDir(ui_dir);
+
+    if (std.c.getenv("DF_LOADSHOT") != null) {
+        shared.terrain.current = .coast;
+
+        while (!rl.WindowShouldClose()) mapselect.loading("Loading map", 0.5);
+    }
 
     if (std.c.getenv("DF_ONLINE")) |spec| return auto(std.mem.sliceTo(spec, 0));
 
@@ -844,6 +1071,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         const want = std.mem.sliceTo(start, 0);
 
         screen = std.meta.stringToEnum(Screen, want) orelse .home;
+        test_gun = screen == .loadout;
         maps_first = std.mem.eql(u8, want, "maps");
         entry.load();
 
@@ -854,15 +1082,32 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         if (screen == .code) net.map = @backingInt(Map.coast);
 
-        if (screen == .profile) profile.fetch();
+        if (screen == .profile) {
+            profileview.open();
+            profile.fetch();
+
+            if (std.c.getenv("DF_PTAB")) |t| {
+                profileview.select(@fromBackingInt(@as(u2, @intCast(@min(2, std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch 0)))));
+            }
+        }
 
         if (screen == .leaderboard) leaderboardview.open();
     }
+
+    if (std.c.getenv("DF_FAKESTATS") != null) shotFake();
+
+    var shot_frame: u32 = 0;
 
     backdrop.begin();
 
     while (!rl.WindowShouldClose()) {
         if (app.go_home) return null;
+
+        if (test_gun and app.kept_arts != null) {
+            test_gun = false;
+            openTestLoadout();
+            screen = .loadout;
+        }
 
         const dt = rl.GetFrameTime();
         var in = readInput(dt, screen == .name);
@@ -891,19 +1136,23 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         const v = theme.view();
 
-        theme.dim(if (screen == .home) 0.3 else 0.58);
+        const staged = screen == .home or (screen == .profile and profileview.showsStage());
+
+        menustage.visible = staged;
+        menustage.turning = screen == .profile;
+        theme.dim(if (staged) 0 else 0.58);
 
         switch (screen) {
             .home => {
-                const count: i32 = if (builtin.abi.isAndroid()) 5 else 6;
-
-                sel = @intCast(@mod(@as(i32, @intCast(sel)) + in.dx + in.dy, count));
+                if (in.dx + in.dy != 0) sel = homeStep(sel, in.dx + in.dy);
 
                 var chosen = if (menu.t > 0.5) null else home(v, &sel);
 
                 if (in.ok) chosen = @fromBackingInt(@intCast(sel));
 
                 if (!busy and (rl.IsKeyPressed(rl.KEY_TAB) or rl.IsKeyPressed(rl.KEY_O) or (if (padId()) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) else false))) chosen = .settings;
+
+                if (!busy and (rl.IsKeyPressed(rl.KEY_L) or (if (padId()) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_LEFT) else false))) chosen = .loadout;
 
                 if (chosen) |c| {
                     audio.ui(.toast);
@@ -919,6 +1168,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         .settings => menu.show(),
                         .profile => {
                             next = .profile;
+                            profileview.open();
                             profile.fetch();
                         },
                         .leaderboard => {
@@ -926,8 +1176,18 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                             leaderboardview.open();
                         },
                         .exit => quit = true,
+                        .loadout => if (openLoadout()) {
+                            next = .loadout;
+                        },
                     }
                 }
+            },
+            .loadout => {
+                kit.update(dt, padId(), &stand_in);
+                menustage.arsenal = stand_in.arsenal;
+                kit.draw(&(kit_icons orelse unreachable), &stand_in, theme.pad_live);
+
+                if (!kit.open and kit.t <= 0) next = .home;
             },
             .difficulty => {
                 if (in.dx != 0) diff_sel = @intCast(@mod(@as(i32, @intCast(diff_sel)) + in.dx, @as(i32, difficulty_options.len)));
@@ -949,20 +1209,23 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 if (in.dx != 0) online_sel = @intCast(@mod(@as(i32, @intCast(online_sel)) + in.dx, @as(i32, online_options.len)));
 
                 const back = theme.header("ONLINE", "One player creates a room, the others join with its code");
-                const chip_h = v.tap(76);
-                const click = cards(v, &online_options, &online_sel, chip_h + 22 * v.u);
+                const chip_h = v.up(v.tap(64));
+                const click = cards(v, &online_options, &online_sel, chip_h + v.sp(24));
                 var label_buf: [64]u8 = undefined;
                 const playing_as = std.fmt.bufPrintSentinel(&label_buf, "Playing as {s}", .{net.nameText()}, 0) catch "";
-                const chip_w = @min(theme.measure(theme.heavy, playing_as, 32 * v.u) + 200 * v.u, v.width());
-                const chip_r: rl.Rectangle = .{ .x = v.cx() - chip_w / 2, .y = bodyBottom(v) - chip_h - 10 * v.u, .width = chip_w, .height = chip_h };
+                const name_size = v.fs(28);
+                const change_size = v.fs(24);
+                const chip_pad = v.sp(32);
+                const chip_w = v.up(@min(theme.measure(theme.heavy, playing_as, name_size) + v.sp(32) + theme.measure(theme.body, "Change", change_size) + chip_pad * 2, v.width()));
+                const chip_r: rl.Rectangle = .{ .x = @round(v.cx() - chip_w / 2), .y = bodyBottom(v) - chip_h, .width = chip_w, .height = chip_h };
                 const ce = theme.reveal(3);
                 const chip = theme.button(theme.tag("who", 0), chip_r, chip_h / 2, tones.navy_tone, theme.pointer.over(chip_r), ce);
                 const mid = chip.face.y + chip.face.height / 2;
 
-                theme.write(theme.heavy, playing_as, chip.face.x + 36 * v.u, mid, 32 * v.u, theme.fade(theme.cream, ce.a));
-                theme.write(theme.body, "Change", chip.face.x + chip.face.width - 36 * v.u - theme.measure(theme.body, "Change", 28 * v.u), mid, 28 * v.u, theme.fade(theme.sun, ce.a));
+                theme.write(theme.heavy, playing_as, chip.face.x + chip_pad, mid, name_size, theme.fade(theme.cream, ce.a));
+                theme.writeRight(theme.body, "Change", chip.face.x + chip.face.width - chip_pad, mid, change_size, theme.fade(theme.teal, ce.a));
 
-                if (err) |msg| pill(v.cx(), chip_r.y - 62 * v.u, msg, theme.brick, theme.cream, theme.reveal(0));
+                if (err) |msg| pill(v.cx(), chip_r.y - v.sp(24) - v.sp(48), msg, theme.brick, theme.cream, theme.reveal(0));
 
                 footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
 
@@ -1112,11 +1375,19 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 }
             },
             .profile => {
-                var action = profileview.draw(v);
+                const gun_keys = profileview.tab == .guns and profileview.in_content;
+                const nav: profileview.Nav = if (gun_keys) .{} else .{ .dx = in.dx, .dy = in.dy, .ok = in.ok, .back = in.back };
+                const was_tab = profileview.tab;
+                const was_content = profileview.in_content;
+                var action = profileview.draw(v, nav);
 
-                if (in.ok and action == .none) action = profileview.primary();
+                if (profileview.tab == .guns) gunsTab(v, was_tab != .guns);
 
-                if (in.back) action = .back;
+                if (profileview.tab != .guns and was_tab == .guns) leaveGuns();
+
+                if (in.ok and action == .none and profileview.tab == .overview and !was_content) action = profileview.primary();
+
+                if (action == .back) leaveGuns();
 
                 switch (action) {
                     .back => next = .home,
@@ -1156,11 +1427,24 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         menu.draw(theme.pad_live);
 
         backdrop.close(dt);
+
+        if (std.c.getenv("DF_UISHOT")) |shot_path| {
+            shot_frame += 1;
+
+            if (shot_frame == 300) {
+                rl.TakeScreenshot(shot_path);
+
+                return null;
+            }
+        }
+
         screen = next;
 
         if (quit) return null;
 
         if (pick) {
+            menustage.visible = false;
+
             const chosen = mapselect.pick() orelse {
                 if (rl.WindowShouldClose()) return null;
 
@@ -1176,6 +1460,29 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     }
 
     return null;
+}
+
+fn shotFake() void {
+    const c = &profile.card;
+    const lb = &leaderboard_data.board;
+    const names = [_][]const u8{ "Bolt", "Quinn", "Onyx", "Cruz", "Talon", "Kilo", "Ace", "Jett", "Nova", "Rook", "Vex", "Zane" };
+
+    net.setPassword("hunter22");
+    c.name = net_shared.nameOf(net.nameText());
+    c.totals = .{ .kills = 1284, .deaths = 512, .headshots = 318, .matches = 63, .seconds = 41520, .best_streak = 23, .logins = 27, .joined = 1792000000, .last_login = 1795000000 };
+    c.now = 1795080000;
+    c.rank = 71;
+    c.ranked = 71;
+    profile.state = .ready;
+    lb.sort = .xp;
+    lb.total = 71;
+    lb.you_rank = 71;
+    lb.you = .{ .name = c.name, .value = 151220, .xp = 151220 };
+    lb.len = names.len;
+
+    for (names, 0..) |n, i| lb.rows[i] = .{ .name = net_shared.nameOf(n), .value = 448230 - @as(u32, @intCast(i)) * 3110, .xp = 448230 - @as(u32, @intCast(i)) * 3110 };
+
+    leaderboard_data.state = .ready;
 }
 
 fn auto(spec: []const u8) ?Map {

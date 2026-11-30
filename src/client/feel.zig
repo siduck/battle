@@ -39,6 +39,11 @@ pub const Tuning = struct {
     breath_pitch: f32 = 0.004,
     breath_rate: f32 = 1.7,
     ads_keep: f32 = 0.07,
+    kick_back: f32 = 0.055,
+    kick_rise: f32 = 0.075,
+    kick_hz: f32 = 3.8,
+    kick_damping: f32 = 0.5,
+    camera_kick: f32 = 0.02,
 };
 
 pub const tuning: Tuning = .{};
@@ -80,6 +85,8 @@ pub const State = struct {
     shift: Spring = .{},
     lift: Spring = .{},
     camera_dip: Spring = .{},
+    kick_back: Spring = .{},
+    kick_rise: Spring = .{},
     stride: f32 = 0,
     sprint: f32 = 0,
     ads: f32 = 0,
@@ -136,6 +143,8 @@ pub const State = struct {
 
         s.lift.step(air, t.land_hz, t.land_damping, dt);
         s.camera_dip.step(0, t.camera_hz, 1, dt);
+        s.kick_back.step(0, t.kick_hz, t.kick_damping, dt);
+        s.kick_rise.step(0, t.kick_hz, t.kick_damping, dt);
         s.grounded = in.grounded;
         s.fall = in.vel.y;
 
@@ -147,6 +156,14 @@ pub const State = struct {
         }
 
         s.was_reloading = reloading;
+    }
+
+    pub fn fire(s: *State, strength: f32) void {
+        const t = tuning;
+
+        s.kick_back.kick(t.kick_back * strength, t.kick_hz);
+        s.kick_rise.kick(t.kick_rise * strength, t.kick_hz);
+        s.camera_dip.kick(-t.camera_kick * strength, t.camera_hz);
     }
 
     pub fn reloadPhase(s: State, reloading: f32) ?f32 {
@@ -207,7 +224,9 @@ pub fn gun(s: State, phase: f32) Offset {
 
     return .{
         .x = across * t.bob_side * swing - s.shift.x * calm - t.sprint_in * s.sprint,
-        .y = bounce * t.bob_up * swing + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint,
+        .y = bounce * t.bob_up * swing + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint + s.kick_rise.x * 0.06,
+        .z = -s.kick_back.x,
+        .rise = s.kick_rise.x,
         .pitch = -s.sway_pitch.x * calm + breath * t.breath_pitch * idle + t.sprint_pitch * s.sprint,
         .yaw = -s.sway_yaw.x * calm + across * t.bob_yaw * swing,
         .roll = across * t.bob_roll * swing + s.roll.x * calm,

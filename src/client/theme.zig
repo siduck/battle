@@ -28,6 +28,10 @@ pub const brick = rgba(206, 64, 52, 255);
 pub const clay = rgba(138, 36, 34, 255);
 pub const silver = rgba(196, 204, 214, 255);
 pub const bronze = rgba(204, 132, 74, 255);
+pub const surface = night;
+pub const raised = slate;
+pub const lifted = rgba(62, 86, 122, 255);
+pub const mist = rgba(150, 166, 190, 255);
 
 pub const Tone = struct {
     face: rl.Color,
@@ -39,10 +43,10 @@ pub const Tone = struct {
 pub const tones = struct {
     pub const coral_tone: Tone = .{ .face = coral, .edge = rust, .ink = cream, .ring = sun };
     pub const teal_tone: Tone = .{ .face = teal, .edge = deep, .ink = cream, .ring = sun };
-    pub const cream_tone: Tone = .{ .face = cream, .edge = dune, .ink = navy, .ring = sun };
+    pub const cream_tone: Tone = .{ .face = slate, .edge = night, .ink = cream, .ring = sun };
     pub const sun_tone: Tone = .{ .face = sun, .edge = amber, .ink = navy, .ring = cream };
-    pub const sand_tone: Tone = .{ .face = sand, .edge = dune, .ink = navy, .ring = sun };
-    pub const dim_tone: Tone = .{ .face = rgba(186, 178, 164, 255), .edge = rgba(132, 124, 114, 255), .ink = rgba(84, 82, 88, 255), .ring = sun };
+    pub const sand_tone: Tone = .{ .face = rgba(36, 54, 82, 255), .edge = night, .ink = cream, .ring = sun };
+    pub const dim_tone: Tone = .{ .face = rgba(32, 48, 74, 255), .edge = night, .ink = rgba(98, 114, 140, 255), .ring = sun };
     pub const navy_tone: Tone = .{ .face = slate, .edge = night, .ink = cream, .ring = sun };
 };
 
@@ -370,9 +374,28 @@ pub const View = struct {
     bottom: f32,
     mm: f32,
     touch: bool,
+    unit: f32,
 
     pub fn tap(v: View, design: f32) f32 {
-        return if (v.touch) @max(design * v.u, 9.2 * v.mm) else design * v.u;
+        return @round(if (v.touch) @max(design * v.u, 9.2 * v.mm) else design * v.u);
+    }
+
+    pub fn sp(v: View, design: f32) f32 {
+        return @round(design / 4) * v.unit;
+    }
+
+    pub fn up(v: View, px: f32) f32 {
+        return @ceil(px / v.unit - 0.01) * v.unit;
+    }
+
+    pub fn down(v: View, px: f32) f32 {
+        return @floor(px / v.unit + 0.01) * v.unit;
+    }
+
+    pub fn fs(v: View, design: f32) f32 {
+        const scale = if (v.touch) std.math.clamp(9.2 * v.mm / (72 * v.u), 1, 1.3) else 1;
+
+        return @round(design * v.u * scale);
     }
 
     pub fn width(v: View) f32 {
@@ -413,26 +436,58 @@ fn handheld() bool {
     return forced_mobile.?;
 }
 
+pub var region: ?rl.Rectangle = null;
+
 pub fn view() View {
+    var v = screenView();
+
+    if (region) |r| {
+        v.left = r.x;
+        v.top = r.y;
+        v.right = r.x + r.width;
+        v.bottom = r.y + r.height;
+    }
+
+    return v;
+}
+
+pub fn screenView() View {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const mobile = handheld();
     const u = if (mobile) @min(h / 780, w / 1380) else @min(h / 900, w / 1440);
-    const side = 52 * u;
-    const edge = 34 * u;
+    const unit = @max(2, @round(4 * u));
+    const margin = unit * 8;
+    const safe = unit * 2;
     const in = insets;
 
     return .{
         .w = w,
         .h = h,
         .u = u,
-        .left = @max(side, in[0] + 18 * u),
-        .top = @max(edge, in[1] + 12 * u),
-        .right = w - @max(side, in[2] + 18 * u),
-        .bottom = h - @max(edge, in[3] + 12 * u),
+        .left = @max(margin, @round(in[0]) + safe),
+        .top = @max(margin, @round(in[1]) + safe),
+        .right = w - @max(margin, @round(in[2]) + safe),
+        .bottom = h - @max(margin, @round(in[3]) + safe),
         .mm = millimetre(),
         .touch = touch.active(),
+        .unit = unit,
     };
+}
+
+pub fn sp(design: f32) f32 {
+    return view().sp(design);
+}
+
+pub fn fs(design: f32) f32 {
+    return view().fs(design);
+}
+
+pub fn snap(r: rl.Rectangle) rl.Rectangle {
+    const x0 = @round(r.x);
+    const y0 = @round(r.y);
+
+    return .{ .x = x0, .y = y0, .width = @round(r.x + r.width) - x0, .height = @round(r.y + r.height) - y0 };
 }
 
 var insets: [4]f32 = @splat(0);
@@ -786,8 +841,39 @@ pub fn measure(font: rl.Font, str: [:0]const u8, size: f32) f32 {
     return rl.MeasureTextEx(font, str.ptr, size, size * 0.012).x;
 }
 
+const Metrics = struct { mid: f32, cap: f32 };
+
+fn metrics(font: rl.Font) Metrics {
+    if (font.texture.id == heavy.texture.id) return .{ .mid = 0.478, .cap = 0.581 };
+
+    if (font.texture.id == body.texture.id) return .{ .mid = 0.5417, .cap = 0.5833 };
+
+    return .{ .mid = 0.4716, .cap = 0.518 };
+}
+
+pub fn capHeight(font: rl.Font, size: f32) f32 {
+    return @round(size * metrics(font).cap);
+}
+
 pub fn write(font: rl.Font, str: [:0]const u8, x: f32, cy: f32, size: f32, color: rl.Color) void {
-    rl.DrawTextEx(font, str.ptr, v2(@round(x), @round(cy - size * 0.54)), size, size * 0.012, color);
+    rl.DrawTextEx(font, str.ptr, v2(@round(x), @round(cy - size * metrics(font).mid)), size, size * 0.012, color);
+}
+
+pub fn writeRight(font: rl.Font, str: [:0]const u8, right: f32, cy: f32, size: f32, color: rl.Color) void {
+    write(font, str, right - measure(font, str, size), cy, size, color);
+}
+
+pub const Lines = struct {
+    title: f32,
+    sub: f32,
+};
+
+pub fn lines(cy: f32, title_size: f32, sub_size: f32, gap: f32) Lines {
+    const a = capHeight(heavy, title_size);
+    const b = capHeight(body, sub_size);
+    const top = cy - (a + gap + b) / 2;
+
+    return .{ .title = top + a / 2, .sub = top + a + gap + b / 2 };
 }
 
 pub fn center(font: rl.Font, str: [:0]const u8, cx: f32, cy: f32, size: f32, color: rl.Color) void {
@@ -838,15 +924,68 @@ pub fn button(key: u32, r: rl.Rectangle, radius: f32, tone: Tone, focused: bool,
     a.hot += ((if (focused) @as(f32, 1) else 0) - a.hot) * @min(1, delta * 18);
     a.press += ((if (held) @as(f32, 1) else 0) - a.press) * @min(1, delta * 34);
 
-    const base = e.move(r);
-    const shrink = a.press * @min(5 * u, r.height * 0.04);
+    const base = snap(e.move(r));
+    const shrink = @round(a.press * @min(5 * u, r.height * 0.04));
     const face = grow(base, -shrink);
+    const ring = view().unit;
 
-    if (a.hot > 0.02) round(grow(face, 4 * u * a.hot), radius + 4 * u * a.hot, fade(tone.ring, e.a * a.hot));
+    if (a.hot > 0.02) round(grow(face, ring), radius + ring, fade(tone.ring, e.a * a.hot));
 
     round(face, radius, fade(tone.face, e.a));
 
     return .{ .click = click, .hot = over and pointer.moved, .face = face };
+}
+
+pub fn iconTile(face: rl.Rectangle, radius: f32, tone: Tone, which: Icon, a: f32) rl.Rectangle {
+    const v = view();
+    const inset = @max(v.sp(12), @floor((face.height - v.sp(64)) / 2));
+    const side = face.height - inset * 2;
+    const tile: rl.Rectangle = .{ .x = face.x + inset, .y = face.y + inset, .width = side, .height = side };
+
+    round(tile, @max(v.unit, radius - inset), fade(tone.edge, 0.55 * a));
+    icon(which, tile.x + side / 2, tile.y + side / 2, @round(side * 0.62), fade(tone.ink, a));
+
+    return tile;
+}
+
+pub fn action(key: u32, r: rl.Rectangle, tone: Tone, focused: bool, e: Reveal, which: ?Icon, title: [:0]const u8, sub: [:0]const u8, title_size: f32) Hit {
+    const v = view();
+    const radius = v.sp(16);
+    const b = button(key, r, radius, tone, focused, e);
+    const f = b.face;
+    const mid = f.y + f.height / 2;
+    var tx = f.x + v.sp(24);
+    var pad = v.sp(24);
+
+    if (which) |w| {
+        const tile = iconTile(f, radius, tone, w, e.a);
+
+        pad = tile.x - f.x;
+        tx = tile.x + tile.width + v.sp(16);
+    }
+
+    const room = f.x + f.width - pad - tx;
+    const ts = fit(heavy, title, title_size, room);
+
+    if (sub.len == 0) {
+        write(heavy, title, tx, mid, ts, fade(tone.ink, e.a));
+    } else {
+        const ss = fit(body, sub, @max(@round(title_size * 0.42), v.fs(21)), room);
+        const at = lines(mid, ts, ss, v.sp(8));
+
+        write(heavy, title, tx, at.title, ts, fade(tone.ink, e.a));
+        write(body, sub, tx, at.sub, ss, fade(tone.ink, 0.86 * e.a));
+    }
+
+    return b;
+}
+
+pub fn iconButton(key: u32, r: rl.Rectangle, tone: Tone, focused: bool, e: Reveal, which: Icon) Hit {
+    const b = button(key, r, view().sp(16), tone, focused, e);
+
+    icon(which, b.face.x + b.face.width / 2, b.face.y + b.face.height / 2, @round(b.face.height * 0.5), fade(tone.ink, e.a));
+
+    return b;
 }
 
 pub fn scrim(a: f32) void {
@@ -868,32 +1007,80 @@ pub const Hint = struct {
     label: [:0]const u8,
 };
 
-pub fn hintsWidth(items: []const Hint, size: f32) f32 {
+fn keyWidth(key: []const u8, size: f32) f32 {
+    const v = view();
+    var buf: [16:0]u8 = @splat(0);
+    const n = @min(key.len, 15);
+
+    @memcpy(buf[0..n], key[0..n]);
+
+    return @max(hintHeight(v), @round(measure(heavy, buf[0..n :0], size)) + v.sp(16));
+}
+
+pub fn hintHeight(v: View) f32 {
+    return v.sp(28);
+}
+
+fn hintSize(v: View) f32 {
+    return v.fs(16);
+}
+
+pub fn hintsWidth(items: []const Hint, size_in: f32) f32 {
+    const v = view();
+    const size = hintSize(v);
     var total: f32 = 0;
 
-    for (items, 0..) |h, i| {
-        total += @max(size * 1.5, measure(heavy, h.key, size) + size * 0.9) + size * 0.45 + measure(body, h.label, size * 1.1);
+    _ = size_in;
 
-        if (i + 1 < items.len) total += size * 1.5;
+    for (items, 0..) |h, i| {
+        total += keyWidth(h.key, size) + v.sp(8) + @round(measure(body, h.label, size * 1.25));
+
+        if (i + 1 < items.len) total += v.sp(24);
     }
 
     return total;
 }
 
-pub fn hints(items: []const Hint, x: f32, cy: f32, size: f32, a: f32) void {
-    var at = x;
+pub fn hints(items: []const Hint, x: f32, cy: f32, size_in: f32, a: f32) void {
+    const v = view();
+    const size = hintSize(v);
+    const h = hintHeight(v);
+    const top = @round(cy - h / 2);
+    var at = @round(x);
 
-    for (items) |h| {
-        const tw = measure(heavy, h.key, size);
-        const kw = @max(size * 1.5, tw + size * 0.9);
-        const r: rl.Rectangle = .{ .x = at, .y = cy - size * 0.74, .width = kw, .height = size * 1.4 };
+    _ = size_in;
 
-        round(r, size * 0.34, fade(cream, a));
-        center(heavy, h.key, at + kw / 2, cy - size * 0.04, size, fade(navy, a));
-        at += kw + size * 0.45;
-        shadowed(body, h.label, at, cy, size * 1.1, fade(cream, a));
-        at += measure(body, h.label, size * 1.1) + size * 1.5;
+    for (items) |item| {
+        const kw = keyWidth(item.key, size);
+        const r: rl.Rectangle = .{ .x = at, .y = top, .width = kw, .height = h };
+
+        round(r, v.sp(8), fade(slate, a));
+        center(heavy, item.key, at + kw / 2, top + h / 2, size, fade(cream, a));
+        at += kw + v.sp(8);
+        write(body, item.label, at, top + h / 2, size * 1.25, fade(cream, a));
+        at += @round(measure(body, item.label, size * 1.25)) + v.sp(24);
     }
+}
+
+pub fn footerHeight(v: View) f32 {
+    return if (v.keyed()) hintHeight(v) + v.sp(24) else 0;
+}
+
+pub fn footer(v: View, keys: []const Hint, pad: []const Hint) void {
+    if (!v.keyed()) return;
+
+    const items = if (pad_live) pad else keys;
+    const size = hintSize(v);
+
+    hints(items, @round(v.cx() - hintsWidth(items, size) / 2), v.bottom - hintHeight(v) / 2, size, reveal(4).a);
+}
+
+pub fn bodyTop(v: View) f32 {
+    return v.top + headerHeight(v) + v.sp(24);
+}
+
+pub fn bodyBottom(v: View) f32 {
+    return v.bottom - footerHeight(v);
 }
 
 pub fn spinner(cx: f32, cy: f32, r: f32, track: rl.Color, fill: rl.Color) void {
@@ -912,53 +1099,75 @@ pub fn spinner(cx: f32, cy: f32, r: f32, track: rl.Color, fill: rl.Color) void {
 }
 
 pub fn headerHeight(v: View) f32 {
-    return @max(v.tap(72), 96 * v.u);
+    return v.up(v.tap(64));
+}
+
+pub fn titleSize(v: View) f32 {
+    return v.fs(48);
+}
+
+pub fn subSize(v: View) f32 {
+    return v.fs(22);
+}
+
+pub fn backButton(v: View, e: Reveal) Hit {
+    const s = headerHeight(v);
+    const r: rl.Rectangle = .{ .x = v.left, .y = v.top, .width = s, .height = s };
+
+    return iconButton(tag("back", 0), r, tones.cream_tone, pointer.over(r), e, .back);
+}
+
+pub fn headerTitle(v: View, x: f32, title: [:0]const u8, sub: [:0]const u8, e: Reveal) void {
+    const mid = v.top + headerHeight(v) / 2 + e.dy;
+
+    if (sub.len == 0) {
+        write(heavy, title, x, mid, titleSize(v), fade(cream, e.a));
+    } else {
+        const at = lines(mid, titleSize(v), subSize(v), v.sp(12));
+
+        write(heavy, title, x, at.title, titleSize(v), fade(cream, e.a));
+        write(body, sub, x, at.sub, subSize(v), fade(cream, 0.72 * e.a));
+    }
 }
 
 pub fn header(title: [:0]const u8, sub: [:0]const u8) bool {
     const v = view();
     const e = reveal(0);
-    const s = v.tap(72);
-    const h = headerHeight(v);
-    const r: rl.Rectangle = .{ .x = v.left, .y = v.top + (h - s) / 2, .width = s, .height = s };
-    const b = button(tag("back", 0), r, 20 * v.u, tones.cream_tone, pointer.over(r), e);
+    const b = backButton(v, e);
 
-    icon(.back, b.face.x + b.face.width * 0.47, b.face.y + b.face.height / 2, s * 0.52, fade(navy, e.a));
-
-    const x = r.x + s + 30 * v.u;
-    const size = 66 * v.u;
-    const mid = v.top + h / 2 + e.dy;
-
-    if (sub.len == 0) {
-        extruded(heavy, title, x, mid, size, cream, e.a);
-    } else {
-        extruded(heavy, title, x, mid - 15 * v.u, size, cream, e.a);
-        shadowed(body, sub, x + 2 * v.u, mid + 33 * v.u, 27 * v.u, fade(cream, e.a));
-    }
+    headerTitle(v, v.left + headerHeight(v) + v.sp(24), title, sub, e);
 
     return b.click;
 }
 
-pub fn lockupSize(width: f32) [2]f32 {
-    const one = width * 100 / measure(heavy, "DRONEFIRE", 100);
-    const two = width * 100 / measure(heavy, "BATTLE", 100);
+fn lockupCaps(width: f32) [2]f32 {
+    const font = displayFont(width * 0.22);
+    const one = width * 100 / measure(font, "DRONEFIRE", 100);
+    const two = width * 100 / measure(font, "BATTLE", 100);
 
     return .{ one, two };
 }
 
-pub fn lockupHeight(width: f32) f32 {
-    const s = lockupSize(width);
+fn bearing(font: rl.Font, letter: c_int, size: f32) f32 {
+    const info = rl.GetGlyphInfo(font, letter);
 
-    return s[0] * 0.62 + s[1] * 0.66;
+    return @as(f32, @floatFromInt(info.offsetX)) * size / @as(f32, @floatFromInt(font.baseSize));
 }
 
-pub fn lockup(x: f32, y: f32, width: f32, first: Reveal, second: Reveal) void {
-    const s = lockupSize(width);
-    const font = displayFont(s[1]);
-    const one = s[0] * width / measure(font, "DRONEFIRE", s[0]);
-    const two = s[1] * width / measure(font, "BATTLE", s[1]);
-    const top = y + s[0] * 0.29;
+pub fn lockupHeight(width: f32) f32 {
+    const s = lockupCaps(width);
 
-    extruded(font, "DRONEFIRE", x, top + first.dy, one, cream, first.a);
-    extruded(font, "BATTLE", x - two * 0.004, top + s[0] * 0.33 + s[1] * 0.35 + second.dy, two, sun, second.a);
+    return @round(s[0] * 0.518) + @round(s[0] * 0.518 * 0.3) + @round(s[1] * 0.518);
+}
+
+pub fn lockup(x_in: f32, y: f32, width: f32, first: Reveal, second: Reveal) void {
+    const s = lockupCaps(width);
+    const font = displayFont(s[1]);
+    const one = @round(s[0] * 0.518);
+    const gap = @round(one * 0.3);
+    const two = @round(s[1] * 0.518);
+    const x = @round(x_in - bearing(font, 'D', s[0]));
+
+    write(font, "DRONEFIRE", x, @round(y) + one / 2 + first.dy, s[0], fade(cream, first.a));
+    write(font, "BATTLE", x, @round(y) + one + gap + two / 2 + second.dy, s[1], fade(sun, second.a));
 }

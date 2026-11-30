@@ -168,7 +168,8 @@ def process(path, name, roles):
         k = slice(f * 3, f * 3 + 3)
         n = normals[f]
         layer = int(layers[f])
-        uv[k] = project(pm[k], n, roles.TILE.get(layer, TILES.get(layer, 1.0)))
+        tile = roles.TILE.get(layer, TILES.get(layer, 1.0))
+        uv[k] = project(pm[k], n, roles.tile(name, layer, tile) if hasattr(roles, "tile") else tile)
 
         if f in rects:
             own = roles.uv(name, layer, pm[k], n, rects[f]) if hasattr(roles, "uv") else pane_uv(pm[k], rects[f])
@@ -179,7 +180,7 @@ def process(path, name, roles):
         if hasattr(roles, "recolour"):
             c[k, :3] = np.clip(roles.recolour(name, c[k, :3], layer, n), 0, 1)
 
-        c[k, 3] = layer / 32.0
+        c[k, 3] = 1.0 if layer is None or layer < 0 or layer >= 37 else (layer * 2 if layer < 32 else (layer - 32) * 2 + 1) / 64.0
 
     if quant:
         pq = np.zeros((len(p), 4), np.int16)

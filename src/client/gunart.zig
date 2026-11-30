@@ -8,6 +8,7 @@ const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const merge = @import("merge.zig");
 const gunmag = @import("gunmag.zig");
+const vmhands = @import("vmhands.zig");
 
 const weapons = shared.weapons;
 const Vec3 = shared.math.Vec3;
@@ -254,25 +255,16 @@ const plans = [_]Plan{
     .{ .weapon = "Buzz", .file = "Mid_Buzz", .flip = true },
     .{ .weapon = "Hornet", .file = "Mid_Hornet" },
     .{ .weapon = "Whip", .file = "Mid_Whip" },
-    .{ .weapon = "Stinger", .file = "Mid_Stinger" },
     .{ .weapon = "Liner", .file = "Mid_Liner" },
     .{ .weapon = "Brick", .file = "Mid_Brick" },
     .{ .weapon = "Tri-Shot", .file = "Mid_TriShot" },
-    .{ .weapon = "Bullpup", .file = "Mid_Bullpup", .flip = true },
     .{ .weapon = "Scout Carbine", .file = "Mid_ScoutCarbine" },
-    .{ .weapon = "Thunder", .file = "Mid_Thunder" },
     .{ .weapon = "Bruiser", .file = "Mid_Bruiser" },
     .{ .weapon = "Marksman", .file = "Mid_Marksman" },
     .{ .weapon = "Tapper", .file = "Mid_Tapper" },
-    .{ .weapon = "Pierce", .file = "Mid_Pierce" },
     .{ .weapon = "Hunter", .file = "Mid_Hunter" },
-    .{ .weapon = "Needle", .file = "Mid_Needle" },
     .{ .weapon = "Longshot", .file = "Mid_Longshot" },
-    .{ .weapon = "Whisper", .file = "Mid_Whisper" },
-    .{ .weapon = "Hailstone", .file = "Mid_Hailstone" },
     .{ .weapon = "Scatter", .file = "Mid_Scatter" },
-    .{ .weapon = "Twins", .file = "Mid_Twins" },
-    .{ .weapon = "Rattler", .file = "Mid_Rattler" },
     .{ .weapon = "Barrel Roll", .file = "Mid_BarrelRoll" },
     .{ .weapon = "Chatter", .file = "Mid_Chatter" },
     .{ .weapon = "Anchor", .file = "Mid_Anchor" },
@@ -479,6 +471,8 @@ fn addBare(art: *Art, dir: []const u8, file: []const u8) void {
 pub fn loadAll(dir: []const u8) [weapons.count]Art {
     var arts: [weapons.count]Art = @splat(.{});
 
+    vmhands.log = std.c.getenv("DF_HOLDLOG") != null;
+
     for (plans) |plan| {
         if (tick) |t| t();
 
@@ -550,6 +544,8 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
             const skip = art.blade or spec.class == .melee;
 
             if (!skip and art.box != null) art.optic = fitOptic(body, art.box.?, spec) orelse fallbackOptic(art.box.?, spec);
+
+            if (!skip and art.box != null) vmhands.measure(wi, body, art.box.?, spec, art.mag);
 
             if (art.optic) |*o| {
                 for (&o.risers, 0..) |*lift, step| lift.* = riser(body, o.*, step);

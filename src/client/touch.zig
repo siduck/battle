@@ -13,13 +13,13 @@ const net = @import("net.zig");
 
 const Controls = game_mod.Controls;
 
-pub const Button = enum { fire, fire2, aim, jump, boost, reload, swap, grenade, use, pause };
+pub const Button = enum { fire, fire2, aim, jump, boost, reload, swap, grenade, use, pause, gas, brake, horn, camera, flip, seat };
 
 const buttons = std.enums.values(Button);
 
 pub const slots = game_mod.knife_slot + 1;
 
-pub const Mode = enum { foot, car, jet };
+pub const Mode = enum { foot, car, ride, jet };
 
 const State = struct {
     mode: Mode = .foot,
@@ -32,7 +32,7 @@ const State = struct {
     }
 
     fn armed(s: State) bool {
-        return s.mode == .foot or s.mode == .car;
+        return s.mode == .foot or s.mode == .ride;
     }
 };
 
@@ -110,7 +110,7 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
     if (air.current() != null) {
         state.mode = .jet;
     } else if (driving.current(g) != null) {
-        state.mode = .car;
+        state.mode = if (driving.driver()) .car else .ride;
     } else {
         state.pickup = g.dead <= 0 and g.near_drop != null;
     }
@@ -241,7 +241,7 @@ fn at(x: f32, y: f32, d: f32) Spot {
 fn spot(b: Button) ?Spot {
     if (b == .pause) return .{ .x = 8.5, .y = 8.5, .d = 8.5, .anchor = .top };
     if (b == .use and !state.usable) return null;
-    if (b == .fire2) return .{ .x = 11, .y = 43, .d = 11, .anchor = .left };
+    if (b == .fire2) return if (state.mode == .car) null else .{ .x = 11, .y = 43, .d = 11, .anchor = .left };
 
     return switch (state.mode) {
         .foot => switch (b) {
@@ -255,14 +255,25 @@ fn spot(b: Button) ?Spot {
             else => null,
         },
         .car => switch (b) {
-            .jump => at(12.5, 13.5, 15),
-            .boost => at(31.5, 12.5, 12),
-            .fire => at(13, 33, 13),
-            .aim => at(29, 29.5, 10),
-            .reload => at(44, 19, 10),
-            .swap => at(44, 35, 10),
-            .grenade => at(29, 43.5, 10),
-            .use => at(10.5, 50, 10.5),
+            .gas => at(12, 20, 17),
+            .boost => at(12, 38, 11),
+            .brake => at(30.5, 14.5, 15),
+            .jump => at(30.5, 31, 11),
+            .horn => at(30.5, 45, 10),
+            .flip => at(46, 11, 9.5),
+            .camera => at(46, 24, 9.5),
+            .seat => at(46, 37, 9.5),
+            .use => at(46, 50, 9.5),
+            else => null,
+        },
+        .ride => switch (b) {
+            .fire => at(24.5, 22, 16),
+            .seat => at(9, 23, 10.5),
+            .aim => at(15.5, 35.5, 10.5),
+            .reload => at(15, 9.5, 9.5),
+            .swap => at(33.5, 9.5, 9.5),
+            .grenade => at(33.5, 36, 9.5),
+            .use => at(43.5, 23, 10.5),
             else => null,
         },
         .jet => switch (b) {
@@ -298,7 +309,7 @@ pub fn layout(w: f32, h: f32) Layout {
         };
     }
 
-    if (state.mode != .foot) return l;
+    if (!state.armed()) return l;
 
     const bu = u / @max(1, settings.touch_size);
     const top = floor - 10 * bu;
@@ -331,7 +342,7 @@ pub fn feedLeft(w: f32, h: f32) f32 {
 }
 
 pub fn feedRight(w: f32, h: f32) ?f32 {
-    if (state.mode == .foot) return null;
+    if (state.mode == .foot or state.mode == .ride) return null;
 
     return w - 18 * unitFor(w, h);
 }
@@ -481,7 +492,10 @@ pub const Touch = struct {
                         out.controls.interact = true;
                     },
                     .pause => out.pause = true,
-                    .jump, .boost => {},
+                    .camera => out.controls.camera = true,
+                    .flip => out.controls.reset = true,
+                    .seat => out.controls.seat = 255,
+                    .jump, .boost, .gas, .brake, .horn => {},
                 },
             }
         }
@@ -511,6 +525,9 @@ pub const Touch = struct {
                         .fire, .fire2 => out.controls.fire_down = true,
                         .jump => out.controls.jump = true,
                         .boost => out.controls.boost = true,
+                        .gas => out.controls.gas = 1,
+                        .brake => out.controls.brake_pedal = 1,
+                        .horn => out.controls.horn = true,
                         .aim => if (state.flying()) {
                             out.controls.aim = true;
                         },
@@ -542,7 +559,7 @@ pub const Touch = struct {
             const ahead = if (len > 0) -dy / len else 0;
 
             out.controls.right = side * strength;
-            out.controls.forward = ahead * strength;
+            out.controls.forward = if (state.mode == .car) 0 else ahead * strength;
             out.controls.sprint = tilt >= 0.98 and ahead > 0.7;
             t.thumb = .{ .x = t.origin.x + dx * k, .y = t.origin.y + dy * k };
         } else {
@@ -586,14 +603,14 @@ pub const Touch = struct {
             const on: f32 = if (b == .aim and t.aiming) 1 else press;
             const warn = b == .reload and state.empty and state.armed();
 
-            button(c, glyphFor(b), u, on, 1 - 0.07 * press, b == .fire, warn);
+            button(c, glyphFor(b), u, on, 1 - 0.07 * press, b == .fire or b == .gas, warn);
         }
     }
 };
 
 fn steers(b: Button) bool {
     return switch (b) {
-        .fire, .aim, .jump, .boost => true,
+        .fire, .aim, .jump, .boost, .gas, .brake => true,
         else => false,
     };
 }
@@ -631,6 +648,12 @@ fn glyphFor(b: Button) art.Icon {
         .fire, .fire2 => .fire,
         .aim => if (state.flying()) .missile else .aim,
         .jump => if (state.mode == .foot) .jump else .brake,
+        .gas => .gas,
+        .brake => .pedal,
+        .horn => .horn,
+        .camera => .camera,
+        .flip => .flip,
+        .seat => .seat,
         .boost => .boost,
         .reload => .reload,
         .swap => .swap,

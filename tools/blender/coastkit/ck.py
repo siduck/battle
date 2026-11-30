@@ -882,7 +882,7 @@ def render_mesh(polys, baker, opts):
 
         if role:
             layer, tile, gain, along = role
-            alpha = int(round(layer * 255 / 32.0))
+            alpha = int(round((layer * 2 if layer < 32 else (layer - 32) * 2 + 1) * 255 / 64.0))
             uvs = face_uvs(f.pts, n, tile, along)
 
         if not f.smooth:

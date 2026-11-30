@@ -78,7 +78,7 @@ Answer each item in your plan before writing code for a new rendering or gamepla
 | Frame timing breakdown | `frameStats` in `main.zig` logs "frame fps / cpu / sim / scene / swap" and "parts" to logcat every 2 s |
 | GPU frame time | `gputime.zig` (EXT_disjoint_timer_query) logs "gpu scene" every 2 s. On a tile GPU only the frame total is meaningful, not the split between passes |
 | A/B one part at runtime | `adb shell setprop debug.df.skip <bits>` turns off scene parts with no rebuild: 1 sky, 2 chunks, 4 props, 8 cover, 16 world, 32 soldiers, 64 viewmodel, 128 HUD, 256 backdrop, 512 final copy. Compare against a baseline in the same session, because the device heats up |
-| Prop LOD | `tools/lod.sh [props dir]` writes `<name>.lod.glb` at 25% of the triangles with Blender decimate. `propart` uses it once a model is under 100 px on screen, and skips models under 5 px entirely. Rerun it after re-exporting a map kit |
+| Prop LOD | `tools/lod.sh [props dir]` writes `<name>.lod.glb` with meshoptimizer, keeping vertex colours, layer ids and UVs, within 0.6% of the model's size (sub-pixel where it switches). `propart` uses it once a model is under 100 px on screen, and skips models under 5 px entirely. Switching rules (hysteresis, tolerance ramp, shrink at the cull edge) are in `docs/performance.md`, "Prop LOD switching". Rerun it after re-exporting a map kit |
 
 ### Visibility files (PVS) must be regenerated after map changes
 

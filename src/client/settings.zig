@@ -43,6 +43,13 @@ pub var touch_ads: f32 = 0.95;
 pub var touch_assist: f32 = 0.5;
 
 pub var player_name: [16]u8 = @splat(0);
+pub var character: u8 = 0;
+pub const character_count = 6;
+pub var colors: [character_count]u16 = @splat(0);
+
+pub fn outfit() u16 {
+    return colors[@min(character, character_count - 1)];
+}
 pub var frozen = false;
 
 pub const crosshair_styles = [_][:0]const u8{ "Classic", "Dot", "Circle", "Cross" };
@@ -172,10 +179,10 @@ fn writePath() ?[:0]const u8 {
 
 const Field = struct {
     name: []const u8,
-    ptr: union(enum) { f: *f32, b: *bool, u: *u8, s: *[16]u8 },
+    ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [29]Field {
+fn fields() [36]Field {
     return .{
         .{ .name = "master", .ptr = .{ .f = &master } },
         .{ .name = "sfx", .ptr = .{ .f = &sfx } },
@@ -206,6 +213,13 @@ fn fields() [29]Field {
         .{ .name = "touch_assist", .ptr = .{ .f = &touch_assist } },
         .{ .name = "name", .ptr = .{ .s = &player_name } },
         .{ .name = "tuning", .ptr = .{ .u = &tuning } },
+        .{ .name = "character", .ptr = .{ .u = &character } },
+        .{ .name = "colors_swat", .ptr = .{ .w = &colors[0] } },
+        .{ .name = "colors_heavy", .ptr = .{ .w = &colors[1] } },
+        .{ .name = "colors_desertops", .ptr = .{ .w = &colors[2] } },
+        .{ .name = "colors_arcticops", .ptr = .{ .w = &colors[3] } },
+        .{ .name = "colors_jungleops", .ptr = .{ .w = &colors[4] } },
+        .{ .name = "colors_nightops", .ptr = .{ .w = &colors[5] } },
     };
 }
 
@@ -247,6 +261,7 @@ pub fn load() void {
                 .f => |p| p.* = std.fmt.parseFloat(f32, val) catch p.*,
                 .b => |p| p.* = std.mem.eql(u8, val, "1") or std.mem.eql(u8, val, "true"),
                 .u => |p| p.* = std.fmt.parseInt(u8, val, 10) catch p.*,
+                .w => |p| p.* = std.fmt.parseInt(u16, val, 10) catch p.*,
                 .s => |p| {
                     p.* = @splat(0);
 
@@ -269,6 +284,9 @@ pub fn load() void {
     effects = if (assets.mobile) 0 else @min(effects, 2);
     crosshair_style = @min(crosshair_style, crosshair_styles.len - 1);
     crosshair_color = @min(crosshair_color, crosshair_colors.len - 1);
+    character = @min(character, character_count - 1);
+
+    for (&colors) |*c| c.* &= 0xFFF;
 }
 
 fn retune() void {
@@ -296,6 +314,7 @@ pub fn save() void {
             .f => |p| std.fmt.bufPrint(buf[len..], "{s}={d:.3}\n", .{ f.name, p.* }),
             .b => |p| std.fmt.bufPrint(buf[len..], "{s}={d}\n", .{ f.name, @intFromBool(p.*) }),
             .u => |p| std.fmt.bufPrint(buf[len..], "{s}={d}\n", .{ f.name, p.* }),
+            .w => |p| std.fmt.bufPrint(buf[len..], "{s}={d}\n", .{ f.name, p.* }),
             .s => |p| std.fmt.bufPrint(buf[len..], "{s}={s}\n", .{ f.name, std.mem.sliceTo(p, 0) }),
         } catch return;
 

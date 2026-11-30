@@ -204,8 +204,27 @@ fn following(from: u32) u32 {
     return i;
 }
 
+fn preview() void {
+    for (&state.results, 0..) |*r, i| {
+        const k: f32 = @floatFromInt(i);
+
+        r.* = .{
+            .done = 1,
+            .map = @intCast(i),
+            .load = 2.1 + 0.3 * k,
+            .memory = 182 + 6 * k,
+            .run = .{ .fps = 59.6, .low = 55 - k, .worst = 22 + k, .cpu = 6.1 + 0.2 * k, .gpu = 8.4 + 0.3 * k, .tris = 410000 + 12000 * k, .draws = 880 + 30 * k },
+            .full = .{ .fps = 57.8 - 0.2 * k, .sim = 1.2 + 0.1 * k },
+        };
+    }
+
+    screen = true;
+}
+
 pub fn boot() ?Map {
     var prop: [92]u8 = @splat(0);
+
+    if (std.c.getenv("DF_BENCHVIEW") != null and !screen) preview();
     const token = trigger(&prop);
     const had = restore();
     const fresh = token.len > 0 and !std.mem.eql(u8, token, "0") and !(had and std.mem.startsWith(u8, &state.token, token[0..@min(token.len, state.token.len)]));
@@ -602,31 +621,41 @@ pub fn overlay() void {
 
 pub fn results() void {
     const v = theme.view();
-    const u = v.u;
     const panel: rl.Rectangle = .{ .x = v.left, .y = v.top, .width = v.width(), .height = v.height() };
-    const row = 52 * u;
-    const head = 132 * u;
-    const foot = v.tap(72) + 28 * u;
-    const body: rl.Rectangle = .{ .x = panel.x + 20 * u, .y = panel.y + head, .width = panel.width - 40 * u, .height = panel.height - head - foot };
+    const pad = v.sp(32);
+    const title_size = v.fs(44);
+    const sub_size = v.fs(22);
+    const label_size = v.fs(22);
+    const tcap = theme.capHeight(theme.heavy, title_size);
+    const scap = theme.capHeight(theme.body, sub_size);
+    const lcap = theme.capHeight(theme.heavy, label_size);
+    const row = v.sp(48);
+    const title_cy = panel.y + pad + tcap / 2;
+    const sub_cy = panel.y + pad + tcap + v.sp(12) + scap / 2;
+    const label_cy = panel.y + pad + tcap + v.sp(12) + scap + v.sp(24) + lcap / 2;
+    const body_top = label_cy + lcap / 2 + v.sp(12);
+    const close_h = v.up(v.tap(64));
+    const close_y = panel.y + panel.height - pad - close_h;
+    const body: rl.Rectangle = .{ .x = panel.x + v.sp(16), .y = body_top, .width = panel.width - v.sp(32), .height = close_y - v.sp(24) - body_top };
     const columns = [_][:0]const u8{ "Map", "FPS", "1% low", "Worst", "CPU", "GPU", "16 bots", "Sim", "Tris", "Draws", "MB", "Load" };
 
     theme.scrim(0.7);
-    theme.panel(panel, 28 * u, theme.cream, 1);
-    theme.write(theme.heavy, "BENCHMARK RESULTS", panel.x + 32 * u, panel.y + 36 * u, 46 * u, theme.navy);
+    theme.panel(panel, v.sp(32), theme.surface, 1);
+    theme.write(theme.heavy, "BENCHMARK RESULTS", panel.x + pad, title_cy, title_size, theme.cream);
 
     var info_buf: [200]u8 = undefined;
     var prop: [92]u8 = @splat(0);
     const sub = std.fmt.bufPrintSentinel(&info_buf, "{s}   {s}   {d}x{d} @ {d:.0} Hz   scale {d:.2}   {s}", .{ model(&prop), renderer(), rl.GetScreenWidth(), rl.GetScreenHeight(), refresh(), scale, info.commit }, 0) catch "";
 
-    theme.write(theme.body, sub, panel.x + 32 * u, panel.y + 74 * u, theme.fit(theme.body, sub, 24 * u, panel.width - 64 * u), theme.soft);
+    theme.write(theme.body, sub, panel.x + pad, sub_cy, theme.fit(theme.body, sub, sub_size, panel.width - pad * 2), theme.mist);
 
-    const first = body.width * 0.18;
-    const cell = (body.width - first) / @as(f32, @floatFromInt(columns.len - 1));
+    const first = v.down(body.width * 0.18);
+    const cell = v.down((body.width - first) / @as(f32, @floatFromInt(columns.len - 1)));
 
     for (columns, 0..) |c, i| {
-        const x = body.x + (if (i == 0) 12 * u else first + @as(f32, @floatFromInt(i - 1)) * cell);
+        const x = body.x + (if (i == 0) v.sp(16) else first + @as(f32, @floatFromInt(i - 1)) * cell);
 
-        theme.write(theme.heavy, c, x, panel.y + head - 22 * u, 24 * u, theme.deep);
+        theme.write(theme.heavy, c, x, label_cy, label_size, theme.teal);
     }
 
     var rows: u32 = 0;
@@ -691,16 +720,16 @@ pub fn results() void {
 
     rl.EndScissorMode();
 
-    const bw = 230 * u;
-    const close: rl.Rectangle = .{ .x = panel.x + panel.width - bw - 24 * u, .y = panel.y + panel.height - v.tap(72) - 14 * u, .width = bw, .height = v.tap(72) };
-    const b = theme.button(theme.tag("benchclose", 0), close, 20 * u, theme.tones.coral_tone, false, .{});
+    const bw = v.sp(232);
+    const close: rl.Rectangle = .{ .x = panel.x + panel.width - pad - bw, .y = close_y, .width = bw, .height = close_h };
+    const b = theme.button(theme.tag("benchclose", 0), close, v.sp(16), theme.tones.coral_tone, false, .{});
 
-    theme.center(theme.heavy, "CLOSE", b.face.x + b.face.width / 2, b.face.y + b.face.height / 2, 36 * u, theme.cream);
+    theme.center(theme.heavy, "CLOSE", b.face.x + b.face.width / 2, b.face.y + b.face.height / 2, v.fs(32), theme.cream);
 
     var file_buf: [360]u8 = undefined;
     const saved = std.fmt.bufPrintSentinel(&file_buf, "Saved to {s}", .{std.mem.sliceTo(&json_path, 0)}, 0) catch "";
 
-    theme.write(theme.body, saved, panel.x + 32 * u, close.y + close.height / 2, theme.fit(theme.body, saved, 22 * u, close.x - panel.x - 64 * u), theme.soft);
+    theme.write(theme.body, saved, panel.x + pad, close.y + close.height / 2, theme.fit(theme.body, saved, v.fs(22), close.x - panel.x - pad * 2), theme.mist);
 
     shown += 1;
 
@@ -713,11 +742,12 @@ pub fn results() void {
 }
 
 fn drawRow(body: rl.Rectangle, y: f32, first: f32, cell: f32, name: [:0]const u8, run: Stats, full: Stats, mem: f32, load: f32, total: bool) void {
-    const u = theme.view().u;
-    const mid = y + 26 * u;
+    const v = theme.view();
+    const face = v.sp(40);
+    const mid = y + face / 2;
 
-    theme.round(.{ .x = body.x, .y = y + 3 * u, .width = body.width, .height = 46 * u }, 12 * u, theme.fade(if (total) theme.sun else theme.sand, if (total) 0.8 else 0.5));
-    theme.write(theme.heavy, name, body.x + 12 * u, mid, theme.fit(theme.heavy, name, 26 * u, first - 18 * u), theme.navy);
+    theme.round(.{ .x = body.x, .y = y, .width = body.width, .height = face }, v.sp(12), if (total) theme.lifted else theme.raised);
+    theme.write(theme.heavy, name, body.x + v.sp(16), mid, theme.fit(theme.heavy, name, v.fs(24), first - v.sp(24)), theme.cream);
 
     const values = [_]f32{ run.fps, run.low, run.worst, run.cpu, run.gpu, full.fps, full.sim, run.tris / 1000, run.draws, mem, load };
 
@@ -725,7 +755,7 @@ fn drawRow(body: rl.Rectangle, y: f32, first: f32, cell: f32, name: [:0]const u8
         var buf: [24]u8 = undefined;
         const text = if (value < 0) "-" else if (i == 7) std.fmt.bufPrintSentinel(&buf, "{d:.0}k", .{value}, 0) catch "" else if (i == 8 or i == 9 or i == 2) std.fmt.bufPrintSentinel(&buf, "{d:.0}", .{value}, 0) catch "" else std.fmt.bufPrintSentinel(&buf, "{d:.1}", .{value}, 0) catch "";
 
-        theme.write(theme.body, text, body.x + first + @as(f32, @floatFromInt(i)) * cell, mid, 25 * u, theme.navy);
+        theme.write(theme.body, text, body.x + first + @as(f32, @floatFromInt(i)) * cell, mid, v.fs(24), theme.cream);
     }
 }
 

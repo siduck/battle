@@ -2,4 +2,5 @@ test {
     _ = @import("auth.zig");
     _ = @import("gate.zig");
     _ = @import("room.zig");
+    _ = @import("worldhash.zig");
 }

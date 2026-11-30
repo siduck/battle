@@ -10,6 +10,10 @@ const render = @import("render.zig");
 const models_mod = @import("models.zig");
 const gunart = @import("gunart.zig");
 const jobs = @import("jobs.zig");
+const assets = @import("assets.zig");
+const etc = @import("etc.zig");
+const settings = @import("settings.zig");
+const mips = @import("mips.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
@@ -21,6 +25,70 @@ const clip_names = [_][]const u8{ "Pistol_Idle_Loop", "Jog_Fwd_Loop", "Pistol_Ai
 const fps: f32 = 60;
 const blend_time: f32 = 0.18;
 pub const scale: f32 = 0.95;
+
+pub const looks: [settings.character_count][]const u8 = .{ "swat", "heavy", "desertops", "arcticops", "jungleops", "nightops" };
+pub const look_names: [settings.character_count][:0]const u8 = .{ "SWAT", "Heavy", "Desert Ops", "Arctic Ops", "Jungle Ops", "Night Ops" };
+pub const auto_look: u8 = 255;
+
+pub var near_pixels: f32 = 240;
+pub var far_pixels: f32 = 56;
+pub var near_cap: usize = 4;
+pub var hysteresis: f32 = 0.15;
+pub var old_soldiers = false;
+pub var test_colors: u16 = 0;
+
+pub const Swatch = struct {
+    name: [:0]const u8,
+    rgb: [3]f32,
+};
+
+pub const swatches = [_]Swatch{
+    .{ .name = "Black", .rgb = .{ 0.09, 0.09, 0.1 } },
+    .{ .name = "Navy", .rgb = .{ 0.15, 0.2, 0.31 } },
+    .{ .name = "Olive", .rgb = .{ 0.36, 0.37, 0.22 } },
+    .{ .name = "Ranger green", .rgb = .{ 0.25, 0.29, 0.21 } },
+    .{ .name = "Coyote", .rgb = .{ 0.52, 0.42, 0.29 } },
+    .{ .name = "Khaki", .rgb = .{ 0.7, 0.63, 0.47 } },
+    .{ .name = "Urban grey", .rgb = .{ 0.43, 0.45, 0.47 } },
+    .{ .name = "Snow white", .rgb = .{ 0.85, 0.86, 0.87 } },
+    .{ .name = "Signal red", .rgb = .{ 0.58, 0.14, 0.11 } },
+    .{ .name = "Royal blue", .rgb = .{ 0.13, 0.3, 0.64 } },
+};
+
+pub const part_names = [_][:0]const u8{ "Uniform", "Gear", "Gloves and boots" };
+
+pub fn swatchOf(colors: u16, p: usize) u8 {
+    return @intCast((colors >> @intCast(p * 4)) & 15);
+}
+
+pub fn withSwatch(colors: u16, p: usize, swatch: u8) u16 {
+    const shift: u4 = @intCast(p * 4);
+
+    return (colors & ~(@as(u16, 15) << shift)) | (@as(u16, swatch) << shift);
+}
+
+fn tints(colors: u16) [3][4]f32 {
+    var out: [3][4]f32 = @splat(.{ 0, 0, 0, 0 });
+
+    for (&out, 0..) |*t, p| {
+        const k = swatchOf(colors, p);
+
+        if (k == 0 or k > swatches.len) continue;
+
+        const c = swatches[k - 1].rgb;
+
+        t.* = .{ c[0], c[1], c[2], 1 };
+    }
+
+    return out;
+}
+
+pub const Look = struct {
+    lods: [3]rl.Model = undefined,
+    mask: ?rl.Texture2D = null,
+    mean: [3]f32 = .{ 0.5, 0.5, 0.5 },
+    ok: bool = false,
+};
 
 const Track = struct {
     clip: Clip = .idle,
@@ -53,6 +121,9 @@ pub const Rig = struct {
     aim_w: f32 = 0,
     aim_yaw: f32 = 0,
     aim_pitch: f32 = 0,
+    looks: [looks.len]Look = @splat(.{}),
+    shown: [16]u8 = @splat(255),
+    warmed: bool = false,
     ok: bool,
 
     pub fn load(path: [:0]const u8) Rig {
@@ -143,9 +214,33 @@ pub const Rig = struct {
             }
         }
 
+        const dir = std.fs.path.dirname(path) orelse ".";
+
+        if (!oldWanted()) {
+            for (&rig.looks, looks) |*look, name| look.* = loadLook(dir, name);
+        }
+
         rig.ok = true;
 
         return rig;
+    }
+
+    pub fn wear(rig: *const Rig, look: usize, level: usize, bones: [*c]rl.Matrix) rl.Model {
+        const l = rig.looks[@min(look, looks.len - 1)];
+
+        if (old_soldiers or !l.ok) {
+            var model = rig.model;
+
+            model.boneMatrices = bones;
+
+            return model;
+        }
+
+        var model = l.lods[@min(level, 2)];
+
+        model.boneMatrices = bones;
+
+        return model;
     }
 
     fn frame(rig: Rig, clip: Clip, time: f32) f32 {
@@ -182,6 +277,146 @@ pub const Rig = struct {
         return .{ .x = p0.x + (p1.x - p0.x) * k, .y = p0.y + (p1.y - p0.y) * k, .z = p0.z + (p1.z - p0.z) * k };
     }
 };
+
+extern fn __system_property_get(name: [*:0]const u8, value: *[92]u8) callconv(.c) c_int;
+
+fn oldWanted() bool {
+    if (!assets.mobile) return std.c.getenv("DF_OLDCHAR") != null;
+
+    var prop: [92]u8 = @splat(0);
+
+    return __system_property_get("debug.df.oldchar", &prop) > 0 and prop[0] == '1';
+}
+
+fn loadLook(dir: []const u8, name: []const u8) Look {
+    var look: Look = .{};
+
+    for (&look.lods, 0..) |*lod, k| {
+        var buf: [512]u8 = undefined;
+        const path = (if (k == 0)
+            std.fmt.bufPrintSentinel(&buf, "{s}/{s}.glb", .{ dir, name }, 0)
+        else
+            std.fmt.bufPrintSentinel(&buf, "{s}/{s}.lod{d}.glb", .{ dir, name, k }, 0)) catch return look;
+
+        if (!assets.exists(path)) return look;
+
+        const model = rl.LoadModel(path.ptr);
+
+        if (model.meshCount == 0 or model.materialCount < 2 or model.boneMatrices == null) return look;
+
+        lod.* = model;
+    }
+
+    const own = &look.lods[0].materials[1].maps[rl.MATERIAL_MAP_ALBEDO];
+    var path_buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/{s}.glb", .{ dir, name }, 0) catch return look;
+
+    etc.apply(look.lods[0], path);
+
+    if (!assets.mobile and own.texture.id != 0 and own.texture.mipmaps <= 1) {
+        rl.GenTextureMipmaps(&own.texture);
+        rl.SetTextureFilter(own.texture, rl.TEXTURE_FILTER_TRILINEAR);
+    }
+
+    for (look.lods[1..]) |lod| lod.materials[1].maps[rl.MATERIAL_MAP_ALBEDO].texture = own.texture;
+
+    for (look.lods) |lod| mesh.dropCpu(lod);
+
+    look.mask = loadMask(dir, name);
+    look.mean = loadMeans(dir, name);
+    look.ok = true;
+
+    return look;
+}
+
+fn loadMask(dir: []const u8, name: []const u8) ?rl.Texture2D {
+    var buf: [512]u8 = undefined;
+
+    if (assets.mobile) {
+        const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.mask.etc", .{ dir, name }, 0) catch return null;
+
+        if (!assets.exists(path)) return null;
+
+        return etc.load(path);
+    }
+
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.mask.png", .{ dir, name }, 0) catch return null;
+
+    if (!assets.exists(path)) return null;
+
+    const texture = mips.load(path.ptr);
+
+    if (texture.id == 0) return null;
+
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+
+    return texture;
+}
+
+fn loadMeans(dir: []const u8, name: []const u8) [3]f32 {
+    var buf: [512]u8 = undefined;
+    const fallback: [3]f32 = .{ 0.5, 0.5, 0.5 };
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.parts", .{ dir, name }, 0) catch return fallback;
+    var size: c_int = 0;
+    const raw = rl.LoadFileData(path.ptr, &size) orelse return fallback;
+
+    defer rl.UnloadFileData(raw);
+
+    if (size < 12) return fallback;
+
+    var out: [3]f32 = undefined;
+
+    for (&out, 0..) |*m, k| m.* = @bitCast(std.mem.readInt(u32, raw[k * 4 ..][0..4], .little));
+
+    return out;
+}
+
+pub fn dress(r: *gfx.Renderer, rig: *const Rig, look: usize, colors: u16) bool {
+    const l = rig.looks[@min(look, looks.len - 1)];
+
+    if (colors == 0 or old_soldiers or !l.ok or l.mask == null) return false;
+
+    r.setParts(l.mask, tints(colors), l.mean);
+
+    return true;
+}
+
+pub fn undress(r: *gfx.Renderer) void {
+    r.setParts(null, @splat(.{ 0, 0, 0, 0 }), .{ 0, 0, 0 });
+}
+
+fn mix() []const u8 {
+    return switch (shared.terrain.current) {
+        .desert, .conquest => &.{ 2, 2, 1, 2 },
+        .alpine => &.{ 3, 3, 1, 3 },
+        .forest => &.{ 4, 4, 5, 4 },
+        .lab, .scifi, .facility => &.{ 5, 5, 1, 5 },
+        .japan, .construction, .town => &.{ 0, 1, 0, 1, 0 },
+        else => &.{ 0, 2, 4, 1, 3, 5 },
+    };
+}
+
+pub fn lookOf(b: game_mod.Bot, slot: usize) usize {
+    if (b.look < looks.len) return b.look;
+
+    const m = mix();
+
+    return m[slot % m.len];
+}
+
+fn levelFor(px: f32, last: u8) u8 {
+    const want: u8 = if (px >= near_pixels) 0 else if (px >= far_pixels) 1 else 2;
+
+    if (last > 2 or want == last) return want;
+
+    const edge = if (@min(want, last) == 0) near_pixels else far_pixels;
+
+    if (want + 1 == last or want == last + 1) {
+        if (@abs(px - edge) < edge * hysteresis) return last;
+    }
+
+    return want;
+}
 
 fn inflate(model: *rl.Model, amount: f32) void {
     for (model.meshes[0..@intCast(model.meshCount)]) |*m| {
@@ -376,8 +611,13 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
     if (!rig.ok) return;
 
     const eye = g.view().eye;
+
+    if (r.phase == .main and !rig.warmed) warm(r, rig, eye);
+
     var shown: [poses.len]usize = undefined;
     var shown_tracks: [poses.len]Track = undefined;
+    var levels: [poses.len]u8 = undefined;
+    var sizes: [poses.len]f32 = undefined;
     var count: usize = 0;
 
     for (g.bots.items, 0..) |b, i| {
@@ -409,25 +649,55 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         shown[count] = i;
         shown_tracks[count] = track.*;
+        sizes[count] = gfx.pixelSize(b.body.pos.add(.{ .y = 0.9 }), 1.8);
+        levels[count] = if (r.phase == .main) levelFor(sizes[count], rig.shown[i % rig.shown.len]) else 2;
         count += 1;
+    }
+
+    if (r.phase == .main) {
+        var near: usize = 0;
+
+        for (levels[0..count]) |l| {
+            if (l == 0) near += 1;
+        }
+
+        while (near > near_cap) : (near -= 1) {
+            var smallest: usize = 0;
+            var least: f32 = std.math.floatMax(f32);
+
+            for (levels[0..count], sizes[0..count], 0..) |l, px, n| {
+                if (l == 0 and px < least) {
+                    least = px;
+                    smallest = n;
+                }
+            }
+
+            levels[smallest] = 1;
+        }
+
+        for (shown[0..count], levels[0..count]) |i, l| rig.shown[i % rig.shown.len] = l;
     }
 
     const parallel = gpuSkinned(rig);
 
     if (parallel) jobs.each(count, &Posing{ .rig = rig, .tracks = shown_tracks[0..count] }, pose);
 
-    for (shown[0..count], shown_tracks[0..count], 0..) |i, track, n| {
+    for (shown[0..count], shown_tracks[0..count], levels[0..count], 0..) |i, track, level, n| {
         const b = g.bots.items[i];
         const pos = b.prev.lerp(b.body.pos, alpha).add(.{ .y = if (b.dead > 4) -(b.dead - 4) * 0.6 else 0 });
         const basis = Basis.yawed(b.yaw);
         const world = mesh.transform(pos, basis, scale);
+        const look = lookOf(b, i);
+        const dressed = dress(r, rig, look, if (test_colors != 0) test_colors else b.colors);
 
         if (parallel) {
-            r.drawModel(posedModel(rig, n), world);
+            r.drawModel(rig.wear(look, level, &poses[n].bones), world);
         } else {
             rl.UpdateModelAnimationEx(rig.model, rig.anim(track.prev), rig.frame(track.prev, track.prev_time), rig.anim(track.clip), rig.frame(track.clip, track.time), track.blend);
-            r.drawModel(rig.model, world);
+            r.drawModel(rig.wear(look, level, rig.model.boneMatrices), world);
         }
+
+        if (dressed) undress(r);
 
         const place = struct {
             fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
@@ -457,6 +727,44 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             render.drawGunBare(r, models, arts, b.weapon, hand.sub(aim.scale(render.gripDepth(arts, b.weapon))), gun_basis, 1);
         }
     }
+}
+
+pub fn drawStill(r: *gfx.Renderer, rig: *Rig, kit: Kit, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, pos: Vec3, yaw: f32, clip: Clip, time: f32, weapon: u8, aim: Vec3) Vec3 {
+    if (!rig.ok) return pos;
+
+    const basis = Basis.yawed(yaw);
+    const a = rig.anim(clip);
+    const f = rig.frame(clip, time);
+    const track: Track = .{ .clip = clip, .time = time, .prev = clip, .prev_time = time, .blend = 1 };
+    const place = struct {
+        fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
+            return p.add(bs.x.scale(local.x * scale)).add(bs.y.scale(local.y * scale)).add(bs.z.scale(local.z * scale));
+        }
+    }.at;
+
+    rl.UpdateModelAnimationEx(rig.model, a, f, a, f, 1);
+
+    const dressed = dress(r, rig, look, colors);
+
+    r.drawModel(rig.wear(look, 0, rig.model.boneMatrices), mesh.transform(pos, basis, scale));
+
+    if (dressed) undress(r);
+
+    const head = place(pos, basis, rig.posed(track, rig.bones.head));
+    const chest = place(pos, basis, rig.posed(track, rig.bones.chest));
+    const hand = place(pos, basis, rig.posed(track, rig.bones.hand));
+
+    if (!rig.gear) {
+        r.draw(kit.helmet, mesh.transform(head.add(.{ .y = 0.06 }), basis, 1), true);
+        r.draw(kit.rig, mesh.transform(chest.add(.{ .y = -0.05 }), basis, 1), true);
+        r.draw(kit.pack, mesh.transform(chest.add(basis.z.scale(-0.04)).add(.{ .y = -0.02 }), basis, 1), true);
+    }
+
+    const art = arts[weapon];
+
+    if (art.bare orelse art.body) |gun| r.drawModel(gun, mesh.transform(hand.sub(aim.scale(render.gripDepth(arts, weapon))), Basis.facing(aim), 1));
+
+    return head;
 }
 
 const Quat = rl.Quaternion;
@@ -536,10 +844,26 @@ fn twistStage(rig: *Rig, tier: u8, pivot_bone: usize, q: Quat) void {
     }
 }
 
+fn warm(r: *gfx.Renderer, rig: *Rig, eye: Vec3) void {
+    rig.warmed = true;
+
+    const t = mesh.transform(eye.add(.{ .y = -500 }), Basis.yawed(0), 0.001);
+
+    for (0..looks.len) |look| {
+        for (0..3) |level| r.drawModel(rig.wear(look, level, rig.model.boneMatrices), t);
+    }
+}
+
+fn riderLevel(seat: Vec3) u8 {
+    const px = gfx.pixelSize(seat, 1.8);
+
+    return if (px >= far_pixels) 0 else 1;
+}
+
 const twist_yaw_limit: f32 = 2.09;
 const twist_pitch_limit: f32 = 0.78;
 
-pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, seat: Vec3, basis: Basis, drop: f32, weapon: u8, aim: ?Vec3, kick: f32, dt: f32) void {
+pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, seat: Vec3, basis: Basis, drop: f32, hunch: f32, weapon: u8, aim: ?Vec3, kick: f32, dt: f32) void {
     if (!rig.ok) return;
 
     const track = &rig.rider;
@@ -564,7 +888,12 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
 
     if (rig.pose.len == 0 or rig.pose.len != rig.tier.len) {
         rl.UpdateModelAnimationEx(rig.model, rig.anim(.drive), rig.frame(.drive, track.time), rig.anim(.drive), rig.frame(.drive, track.time), 1);
-        r.drawModel(rig.model, world);
+
+        const dressed = dress(r, rig, look, colors);
+
+        r.drawModel(rig.wear(look, riderLevel(seat), rig.model.boneMatrices), world);
+
+        if (dressed) undress(r);
 
         return;
     }
@@ -588,6 +917,8 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
     }
 
     sample(rig, .drive, track.time, rig.pose);
+
+    if (hunch > 0.001) twistStage(rig, 1, rig.spine1, qaxis(1, 0, 0, hunch * (1 - rig.aim_w * 0.6)));
 
     const w = rig.aim_w;
     const chest_bone = rig.bones.chest;
@@ -626,7 +957,12 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
     tmp.keyframeCount = 1;
     tmp.keyframePoses = @ptrCast(&rig.pose_ptr);
     rl.UpdateModelAnimationEx(rig.model, tmp, 0, tmp, 0, 0);
-    r.drawModel(rig.model, world);
+
+    const dressed = dress(r, rig, look, colors);
+
+    r.drawModel(rig.wear(look, riderLevel(seat), rig.model.boneMatrices), world);
+
+    if (dressed) undress(r);
 
     const head = place(pos, basis, Vec3{ .x = rig.pose[rig.bones.head].translation.x, .y = rig.pose[rig.bones.head].translation.y, .z = rig.pose[rig.bones.head].translation.z });
     const chest = place(pos, basis, Vec3{ .x = rig.pose[chest_bone].translation.x, .y = rig.pose[chest_bone].translation.y, .z = rig.pose[chest_bone].translation.z });

@@ -12,3 +12,4 @@ pub const net = @import("net.zig");
 pub const grid = @import("grid.zig");
 pub const login = @import("login.zig");
 pub const profile = @import("profile.zig");
+pub const worldhash = @import("worldhash.zig");

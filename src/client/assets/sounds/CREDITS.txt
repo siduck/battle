@@ -1,0 +1,44 @@
+Sound credits
+
+Gunshots (pistol, magnum, smg, rifle, dmr, sniper, shotgun, lmg, spinner and their _far versions;
+launcher and rocket are built from the shotgun recordings)
+  The Free Firearm Sound Library, prepared library
+  by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney (Still North Media)
+  Licence: CC0 1.0 (public domain)
+  https://opengameart.org/content/the-free-firearm-sound-library
+
+  pistol       Walther PPQ 9mm, near (X_39P)          pistol_far   Walther PPQ, mid (X_31P)
+  magnum       Colt 1911 .45, near (A_42P)            magnum_far   1911, mid (A_34P)
+  smg          Carl Gustav M45 9mm, near (G_31P)      smg_far      M45, mid (G_20P)
+  rifle        AR-15 5.56, near (D_32P)               rifle_far    AR-15, mid (D_24P)
+  dmr          Norinco SKS 7.62x39, near (U_14P)      dmr_far      SKS, mid (U_19P)
+  sniper       Mosin Nagant 7.62x54, near (M_21P)     sniper_far   Mosin Nagant, mid (M_26P)
+  shotgun      Benelli Nova 12 ga, near (O_21P)       shotgun_far  Winchester Model 12, mid (K_17P)
+  lmg          AK-47 7.62x39, near (C_28P)            lmg_far      AK-47, mid (C_31P)
+  spinner      PPSh 7.62x25, near (P_30P)             spinner_far  PPSh, mid (P_16P)
+  launcher     Winchester Model 12 (K_22P), pitched down and low-passed
+  rocket       Benelli Nova (O_21P) pitched down, plus a synthesised noise whoosh
+
+Reload sounds
+  mag_out, mag_in, charge
+    "Gun Reload Sounds" by springyspringo, CC0 1.0
+    https://opengameart.org/content/gun-reload-sounds
+  mag_slap, rocket_seat (pitched down)
+    "Gun Reload Sound Effects" by bmaczero, CC0 1.0
+    https://opengameart.org/content/gun-reload-sound-effects
+  pistol_out
+    "Gun Reload Sounds" by springyspringo (gunreload1.wav), CC0 1.0
+  pistol_in, slide
+    "Handgun Reload Sound Effect" by zer0sol, CC0 1.0
+    https://opengameart.org/content/handgun-reload-sound-effect
+  shell, pump, rocket_in (pitched down)
+    "Shotgun Reload Sound Effects" by zer0sol, CC0 1.0
+    https://opengameart.org/content/shotgun-reload-sound-effects
+  bolt_open, bolt_close
+    "2 Gun Reloads" by starninjas, CC0 1.0
+    https://opengameart.org/content/2-gun-reloads
+
+All other sounds were in the game before this file was written; they were only re-levelled.
+
+Processing: cut, filtered, compressed, soft-clipped and loudness-matched with ffmpeg and numpy.
+Mono Ogg Vorbis, 44.1 kHz for guns and reloads, 22.05 kHz for the rest.

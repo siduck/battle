@@ -513,7 +513,7 @@ def clock():
 
     out += a.band(sq(1.3), 10.85, 11.2, 0.25, "trim", c=0.08, top="stone")
     belfry = ck.ngon(1.05, 8, cx, cy)
-    out += a.slab(belfry, 11.2, "stone")
+    out += a.slab(belfry, 11.215, "stone")
 
     for p in belfry:
         out += ck.cyl((p[0], p[1], 11.2), 0.09, 0.95, "trim", sides=6, d=2)

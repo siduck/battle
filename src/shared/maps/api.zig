@@ -41,6 +41,11 @@ pub const Palette = struct {
     amb_ground: [3]f32 = .{ 0.8, 0.74, 0.6 },
     shade_tint: [3]f32 = .{ 0.9, 0.93, 1.05 },
     zenith: [3]f32 = .{ 0.05, 0.24, 0.62 },
+    ao: f32 = 0,
+    sun_light: [3]f32 = .{ 0.5, 0.48, 0.44 },
+    sky_fill: [3]f32 = .{ 0.7, 0.73, 0.8 },
+    ground_fill: [3]f32 = .{ 0.56, 0.59, 0.66 },
+    haze: f32 = 0,
 };
 
 pub const Scatter = struct {
@@ -90,6 +95,8 @@ pub const Def = struct {
     floor_y: f32 = -0.2,
     runway: ?[4]f32 = null,
     aircraft: bool = false,
+    cars: []const u8 = &.{ 0, 1, 2 },
+    planes: []const u8 = &.{0},
     grip: f32 = 0.84,
     car_top: f32 = arena_car_top,
     paved: bool = false,
