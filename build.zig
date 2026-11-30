@@ -175,7 +175,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     test_net.dependOn(&b.addRunArtifact(server_tests).step);
 }
 
-const game_assets = [_][]const u8{ "guns", "sky", "props", "cars", "characters", "sounds", "ui", "textures", "air", "pvs" };
+const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs" };
 
 fn packMode(b: *std.Build, default: bool) []const u8 {
     const pack = b.option(bool, "pack", "Pack props kits and guns into .tar.zst archives (needs zstd on PATH)") orelse default;
@@ -296,7 +296,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     client.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{sysroot}) });
     client.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include/aarch64-linux-android", .{sysroot}) });
     client.addSystemIncludePath(.{ .cwd_relative = glue });
-    client.addCSourceFile(.{ .file = .{ .cwd_relative = b.fmt("{s}/android_native_app_glue.c", .{glue}) } });
+    client.addCSourceFile(.{ .file = .{ .cwd_relative = b.fmt("{s}/android_native_app_glue.c", .{glue}) }, .flags = &.{"-Dpthread_attr_setdetachstate=df_glue_attr"} });
     client.addLibraryPath(.{ .cwd_relative = libs });
 
     for ([_][]const u8{ "android", "log", "EGL", "GLESv3", "m", "dl" }) |name| client.linkSystemLibrary(name, .{});

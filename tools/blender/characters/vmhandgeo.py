@@ -49,11 +49,11 @@ def slerp_rot(a, b, t):
     return a @ (np.eye(3) + math.sin(th) * k + (1 - math.cos(th)) * k @ k)
 
 
-def ring2d(n, rx_, ry_, p=2.4):
+def ring2d(n, rx_, ry_, p=2.4, start=0.0):
     out = []
 
     for i in range(n):
-        a = 2 * math.pi * i / n
+        a = 2 * math.pi * i / n + start
         c, s = math.cos(a), math.sin(a)
         out.append((rx_ * math.copysign(abs(s) ** (2 / p), s), ry_ * math.copysign(abs(c) ** (2 / p), c)))
 
@@ -61,10 +61,10 @@ def ring2d(n, rx_, ry_, p=2.4):
 
 
 FINGERS = {
-    "index": {"base": (-0.0285, 0.097, 0.001), "splay": 0.07, "len": (0.043, 0.026, 0.021), "r": 0.0102},
-    "middle": {"base": (-0.0095, 0.101, 0.002), "splay": 0.0, "len": (0.047, 0.028, 0.022), "r": 0.0106},
-    "ring": {"base": (0.0095, 0.098, 0.001), "splay": -0.05, "len": (0.044, 0.027, 0.021), "r": 0.0101},
-    "pinky": {"base": (0.0275, 0.089, -0.001), "splay": -0.11, "len": (0.035, 0.021, 0.019), "r": 0.0092},
+    "index": {"base": (-0.0285, 0.097, 0.001), "splay": 0.03, "len": (0.043, 0.026, 0.021), "r": 0.0106},
+    "middle": {"base": (-0.0095, 0.101, 0.002), "splay": 0.0, "len": (0.047, 0.028, 0.022), "r": 0.011},
+    "ring": {"base": (0.0095, 0.098, 0.001), "splay": -0.025, "len": (0.044, 0.027, 0.021), "r": 0.0105},
+    "pinky": {"base": (0.0275, 0.089, -0.001), "splay": -0.06, "len": (0.035, 0.021, 0.019), "r": 0.0096},
 }
 
 THUMB = {"base": (-0.021, 0.016, -0.007), "len": (0.044, 0.033, 0.027), "r": (0.0165, 0.0122, 0.0115)}
@@ -84,15 +84,15 @@ CUFF = [
     (0.004, 0.061, 0.042),
     (-0.012, 0.058, 0.043),
     (-0.030, 0.061, 0.047),
-    (-0.048, 0.066, 0.052),
-    (-0.062, 0.070, 0.056),
+    (-0.048, 0.070, 0.055),
+    (-0.062, 0.078, 0.062),
 ]
 
 N_FINGER = 10
-N_THUMB = 12
-N_PALM = 22
-N_CUFF = 22
-N_SLEEVE = 22
+N_THUMB = 10
+N_PALM = 16
+N_CUFF = 16
+N_SLEEVE = 12
 
 
 class Pose:
@@ -162,11 +162,11 @@ class Mesh:
         self.part = []
         self.islands = []
 
-    def tube(self, name, stations, n, cap_end=True, cap_start=False, aspect=(1.0, 1.0), power=2.4, closed=True):
+    def tube(self, name, stations, n, cap_end=True, cap_start=False, aspect=(1.0, 1.0), power=2.4, closed=True, start=0.0):
         rings = []
 
         for pos, rot, rxv, ryv in stations:
-            r2 = ring2d(n, rxv, ryv, power)
+            r2 = ring2d(n, rxv, ryv, power, start)
             rings.append([pos + rot @ np.array([x, 0.0, z]) for x, z in r2])
 
         length = sum(np.linalg.norm(stations[i + 1][0] - stations[i][0]) for i in range(len(stations) - 1))
@@ -353,28 +353,35 @@ def strap_stations(pose):
     return st
 
 
-def sleeve_stations(pose, length=0.30):
+def sleeve_stations(pose, length=0.64):
     fr = forearm_rot(pose)
     base = pose.wrist + slerp_rot(pose.rot, fr, 0.5) @ np.array([0.0015, -0.040, 0.0])
     d = fr @ np.array([0, -1, 0])
     st = []
-    prof = [
-        (0.0, 0.039, 0.033),
-        (0.004, 0.047, 0.041),
-        (0.014, 0.0475, 0.0415),
-        (0.020, 0.044, 0.038),
-        (0.05, 0.045, 0.039),
-        (0.09, 0.047, 0.041),
-        (0.14, 0.050, 0.043),
-        (0.20, 0.053, 0.046),
-        (0.26, 0.055, 0.048),
-        (length, 0.056, 0.049),
+    hem = [
+        (-0.012, 0.026, 0.021, 0.0),
+        (0.008, 0.030, 0.024, 0.0),
+        (0.020, 0.0365, 0.030, 0.0),
+        (0.030, 0.0455, 0.039, 0.0),
     ]
-    rng = np.random.default_rng(7)
+    folds = [
+        (0.045, 0.0475, 0.005, 0.10),
+        (0.075, 0.0465, -0.002, -0.06),
+        (0.105, 0.0515, 0.006, 0.14),
+        (0.140, 0.0505, -0.002, -0.10),
+        (0.180, 0.0555, 0.005, 0.08),
+        (0.230, 0.0565, -0.001, -0.12),
+        (0.300, 0.0615, 0.004, 0.06),
+        (0.400, 0.0660, 0.0, -0.04),
+        (length, 0.0690, 0.0, 0.0),
+    ]
 
-    for k, (s, w, t) in enumerate(prof):
-        j = 1.0 + (rng.uniform(-0.035, 0.035) if k > 3 else 0.0)
-        st.append((base + d * s, fr @ rz(0.0), w * j, t * (2 - j)))
+    for s, w, t, twist in hem:
+        st.append((base + d * s, fr @ ry(twist), w, t))
+
+    for s, w, lump, twist in folds:
+        side = fr @ np.array([lump * 0.6, 0.0, -abs(lump) * 0.4])
+        st.append((base + d * s + side, fr @ ry(twist), w + lump, w * 0.86 - lump * 0.5))
 
     return st
 
@@ -388,7 +395,7 @@ def pad_mesh(m, pose):
         r = pose.rot @ rz(-math.pi / 2)
         st.append((pose.to_world((x, y, z)), r, 0.0115, 0.0036))
 
-    m.tube("pad", st, 10, cap_end=True, cap_start=True, power=3.2)
+    m.tube("pad", st, 8, cap_end=True, cap_start=True, power=3.2)
 
 
 def tab_mesh(m, pose):
@@ -422,7 +429,7 @@ def build(pose, with_sleeve=True):
     tab_mesh(m, pose)
 
     if with_sleeve:
-        m.tube("sleeve", sleeve_stations(pose), N_SLEEVE, cap_end=False, power=2.3)
+        m.tube("sleeve", sleeve_stations(pose), N_SLEEVE, cap_end=True, cap_start=True, power=2.3, start=math.pi)
 
     return m
 

@@ -6,19 +6,23 @@ const Vec3 = shared.math.Vec3;
 const Offset = feel.Offset;
 const weapons = shared.weapons;
 
-pub const Kind = enum { mag, pistol, shells, rocket, bolt, simple };
+pub const Kind = enum { mag, pistol, shells, rocket, bolt, single, simple };
 
 pub const Key = struct {
     t: f32,
     gun: Offset = .{},
     item: Vec3 = .{},
     hand: f32 = 0,
+    slide: f32 = 0,
+    round: f32 = 0,
 };
 
 pub const Pose = struct {
     gun: Offset = .{},
     item: Vec3 = .{},
     hand: f32 = 0,
+    slide: f32 = 0,
+    round: f32 = 0,
 };
 
 const tilt: Offset = .{ .x = -0.06, .y = 0.065, .rise = 0.24, .cant = -0.55 };
@@ -84,18 +88,18 @@ const shells_close = [_]Key{
 };
 
 const rocket_away: Vec3 = .{ .x = -0.07, .y = -0.6, .z = 0.12 };
-const rocket_low: Offset = .{ .x = -0.035, .y = -0.07, .rise = 0.16, .cant = -0.2 };
+const rocket_low: Offset = .{ .x = -0.165, .y = -0.13, .z = -0.17, .rise = 0.38, .cant = -0.3 };
 
 const rocket_load = [_]Key{
     .{ .t = 0, .item = rocket_away },
-    .{ .t = 0.13, .gun = .{ .x = -0.02, .y = -0.045, .rise = 0.1, .cant = -0.12 }, .item = rocket_away, .hand = 0.45 },
+    .{ .t = 0.13, .gun = .{ .x = -0.075, .y = -0.065, .z = -0.08, .rise = 0.2, .cant = -0.18 }, .item = rocket_away, .hand = 0.45 },
     .{ .t = 0.27, .gun = rocket_low, .item = .{ .x = -0.07, .y = -0.2, .z = -0.32 }, .hand = 1 },
     .{ .t = 0.41, .gun = rocket_low, .item = .{ .x = -0.004, .y = 0.012, .z = -0.19 }, .hand = 1 },
     .{ .t = 0.5, .gun = rocket_low, .item = .{ .y = 0.004, .z = -0.12 }, .hand = 1 },
-    .{ .t = 0.66, .gun = .{ .x = -0.035, .y = -0.068, .rise = 0.15, .cant = -0.19 }, .item = .{ .z = -0.025 }, .hand = 1 },
-    .{ .t = 0.73, .gun = .{ .x = -0.033, .y = -0.06, .z = 0.018, .rise = 0.19, .cant = -0.17 }, .hand = 1 },
-    .{ .t = 0.81, .gun = .{ .x = -0.025, .y = -0.05, .rise = 0.11, .cant = -0.12 } },
-    .{ .t = 0.92, .gun = .{ .x = -0.006, .y = -0.012, .rise = 0.025, .cant = -0.03 } },
+    .{ .t = 0.66, .gun = .{ .x = -0.165, .y = -0.128, .z = -0.17, .rise = 0.37, .cant = -0.29 }, .item = .{ .z = -0.025 }, .hand = 1 },
+    .{ .t = 0.73, .gun = .{ .x = -0.16, .y = -0.124, .z = -0.15, .rise = 0.42, .cant = -0.27 }, .hand = 1 },
+    .{ .t = 0.81, .gun = .{ .x = -0.09, .y = -0.07, .z = -0.09, .rise = 0.25, .cant = -0.18 } },
+    .{ .t = 0.92, .gun = .{ .x = -0.02, .y = -0.015, .z = -0.02, .rise = 0.05, .cant = -0.04 } },
     .{ .t = 1 },
 };
 
@@ -105,6 +109,29 @@ const bolt_cycle = [_]Key{
     .{ .t = 0.4, .gun = .{ .z = 0.015, .cant = 0.26, .rise = 0.06 }, .item = .{ .z = 0.08 }, .hand = 1 },
     .{ .t = 0.62, .gun = .{ .cant = 0.22, .rise = 0.05 }, .hand = 1 },
     .{ .t = 0.82, .gun = .{ .cant = 0.05 } },
+    .{ .t = 1 },
+};
+
+const load_tilt: Offset = .{ .x = -0.02, .y = 0.012, .rise = 0.07, .cant = 0.34 };
+const load_cant: Offset = .{ .x = -0.03, .y = 0.018, .rise = 0.1, .cant = 0.42, .tip = -0.05 };
+const bolt_back: Vec3 = .{ .y = 0.02, .z = 0.09 };
+const round_low: Vec3 = .{ .x = 0.06, .y = -0.25, .z = 0.02 };
+const round_near: Vec3 = .{ .x = 0.07, .y = -0.01, .z = -0.06 };
+const port: Vec3 = .{ .y = 0.035, .z = -0.1 };
+const port_in: Vec3 = .{ .x = -0.01, .y = 0.03, .z = -0.12 };
+
+const single_load = [_]Key{
+    .{ .t = 0 },
+    .{ .t = 0.08 },
+    .{ .t = 0.2, .gun = load_tilt, .hand = 1 },
+    .{ .t = 0.3, .gun = load_tilt, .item = bolt_back, .slide = 0.09, .hand = 1 },
+    .{ .t = 0.4, .gun = load_cant, .item = round_low, .slide = 0.09, .hand = 1, .round = 1 },
+    .{ .t = 0.48, .gun = load_cant, .item = round_near, .slide = 0.09, .hand = 1, .round = 1 },
+    .{ .t = 0.57, .gun = load_cant, .item = port, .slide = 0.09, .hand = 1, .round = 1 },
+    .{ .t = 0.62, .gun = load_cant, .item = port_in, .slide = 0.09, .hand = 1 },
+    .{ .t = 0.7, .gun = load_tilt, .item = bolt_back, .slide = 0.09, .hand = 1 },
+    .{ .t = 0.78, .gun = load_tilt, .hand = 1 },
+    .{ .t = 0.9, .gun = .{ .rise = 0.02, .cant = 0.06 } },
     .{ .t = 1 },
 };
 
@@ -121,7 +148,7 @@ pub fn kind(spec: weapons.Spec, has_mag: bool) Kind {
         .shotgun => if (has_mag) .mag else .shells,
         .pistol => .pistol,
         .melee => .simple,
-        else => .mag,
+        else => if (weapons.singleShot(spec)) .single else .mag,
     };
 }
 
@@ -140,6 +167,7 @@ pub fn sample(k: Kind, t: f32, empty: bool, shells: u16) Pose {
         .shells => shellLoop(t, @max(shells, 1)),
         .rocket => flow(&rocket_load, t),
         .bolt => play(&bolt_cycle, t),
+        .single => play(&single_load, t),
         .simple => play(&simple_dip, t),
     };
 }
@@ -178,6 +206,8 @@ pub fn play(keys: []const Key, t: f32) Pose {
         .gun = Offset.mix(a.gun, b.gun, k),
         .item = a.item.lerp(b.item, k),
         .hand = a.hand + (b.hand - a.hand) * k,
+        .slide = a.slide + (b.slide - a.slide) * k,
+        .round = a.round + (b.round - a.round) * k,
     };
 }
 

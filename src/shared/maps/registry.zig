@@ -3,6 +3,8 @@ const props = @import("../props.zig");
 const api = @import("api.zig");
 
 pub const Def = api.Def;
+pub const default_cars = api.default_cars;
+pub const PlaneSlot = api.PlaneSlot;
 pub const Palette = api.Palette;
 pub const Scatter = api.Scatter;
 pub const Sea = api.Sea;

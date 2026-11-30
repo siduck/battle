@@ -1306,7 +1306,7 @@ pub const Props = struct {
                 else => 0,
             });
             r.setMatId(kitMaterial(i));
-            r.drawInstanced(model, slot.visible[0..n], info.foliage or glass);
+            r.drawInstanced(if (shadow and r.coarse) slot.lod orelse model else model, slot.visible[0..n], info.foliage or glass);
             r.setMatId(-1);
         }
     }

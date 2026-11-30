@@ -10,6 +10,7 @@ const game_mod = @import("game.zig");
 const theme = @import("theme.zig");
 const app = @import("main.zig");
 const settings = @import("settings.zig");
+const pack = @import("pack.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
@@ -18,6 +19,7 @@ pub const backdrop = theme.navy;
 
 pub var visible = false;
 pub var turning = false;
+pub var drag_yaw: f32 = 0;
 pub var head: ?rl.Vector2 = null;
 pub var x_frac: f32 = 0.56;
 pub var top_px: f32 = 0;
@@ -28,6 +30,10 @@ var floor: ?rl.Mesh = null;
 var loaded = false;
 var time: f32 = 0;
 var turn: f32 = 0;
+var grab: ?f32 = null;
+var spin_rate: f32 = 0;
+var idle: f32 = 0;
+pub var area: rl.Rectangle = .{ .x = 0, .y = 0, .width = 0, .height = 0 };
 
 const tall: f32 = 2.1;
 const dist: f32 = 60.5;
@@ -43,15 +49,123 @@ pub fn weaponName() [:0]const u8 {
     return shared.weapons.specs[weapon()].name;
 }
 
-pub fn loadArts() void {
-    if (app.kept_arts != null) return;
+var char_buf: [1024]u8 = undefined;
+var gun_buf: [1024]u8 = undefined;
+var char_path: [:0]const u8 = "";
+var tried: [shared.weapons.count]bool = @splat(false);
+var settled: f32 = 0;
 
-    var buf: [1024]u8 = undefined;
+pub fn preload() void {
+    if (char_path.len == 0) char_path = assets.file(&char_buf, "characters/soldier.glb");
+
+    if (app.kept_rig == null) app.kept_rig = soldier.Rig.loadOnly(char_path, settings.character);
+
+    if (app.kept_kit == null) app.kept_kit = soldier.Kit.build();
+
+    if (app.kept_arts == null) app.kept_arts = @splat(.{});
+}
+
+pub fn finishArts(dir: []const u8) void {
+    if (app.kept_arts == null) {
+        app.kept_arts = gunart.loadAll(dir);
+
+        return;
+    }
+
+    const arts = &app.kept_arts.?;
+
+    for (0..shared.weapons.count) |i| {
+        if (arts[i].body == null and !tried[i]) {
+            if (gunart.tick) |t| t();
+
+            gunart.loadWeapon(dir, arts, i);
+        }
+    }
+
+    gunart.loadOptics(dir);
+}
+
+pub fn loadArts() void {
     const tick = gunart.tick;
 
     gunart.tick = null;
-    app.kept_arts = gunart.loadAll(assets.dir(&buf, "guns"));
+    finishArts(assets.dir(&gun_buf, "guns"));
     gunart.tick = tick;
+}
+
+fn loadNext() bool {
+    const rig = &app.kept_rig.?;
+    const arts = &app.kept_arts.?;
+
+    if (rig.loadMoreLooks(char_path)) return true;
+
+    for (0..shared.weapons.count) |i| {
+        if (tried[i]) continue;
+
+        tried[i] = true;
+
+        if (arts[i].body == null) gunart.loadWeapon(assets.dir(&gun_buf, "guns"), arts, i);
+
+        return true;
+    }
+
+    if (!gunart.optics_loaded) {
+        gunart.loadOptics(assets.dir(&gun_buf, "guns"));
+        pack.release();
+
+        return true;
+    }
+
+    return false;
+}
+
+fn pump(dt: f32) void {
+    settled += dt;
+
+    if (settled < 0.6) return;
+
+    const start = rl.GetTime();
+
+    while (loadNext()) {
+        if (rl.GetTime() - start > 0.004) break;
+    }
+}
+
+pub fn control(dt: f32, active: bool, nudge: f32) void {
+    const pointer = theme.pointer;
+
+    if (active and pointer.pressed and pointer.over(area)) {
+        grab = pointer.at.x;
+        spin_rate = 0;
+        idle = 0;
+    }
+
+    if (grab) |from| {
+        const step = (pointer.at.x - from) * 0.01;
+
+        drag_yaw += step;
+        spin_rate += (step / @max(dt, 0.001) - spin_rate) * 0.5;
+        grab = if (active and pointer.down) pointer.at.x else null;
+        idle = 0;
+
+        return;
+    }
+
+    if (active and nudge != 0) {
+        spin_rate = nudge * 3;
+        idle = 0;
+    }
+
+    drag_yaw += spin_rate * dt;
+    spin_rate *= @exp(-dt * 3.5);
+    idle += dt;
+
+    if (idle > 4 and @abs(spin_rate) < 0.05) {
+        const turns = std.math.tau;
+        const home = @round(drag_yaw / turns) * turns;
+
+        drag_yaw += (home - drag_yaw) * @min(1, dt * 1.2);
+    }
 }
 
 fn load(r: *gfx.Renderer) void {
@@ -59,14 +173,13 @@ fn load(r: *gfx.Renderer) void {
 
     loaded = true;
 
-    var buf: [1024]u8 = undefined;
+    preload();
 
-    if (app.kept_rig == null) app.kept_rig = soldier.Rig.load(assets.file(&buf, "characters/soldier.glb"));
+    const first = weapon();
 
-    if (app.kept_kit == null) app.kept_kit = soldier.Kit.build();
+    if (app.kept_arts.?[first].body == null) gunart.loadWeapon(assets.dir(&gun_buf, "guns"), &app.kept_arts.?, first);
 
-    loadArts();
-
+    tried[first] = true;
     r.enableSkinning(&app.kept_rig.?.model);
 
     var b: mesh.Builder = .{};
@@ -100,6 +213,15 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
 
     if (app.kept_rig == null or app.kept_arts == null) return;
 
+    app.kept_rig.?.loadLookAt(char_path, settings.character);
+
+    const wanted = weapon();
+
+    if (app.kept_arts.?[wanted].body == null and !tried[wanted]) {
+        tried[wanted] = true;
+        gunart.loadWeapon(assets.dir(&gun_buf, "guns"), &app.kept_arts.?, wanted);
+    }
+
     const rig = &app.kept_rig.?;
     const kit = app.kept_kit orelse return;
     const arts = &app.kept_arts.?;
@@ -124,7 +246,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
     time += dt;
     turn += (want - turn) * @min(1, dt * 3);
 
-    const yaw = azimuth + std.math.atan2(shift, dist) + 0.8 + (if (turning) time * 0.6 else turn + 0.05 * @sin(time * 0.6));
+    const yaw = azimuth + std.math.atan2(shift, dist) + 0.8 + drag_yaw + (if (turning) 0.61 * @sin(time * 0.5) else turn + 0.05 * @sin(time * 0.6));
     const aim = shared.math.lookDir(yaw - 0.1, -0.35);
     const fog = r.fog;
     const fog_color = r.fog_color;
@@ -149,4 +271,6 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
     r.haze = haze;
 
     head = rl.GetWorldToScreen(.{ .x = top.x, .y = top.y + 0.34, .z = top.z }, camera);
+
+    pump(dt);
 }

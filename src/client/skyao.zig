@@ -9,7 +9,7 @@ const mesh = @import("mesh.zig");
 
 const Vec3 = shared.math.Vec3;
 
-const directions = 16;
+const directions = 12;
 const depth_res: c_int = 1024;
 const lowest: f32 = 0.2;
 const unit: c_int = 10;
@@ -91,9 +91,11 @@ pub fn bake(r: *gfx.Renderer, strength: f32, ctx: anytype, comptime drawStatics:
     const had_size = r.static_size;
 
     r.static_size = depth_res;
+    r.coarse = true;
 
     defer {
         r.static_size = had_size;
+        r.coarse = false;
         _ = r.swapStatic(kept);
         gfx.Renderer.freeTarget(own);
         r.static_texel = had_texel;

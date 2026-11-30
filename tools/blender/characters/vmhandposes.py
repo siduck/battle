@@ -15,6 +15,16 @@ def grip_axes(rake=RAKE):
     return np.array([0, -s, -c]), np.array([0, c, -s])
 
 
+WRAP = -0.35
+
+
+def axis_angle(axis, angle):
+    a = hg.unit(axis)
+    k = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+
+    return np.eye(3) + math.sin(angle) * k + (1 - math.cos(angle)) * k @ k
+
+
 def grip_proxy(rake=RAKE, fat=0.0, low=0.0):
     d, fwd = grip_axes(rake)
     rot = np.stack([np.array([1.0, 0, 0]), fwd, -d], axis=1)
@@ -51,7 +61,10 @@ def mag_proxy():
 def solve_grip():
     d, fwd = grip_axes()
     rot = np.stack([d, fwd, np.cross(d, fwd)], axis=1) @ hg.ry(-0.2)
-    pose = hg.Pose("grip_r", rot, (0.035, -0.052, -0.046), forearm=(0.32, -0.82, -0.47))
+    wrist = np.array((0.035, -0.052, -0.028))
+    centre = GRIP_TOP + d * 0.05
+    turn = axis_angle(d, WRAP)
+    pose = hg.Pose("grip_r", turn @ rot, centre + turn @ (wrist - centre), forearm=(0.35, -0.88, -0.3))
     proxy = grip_proxy()
 
     for f in ("middle", "ring", "pinky"):
@@ -63,44 +76,64 @@ def solve_grip():
     return pose, proxy
 
 
+def solve_vgrip_mid():
+    pose, proxy = solve_vgrip()
+    pose.name = "vgrip_l"
+    pose.forearm = (0.5, -0.82, -0.26)
+
+    return pose, proxy
+
+
+def solve_vgrip():
+    pose, proxy = solve_grip()
+    pose.name = "vgrip_low_l"
+    pose.forearm = (0.25, -0.3, -0.92)
+    hg.grasp(pose, proxy, "index", preset=(0.1, 0.25, 0.15))
+    hg.thumb_fit(pose, proxy, np.array([-0.021, 0.03, -0.024]), [(0.4, 1.4, 0.15), (0.1, 1.0, 0.15), (-1.6, 0.2, 0.3), (0.0, 0.8, 0.2), (0.0, 0.8, 0.2)])
+
+    return pose, proxy
+
+
 def solve_guard():
     rot = hg.frame(np.array([-1.0, 0.55, 0.12]), np.array([0.25, 0.0, -1.0]))
-    pose = hg.Pose("guard_l", rot, (0.052, -0.035, -0.022), forearm=(0.3, -0.75, -0.6))
+    pose = hg.Pose("guard_l", rot, (0.052, -0.035, -0.022), forearm=(0.5, -0.82, -0.26))
     proxy = guard_proxy()
 
     for f in hg.FINGERS:
         hg.grasp(pose, proxy, f, preset=(0.15, 0.25, 0.15))
 
-    hg.thumb_fit(pose, proxy, np.array([0.026, 0.05, 0.022]), [(0.2, 1.4, 0.15), (-0.4, 0.8, 0.15), (-1.6, 0.2, 0.3), (0.0, 0.6, 0.2), (0.0, 0.6, 0.2)])
+    hg.thumb_fit(pose, proxy, np.array([0.03, 0.062, 0.012]), [(0.2, 1.4, 0.15), (-0.4, 0.8, 0.15), (-1.6, 0.2, 0.3), (0.0, 0.6, 0.2), (0.0, 0.6, 0.2)])
 
     return pose, proxy
 
 
 def solve_cup():
     d, fwd = grip_axes()
-    rot = np.stack([d, fwd, np.cross(d, fwd)], axis=1)
-    rot = rot @ hg.rz(-0.25) @ hg.ry(0.15)
-    pose = hg.Pose("cup_l", rot, (0.05, -0.05, -0.07), forearm=(0.2, -0.8, -0.55))
-    proxy = grip_proxy(fat=0.0)
-    proxy.box((-0.03, 0.04, -0.055), np.eye(3), (0.022, 0.028, 0.045), 0.012)
+    rot = np.stack([d, fwd, np.cross(d, fwd)], axis=1) @ hg.ry(-0.25) @ hg.rz(-0.22)
+    pose = hg.Pose("cup_l", rot, (0.056, -0.028, -0.03), forearm=(0.35, -0.85, -0.4))
+    proxy = grip_proxy(fat=0.017)
 
     for f in hg.FINGERS:
-        hg.grasp(pose, proxy, f, preset=(0.1, 0.2, 0.15))
+        hg.grasp(pose, proxy, f, preset=(0.1, 0.3, 0.2))
 
-    hg.thumb_fit(pose, proxy, np.array([0.022, 0.075, -0.006]), [(0.0, 1.2, 0.15), (-0.2, 0.8, 0.15), (-1.6, 0.2, 0.3), (0.0, 0.5, 0.25), (0.0, 0.5, 0.25)])
+    hg.thumb_fit(pose, proxy, np.array([0.03, 0.085, -0.008]), [(0.0, 1.2, 0.15), (-0.2, 0.8, 0.15), (-1.6, 0.2, 0.3), (0.0, 0.5, 0.25), (0.0, 0.5, 0.25)])
 
     return pose, proxy
 
 
+FIST_TURN = 2.2
+
+
 def solve_fist():
-    rot = hg.frame(np.array([-0.55, 0.15, -0.82]), np.array([0.8, -0.1, 0.55]))
-    pose = hg.Pose("fist_r", rot, (0.04, -0.004, 0.05), forearm=(0.35, -0.8, -0.5))
+    turn = hg.ry(FIST_TURN)
+    rot = turn @ hg.frame(np.array([-0.55, 0.15, -0.82]), np.array([0.8, -0.1, 0.55]))
+    pose = hg.Pose("fist_r", rot, turn @ np.array((0.04, -0.004, 0.05)), forearm=tuple(turn @ np.array((0.35, -0.8, -0.5))))
     proxy = handle_proxy()
 
     for f in hg.FINGERS:
         hg.grasp(pose, proxy, f, preset=(0.2, 0.4, 0.3))
 
-    hg.thumb_fit(pose, proxy, np.array([-0.012, 0.03, 0.012]), [(0.4, 1.4, 0.15), (0.0, 1.2, 0.15), (-1.6, 0.2, 0.3), (0.0, 0.8, 0.2), (0.0, 0.8, 0.2)])
+    hg.thumb_fit(pose, proxy, turn @ np.array([-0.012, 0.03, 0.012]), [(0.4, 1.4, 0.15), (0.0, 1.2, 0.15), (-1.6, 0.2, 0.3), (0.0, 0.8, 0.2), (0.0, 0.8, 0.2)])
 
     return pose, proxy
 
@@ -123,12 +156,26 @@ def rest_pose():
     return hg.Pose("rest", np.eye(3), (0, 0, 0), fingers={f: [0.2, 0.25, 0.15] for f in hg.FINGERS}, thumb=(0.7, 0.35, -0.8, 0.15, 0.1), forearm=(0, -1, 0))
 
 
+def lowered(solve, name, forearm):
+    def run():
+        pose, proxy = solve()
+        pose.name = name
+        pose.forearm = forearm
+
+        return pose, proxy
+
+    return run
+
+
 SOLVERS = {
     "grip_r": solve_grip,
     "guard_l": solve_guard,
     "cup_l": solve_cup,
     "fist_r": solve_fist,
     "mag_l": solve_mag,
+    "grip_low_r": lowered(solve_grip, "grip_low_r", (0.25, -0.3, -0.92)),
+    "vgrip_low_l": solve_vgrip,
+    "vgrip_l": solve_vgrip_mid,
 }
 
-LEFT = ("guard_l", "cup_l", "mag_l")
+LEFT = ("guard_l", "cup_l", "mag_l", "vgrip_low_l", "vgrip_l")

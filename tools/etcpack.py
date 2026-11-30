@@ -58,6 +58,12 @@ def pack(path):
 
         source = doc["textures"][tex["index"]]["source"]
         im = Image.open(io.BytesIO(image_bytes(doc, blob, source))).convert("RGBA")
+        cap = int(os.environ.get("ETC_MAX", "0"))
+
+        if cap and max(im.size) > cap:
+            k = cap / max(im.size)
+            im = im.resize((max(4, int(im.size[0] * k)), max(4, int(im.size[1] * k))), Image.LANCZOS)
+
         w, h = im.size
 
         if w % 4 or h % 4 or w & (w - 1) or h & (h - 1):

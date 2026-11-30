@@ -66,6 +66,10 @@ pub const Sea = struct {
     lake: bool = false,
 };
 
+pub const default_cars = [_]u8{};
+
+pub const PlaneSlot = struct { kind: u8, x: f32, z: f32, yaw: f32 };
+
 pub const Def = struct {
     name: [:0]const u8,
     note: [:0]const u8,
@@ -95,8 +99,9 @@ pub const Def = struct {
     floor_y: f32 = -0.2,
     runway: ?[4]f32 = null,
     aircraft: bool = false,
-    cars: []const u8 = &.{ 0, 1, 2 },
+    cars: []const u8 = &default_cars,
     planes: []const u8 = &.{0},
+    plane_slots: []const PlaneSlot = &.{},
     grip: f32 = 0.84,
     car_top: f32 = arena_car_top,
     paved: bool = false,

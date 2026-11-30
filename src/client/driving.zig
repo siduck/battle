@@ -2,6 +2,9 @@ const std = @import("std");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
 const vehicleart = @import("vehicleart.zig");
+const render = @import("render.zig");
+const ride = @import("ride.zig");
+const mesh = @import("mesh.zig");
 
 const vehicle = shared.vehicle;
 const movement = shared.movement;
@@ -11,6 +14,7 @@ const world = shared.world;
 const props = shared.props;
 const weapons = shared.weapons;
 const Vec3 = math.Vec3;
+const Basis = mesh.Basis;
 const Game = game_mod.Game;
 const Controls = game_mod.Controls;
 const View = game_mod.View;
@@ -39,6 +43,8 @@ pub var blast_test: ?usize = null;
 var blast_clock: f32 = 0;
 
 var cam_pos: Vec3 = .{};
+var cam_focus: Vec3 = .{};
+var cam_dir: Vec3 = .{};
 var cam_ready = false;
 var cam_reach: f32 = 8;
 var last_yaw: f32 = 0;
@@ -81,13 +87,77 @@ fn seatLocal(v: vehicle.Vehicle, slot: u8) Vec3 {
 }
 
 fn bikeSeat(v: vehicle.Vehicle, slot: u8) Vec3 {
-    const h = vehicleart.heroes[v.kind];
+    const fit = vehicleart.heroes[v.kind].fit;
 
-    return if (slot == 0) h.saddle else h.pillion;
+    return if (slot == 0) fit.saddle else fit.pillion;
 }
 
 pub fn riderDrop(v: vehicle.Vehicle) f32 {
-    return if (v.twoWheeled()) vehicleart.heroes[v.kind].rider_drop else 0.82;
+    return if (v.twoWheeled()) 0 else 0.82;
+}
+
+pub fn riderPoint(v: vehicle.Vehicle, alpha: f32, slot: u8) Vec3 {
+    if (v.twoWheeled()) return v.prev.lerp(v.pos, alpha).add(vehicleart.bikeLift(v));
+
+    return seatPoint(v, alpha, slot);
+}
+
+pub fn riderPose(g: *const Game, i: usize, slot: u8) ?ride.Targets {
+    const v = g.vehicles[i];
+
+    if (!v.twoWheeled()) return null;
+
+    const fit = vehicleart.heroes[v.kind].fit;
+    const seat_at = bikeSeat(v, slot);
+
+    if (slot != 0) {
+        const held = taken(g, i, 0);
+        const waist = Vec3{ .x = 0.15, .y = fit.saddle.y + 0.27, .z = fit.saddle.z + 0.18 * @sin(fit.lean) - 0.02 };
+        const lap = Vec3{ .x = 0.13, .y = seat_at.y + 0.19, .z = seat_at.z + 0.24 };
+        const grip = if (held) waist else lap;
+
+        return .{
+            .seat = seat_at,
+            .hands = .{ grip, mirrored(grip) },
+            .feet = .{ ankle(fit.pillion_peg), ankle(mirrored(fit.pillion_peg)) },
+            .toes = .{ 0.12, 0.12 },
+            .knees = .{ fit.knee, fit.knee },
+            .lean = if (held) 0.32 else 0.18,
+            .hold = .waist,
+        };
+    }
+
+    var pose: ride.Targets = .{
+        .seat = seat_at,
+        .hands = .{ fit.left, fit.right orelse mirrored(fit.left) },
+        .feet = .{ ankle(fit.peg), ankle(mirrored(fit.peg)) },
+        .toes = if (fit.peg.z < -0.2) .{ 0.35, 0.35 } else .{ 0, 0 },
+        .knees = .{ fit.knee, fit.knee },
+        .lean = fit.lean,
+        .hold = .bars,
+    };
+    const down = std.math.clamp((1.6 - @abs(v.speed)) / 1.2, 0, 1);
+
+    if (down > 0) {
+        const flat = Basis.yawed(v.yaw);
+        const body = vehicleart.bodyBasis(v);
+        const spot = flat.x.scale(0.42).add(flat.z.scale(fit.saddle.z + 0.28)).add(.{ .y = 0.095 });
+        const ground = Vec3{ .x = spot.dot(body.x), .y = spot.dot(body.y), .z = spot.dot(body.z) };
+
+        pose.feet[0] = pose.feet[0].lerp(ground, down);
+        pose.toes[0] *= 1 - down;
+        pose.knees[0] = fit.knee + (0.9 - fit.knee) * down;
+    }
+
+    return pose;
+}
+
+fn mirrored(p: Vec3) Vec3 {
+    return .{ .x = -p.x, .y = p.y, .z = p.z };
+}
+
+fn ankle(peg: Vec3) Vec3 {
+    return peg.add(.{ .y = 0.09, .z = -0.045 });
 }
 
 pub fn seatPoint(v: vehicle.Vehicle, alpha: f32, slot: u8) Vec3 {
@@ -193,7 +263,7 @@ pub fn tick(g: *Game, c: Controls) void {
             vehicle.step(v, .{ .throttle = push + auto, .steer = steer_smooth + auto * 0.4, .brake = cc.jump, .boost = cc.boost or autoboost }, world.pieces, dt);
 
             boost_view = v.boosting;
-            speed_fov = math.clamp01(@abs(v.speed) / @max(v.spec().top_speed, 1)) * 8;
+            speed_fov = math.clamp01(@abs(v.speed) / @max(v.spec().top_speed, 1)) * 6;
             cam_shake = @max(cam_shake * @exp(-dt * 7), @max(v.impact * 0.6, if (v.boosting) 0.05 + v.boost_start * 0.35 else 0));
         } else if (!v.remote and (@abs(v.speed) > 0.4 or @abs(v.side) > 0.4 or v.vy < -0.8 or v.vy > 0.8 or v.righting > 0)) {
             vehicle.step(v, .{}, world.pieces, dt);
@@ -602,10 +672,10 @@ pub fn view(g: Game) ?View {
     const pos = v.prev.lerp(v.pos, alpha);
     const pitch = std.math.clamp(g.pitch + g.recoil, -0.7, 0.6);
     const dir = math.lookDir(g.yaw + g.recoil_yaw, pitch);
-    const target = pos.add(.{ .y = (if (v.twoWheeled()) @max(s.height, 1.4) else s.height) * 0.6 + 0.35 });
+    const target = pos.add(.{ .y = if (v.twoWheeled()) @max(s.height, 1.4) * 0.5 + 0.4 else s.height * 0.55 + 0.3 });
     const pace = math.clamp01(@abs(v.speed) / @max(s.top_speed, 1));
-    const dist: f32 = 5.6 + s.length * 0.25 + pace * 1.4;
-    const orbit = math.lookDir(g.yaw, pitch - 0.1);
+    const dist = chaseDistance(s, pace);
+    const orbit = math.lookDir(g.yaw, pitch - @as(f32, if (place == 0) 0.07 else 0.14));
     var reach = dist;
 
     if (movement.raycast(world.pieces, target, orbit.scale(-1), dist)) |hit| reach = @max(1.2, hit.t - 0.3);
@@ -614,13 +684,18 @@ pub fn view(g: Game) ?View {
 
     var tries: usize = 0;
 
-    while (tries < 16 and reach > 1.2 and insideProp(target.sub(orbit.scale(reach)), 0.9)) : (tries += 1) reach = @max(1.2, reach - 0.45);
+    const open = !insideProp(target, 0.9);
+
+    while (open and tries < 16 and reach > 1.2 and insideProp(target.sub(orbit.scale(reach)), 0.9)) : (tries += 1) reach = @max(1.2, reach - 0.45);
 
     if (reach < cam_reach) cam_reach = reach else cam_reach += (reach - cam_reach) * 0.06;
 
     reach = @min(reach, cam_reach);
 
     var eye = target.sub(orbit.scale(reach));
+
+    eye.y = @max(eye.y, clearOfBody(v, pos, target, eye.y, reach));
+    cam_focus = target;
 
     const edge = terrain.play - 1;
 
@@ -644,6 +719,26 @@ pub fn view(g: Game) ?View {
     };
 }
 
+fn chaseDistance(s: vehicle.Spec, pace: f32) f32 {
+    if (s.class == .bike) return 2 + s.length * 0.8 + pace * 0.5;
+
+    return 1.6 + s.length * 0.6 + s.height * 0.45 + pace * 0.5;
+}
+
+fn clearOfBody(v: vehicle.Vehicle, pos: Vec3, target: Vec3, eye_y: f32, reach: f32) f32 {
+    const s = v.spec();
+    const need: f32 = if (v.twoWheeled()) 1.4 else s.length * 0.5 + 0.6;
+    const close = math.clamp01(need - reach);
+
+    if (close == 0) return eye_y;
+
+    var roof = pos.y + (if (v.twoWheeled()) @max(s.height, 1.5) else s.height) + 0.3;
+
+    if (movement.raycast(world.pieces, target, math.up, roof - target.y + 0.2)) |hit| roof = target.y + hit.t - 0.2;
+
+    return eye_y + (roof - eye_y) * close;
+}
+
 pub const lean_roll_max: f32 = 0.14;
 
 fn leanRoll(v: vehicle.Vehicle, dir: Vec3) f32 {
@@ -662,6 +757,8 @@ fn hoodEye(v: vehicle.Vehicle, alpha: f32) Vec3 {
     return pos.add(basis.y.scale(s.height * 0.9)).add(v.forward().scale(s.length * 0.2));
 }
 
+const chase_narrow: f32 = 0.24;
+const max_lag: f32 = 0.1;
 var cam_time: f32 = 0;
 pub var cam_shake: f32 = 0;
 pub var fov_extra: f32 = 0;
@@ -797,18 +894,29 @@ fn slab(o: [3]f32, d: [3]f32, lo: [3]f32, hi: [3]f32, limit: f32) ?f32 {
 }
 
 pub fn smooth(raw: View, dt: f32) View {
-    if (!cam_ready) {
-        cam_pos = raw.eye;
-        cam_ready = true;
-    }
-
-    const gap = raw.eye.sub(cam_pos).length();
-
+    const offset = raw.eye.sub(cam_focus);
+    const length = offset.length();
     const attached = place == 0 and camera == .hood;
 
-    cam_pos = if (gap > 6 or attached) raw.eye else cam_pos.lerp(raw.eye, @min(1, dt * 16));
+    if (!cam_ready or attached or length < 0.01) {
+        cam_dir = if (length < 0.01) cam_dir else offset.scale(1 / length);
+        cam_ready = true;
+    } else {
+        const raw_dir = offset.scale(1 / length);
+        const blended = cam_dir.lerp(raw_dir, @min(1, dt * 12));
+        const eased = if (blended.length() > 0.05) blended.normalize() else raw_dir;
+        const behind = std.math.acos(std.math.clamp(eased.dot(raw_dir), -1, 1));
+
+        cam_dir = if (behind > max_lag) raw_dir.lerp(eased, max_lag / behind).normalize() else eased;
+    }
+
+    cam_pos = if (attached) raw.eye else cam_focus.add(cam_dir.scale(length));
+
+    if (!attached) cam_pos.y = @max(cam_pos.y, terrain.height(cam_pos.x, cam_pos.z) + 0.5);
+
     cam_time += dt;
-    const want_fov = (if (boost_view) @as(f32, 16) else 0) + speed_fov;
+    const narrow = if (attached) 0 else render.base_fov * chase_narrow;
+    const want_fov = (if (boost_view) @as(f32, 16) else 0) + speed_fov - narrow;
 
     fov_extra += (want_fov - fov_extra) * @min(1, dt * (if (boost_view) @as(f32, 5) else 3));
 
@@ -962,6 +1070,13 @@ pub fn start(g: *Game, index: usize) void {
     }
 
     if (g.vehicles[index].alive()) board(g, index, @min(start_place, seats(g.vehicles[index]) - 1));
+
+    if (std.c.getenv("DF_PILLION")) |t| {
+        const look = std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch 0;
+        const at = g.vehicles[index].pos;
+
+        g.bots.items[0] = .{ .active = true, .remote = true, .riding = true, .seat = @intCast(index), .place = if (place == 0) 1 else 0, .look = look, .body = movement.Player.spawn(at), .prev = at };
+    }
 }
 
 pub fn park(g: *Game) void {
@@ -972,7 +1087,7 @@ pub fn park(g: *Game) void {
         v.wreck = 1e9;
     }
 
-    const listed: []const u8 = if (shared.maps.current()) |d| d.cars else &.{ 0, 1, 2 };
+    const listed: []const u8 = if (shared.maps.current()) |d| d.cars else &shared.maps.default_cars;
     const stress = stress_cars;
 
     if (stress) {
@@ -1015,9 +1130,9 @@ pub fn park(g: *Game) void {
 
 fn onRunway(p: Vec3) bool {
     const r = terrain.runway;
-    const flies = if (shared.maps.current()) |d| d.aircraft else false;
+    const strip = if (shared.maps.current()) |d| d.runway != null else false;
 
-    return flies and @abs(p.x - r[0]) < r[2] + 4 and @abs(p.z - r[1]) < r[3] + 4;
+    return strip and @abs(p.x - r[0]) < r[2] + 4 and @abs(p.z - r[1]) < r[3] + 4;
 }
 
 fn tryPark(g: *Game, i: usize, pos: Vec3, yaw: f32, steepest: f32) bool {
@@ -1028,7 +1143,7 @@ fn tryPark(g: *Game, i: usize, pos: Vec3, yaw: f32, steepest: f32) bool {
     v.* = vehicle.spawn(@intCast(i), pos, yaw);
     vehicle.settle(v, world.pieces);
 
-    if (@abs(v.pos.y - pos.y) < 1.2 and @abs(v.pitch) < steepest and @abs(v.roll) < steepest and clearOfProps(v.*) and free(v.*) and apart(g, i)) {
+    if (@abs(v.pos.y - pos.y) < 1.2 and @abs(v.pitch) < steepest and @abs(v.roll) < steepest and clearOfProps(v.*) and free(v.*) and apart(g, i) and @import("air.zig").clearOf(v.pos, v.spec().length * 0.5 + 0.5)) {
         v.home = v.pos;
 
         return true;

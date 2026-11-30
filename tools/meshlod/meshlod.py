@@ -203,12 +203,12 @@ def protect_flags(pos, col):
     return np.ascontiguousarray(np.where(spread > PAINT_EDGE, PROTECT, 0).astype(np.uint8))
 
 
-def simplify(pos, col, idx, target, error, lock=None):
+def simplify(pos, col, idx, target, error, lock=None, prune=True):
     out = np.zeros(len(idx), np.uint32)
     attrs = np.ascontiguousarray(col[:, :3], dtype=np.float32)
     weights = np.full(3, COLOR_WEIGHT, np.float32)
     result = ctypes.c_float(0)
-    options = ERROR_ABSOLUTE | PRUNE | (PERMISSIVE if lock is not None else 0)
+    options = ERROR_ABSOLUTE | (PRUNE if prune else 0) | (PERMISSIVE if lock is not None else 0)
     n = LIB.meshopt_simplifyWithAttributes(
         ptr(out, U32P), ptr(idx, U32P), len(idx), ptr(pos, F32P), len(pos), 12,
         ptr(attrs, F32P), 12, ptr(weights, F32P), 3, lock.ctypes.data if lock is not None else None,

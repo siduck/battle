@@ -4,6 +4,7 @@ const geom = @import("geom.zig");
 const map = @import("map.zig");
 const props = @import("props.zig");
 const terrain = @import("terrain.zig");
+const floor = @import("floor.zig");
 const movement = @import("movement.zig");
 const courtyard = @import("courtyard_layout.zig");
 const registry = @import("maps/registry.zig");
@@ -975,6 +976,7 @@ pub fn reset(gpa: std.mem.Allocator) void {
     pane_n = 0;
     panes = &.{};
     @import("grid.zig").reset();
+    floor.reset(gpa);
 }
 
 pub fn build(gpa: std.mem.Allocator) void {
@@ -1004,6 +1006,7 @@ pub fn build(gpa: std.mem.Allocator) void {
     pieces = b.solids.toOwnedSlice(gpa) catch &.{};
     structures = b.masses.toOwnedSlice(gpa) catch &.{};
     terrain.bakeHeights(gpa);
+    floor.build(gpa);
 
     if (def) |d| {
         d.spots(gpa);

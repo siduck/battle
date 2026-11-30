@@ -3,6 +3,7 @@ const grid = @import("grid.zig");
 const math = @import("math.zig");
 const map = @import("map.zig");
 const terrain = @import("terrain.zig");
+const floor = @import("floor.zig");
 const world = @import("world.zig");
 const props = @import("props.zig");
 
@@ -26,17 +27,29 @@ pub const Spec = struct {
 };
 
 pub const specs = [_]Spec{
-    .{ .name = "Rescue Pickup", .length = 6.00, .width = 2.10, .height = 1.99, .seat = 0.95, .wheel = 0.437, .top_speed = 37.0, .accel = 11.0, .steer = 0.52, .grip = 8.5, .hp = 800 },
-    .{ .name = "Utility Carrier", .length = 4.70, .width = 2.03, .height = 1.97, .seat = 0.85, .wheel = 0.419, .top_speed = 31.0, .accel = 8.0, .steer = 0.48, .grip = 8.5, .hp = 1000 },
-    .{ .name = "Farm Tractor", .length = 3.23, .width = 1.71, .height = 1.43, .seat = 1.05, .wheel = 0.323, .top_speed = 14.0, .accel = 9.0, .steer = 0.62, .grip = 11, .hp = 900 },
-    .{ .name = "Swift GT", .length = 4.30, .width = 1.95, .height = 1.15, .seat = 0.32, .wheel = 0.316, .top_speed = 45.0, .accel = 14.5, .steer = 0.5, .grip = 10, .hp = 650 },
-    .{ .name = "Marauder", .length = 4.50, .width = 2.28, .height = 1.26, .seat = 0.34, .wheel = 0.334, .top_speed = 44.0, .accel = 14.0, .steer = 0.5, .grip = 9.8, .hp = 700 },
+    .{ .name = "Swift GT", .length = 4.30, .width = 1.95, .height = 1.15, .seat = 0.32, .wheel = 0.313, .top_speed = 45.0, .accel = 14.5, .steer = 0.5, .grip = 10, .hp = 650 },
+    .{ .name = "Marauder", .length = 4.60, .width = 2.10, .height = 1.17, .seat = 0.34, .wheel = 0.348, .top_speed = 44.0, .accel = 14.0, .steer = 0.5, .grip = 9.8, .hp = 700 },
     .{ .name = "Volt Roadster", .length = 4.65, .width = 1.99, .height = 1.15, .seat = 0.34, .wheel = 0.363, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 10.2, .hp = 620 },
-    .{ .name = "Trekker SUV", .length = 4.80, .width = 2.21, .height = 2.04, .seat = 0.78, .wheel = 0.404, .top_speed = 36.0, .accel = 10.5, .steer = 0.5, .grip = 8.8, .hp = 950 },
-    .{ .name = "Dune Buggy", .length = 4.12, .width = 2.84, .height = 1.62, .seat = 0.5, .wheel = 0.389, .top_speed = 38.0, .accel = 13.0, .steer = 0.6, .grip = 9.5, .hp = 700 },
-    .{ .name = "Bastion Tank", .length = 7.7, .width = 3.68, .height = 2.6, .seat = 2.1, .wheel = 0.36, .top_speed = 16.0, .accel = 6.0, .steer = 0.42, .grip = 12, .hp = 2600 },
-    .{ .name = "Nomad Bike", .class = .bike, .length = 2.10, .width = 0.71, .height = 1.09, .seat = 0.84, .wheel = 0.44, .top_speed = 50.0, .accel = 18.0, .steer = 0.5, .grip = 7.5, .hp = 320 },
-    .{ .name = "Phantom Bike", .class = .bike, .length = 2.10, .width = 0.47, .height = 0.69, .seat = 0.6, .wheel = 0.243, .top_speed = 54.0, .accel = 19.0, .steer = 0.48, .grip = 7.2, .hp = 280 },
+    .{ .name = "Trekker SUV", .length = 5.05, .width = 2.08, .height = 1.80, .seat = 0.78, .wheel = 0.386, .top_speed = 36.0, .accel = 10.5, .steer = 0.5, .grip = 8.8, .hp = 950 },
+    .{ .name = "Cafe Racer", .class = .bike, .length = 2.05, .width = 0.74, .height = 1.10, .seat = 0.82, .wheel = 0.321, .top_speed = 48.0, .accel = 17.0, .steer = 0.5, .grip = 7.8, .hp = 300 },
+    .{ .name = "Nomad Bike", .class = .bike, .length = 2.05, .width = 0.69, .height = 1.06, .seat = 0.78, .wheel = 0.308, .top_speed = 50.0, .accel = 18.0, .steer = 0.5, .grip = 7.5, .hp = 320 },
+    .{ .name = "Arrow GT", .length = 4.64, .width = 2.00, .height = 1.17, .seat = 0.34, .wheel = 0.352, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 10.2, .hp = 650 },
+    .{ .name = "Apex One", .length = 4.76, .width = 2.00, .height = 1.17, .seat = 0.34, .wheel = 0.324, .top_speed = 47.0, .accel = 15.5, .steer = 0.5, .grip = 10.4, .hp = 640 },
+    .{ .name = "Behemoth", .length = 6.00, .width = 2.50, .height = 2.38, .seat = 1.10, .wheel = 0.543, .top_speed = 32.0, .accel = 8.0, .steer = 0.46, .grip = 8.5, .hp = 1300 },
+    .{ .name = "Vista SUV", .length = 4.37, .width = 2.00, .height = 1.66, .seat = 0.75, .wheel = 0.410, .top_speed = 37.0, .accel = 11.0, .steer = 0.52, .grip = 9.0, .hp = 900 },
+    .{ .name = "Surge EV", .length = 4.75, .width = 2.00, .height = 1.26, .seat = 0.34, .wheel = 0.363, .top_speed = 48.0, .accel = 16.0, .steer = 0.5, .grip = 10.4, .hp = 650 },
+    .{ .name = "Cheetah", .length = 4.30, .width = 2.00, .height = 1.06, .seat = 0.32, .wheel = 0.305, .top_speed = 44.0, .accel = 14.0, .steer = 0.5, .grip = 9.8, .hp = 640 },
+    .{ .name = "Prism GT", .length = 4.85, .width = 2.00, .height = 1.39, .seat = 0.36, .wheel = 0.364, .top_speed = 43.0, .accel = 13.0, .steer = 0.5, .grip = 9.6, .hp = 720 },
+    .{ .name = "Hatch GT", .length = 3.76, .width = 1.75, .height = 1.64, .seat = 0.45, .wheel = 0.289, .top_speed = 34.0, .accel = 10.5, .steer = 0.56, .grip = 9.0, .hp = 600 },
+    .{ .name = "City Cab", .length = 5.39, .width = 2.00, .height = 1.49, .seat = 0.55, .wheel = 0.345, .top_speed = 36.0, .accel = 10.0, .steer = 0.5, .grip = 8.8, .hp = 850 },
+    .{ .name = "Scrambler", .class = .bike, .length = 2.05, .width = 0.64, .height = 1.13, .seat = 0.80, .wheel = 0.340, .top_speed = 46.0, .accel = 17.0, .steer = 0.5, .grip = 8.0, .hp = 300 },
+    .{ .name = "Iron Cruiser", .class = .bike, .length = 2.05, .width = 0.83, .height = 1.12, .seat = 0.78, .wheel = 0.299, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 7.8, .hp = 340 },
+    .{ .name = "Strike 750", .class = .bike, .length = 2.05, .width = 0.79, .height = 1.15, .seat = 0.81, .wheel = 0.303, .top_speed = 56.0, .accel = 20.0, .steer = 0.5, .grip = 7.4, .hp = 280 },
+    .{ .name = "Enduro 125", .class = .bike, .length = 2.05, .width = 0.80, .height = 1.37, .seat = 0.96, .wheel = 0.340, .top_speed = 40.0, .accel = 15.0, .steer = 0.5, .grip = 8.4, .hp = 260 },
+    .{ .name = "Vector MX", .class = .bike, .length = 2.05, .width = 0.58, .height = 0.75, .seat = 0.53, .wheel = 0.283, .top_speed = 54.0, .accel = 19.0, .steer = 0.5, .grip = 7.6, .hp = 300 },
+    .{ .name = "Shade Custom", .class = .bike, .length = 2.05, .width = 0.56, .height = 0.92, .seat = 0.64, .wheel = 0.311, .top_speed = 50.0, .accel = 18.0, .steer = 0.5, .grip = 7.6, .hp = 300 },
+    .{ .name = "Dieselpunk", .class = .bike, .length = 2.05, .width = 0.97, .height = 1.14, .seat = 0.80, .wheel = 0.280, .top_speed = 46.0, .accel = 16.0, .steer = 0.5, .grip = 7.8, .hp = 340 },
+    .{ .name = "Classic 900", .class = .bike, .length = 2.05, .width = 0.62, .height = 1.16, .seat = 0.78, .wheel = 0.300, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 7.8, .hp = 320 },
 };
 
 pub const bike_cap: f32 = 1.2;
@@ -174,6 +187,8 @@ fn groundAt(pieces: []const map.Piece, p: Vec3, r: f32, climb: f32) Ground {
         }
     }
 
+    if (floor.height(p.x, p.z, p.y + climb)) |top| best = @max(best, top);
+
     return .{ .y = best, .piece = piece };
 }
 
@@ -216,13 +231,15 @@ fn contact(pieces: []const map.Piece, v: Vehicle, base: Vec3) Contact {
     const left = (fl.y + bl.y) * 0.5;
     const right_y = (fr.y + br.y) * 0.5;
     const mean = (front + back) * 0.5;
-    const high = @max(@max(fl.y, fr.y), @max(bl.y, br.y));
     const pitch = std.math.clamp(std.math.atan2(front - back, half_l * 2), -0.6, 0.6);
     const roll = if (two) 0 else std.math.clamp(std.math.atan2(right_y - left, @max(half_w * 2, 0.5)), -0.5, 0.5);
+    const rise = @tan(pitch) * half_l;
+    const tilt = @tan(roll) * half_w;
+    const lift = @max(@max(fl.y - (mean + rise - tilt), fr.y - (mean + rise + tilt)), @max(bl.y - (mean - rise - tilt), br.y - (mean - rise + tilt)));
     const road = terrain.roadDistance(base.x, base.z) < terrain.road_half + 1;
 
     return .{
-        .y = @max(mean, high - 0.12),
+        .y = mean + @max(lift, 0),
         .pitch = pitch,
         .roll = roll,
         .paved = fl.piece or br.piece or road or terrain.current == .facility or terrain.current == .prism,

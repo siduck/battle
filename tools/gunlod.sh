@@ -11,5 +11,7 @@ if [ ! -f "$lib" ]; then
 	(cd "$src" && zig c++ -shared -fPIC -O2 -std=c++11 -fno-exceptions -fno-rtti -o "$lib" ./*.cpp)
 fi
 
-mapfile -t files < <(find "$guns" -maxdepth 1 \( -name "Mid_*.glb" -o -name "Optic_*.glb" \) ! -name "*.lod*.glb" | sort)
+mapfile -t files < <(find "$guns" -maxdepth 1 \( -name "Mid_*.glb" -o -name "Optic_*.glb" \) ! -name "*.lod*.glb" ! -name "*.near.glb" | sort)
 MESHOPT_LIB="$lib" python3 -I "$root/tools/meshlod/gunlod.py" "${files[@]}"
+mapfile -t mids < <(printf "%s\n" "${files[@]}" | grep "/Mid_")
+MESHOPT_LIB="$lib" python3 -I "$root/tools/meshlod/gunnear.py" "${mids[@]}"

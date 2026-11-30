@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
+const ride = @import("ride.zig");
 const pvs = @import("pvs.zig");
 const occlude = @import("occlude.zig");
 const mesh = @import("mesh.zig");
@@ -114,6 +115,7 @@ pub const Rig = struct {
     rider: Track = .{ .clip = .drive, .prev = .drive },
     spine1: usize = 0,
     spine2: usize = 0,
+    sit: ride.Skeleton = .{},
     tier: []u8 = &.{},
     pose: []rl.Transform = &.{},
     aim_pose: []rl.Transform = &.{},
@@ -122,11 +124,16 @@ pub const Rig = struct {
     aim_yaw: f32 = 0,
     aim_pitch: f32 = 0,
     looks: [looks.len]Look = @splat(.{}),
+    looks_loaded: u8 = 0,
     shown: [16]u8 = @splat(255),
     warmed: bool = false,
     ok: bool,
 
     pub fn load(path: [:0]const u8) Rig {
+        return loadOnly(path, null);
+    }
+
+    pub fn loadOnly(path: [:0]const u8, only: ?usize) Rig {
         var rig: Rig = .{ .model = rl.LoadModel(path.ptr), .anims = null, .clips = @splat(0), .bones = .{}, .ok = false };
         var count: c_int = 0;
 
@@ -161,6 +168,7 @@ pub const Rig = struct {
             if (std.mem.eql(u8, name, "DEF-hand.R")) rig.bones.hand = i;
         }
 
+        rig.sit = ride.Skeleton.init(bones);
         rig.tier = std.heap.page_allocator.alloc(u8, bones.len) catch &.{};
         rig.pose = std.heap.page_allocator.alloc(rl.Transform, bones.len) catch &.{};
         rig.aim_pose = std.heap.page_allocator.alloc(rl.Transform, bones.len) catch &.{};
@@ -217,12 +225,42 @@ pub const Rig = struct {
         const dir = std.fs.path.dirname(path) orelse ".";
 
         if (!oldWanted()) {
-            for (&rig.looks, looks) |*look, name| look.* = loadLook(dir, name);
+            for (&rig.looks, looks, 0..) |*look, name, i| {
+                if (only != null and only.? != i) continue;
+
+                look.* = loadLook(dir, name);
+                rig.looks_loaded |= @as(u8, 1) << @intCast(i);
+            }
         }
 
         rig.ok = true;
 
         return rig;
+    }
+
+    pub fn loadLookAt(rig: *Rig, path: [:0]const u8, i: usize) void {
+        const bit = @as(u8, 1) << @intCast(i);
+
+        if (rig.looks_loaded & bit != 0 or oldWanted()) return;
+
+        rig.looks[i] = loadLook(std.fs.path.dirname(path) orelse ".", looks[i]);
+        rig.looks_loaded |= bit;
+    }
+
+    pub fn loadMoreLooks(rig: *Rig, path: [:0]const u8) bool {
+        for (0..looks.len) |i| {
+            if (rig.looks_loaded & (@as(u8, 1) << @intCast(i)) != 0) continue;
+
+            rig.loadLookAt(path, i);
+
+            return rig.looks_loaded & (@as(u8, 1) << @intCast(i)) != 0;
+        }
+
+        return false;
+    }
+
+    pub fn finishLooks(rig: *Rig, path: [:0]const u8) void {
+        while (rig.loadMoreLooks(path)) {}
     }
 
     pub fn wear(rig: *const Rig, look: usize, level: usize, bones: [*c]rl.Matrix) rl.Model {
@@ -607,10 +645,8 @@ fn pose(job: *const Posing, n: usize) void {
     rl.UpdateModelAnimationEx(posedModel(rig, n), rig.anim(track.prev), rig.frame(track.prev, track.prev_time), rig.anim(track.clip), rig.frame(track.clip, track.time), track.blend);
 }
 
-pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, g: game_mod.Game, alpha: f32, dt: f32) void {
+pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, g: *const game_mod.Game, eye: Vec3, alpha: f32, dt: f32) void {
     if (!rig.ok) return;
-
-    const eye = g.view().eye;
 
     if (r.phase == .main and !rig.warmed) warm(r, rig, eye);
 
@@ -665,9 +701,11 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             var smallest: usize = 0;
             var least: f32 = std.math.floatMax(f32);
 
-            for (levels[0..count], sizes[0..count], 0..) |l, px, n| {
-                if (l == 0 and px < least) {
-                    least = px;
+            for (levels[0..count], sizes[0..count], shown[0..count], 0..) |l, px, i, n| {
+                const kept = if (rig.shown[i % rig.shown.len] == 0) px * (1 + hysteresis) else px;
+
+                if (l == 0 and kept < least) {
+                    least = kept;
                     smallest = n;
                 }
             }
@@ -676,6 +714,17 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         }
 
         for (shown[0..count], levels[0..count]) |i, l| rig.shown[i % rig.shown.len] = l;
+    }
+
+    for (1..@max(count, 1)) |a| {
+        var k = a;
+
+        while (k > 0 and sizes[k] > sizes[k - 1]) : (k -= 1) {
+            std.mem.swap(usize, &shown[k], &shown[k - 1]);
+            std.mem.swap(Track, &shown_tracks[k], &shown_tracks[k - 1]);
+            std.mem.swap(u8, &levels[k], &levels[k - 1]);
+            std.mem.swap(f32, &sizes[k], &sizes[k - 1]);
+        }
     }
 
     const parallel = gpuSkinned(rig);
@@ -719,12 +768,12 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
             const gun_basis = Basis.facing(aim);
 
             if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {
-                render.drawGunBare(r, models, arts, b.weapon, hand, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw))), 1);
+                render.drawGunBare(r, models, arts, b.weapon, hand, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw))), 1, level == 0);
 
                 continue;
             }
 
-            render.drawGunBare(r, models, arts, b.weapon, hand.sub(aim.scale(render.gripDepth(arts, b.weapon))), gun_basis, 1);
+            render.drawGunBare(r, models, arts, b.weapon, hand.sub(aim.scale(render.gripDepth(arts, b.weapon))), gun_basis, 1, level == 0);
         }
     }
 }
@@ -863,7 +912,7 @@ fn riderLevel(seat: Vec3) u8 {
 const twist_yaw_limit: f32 = 2.09;
 const twist_pitch_limit: f32 = 0.78;
 
-pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, seat: Vec3, basis: Basis, drop: f32, hunch: f32, weapon: u8, aim: ?Vec3, kick: f32, dt: f32) void {
+pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, seat: Vec3, basis: Basis, drop: f32, sit: ?ride.Targets, weapon: u8, aim: ?Vec3, kick: f32, dt: f32) void {
     if (!rig.ok) return;
 
     const track = &rig.rider;
@@ -918,7 +967,9 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
 
     sample(rig, .drive, track.time, rig.pose);
 
-    if (hunch > 0.001) twistStage(rig, 1, rig.spine1, qaxis(1, 0, 0, hunch * (1 - rig.aim_w * 0.6)));
+    if (sit) |targets| {
+        if (rig.sit.ok) ride.apply(&rig.sit, rig.model.skeleton.bindPose[0..rig.pose.len], rig.pose, targets, scale, rig.aim_w);
+    }
 
     const w = rig.aim_w;
     const chest_bone = rig.bones.chest;
@@ -984,5 +1035,5 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
 
     const point = toWorld(basis, qrot(qmul(qaxis(0, 1, 0, rig.aim_yaw), qaxis(1, 0, 0, -rig.aim_pitch)), .{ .x = 0, .y = 0, .z = 1 })).normalize();
 
-    render.drawGunBare(r, models, arts, weapon, hand.sub(point.scale(render.gripDepth(arts, weapon))), Basis.facing(point), 1);
+    render.drawGunBare(r, models, arts, weapon, hand.sub(point.scale(render.gripDepth(arts, weapon))), Basis.facing(point), 1, false);
 }

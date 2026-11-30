@@ -21,6 +21,17 @@ export fn __real_fopen(name: [*:0]const u8, mode: [*:0]const u8) ?*File {
     return real_open.?(name, mode);
 }
 
+const PthreadAttr = opaque {};
+
+extern fn pthread_attr_setstacksize(attr: *PthreadAttr, size: usize) c_int;
+extern fn pthread_attr_setdetachstate(attr: *PthreadAttr, state: c_int) c_int;
+
+export fn df_glue_attr(attr: *PthreadAttr, state: c_int) c_int {
+    _ = pthread_attr_setstacksize(attr, 16 * 1024 * 1024);
+
+    return pthread_attr_setdetachstate(attr, state);
+}
+
 export fn main(argc: c_int, argv: ?[*]?[*:0]u8) c_int {
     _ = argc;
     _ = argv;

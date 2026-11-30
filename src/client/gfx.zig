@@ -1013,6 +1013,7 @@ pub const Renderer = struct {
     static_depth: c_uint = 0,
     static_texel: f32 = 1.0 / @as(f32, @floatFromInt(static_res)),
     static_size: c_int = static_res,
+    coarse: bool = false,
     light_vp_far: rl.Matrix = .{},
     cascades: u8 = if (assets.mobile) 1 else 2,
     static_shadow: bool = false,

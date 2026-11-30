@@ -4,7 +4,7 @@ pub const Fire = enum { hitscan, rocket, grenade, melee };
 
 pub const Mag = enum { none, box, curved, drum, tube, belt };
 
-pub const Optic = enum { iron, dot, holo, scope2, scope4, scope8 };
+pub const Optic = enum { iron, dot, holo, scope2, scope4, scope8, scope12 };
 
 pub const Look = struct {
     body: f32,
@@ -14,6 +14,7 @@ pub const Look = struct {
     mag: Mag = .box,
     optic: Optic = .iron,
     guard: bool = false,
+    irons: bool = false,
 };
 
 pub const Spec = struct {
@@ -31,6 +32,7 @@ pub const Spec = struct {
     spread: f32,
     ads_spread: f32,
     ads_zoom: f32 = 2,
+    ads_speed: f32 = 9,
     range: f32 = 250,
     recoil: f32,
     splash: f32 = 0,
@@ -58,6 +60,10 @@ fn blade(name: [:0]const u8, damage: f32, interval: f32, range: f32, knockback: 
 
 pub fn isMelee(s: Spec) bool {
     return s.fire == .melee;
+}
+
+pub fn singleShot(s: Spec) bool {
+    return s.class == .sniper and s.mag == 1;
 }
 
 fn hand(name: [:0]const u8, damage: f32, interval: f32, mag: u16, reload: f32, spread: f32, recoil: f32, look: Look) Spec {
@@ -96,6 +102,7 @@ fn zoomFor(optic: Optic) f32 {
         .scope2 => 2,
         .scope4 => 4,
         .scope8 => 7,
+        .scope12 => 12,
     };
 }
 
@@ -119,7 +126,7 @@ const raw_specs = [_]Spec{
     smg("Whip", 12, 0.045, 33, 0.036, 0.0045, .{ .body = 0.1, .barrel = 0.05, .stock = 0.07, .optic = .dot }),
 
     rifle("Liner", 19, 0.095, 30, 0.018, 0.007, .{ .body = 0.16, .barrel = 0.18, .stock = 0.12, .guard = true }),
-    rifle("Brick", 25, 0.12, 30, 0.022, 0.011, .{ .body = 0.17, .height = 0.034, .barrel = 0.17, .stock = 0.14, .mag = .curved }),
+    rifle("Brick", 25, 0.12, 30, 0.022, 0.011, .{ .body = 0.17, .height = 0.034, .barrel = 0.17, .stock = 0.14, .mag = .curved, .irons = true }),
     burst(rifle("Tri-Shot", 22, 0.3, 30, 0.014, 0.008, .{ .body = 0.16, .barrel = 0.2, .stock = 0.12, .guard = true, .optic = .dot }), 3),
     rifle("Scout Carbine", 20, 0.09, 30, 0.017, 0.0065, .{ .body = 0.14, .barrel = 0.14, .stock = 0.1, .optic = .holo }),
     rifle("Bruiser", 31, 0.14, 20, 0.016, 0.012, .{ .body = 0.18, .height = 0.036, .barrel = 0.22, .stock = 0.14, .guard = true, .optic = .scope2 }),
@@ -157,6 +164,22 @@ const raw_specs = [_]Spec{
     blade("Machete", 38, 0.34, 2.3, 3, 0.66),
 
     .{ .name = "Edge", .class = .melee, .fire = .melee, .auto = true, .damage = 34, .interval = 0.3, .knockback = 2, .mag = 0, .reserve = 0, .reload = 0, .spread = 0, .ads_spread = 0, .ads_zoom = 1, .range = 2.4, .recoil = 0, .look = .{ .body = 0.1, .barrel = 0.15, .mag = .none } },
+
+    blk: {
+        var s = sniper("Farsight", 200, 0.6, 1, 1.8, 0.085, .{ .body = 0.21, .barrel = 0.44, .stock = 0.19, .optic = .scope12, .mag = .none });
+
+        s.reserve = 20;
+        s.spread = 0.14;
+        s.ads_speed = 4.5;
+
+        break :blk s;
+    },
+
+    hand("Wheelgun", 42, 0.3, 7, 2.1, 0.011, 0.032, .{ .body = 0.11, .barrel = 0.08, .mag = .none, .irons = true }),
+    rifle("Relic", 27, 0.11, 30, 0.021, 0.0095, .{ .body = 0.17, .barrel = 0.2, .stock = 0.15, .mag = .curved, .irons = true }),
+    dmr("Hush", 34, 0.16, 20, 0.012, .{ .body = 0.17, .barrel = 0.2, .stock = 0.15, .optic = .scope4, .mag = .curved, .irons = true }),
+    sniper("Ranger", 98, 0.95, 6, 2.3, 0.05, .{ .body = 0.2, .barrel = 0.38, .stock = 0.17, .optic = .scope8 }),
+    shotgun("Breacher", 8, 10, 0.4, 7, 2.5, 0.08, .{ .body = 0.14, .barrel = 0.28, .stock = 0.13, .mag = .tube }),
 };
 
 pub const count = specs.len;
@@ -199,7 +222,7 @@ fn defaultOptic(s: Spec) ?Optic {
         .smg => if (o == .iron) .holo else null,
         .rifle => if (o == .iron) .scope2 else null,
         .dmr => if (rank(o) < rank(.scope4)) .scope4 else null,
-        .sniper => if (o != .scope8) .scope8 else null,
+        .sniper => if (rank(o) < rank(.scope8)) .scope8 else null,
         .shotgun => if (o == .iron or o == .dot) .holo else null,
         .lmg => if (rank(o) < rank(.scope2)) .scope2 else null,
         .launcher, .special => if (o == .iron) .holo else null,

@@ -517,6 +517,12 @@ fn reloadCues(kind: reload.Kind, empty: bool, shells: u16, buf: *[8]Cue) []const
             buf[1] = .{ .t = 0.58, .clip = .bolt_close };
             n = 2;
         },
+        .single => {
+            buf[0] = .{ .t = 0.27, .clip = .bolt_open };
+            buf[1] = .{ .t = 0.6, .clip = .shell };
+            buf[2] = .{ .t = 0.76, .clip = .bolt_close };
+            n = 3;
+        },
         .simple => {},
     }
 

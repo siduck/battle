@@ -9,6 +9,8 @@ pub const Mag = struct {
     frame: rl.Model,
     part: rl.Model,
     seat: Vec3,
+    lo: Vec3,
+    hi: Vec3,
 };
 
 const most = 48;
@@ -21,15 +23,28 @@ var part_mats: [weapons.count][most]c_int = undefined;
 pub var found: [weapons.count]bool = @splat(false);
 
 const words = [_][]const u8{ "clip", "magazine", "magbox", "cartridge", "warhead" };
+const bolt_words = [_][]const u8{"bolt"};
 
 pub fn split(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize) ?Mag {
+    const mag = cut(model, dir, file, weapon, &words) orelse return null;
+
+    found[weapon] = true;
+
+    return mag;
+}
+
+pub fn bolt(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize) ?Mag {
+    return cut(model, dir, file, weapon, &bolt_words);
+}
+
+fn cut(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize, list: []const []const u8) ?Mag {
     const count: usize = @intCast(model.meshCount);
 
     if (count < 2 or count > most) return null;
 
     var marks: [most]bool = @splat(false);
 
-    if (!markByName(model, dir, file, &marks)) return null;
+    if (!markByName(model, dir, file, list, &marks)) return null;
 
     var frame = model;
     var part = model;
@@ -72,12 +87,11 @@ pub fn split(model: rl.Model, dir: []const u8, file: []const u8, weapon: usize) 
     part.meshes = &part_meshes[weapon];
     part.meshMaterial = &part_mats[weapon];
     part.meshCount = @intCast(np);
-    found[weapon] = true;
 
-    return .{ .frame = frame, .part = part, .seat = lo.add(hi).scale(0.5) };
+    return .{ .frame = frame, .part = part, .seat = lo.add(hi).scale(0.5), .lo = lo, .hi = hi };
 }
 
-fn markByName(model: rl.Model, dir: []const u8, file: []const u8, marks: *[most]bool) bool {
+fn markByName(model: rl.Model, dir: []const u8, file: []const u8, wanted: []const []const u8, marks: *[most]bool) bool {
     var buf: [512]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.glb", .{ dir, file }, 0) catch return false;
     var size: c_int = 0;
@@ -114,7 +128,7 @@ fn markByName(model: rl.Model, dir: []const u8, file: []const u8, marks: *[most]
 
         if (@as(usize, @intCast(index)) >= mats.array.items.len) continue;
 
-        if (named(mats.array.items[@intCast(index)])) {
+        if (named(mats.array.items[@intCast(index)], wanted)) {
             marks[k] = true;
             any = true;
         }
@@ -127,7 +141,7 @@ fn markByName(model: rl.Model, dir: []const u8, file: []const u8, marks: *[most]
         const list = meshes orelse return any;
         const m = list.array.items[@intCast(mesh_index.integer)];
         const prims = field(m, "primitives") orelse continue;
-        const hit = named(node) or named(m);
+        const hit = named(node, wanted) or named(m, wanted);
 
         for (prims.array.items) |_| {
             if (k >= most or k >= model.meshCount) return any;
@@ -150,7 +164,7 @@ fn field(v: std.json.Value, key: []const u8) ?std.json.Value {
     return v.object.get(key);
 }
 
-fn named(v: std.json.Value) bool {
+fn named(v: std.json.Value, list: []const []const u8) bool {
     const name = field(v, "name") orelse return false;
 
     if (name != .string) return false;
@@ -159,7 +173,7 @@ fn named(v: std.json.Value) bool {
     const n = @min(name.string.len, low.len);
     const text = std.ascii.lowerString(low[0..n], name.string[0..n]);
 
-    for (words) |w| {
+    for (list) |w| {
         if (std.mem.indexOf(u8, text, w) != null) return true;
     }
 

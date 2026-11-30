@@ -23,6 +23,12 @@ var aims: [8]Span = undefined;
 var aim_count: usize = 0;
 var sways: [8]Span = undefined;
 var sway_count: usize = 0;
+var runs: [8]Span = undefined;
+var run_count: usize = 0;
+var swaps: [8]u32 = undefined;
+var swap_count: usize = 0;
+var loads: [8]u32 = undefined;
+var load_count: usize = 0;
 var cam: ?[5]f32 = null;
 var bot: ?[3]f32 = null;
 var base_yaw: f32 = 0;
@@ -76,6 +82,18 @@ fn parsePlan(text: []const u8) void {
                 sways[sway_count] = span(rest);
                 sway_count += 1;
             },
+            'R' => if (run_count < runs.len) {
+                runs[run_count] = span(rest);
+                run_count += 1;
+            },
+            'L' => if (load_count < loads.len) {
+                loads[load_count] = std.fmt.parseInt(u32, rest, 10) catch continue;
+                load_count += 1;
+            },
+            'W' => if (swap_count < swaps.len) {
+                swaps[swap_count] = std.fmt.parseInt(u32, rest, 10) catch continue;
+                swap_count += 1;
+            },
             else => {},
         }
     }
@@ -126,6 +144,19 @@ pub fn drive(g: *Game, c: *Controls) void {
     }
 
     if (inside(aims[0..aim_count], f) != null) c.aim = true;
+
+    if (inside(runs[0..run_count], f) != null) {
+        c.forward = 1;
+        c.sprint = true;
+    }
+
+    for (swaps[0..swap_count]) |at| {
+        if (f == at) c.cycle = 1;
+    }
+
+    for (loads[0..load_count]) |at| {
+        if (f == at) c.reload = true;
+    }
 
     if (inside(sways[0..sway_count], f)) |k| g.yaw = base_yaw + @sin(k * std.math.tau) * 0.35;
 }

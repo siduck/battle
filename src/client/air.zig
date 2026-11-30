@@ -44,7 +44,12 @@ pub const specs = [_]Spec{
     .{ .name = "Stingray", .dir = "stingray", .hp = 900, .top = 86, .stall = 27, .agility = 1.25, .missiles = 4, .radius = 9, .height = 5.16 },
     .{ .name = "Wasp", .dir = "wasp", .hp = 800, .top = 88, .stall = 26, .agility = 1.35, .missiles = 2, .radius = 8.5, .height = 4.49 },
     .{ .name = "Vortex", .dir = "vortex", .hp = 950, .top = 85, .stall = 28, .agility = 1.4, .missiles = 4, .radius = 10.5, .height = 4.94 },
-    .{ .name = "Duskwing", .dir = "duskwing", .hp = 2200, .top = 62, .stall = 22, .agility = 0.55, .missiles = 6, .radius = 9.2, .height = 1.22, .gun = 0.1, .scale = 0.42 },
+    .{ .name = "Duskwing", .dir = "duskwing", .hp = 2200, .top = 62, .stall = 22, .agility = 0.55, .missiles = 6, .radius = 9.2, .height = 1.59, .gun = 0.1, .scale = 0.42 },
+    .{ .name = "Gyrfalcon", .dir = "gyrfalcon", .hp = 880, .top = 86, .stall = 26, .agility = 1.3, .missiles = 4, .radius = 8.5, .height = 4.57 },
+    .{ .name = "Foxhound", .dir = "foxhound", .hp = 1100, .top = 92, .stall = 30, .agility = 1.0, .missiles = 4, .radius = 11.4, .height = 6.08 },
+    .{ .name = "Raptor", .dir = "raptor", .hp = 950, .top = 90, .stall = 26, .agility = 1.45, .missiles = 4, .radius = 9.5, .height = 4.91 },
+    .{ .name = "Typhoon", .dir = "typhoon", .hp = 880, .top = 88, .stall = 25, .agility = 1.4, .missiles = 3, .radius = 8, .height = 4.92 },
+    .{ .name = "Falcon", .dir = "falcon", .hp = 820, .top = 87, .stall = 26, .agility = 1.4, .missiles = 2, .radius = 7.5, .height = 5.0 },
 };
 
 pub const count = specs.len;
@@ -166,6 +171,8 @@ const Art = struct {
     span: f32 = 0,
     nose: f32 = 0,
     rear: f32 = 0,
+    stance: [3]Vec3 = undefined,
+    legs: usize = 0,
 };
 
 const gear_height: f32 = 18;
@@ -180,7 +187,7 @@ const Box = struct {
 const max_slices = 12;
 
 const Hull = struct {
-    boxes: [max_slices * 2]Box = undefined,
+    boxes: [max_slices * 3]Box = undefined,
     len: usize = 0,
     reach: f32 = 0,
 };
@@ -192,6 +199,10 @@ const Slab = struct {
 
     fn empty(b: Slab) bool {
         return b.hi < b.lo;
+    }
+
+    fn exposed(b: Slab, next: Slab) bool {
+        return next.empty() or next.x < b.x * 0.8 or next.hi < b.hi - 0.4 or next.lo > b.lo + 0.4;
     }
 
     fn add(b: *Slab, x: f32, y: f32) void {
@@ -249,7 +260,7 @@ fn orient(yaw: f32, pitch: f32, roll: f32) Basis {
 }
 
 fn listed(kind: usize) bool {
-    const d = shared.maps.current() orelse return true;
+    const d = shared.maps.current() orelse return false;
 
     if (driving.stress_cars) return d.aircraft and kind < 4;
 
@@ -300,11 +311,42 @@ fn dropModel(model: rl.Model) void {
     rl.UnloadModel(model);
 }
 
+fn contacts(gear: rl.Model, scale: f32, out: *[3]Vec3) usize {
+    const box = rl.GetModelBoundingBox(gear);
+    const mid = (box.min.z + box.max.z) * 0.5;
+    var sum: [3]Vec3 = @splat(.{});
+    var seen: [3]f32 = @splat(0);
+
+    for (gear.meshes[0..@intCast(gear.meshCount)]) |m| {
+        for (0..@intCast(m.vertexCount)) |v| {
+            const p = vec(m.vertices[v * 3], m.vertices[v * 3 + 1], m.vertices[v * 3 + 2]);
+
+            if (p.y > box.min.y + 0.08) continue;
+
+            const leg: usize = if (p.z > mid) 0 else if (p.x > 0) 1 else 2;
+
+            sum[leg] = sum[leg].add(p);
+            seen[leg] += 1;
+        }
+    }
+
+    var n: usize = 0;
+
+    for (sum, seen) |total, hits| {
+        if (hits == 0) continue;
+
+        out[n] = total.scale(scale / hits);
+        n += 1;
+    }
+
+    return n;
+}
+
 pub fn load() void {
     warm_pending = true;
 
     for (specs, 0..) |s, i| {
-        if (!listed(i)) continue;
+        if (!listed(i) and std.c.getenv("DF_JETSHOW") == null) continue;
 
         var buf: [512]u8 = undefined;
         const body_path = assets.file(&buf, std.fmt.bufPrint(buf[256..], "air/{s}/body.glb", .{s.dir}) catch continue);
@@ -337,6 +379,7 @@ pub fn load() void {
             if (gear.meshCount > 0) {
                 etc.apply(gear, gear_path);
                 mesh.smoothModel(gear, 38);
+                a.legs = contacts(gear, s.scale, &a.stance);
                 mesh.dropCpu(gear);
                 a.gear = gear;
             }
@@ -412,7 +455,9 @@ fn measure(model: rl.Model, box: rl.BoundingBox, scale: f32) Hull {
     const n: usize = @intFromFloat(std.math.clamp(@ceil(len / 1.6), 4, max_slices));
     const step = len / @as(f32, @floatFromInt(n));
     var core: [max_slices]Slab = @splat(.{});
+    var mid: [max_slices]Slab = @splat(.{});
     var wide: [max_slices]Slab = @splat(.{});
+    const outer = @max(cut, span * 0.45);
 
     for (0..@intCast(model.meshCount)) |k| {
         const v = vertices(model, k);
@@ -421,13 +466,15 @@ fn measure(model: rl.Model, box: rl.BoundingBox, scale: f32) Hull {
         while (j + 2 < v.len) : (j += 3) {
             const slot: usize = @min(n - 1, @as(usize, @intFromFloat(@max(0, (v[j + 2] - box.min.z) / step))));
 
-            if (@abs(v[j]) <= cut) core[slot].add(v[j], v[j + 1]) else wide[slot].add(v[j], v[j + 1]);
+            const row = if (@abs(v[j]) <= cut) &core else if (@abs(v[j]) <= outer) &mid else &wide;
+
+            row[slot].add(v[j], v[j + 1]);
         }
     }
 
     var h: Hull = .{ .reach = @sqrt(span * span + @max(box.max.z * box.max.z, box.min.z * box.min.z) + box.max.y * box.max.y) * scale };
 
-    for ([_]*const [max_slices]Slab{ &core, &wide }) |row| {
+    for ([_]*const [max_slices]Slab{ &core, &mid, &wide }) |row| {
         for (row[0..n], 0..) |b, k| {
             if (b.empty()) continue;
 
@@ -436,8 +483,8 @@ fn measure(model: rl.Model, box: rl.BoundingBox, scale: f32) Hull {
             h.boxes[h.len] = .{
                 .lo = vec(-b.x, b.lo, z0).scale(scale),
                 .hi = vec(b.x, b.hi, z0 + step).scale(scale),
-                .open_lo = k == 0 or row[k - 1].empty(),
-                .open_hi = k + 1 == n or row[k + 1].empty(),
+                .open_lo = k == 0 or b.exposed(row[k - 1]),
+                .open_hi = k + 1 == n or b.exposed(row[k + 1]),
             };
             h.len += 1;
         }
@@ -460,6 +507,20 @@ fn place(slot: usize, kind: u8, pos: Vec3, yaw: f32) void {
         .missiles = s.missiles,
         .active = true,
     };
+}
+
+pub fn clearOf(pos: Vec3, r: f32) bool {
+    for (crafts) |c| {
+        if (!c.active) continue;
+
+        const reach = @max(halfSpan(c.kind), @max(noseLen(c.kind), rearLen(c.kind))) + r;
+        const dx = pos.x - c.pos.x;
+        const dz = pos.z - c.pos.z;
+
+        if (dx * dx + dz * dz < reach * reach) return false;
+    }
+
+    return true;
 }
 
 fn halfSpan(kind: u8) f32 {
@@ -496,7 +557,21 @@ fn rest(kind: u8, x: f32, z: f32, yaw: f32) f32 {
 
     for (footprint(kind, x, z, yaw)) |p| top = @max(top, groundAt(p.x, p.z));
 
-    return top;
+    const a = art[kind] orelse return top;
+
+    if (a.legs == 0) return top;
+
+    const f = math.flatDir(yaw);
+    const side = vec(f.z, 0, -f.x);
+    var sum: f32 = 0;
+
+    for (a.stance[0..a.legs]) |leg| {
+        const p = vec(x, 0, z).add(f.scale(leg.z)).add(side.scale(leg.x));
+
+        sum += groundAt(p.x, p.z);
+    }
+
+    return @max(sum / @as(f32, @floatFromInt(a.legs)), top - 0.2);
 }
 
 fn spotFree(kind: u8, x: f32, z: f32, yaw: f32, level: f32) bool {
@@ -512,15 +587,9 @@ fn spotFree(kind: u8, x: f32, z: f32, yaw: f32, level: f32) bool {
 
         if (@abs(p.x) > bound or @abs(p.z) > bound) return false;
 
-        if (h < level - 2 or h > level + 2) {
-            if (std.c.getenv("DF_PARKDBG") != null) std.debug.print("TMPDBG {d} x {d:.1} pt {d:.1},{d:.1} h {d:.2} level {d:.2}\n", .{ kind, x, p.x, p.z, h, level });
-            return false;
-        }
+        if (h < level - 2 or h > level + 2) return false;
 
-        if (movement.raycast(world.pieces, vec(p.x, h + 30, p.z), vec(0, -1, 0), 29.6)) |_| {
-            if (std.c.getenv("DF_PARKDBG") != null) std.debug.print("TMPDBG {d} x {d:.1} pt {d:.1},{d:.1} piece\n", .{ kind, x, p.x, p.z });
-            return false;
-        }
+        if (movement.raycast(world.pieces, vec(p.x, h + 30, p.z), vec(0, -1, 0), 29.6)) |_| return false;
     }
 
     return true;
@@ -543,9 +612,19 @@ fn overlaps(slot: usize, kind: u8, x: f32, z: f32) bool {
 fn groundAt(x: f32, z: f32) f32 {
     const h = terrain.height(x, z);
 
-    if (terrain.runwayMask(x, z) > 0.05) return @max(h, terrain.height(terrain.runway[0], terrain.runway[1]) + 0.09);
+    return @max(h, shared.floor.height(x, z, h + 1) orelse h);
+}
 
-    return h;
+pub fn showcase(g: *const Game, kind: usize, dist: f32, turn: f32) void {
+    if (kind >= specs.len) return;
+
+    for (&crafts) |*c| c.active = false;
+
+    const k: u8 = @intCast(kind);
+    const at = g.player.pos.add(math.flatDir(g.yaw).scale(dist));
+    const yaw = g.yaw + turn;
+
+    place(0, k, vec(at.x, rest(k, at.x, at.z, yaw), at.z), yaw);
 }
 
 pub fn park(g: *Game) void {
@@ -555,7 +634,7 @@ pub fn park(g: *Game) void {
 
     for (&crafts) |*c| c.active = false;
 
-    const flies = if (shared.maps.current()) |d| d.aircraft else terrain.current == .conquest or terrain.current == .facility or terrain.current == .valley;
+    const flies = if (shared.maps.current()) |d| d.aircraft else false;
 
     if (!flies) return;
 
@@ -568,30 +647,41 @@ pub fn park(g: *Game) void {
         if (!listed(i)) continue;
 
         const k: u8 = @intCast(i);
+
+        if (slotFor(k)) |s| {
+            place(i, k, vec(s.x, rest(k, s.x, s.z, s.yaw), s.z), s.yaw);
+
+            if (std.c.getenv("DF_PARKLOG") != null) std.debug.print("park {s} at {d:.1} {d:.1} {d:.1} yaw {d:.2} slot\n", .{ specs[k].name, s.x, crafts[i].pos.y, s.z, s.yaw });
+
+            continue;
+        }
+
         const end = r[0] + inward * (r[2] - 3) - inward * noseLen(k) * 0.2 - inward * rearLen(k);
-        var x = end;
-        var z = r[1];
-        var step: usize = 20;
+        const across = halfSpan(k) > r[3] + 1.5;
+        const yaw = if (across) face + std.math.pi * 0.5 else face;
+        const along = if (across) halfSpan(k) else rearLen(k);
+        const base = r[0] + inward * (r[2] - 3) - inward * along;
+        var x = if (across) base else end;
+        var step: usize = 0;
 
-        for ([_]f32{ 0, 1.5, -1.5 }) |dz| {
-            x = end;
-            z = r[1] + dz;
-            step = 0;
+        while (step < 40 and (overlaps(i, k, x, r[1]) or !spotFree(k, x, r[1], yaw, level))) : (step += 1) x -= inward * 3;
 
-            while (step < 20 and (overlaps(i, k, x, z) or !spotFree(k, x, z, face, level))) : (step += 1) x -= inward * 3;
+        if (step == 40) x = if (across) base else end;
 
-            if (step < 20) break;
-        }
+        place(i, k, vec(x, rest(k, x, r[1], yaw), r[1]), yaw);
 
-        if (step == 20) {
-            x = end;
-            z = r[1];
-        }
-
-        place(i, k, vec(x, rest(k, x, z, face), z), face);
-
-        if (std.c.getenv("DF_PARKLOG") != null) std.debug.print("park {s} at {d:.1} {d:.1} {d:.1} yaw {d:.2} clear {}\n", .{ specs[k].name, x, crafts[i].pos.y, z, face, step < 20 });
+        if (std.c.getenv("DF_PARKLOG") != null) std.debug.print("park {s} at {d:.1} {d:.1} {d:.1} yaw {d:.2} clear {}\n", .{ specs[k].name, x, crafts[i].pos.y, r[1], yaw, step < 40 });
     }
+}
+
+fn slotFor(kind: u8) ?shared.maps.PlaneSlot {
+    const d = shared.maps.current() orelse return null;
+
+    for (d.plane_slots) |s| {
+        if (s.kind == kind) return s;
+    }
+
+    return null;
 }
 
 pub fn start(g: *Game, kind: usize) void {
@@ -867,7 +957,7 @@ fn collideWorld(g: *Game, a: *Craft, i: usize) void {
     const len = step.length();
 
     if (len > 0.01) {
-        if (hitsWorld(a.prev.add(.{ .y = s.height * 0.5 }), step.scale(1 / len), len + s.radius * 0.3)) {
+        if (hitsWorld(a.prev.add(.{ .y = @max(s.height * 0.5, 1) }), step.scale(1 / len), len + s.radius * 0.3)) {
             if (a.speed > 12) {
                 destroy(g, i);
 
@@ -974,27 +1064,37 @@ const Push = struct {
     depth: f32,
 };
 
-fn pushOut(b: Basis, box: Box, p: Vec3, r: f32) Push {
-    const open = std.math.floatMax(f32);
-    const sides = [_]Push{
-        .{ .dir = b.x.neg(), .depth = p.x - (box.lo.x - r) },
-        .{ .dir = b.x, .depth = box.hi.x + r - p.x },
-        .{ .dir = b.z.neg(), .depth = if (box.open_lo) p.z - (box.lo.z - r) else open },
-        .{ .dir = b.z, .depth = if (box.open_hi) box.hi.z + r - p.z else open },
-    };
-    var best = sides[0];
+fn flat(v: Vec3) Vec3 {
+    const d = vec(v.x, 0, v.z);
+    const len = d.length();
 
-    for (sides[1..]) |o| {
-        if (o.depth < best.depth) best = o;
+    return if (len > 1e-4) d.scale(1 / len) else d;
+}
+
+fn pushOut(b: Basis, box: Box, p: Vec3, r: f32, from: Vec3) Push {
+    const open = std.math.floatMax(f32);
+    var sides = [_]Push{
+        .{ .dir = flat(b.x.neg()), .depth = p.x - (box.lo.x - r) },
+        .{ .dir = flat(b.x), .depth = box.hi.x + r - p.x },
+        .{ .dir = flat(b.z.neg()), .depth = if (box.open_lo) p.z - (box.lo.z - r) else open },
+        .{ .dir = flat(b.z), .depth = if (box.open_hi) box.hi.z + r - p.z else open },
+    };
+
+    std.mem.sort(Push, &sides, {}, deeper);
+
+    const knee = from.add(.{ .y = 0.3 });
+
+    for (sides) |o| {
+        if (o.depth == open) break;
+
+        if (movement.raycast(world.pieces, knee, o.dir, o.depth + r) == null) return o;
     }
 
-    best.dir.y = 0;
+    return sides[0];
+}
 
-    const flat = best.dir.length();
-
-    if (flat > 1e-4) best.dir = best.dir.scale(1 / flat);
-
-    return best;
+fn deeper(_: void, a: Push, b: Push) bool {
+    return a.depth < b.depth;
 }
 
 fn shove(walker: *movement.Player, a: Craft, h: *const Hull) void {
@@ -1020,7 +1120,7 @@ fn shove(walker: *movement.Player, a: Craft, h: *const Hull) void {
             continue;
         }
 
-        const push = pushOut(b, box, p, r);
+        const push = pushOut(b, box, p, r, walker.pos);
         const into = walker.vel.dot(push.dir);
 
         walker.pos = walker.pos.add(push.dir.scale(push.depth));
@@ -1049,7 +1149,7 @@ fn ram(g: *Game, vi: usize, ai: usize, h: *const Hull) void {
 
             if (p.y >= box.hi.y or p.y + s.height * 0.6 <= box.lo.y) continue;
 
-            const push = pushOut(b, box, p, r);
+            const push = pushOut(b, box, p, r, v.pos);
             const fwd = v.forward();
             const right = v.right();
             const vel = fwd.scale(v.speed).add(right.scale(v.side));
@@ -1078,7 +1178,7 @@ pub fn solid(g: *Game) void {
     for (crafts, 0..) |a, i| {
         const h = solidCraft(a) orelse continue;
 
-        if (seat != i and g.dead <= 0 and !driving.driving()) shove(&g.player, a, h);
+        if (seat == null and g.dead <= 0 and !driving.driving()) shove(&g.player, a, h);
 
         for (&g.bots.items) |*bot| {
             if (bot.alive() and !bot.riding) shove(&bot.body, a, h);
@@ -1170,20 +1270,23 @@ pub fn probe(g: *Game, c: *Controls) void {
     probe_frame += 1;
 
     if (probe_frame == 1) {
-        if (std.c.getenv("DF_PARKDBG") != null) {
-            for ([_]f32{ -24, -16, -8 }) |sx| {
-                var sz: f32 = -38;
+        for (crafts, 0..) |a, i| {
+            if (!a.active) continue;
 
-                while (sz > -72) : (sz -= 0.5) {
-                    if (movement.raycast(world.pieces, vec(sx, 30, sz), vec(0, -1, 0), 40)) |h| {
-                        if (30 - h.t > terrain.height(sx, sz) + 0.1) std.debug.print("TMPDBG scan {d} {d:.1} top {d:.2}\n", .{ sx, sz, 30 - h.t });
-                    }
-                }
+            std.debug.print("JP craft {d} {s} pos {d:.2},{d:.2},{d:.2} yaw {d:.2} boxes {d}\n", .{ i, a.spec().name, a.pos.x, a.pos.y, a.pos.z, a.yaw, hulls[a.kind].len });
+
+            if (std.mem.eql(u8, mode, "hull")) {
+                for (hulls[a.kind].boxes[0..hulls[a.kind].len]) |b| std.debug.print("JP box x {d:.2} y {d:.2}..{d:.2} z {d:.2}..{d:.2} open {} {}\n", .{ b.hi.x, b.lo.y, b.hi.y, b.lo.z, b.hi.z, b.open_lo, b.open_hi });
             }
         }
 
-        for (crafts, 0..) |a, i| {
-            if (a.active) std.debug.print("JP craft {d} {s} pos {d:.2},{d:.2},{d:.2} yaw {d:.2} boxes {d}\n", .{ i, a.spec().name, a.pos.x, a.pos.y, a.pos.z, a.yaw, hulls[a.kind].len });
+        if (std.mem.eql(u8, mode, "drive") and driving.seat == null) {
+            for (g.vehicles, 0..) |v, vi| {
+                if (v.alive() and !v.twoWheeled()) {
+                    driving.start(g, vi);
+                    break;
+                }
+            }
         }
 
         if (driving.seat) |vi| {
@@ -1193,6 +1296,7 @@ pub fn probe(g: *Game, c: *Controls) void {
                 v.pos = vec(at[0], terrain.height(at[0], at[1]), at[1]);
                 v.yaw = at[2];
                 v.speed = 0;
+                vehicle.settle(v, world.pieces);
                 g.yaw = at[2];
             }
         }
@@ -1202,18 +1306,22 @@ pub fn probe(g: *Game, c: *Controls) void {
 
     if (std.mem.eql(u8, mode, "walk") or std.mem.eql(u8, mode, "jump") or std.mem.eql(u8, mode, "drive")) c.forward = 1;
 
-    if (std.mem.eql(u8, mode, "jump")) c.jump = probe_frame % 40 == 0;
+    if (std.mem.eql(u8, mode, "jump")) c.jump = probe_frame % 40 < 4;
 
     if (std.mem.eql(u8, mode, "shoot")) {
         c.fire_down = true;
         c.fire_pressed = probe_frame % 6 == 0;
     }
 
-    if (probe_frame % 15 != 0) return;
+    const every: u32 = if (probeVec("DF_JPEVERY")) |e| @intFromFloat(@max(1, e[0])) else 15;
+
+    if (probe_frame % every != 0) return;
 
     const p = g.player.pos;
 
     std.debug.print("JP f {d} player {d:.2},{d:.2},{d:.2} grounded {} prompt {s}", .{ probe_frame, p.x, p.y, p.z, g.player.grounded, prompt(g.*) orelse "-" });
+
+    if (current()) |a| std.debug.print(" fly {s} {d:.1},{d:.1},{d:.1} speed {d:.1} grounded {}", .{ a.spec().name, a.pos.x, a.pos.y, a.pos.z, a.speed, a.grounded });
 
     if (driving.current(g)) |v| std.debug.print(" car {d:.2},{d:.2} speed {d:.2} hp {d:.0}", .{ v.pos.x, v.pos.z, v.speed, v.hp });
 
@@ -1445,8 +1553,8 @@ pub fn view(g: Game) ?View {
     const alpha = g.accumulator / movement.dt;
     const pos = a.prev.lerp(a.pos, alpha).add(.{ .y = s.height * 0.5 });
     const dir = math.lookDir(g.yaw, std.math.clamp(g.pitch, -1.4, 1.4));
-    const dist = s.radius * 2.1 + 8;
-    var eye = pos.sub(dir.scale(dist)).add(.{ .y = s.height * 0.6 + 2 });
+    const dist = s.radius * 1.6 + 5;
+    var eye = pos.sub(dir.scale(dist)).add(.{ .y = s.height * 0.4 + 1.2 });
 
     eye.y = @max(eye.y, terrain.height(eye.x, eye.z) + 1);
     cam_focus = pos;
@@ -1567,7 +1675,7 @@ pub fn hud(g: Game, font: rl.Font, cam: rl.Camera3D) void {
     var buf: [96]u8 = undefined;
 
     if (prompt(g)) |name| {
-        const keys: []const u8 = if (hud_touch.shown) "" else "F / Y  ";
+        const keys: []const u8 = if (hud_touch.shown) "" else if (@import("theme.zig").pad_live) "Y  " else "F  ";
         const msg = std.fmt.bufPrintSentinel(&buf, "{s}Fly {s}", .{ keys, name }, 0) catch return;
         const size = 22 * u;
 

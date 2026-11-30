@@ -8,6 +8,8 @@ const vehicleart = @import("vehicleart.zig");
 
 const Vec3 = shared.math.Vec3;
 
+pub var rocket_smoke = true;
+
 pub const View = struct {
     right: Vec3,
     up: Vec3,
@@ -48,6 +50,7 @@ pub const Fx = struct {
 
     pub fn flash(fx: Fx, v: View, g: game_mod.Game) void {
         flashAt(fx, v, g);
+        muzzleSmoke(fx, v, g);
     }
 
     pub fn draw(fx: Fx, r: *gfx.Renderer, g: game_mod.Game, v: View) void {
@@ -63,15 +66,18 @@ pub const Fx = struct {
             if (!e.active or e.radius < 0.6) continue;
 
             smoke(fx, v, e);
-            debris(fx, v, e);
+
+            if (rocket_smoke) debris(fx, v, e);
         }
 
-        for (g.trails.items) |t| {
-            if (t.active) trail(fx, v, t);
-        }
+        if (rocket_smoke) {
+            for (g.trails.items) |t| {
+                if (t.active) trail(fx, v, t);
+            }
 
-        for (g.puffs.items) |p| {
-            if (p.active and !p.hot) puffSmoke(fx, v, p);
+            for (g.puffs.items) |p| {
+                if (p.active and !p.hot) puffSmoke(fx, v, p);
+            }
         }
 
         dust(fx, v, g);
@@ -115,12 +121,14 @@ pub const Fx = struct {
             shatter(fx, v, sh);
         }
 
-        for (g.puffs.items) |p| {
-            if (p.active and p.hot) puffSmoke(fx, v, p);
-        }
+        if (rocket_smoke) {
+            for (g.puffs.items) |p| {
+                if (p.active and p.hot) puffSmoke(fx, v, p);
+            }
 
-        for (g.projectiles.items) |p| {
-            if (p.active and p.kind == .rocket) motor(fx, v, p);
+            for (g.projectiles.items) |p| {
+                if (p.active and p.kind == .rocket) motor(fx, v, p);
+            }
         }
 
         for (g.projectiles.items) |p| {
@@ -304,7 +312,7 @@ fn smoke(fx: Fx, v: View, e: game_mod.Explosion) void {
         const size = r * (0.9 + st * 1.8) * (0.8 + hash(seed, fk + 1.1) * 0.4);
         const shade = 38 + hash(seed, fk + 4.4) * 30;
 
-        sprite(fx, v, at, size, .{ shade, shade * 0.95, shade * 0.9 }, (1 - st) * (1 - st) * 0.62 * @min(1, st * 6));
+        sprite(fx, v, at, size, .{ shade, shade * 0.95, shade * 0.9 }, (1 - st) * (1 - st) * 0.62 * @min(1, st * 6) * nearFade(v, at, size));
     }
 
     if (st < 0.6) {
@@ -315,19 +323,19 @@ fn smoke(fx: Fx, v: View, e: game_mod.Explosion) void {
             const at = e.pos.add(.{ .x = @cos(a) * rr, .y = 0.25, .z = @sin(a) * rr });
             const k2 = st / 0.6;
 
-            sprite(fx, v, at, r * 0.7 * (0.6 + k2), .{ 196, 168, 128 }, (1 - k2) * 0.45);
+            sprite(fx, v, at, r * 0.7 * (0.6 + k2), .{ 196, 168, 128 }, (1 - k2) * 0.45 * nearFade(v, at, r * 0.7 * (0.6 + k2)));
         }
     }
 }
 
 fn trailWidth(age: f32) f32 {
-    return 0.22 + age * 0.85;
+    return 0.25 + age * 0.85;
 }
 
 fn trailAlpha(age: f32, total: f32) f32 {
     const k = std.math.clamp(1 - age / total, 0, 1);
 
-    return 0.62 * k * k * std.math.clamp(age * 20 + 0.4, 0, 1);
+    return 0.85 * k * std.math.clamp(age * 20 + 0.5, 0, 1);
 }
 
 fn waft(at: Vec3, age: f32) Vec3 {
@@ -341,12 +349,25 @@ fn trail(fx: Fx, v: View, t: game_mod.Trail) void {
     const age_a = @min(t.total, age_b + t.gap);
     const a = waft(t.a, age_a);
     const b = waft(t.b, age_b);
-    const shade = 214 - @min(1, age_b / t.total) * 40;
+    const shade = 232 - @min(1, age_b / t.total) * 50;
     const col: [3]f32 = .{ shade, shade * 0.98, shade * 0.94 };
-    const alpha_b = trailAlpha(age_b, t.total);
+    const wa = trailWidth(age_a);
+    const wb = trailWidth(age_b);
+    const alpha_b = trailAlpha(age_b, t.total) * nearFade(v, b, wb);
+    const span = b.sub(a);
+    const len = span.length();
 
-    ribbon(fx, v, a, b, trailWidth(age_a), trailWidth(age_b), col, trailAlpha(age_a, t.total), alpha_b);
-    sprite(fx, v, b, trailWidth(age_b) * 1.4, col, alpha_b * 0.55);
+    ribbon(fx, v, a, b, wa, wb, col, trailAlpha(age_a, t.total) * nearFade(v, a, wa), alpha_b);
+
+    if (len < 1e-3) return;
+
+    const facing = @abs(span.scale(1 / len).dot(v.eye.sub(b).normalize()));
+
+    if (facing > 0.7) sprite(fx, v, b, wb * 1.4, col, alpha_b * 0.6 * (facing - 0.7) / 0.3);
+}
+
+fn nearFade(v: View, at: Vec3, size: f32) f32 {
+    return std.math.clamp((at.distance(v.eye) - size * 0.5 - 0.4) / 2.5, 0, 1);
 }
 
 fn ribbon(fx: Fx, v: View, a: Vec3, b: Vec3, wa: f32, wb: f32, col: [3]f32, alpha_a: f32, alpha_b: f32) void {
@@ -395,7 +416,70 @@ fn puffSmoke(fx: Fx, v: View, p: game_mod.Puff) void {
         return;
     }
 
-    sprite(fx, v, p.pos, size, .{ p.shade, p.shade * 0.97, p.shade * 0.92 }, (1 - k) * (1 - k) * 0.55 * std.math.clamp(age * 14, 0, 1));
+    const alpha = (1 - k) * (1 - k) * 0.92 * std.math.clamp(age * 14, 0, 1) * nearFade(v, p.pos, size);
+    const seed = p.vel.x * 3.1 + p.total * 17.3;
+    const col: [3]f32 = .{ p.shade, p.shade * 0.97, p.shade * 0.92 };
+
+    sprite(fx, v, p.pos, size, col, alpha);
+
+    for (0..3) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const ang = hash(seed, fi) * std.math.tau;
+        const out = v.right.scale(@cos(ang)).add(v.up.scale(@sin(ang) * 0.8 + 0.2));
+        const lump = size * (0.45 + hash(seed, fi + 3) * 0.2);
+        const shade = 0.85 + hash(seed, fi + 6) * 0.3;
+
+        sprite(fx, v, p.pos.add(out.scale(size * (0.22 + 0.18 * k))), lump, .{ col[0] * shade, col[1] * shade, col[2] * shade }, alpha * 0.8);
+    }
+}
+
+var shot_at: f32 = -10;
+
+fn muzzleSmoke(fx: Fx, v: View, g: game_mod.Game) void {
+    const a = g.arsenal;
+    const spec = a.spec();
+
+    if (spec.class != .launcher or g.scoped()) return;
+
+    if (a.flash > 0) shot_at = g.time;
+
+    const t = (g.time - shot_at) / 1.1;
+
+    if (t < 0 or t >= 1) return;
+    const m = v.muzzle;
+    const f = v.forward;
+
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlDisableDepthMask();
+    rlgl.rlDisableBackfaceCulling();
+    rl.BeginBlendMode(rl.BLEND_ALPHA);
+
+    if (t < 0.35) {
+        const b = t / 0.35;
+
+        for (0..5) |i| {
+            const fi: f32 = @floatFromInt(i);
+            const reach = (0.05 + fi * 0.07) * (0.4 + b * 1.6);
+            const at = m.add(f.scale(reach)).add(v.up.scale(b * 0.06 * fi)).add(v.right.scale((hash(3, fi) - 0.5) * 0.06 * b));
+
+            sprite(fx, v, at, (0.08 + fi * 0.05) * (0.6 + b * 1.4), .{ 112, 108, 102 }, (1 - b) * (1 - b) * 0.7);
+        }
+    }
+
+    for (0..3) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const w = std.math.clamp(t * 3 - fi * 0.15, 0, 1);
+        const rise = w * (0.05 + fi * 0.035);
+        const curl = @sin(t * 9 + fi * 2.1) * 0.012 * (1 + fi);
+        const at = m.add(v.up.scale(rise)).add(v.right.scale(curl)).add(f.scale(0.01 * fi));
+
+        sprite(fx, v, at, 0.05 + w * 0.08 + fi * 0.02, .{ 168, 164, 158 }, 0.55 * (1 - t) * std.math.clamp(t * 8, 0, 1));
+    }
+
+    rl.EndBlendMode();
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlEnableDepthMask();
+    rlgl.rlEnableBackfaceCulling();
 }
 
 fn motor(fx: Fx, v: View, p: game_mod.Projectile) void {
@@ -575,7 +659,7 @@ pub fn dust(fx: Fx, v: View, g: game_mod.Game) void {
 }
 
 pub fn flashAt(fx: Fx, v: View, g: game_mod.Game) void {
-    if (g.arsenal.flash <= 0 or g.scoped()) return;
+    if (g.arsenal.flash <= 0 or (g.scoped() and !g.arsenal.spec().look.irons)) return;
 
     rlgl.rlDrawRenderBatchActive();
     rlgl.rlDisableDepthTest();
@@ -586,7 +670,7 @@ pub fn flashAt(fx: Fx, v: View, g: game_mod.Game) void {
     const seed = g.time * 13.0;
     const m = v.muzzle;
     const f = v.forward;
-    const s = (0.8 + hash(seed, 1) * 0.5) * (if (g.arsenal.spec().class == .launcher) @as(f32, 1.6) else 1);
+    const s = (0.8 + hash(seed, 1) * 0.5) * (if (g.arsenal.spec().class == .launcher) 0.56 - 0.31 * g.ads else 1);
 
     sprite(fx, v, m.add(f.scale(0.04)), 0.16 * s, .{ 255, 248, 220 }, 1);
     sprite(fx, v, m.add(f.scale(0.06)), 0.32 * s, .{ 255, 170, 60 }, 0.75);

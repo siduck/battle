@@ -18,7 +18,6 @@ const pi = std.math.pi;
 pub const def: api.Def = .{
     .name = "Boardwalk",
     .note = "Seaside town, pier and promenade",
-    .cars = &.{ 3, 5, 9, 6 },
     .tint = .{ 226, 196, 140 },
     .half = api.arena_half + api.arena_rim,
     .play = api.arena_half,

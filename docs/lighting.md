@@ -115,8 +115,9 @@ Once per map load, the first frame bakes how much of the sky each ground texel c
 
 The bake runs while the loading screen shows "Lighting the map", before the first frame.
 
-1. For 16 directions spread over the sky (a spiral from straight up down to about 12 degrees),
-   it renders the static scene into a 1024 depth target of its own (`Renderer.depthTarget`, swapped
+1. For 12 directions spread over the sky (a spiral from straight up down to about 12 degrees),
+   it renders the static scene (props at their far LOD, `Renderer.coarse`) into a 1024 depth
+   target of its own (`Renderer.depthTarget`, swapped
    in with `swapStatic` and freed afterwards) through `Renderer.beginStatic` and
    `render.statics`, exactly like the sun shadow. It never touches the static sun shadow map:
    sharing it left buildings near black on Mali when the bake ran over a large map (Highway).
@@ -133,8 +134,8 @@ so the occlusion comes from the same texture fetch: ground under trees, between 
 awnings and at the foot of every wall gets darker. The new ground map replaces the old one, so
 there is no extra texture.
 
-Cost: no per-frame cost. About 1.7 s more load on the A21s (it was 2.5 s with 24 directions at
-2048).
+Cost: no per-frame cost. About 0.7 s more load on the A21s (it was 2.5 s with 24 directions at
+2048 and full-detail props).
 
 Debug:
 - `DF_NOSKYAO=1` skips the bake.

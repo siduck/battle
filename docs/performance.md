@@ -57,7 +57,48 @@ The simplified guns have no texture, so painted details (stripes, small decals) 
 
 ## Soldiers
 
-The soldier is one skinned mesh with one material (about 2.5k triangles), so each soldier is one draw. There is no extra kit to draw (`Rig.gear` is true for the current model). A simplified soldier would save very little, so there is none.
+Soldiers wear one of six operators (`soldier.looks`: swat, heavy, desertops, arcticops, jungleops, nightops). Each is one skinned mesh with one material, so each soldier is still one draw. All six share the old soldier's skeleton, so the animations load once from `characters/soldier.glb` and drive every operator.
+
+| File | What |
+|---|---|
+| `characters/<name>.glb` | LOD0, about 11.6k triangles, with the 2048 base JPEG for desktop |
+| `characters/<name>.lod1.glb`, `.lod2.glb` | about 3k and 1k triangles, no texture (they borrow LOD0's) |
+| `characters/<name>.m1.etc` | the base texture for Android: ETC2 at 1024 with mips (0.7 MB in GL) |
+| `characters/<name>.mask.png`, `.mask.etc` | part mask for player colours: R uniform, G gear, B gloves and boots |
+| `characters/<name>.parts` | the mean brightness of each masked part (three floats) |
+
+`tools/charpack.py` makes all of these from the approved files in `~/.cache/df-patches/realchar` (the part mask comes from `parts.json` in each work folder, written by `tools/blender/characters/partuv.py` from `baked.blend`). Rerun it when a character is replaced.
+
+Which LOD a soldier uses depends on its height on screen (`gfx.pixelSize`), like the guns:
+
+| Soldier on screen | LOD | On the A21s (720 px tall) |
+|---|---|---|
+| 240 px or more | LOD0 | nearer than about 3 m |
+| 56 to 240 px | LOD1 | about 3 to 13 m |
+| under 56 px | LOD2 | further |
+
+A soldier keeps its LOD until the size moves 15% past the threshold (`soldier.hysteresis`), and at most four soldiers use LOD0 at once (`near_cap`). The shadow pass always uses LOD2. Riders in vehicles use LOD0 above 56 px and LOD1 below. Every LOD is drawn once off screen on the first frame of a match, so no first-use upload lands mid-fight.
+
+Player colours tint the masked parts in the soldier shader (`lit_fs_tint`): only soldiers with custom colours set the `tinted` uniform, which adds one texture tap for their pixels. Bots keep their default look.
+
+Testing on Android, no rebuild:
+
+```
+adb shell setprop debug.df.oldchar 1        # draw the old soldier (read at launch for the textures too)
+adb shell setprop debug.df.charpx 240       # LOD0 above this many pixels
+adb shell setprop debug.df.charfar 56       # LOD1 above this, LOD2 below
+adb shell setprop debug.df.charcap 4        # most soldiers at LOD0 at once
+adb shell setprop debug.df.charcolors 135   # tint every soldier (hex, one digit per part)
+```
+
+A21s, 16-bot match, one APK, alternated in one session (Nov 30 2026). `old` is `debug.df.oldchar 1` (old soldier, no operator textures loaded), `tinted` paints all 16 soldiers with custom colours (worst case; real matches only tint players):
+
+| Map | old FPS (1% low) | new FPS (1% low) | tinted FPS (1% low) | triangles old / new | PSS old / new | load old / new |
+|---|---|---|---|---|---|---|
+| Suburb | 58.63 (38.9), 58.65 (40.6) | 59.20 (40.8), 59.12 (41.1) | 59.03 (39.2), 59.07 (40.4) | 188k / 184k | 94 to 98 / 96 MB | 7.7 / 7.85 s |
+| Alpine | 50.25, 57.09 (hitches) | 59.94 (51.2), 59.92 (53.5) | 54.41 (hitch), 59.92 (53.3) | 131k / 126k | 88.0 / 89.8 MB | 6.1 / 6.35 s |
+
+The Alpine runs with 80 to 160 ms frames happened with the old soldiers too, so they are not the operators. Draw calls are the same (one per soldier).
 
 ## Numbers (Samsung A21s, full match with 16 bots, Nov 29 2026)
 
@@ -163,3 +204,17 @@ number, so two builds give the same frames. `DF_WALKTRIS=1` prints prop triangle
 instead of saving pictures. `DF_LODREF=1` draws every prop at LOD0 with no size cull (the
 reference to diff against). `DF_FIND=<name>` prints where props whose file contains the name
 are placed.
+
+## Vehicle triangle budget
+
+- **LOD0 ceiling: 30k triangles per vehicle in total** (body + glass + interior + all 4 wheels as drawn).
+  Use the lowest count that looks the same as the source at 3 m; 30k is a ceiling, not a target.
+- LOD1 about 35% of LOD0, LOD2 about 12%. Only the nearest 4 vehicles draw LOD0 (`vehicleart.rank`).
+- Measured on the A21s (Highway full match, 16 bots, 16 cars in view, 4 at LOD0,
+  `~/.cache/df-patches/tribench/RESULTS.md`): 30k 55.6 FPS, 40k 53.9, 50k 52.9. The cost is GPU vertex
+  work, about 1.3 FPS per +10k on LOD0.
+- Reduce with meshoptimizer's attribute-aware simplifier (`tools/blender/vehicles/fleet/msimp.py`: normals
+  and UVs as attributes, UV seams protected, glass borders locked, separate budgets for body, wheels,
+  glass and interior) or gltfpack safe mode (`-noq -kn -km -si`). Never Blender Decimate and never
+  gltfpack `-sa` on textured meshes: both shred the UVs.
+

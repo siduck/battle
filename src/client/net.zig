@@ -992,10 +992,22 @@ fn lerpAngle(a: f32, b: f32, k: f32) f32 {
     return a + d * k;
 }
 
-fn feedKill(killer: u8, victim: u8) void {
-    var k: Kill = .{ .killer = @splat(0), .victim = names[victim], .mine = killer == slot or victim == slot, .life = 5 };
+pub fn slotName(i: usize) []const u8 {
+    return net.nameSlice(&names[i]);
+}
 
-    if (killer < net.max_slots and killer != victim) k.killer = names[killer];
+pub fn slotBot(i: usize) bool {
+    return is_bot[i];
+}
+
+fn feedName(who: u8) [net.name_len]u8 {
+    return if (who == slot) net.nameOf("You") else names[who];
+}
+
+fn feedKill(killer: u8, victim: u8) void {
+    var k: Kill = .{ .killer = @splat(0), .victim = feedName(victim), .mine = killer == slot or victim == slot, .life = 5 };
+
+    if (killer < net.max_slots and killer != victim) k.killer = feedName(killer);
 
     if (kill_count == kills.len) {
         std.mem.copyForwards(Kill, kills[0 .. kills.len - 1], kills[1..]);
@@ -1111,6 +1123,8 @@ fn applyOthers(g: *Game, dt: f32) void {
         if (now_e.deaths != seen_deaths[i]) {
             seen_deaths[i] = now_e.deaths;
             feedKill(now_e.attacker, s);
+
+            if (now_e.attacker == slot) g.feed.spawn(.{ .kind = .eliminated, .name = names[s], .life = game_mod.eliminated_life });
         }
 
         b.active = true;

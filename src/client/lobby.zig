@@ -241,13 +241,21 @@ var cool: f32 = 0;
 var name_draw: [32]u8 = undefined;
 
 fn padId() ?c_int {
-    var i: c_int = 0;
+    return @import("pads.zig").find();
+}
 
-    while (i < 4) : (i += 1) {
-        if (rl.IsGamepadAvailable(i) and rl.GetGamepadAxisCount(i) >= 4) return i;
+fn stageNudge() f32 {
+    var by: f32 = 0;
+
+    if (rl.IsKeyDown(rl.KEY_Q)) by -= 1;
+    if (rl.IsKeyDown(rl.KEY_E)) by += 1;
+
+    if (padId()) |id| {
+        if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1)) by -= 1;
+        if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1)) by += 1;
     }
 
-    return null;
+    return by;
 }
 
 fn readInput(dt: f32, typing: bool) Input {
@@ -572,6 +580,7 @@ fn home(v: View, sel: *usize) ?Home {
     const free_r = x;
 
     menustage.x_frac = ((free_l + free_r) / 2) / v.w;
+    menustage.area = .{ .x = free_l, .y = bar_h, .width = free_r - free_l, .height = v.h - bar_h };
     menustage.bottom_px = v.sp(48);
     menustage.top_px = v.h - menustage.bottom_px - @round(v.h * 0.76);
 
@@ -986,7 +995,8 @@ fn gunsTab(v: View, entered: bool) void {
         if (!openLoadout()) return;
     }
 
-    const area = profileview.body(v);
+    const b = profileview.body(v);
+    const area: rl.Rectangle = .{ .x = b.x, .y = v.top, .width = b.width, .height = b.y + b.height - v.top };
 
     loadout_mod.embedded = true;
     theme.region = area;
@@ -1088,6 +1098,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
             if (std.c.getenv("DF_PTAB")) |t| {
                 profileview.select(@fromBackingInt(@as(u2, @intCast(@min(2, std.fmt.parseInt(u8, std.mem.sliceTo(t, 0), 10) catch 0)))));
+
+                if (std.c.getenv("DF_PSCROLL")) |y| profileview.scroll = std.fmt.parseFloat(f32, std.mem.sliceTo(y, 0)) catch 0;
             }
         }
 
@@ -1140,6 +1152,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         menustage.visible = staged;
         menustage.turning = screen == .profile;
+        menustage.control(dt, staged and !busy, stageNudge());
         theme.dim(if (staged) 0 else 0.58);
 
         switch (screen) {
@@ -1184,8 +1197,11 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             },
             .loadout => {
                 kit.update(dt, padId(), &stand_in);
-                menustage.arsenal = stand_in.arsenal;
-                kit.draw(&(kit_icons orelse unreachable), &stand_in, theme.pad_live);
+
+                if (kit_icons) |*icons| {
+                    menustage.arsenal = stand_in.arsenal;
+                    kit.draw(icons, &stand_in, theme.pad_live);
+                }
 
                 if (!kit.open and kit.t <= 0) next = .home;
             },

@@ -69,7 +69,7 @@ To try values quickly, edit the defaults and rebuild; nothing else needs to chan
 | `mag` | rifles, SMGs, DMRs, LMGs, snipers, box-mag shotguns | gun tilts toward the camera, the off-hand pulls the mag down and away, brings it back, slaps it in. From empty, a charging pull follows (`charge`). |
 | `pistol` | pistols | the same mag swap, then a slide release kick from empty (`slide`). |
 | `shells` | tube shotguns | the gun rolls the loading port up, the hand pushes one shell per missing round (up to 4), then a pump. |
-| `rocket` | Boomer | the gun lifts, the off-hand brings a warhead (the rocket projectile mesh) to the muzzle and pushes it in. |
+| `rocket` | Boomer | the tube swings its muzzle up and in, the left hand comes up from below the screen and brings the gun's own `Warhead` part up from below, lines it up in front of the muzzle, slides it in (`rocket_in` at 0.5) and seats it with a jolt (`rocket_seat` at 0.73), then drops out of view before the tube swings back down. Played with `reload.flow`, a Hermite spline through the keys, so it never stops dead between keys. |
 | `bolt` | snipers with `interval >= 0.8` | after each shot the hand works the bolt while `cooldown` runs. |
 | `simple` | anything else | a plain dip. |
 
@@ -78,6 +78,15 @@ Timing comes from the real reload: `feel.State` records `reloading` when a reloa
 Reload sounds follow the same phase. `audio.reloadCues` lists, per kind, the point in the reload (0 to 1) where each sound plays: mag out, mag in and slap for `mag`; mag out, mag in and slide release from empty for `pistol`; one shell per missing round, then the pump, for `shells`; slide in and seat for `rocket`; bolt open and close for `bolt`. If you move a key in a table here, move its cue in `audio.zig` too.
 
 To add a kind, write a table, add it to `Kind`, `kind()` and `sample()`, and give it an anchor in `render.reloadAnchor` (where the item sits on the gun).
+
+## Launcher (Boomer)
+
+- **Hold:** `render.restPose` holds launchers on the shoulder like Call of Duty's RPG-7 with their own `launcher_*` values: the tube is large at the lower right, muzzle tipped down so the warhead sits low, and no hands or arms show at idle, fire, aim, sprint or switch. `DF_LLIFT`, `DF_LSIDE`, `DF_LYAW`, `DF_LPITCH` and `DF_LREACH` override them for tests.
+- **Hands:** only the reload shows a hand. `vmArms` draws one left hand that comes up from the bottom left with the rocket (`rocketGrab`), holds it behind the warhead while it slides in, and leaves before the tube swings back.
+- **Fire:** `feel.State.fire` kicks two springs (`kick_back`, `kick_rise`, `kick_hz`, `kick_damping`), so the tube jumps back and up and settles with one small overshoot, and dips the camera (`camera_kick`). The linear `a.kick` used by other guns is off for launchers. The muzzle flash sits at the tube mouth and is 1.6 times a rifle's.
+- **Rocket:** leaves at `rocket_exit` (35%) of `spec.speed` (125 m/s), the motor lights after `rocket_ignite` (0.06 s) and accelerates at `rocket_thrust` up to full speed, with `rocket_drop` (1.6 m/s²) of gravity. Remote rockets use the same `rocketMotor`, so everyone sees the same flight. The projectile is drawn as the gun's `Warhead` part plus a small motor and fins, spinning, and starts at the viewmodel muzzle (`Projectile.lag`, blended out over `rocket_settle`) while the hit test still starts at the eye.
+- **Smoke:** `Game.backblast` spawns pooled puffs behind the shooter, to the sides and a few at the muzzle; it runs for local, remote and bot rockets. Each rocket drops a trail segment every 1/40 s into `Game.trails` (256 slots, 1.9 s life) that widens, rises and fades; `fx.trail` draws each as a camera-facing ribbon plus one soft sprite. Explosions add falling debris (`fx.debris`).
+- **Cost:** two fixed pools (`puffs` 128, `trails` 256), no allocation, everything drawn as quads in the existing fx batch with the soft texture.
 
 ### Magazine split
 
@@ -115,3 +124,39 @@ The viewmodel has its own 54 degree projection (`gfx.viewmodelProjection`), wide
 | `pistol_reach` | 0.1 | pistols sit a little further out |
 
 The target is a rifle entering from the lower-right corner, the barrel reaching toward the centre (about 40 to 45% of the screen width), the sight just below and right of the crosshair. The `DF_VMREACH`, `DF_VMDOWN`, `DF_VMYAW` and `DF_PREACH` environment variables override these for quick tests.
+
+## Controls
+
+Input mode is one of touch, keyboard and mouse, or pad. The last used input wins, and a pad connecting forces pad mode (checked every frame over pads 0 to 3). Only the active mode's hints are drawn: in pad mode no key caps, in keyboard mode no pad glyphs, in touch mode neither. The touch controls are hidden in pad mode, including the vehicle and passenger layouts, and return when the pad disconnects or the screen is touched. `DF_FAKEPAD=on[,off]` (Android: `setprop debug.df.fakepad on[,off]`, or `off`) simulates a pad connecting at `on` seconds and leaving at `off`. Detection lives in `src/client/pads.zig`. On Android it asks `InputDevice` four times a second, because raylib only reports a pad after its first input and never reports it leaving.
+
+| Action | Keyboard and mouse | Pad |
+| --- | --- | --- |
+| Move, look | WASD, mouse | LS, RS |
+| Jump | Space | A |
+| Fire | LMB | RT |
+| Aim | RMB | LT |
+| Reload | R | X (tap) |
+| Pick up, use | E | X (hold) |
+| Grenade | G | RB |
+| Weapon next, previous | wheel, 1-4 | D-pad right, left |
+| Last weapon | Q | LB |
+| Knife | 5 | B, D-pad up |
+| Throw gun | T | D-pad down |
+| Sprint, steady | Shift | L3 |
+| Enter, exit vehicle or jet | F | Y |
+| Seat switch | Ctrl 1-4 | R3 |
+| Gas, brake (car) | W, S | RT, LT |
+| Handbrake | Space | A |
+| Boost | Shift | B, L3 |
+| Horn | H | D-pad down |
+| Camera | C | D-pad up |
+| Reset vehicle | R | Hold Y |
+| Scoreboard | Tab | Back |
+| Pause, menu | Esc | Start |
+| Settings (pause screen) | Tab | Y |
+| Loadout (L also works in play) | L | LB on the pause or title screen |
+| Main menu, exit game (pause screen) | M, F10 | RB, X |
+| Fire, aim in a driven vehicle or jet | LMB, RMB | RB, LB |
+| Menus: choose, select, back, tabs | arrows, Enter, Esc, Q and E | D-pad or LS, A, B, LB and RB |
+
+There is no crouch, chat or emote in the game.

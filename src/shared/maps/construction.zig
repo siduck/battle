@@ -14,7 +14,6 @@ const pi = std.math.pi;
 pub const def: api.Def = .{
     .name = "Construction",
     .note = "Tower crane, half-built towers and a dig",
-    .cars = &.{ 6, 7, 3 },
     .tint = .{ 214, 170, 72 },
     .ready = true,
     .facet = 2.0,

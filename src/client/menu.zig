@@ -375,7 +375,7 @@ pub const Menu = struct {
 
         for (items[0..@min(items.len, max_rows)], 0..) |it, i| m.drawRow(l, it, i, lift, e);
 
-        if (hasPreview(tabs[m.tab])) layoutPreview(l, @min(items.len, l.per), lift, e);
+        if (theme.pad_live and hasPreview(tabs[m.tab])) layoutPreview(l, @min(items.len, l.per), lift, e);
 
         footer(m, l, lift, e, pad);
     }
@@ -516,10 +516,8 @@ fn layoutPreview(l: Layout, rows: usize, dy: f32, e: f32) void {
         .{ "Right stick", "Look" },
         .{ "RT / LT", "Shoot / Aim" },
         .{ "A", "Jump" },
-        .{ "X (hold)", "Reload (pick up)" },
+        .{ "X", "Reload, hold to pick up" },
         .{ "RB", "Grenade" },
-        .{ "Y", "Enter vehicle" },
-        .{ "R3", "Fireball" },
         .{ "D-pad", "Switch weapon" },
         .{ "Start", "Pause" },
     };
@@ -812,7 +810,7 @@ pub fn wantsQuit(pad: ?c_int) bool {
 }
 
 pub fn drawQuit(pad: bool, fade: f32) void {
-    pauseButton(2, homeRect(), .home, "MAIN MENU", if (pad) "R1" else "M", theme.tones.cream_tone, fade);
+    pauseButton(2, homeRect(), .home, "MAIN MENU", if (pad) "RB" else "M", theme.tones.cream_tone, fade);
     pauseButton(3, quitRect(), .exit, "EXIT GAME", if (pad) "X" else "F10", theme.tones.sand_tone, fade);
 }
 
@@ -822,7 +820,7 @@ pub fn pauseButton(slot: usize, r: rl.Rectangle, icon: theme.Icon, label: [:0]co
     const b = theme.button(theme.tag("pause", slot), r, v.sp(16), tone, rl.CheckCollisionPointRec(rl.GetMousePosition(), r), .{ .a = a });
     const f = b.face;
     const mid = f.y + f.height / 2;
-    const keys = !v.touch;
+    const keys = v.keyed();
     const ks = v.fs(18);
     const pad = v.sp(16);
     const key_h = v.sp(28);
@@ -846,4 +844,123 @@ pub fn pauseButton(slot: usize, r: rl.Rectangle, icon: theme.Icon, label: [:0]co
 
 pub fn gearRect() rl.Rectangle {
     return pauseSlot(1);
+}
+
+pub const Leaving = enum { quit, home };
+
+pub const Answer = enum { none, stay, leave };
+
+pub const Confirm = struct {
+    what: ?Leaving = null,
+    yes: bool = false,
+    t: f32 = 0,
+    stick_ready: bool = false,
+
+    pub fn ask(c: *Confirm, what: Leaving) void {
+        c.* = .{ .what = what };
+    }
+
+    pub fn update(c: *Confirm, dt: f32, pad: ?c_int) Answer {
+        if (c.what == null) return .none;
+
+        c.t = @min(1, c.t + dt * 7);
+
+        var back = rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK) or rl.IsKeyPressed(rl.KEY_BACKSPACE);
+        var go = rl.IsKeyPressed(rl.KEY_ENTER) or rl.IsKeyPressed(rl.KEY_KP_ENTER) or rl.IsKeyPressed(rl.KEY_SPACE);
+
+        if (rl.IsKeyPressed(rl.KEY_LEFT) or rl.IsKeyPressed(rl.KEY_A)) c.yes = false;
+        if (rl.IsKeyPressed(rl.KEY_RIGHT) or rl.IsKeyPressed(rl.KEY_D)) c.yes = true;
+
+        if (pad) |id| {
+            const sx = rl.GetGamepadAxisMovement(id, rl.GAMEPAD_AXIS_LEFT_X);
+
+            if (@abs(sx) < 0.3) c.stick_ready = true;
+
+            if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_FACE_LEFT) or (c.stick_ready and sx < -0.55)) c.yes = false;
+            if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_FACE_RIGHT) or (c.stick_ready and sx > 0.55)) c.yes = true;
+            if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) go = true;
+            if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_RIGHT)) back = true;
+        }
+
+        const l = confirmLayout();
+
+        if (theme.pointer.moved and theme.pointer.over(l.stay)) c.yes = false;
+        if (theme.pointer.moved and theme.pointer.over(l.leave)) c.yes = true;
+
+        if (theme.press(theme.tag("confirm", 0), l.stay)) back = true;
+
+        if (theme.press(theme.tag("confirm", 1), l.leave)) {
+            c.yes = true;
+            go = true;
+        }
+
+        if (back or (go and !c.yes)) {
+            c.what = null;
+
+            return .stay;
+        }
+
+        return if (go) .leave else .none;
+    }
+
+    pub fn draw(c: Confirm, pad: bool) void {
+        const what = c.what orelse return;
+        const v = theme.view();
+        const l = confirmLayout();
+        const e = ease(c.t);
+        const lift = (1 - e) * 24 * v.u;
+        const title: [:0]const u8 = if (what == .quit) "QUIT GAME?" else "LEAVE MATCH?";
+        const accept: [:0]const u8 = if (what == .quit) "QUIT" else "LEAVE";
+        const p = shift(l.panel, lift);
+
+        theme.scrim(0.6 * e);
+        theme.panel(p, v.sp(32), theme.surface, e);
+        theme.center(theme.heavy, title, v.cx(), l.title + lift, theme.fit(theme.heavy, title, v.fs(44), p.width - v.sp(64)), theme.fade(theme.cream, e));
+
+        const first = theme.button(theme.tag("confirm", 0), shift(l.stay, lift), v.sp(16), theme.tones.cream_tone, !c.yes, .{ .a = e });
+        const second = theme.button(theme.tag("confirm", 1), shift(l.leave, lift), v.sp(16), theme.tones.coral_tone, c.yes, .{ .a = e });
+
+        theme.center(theme.heavy, "CANCEL", first.face.x + first.face.width / 2, first.face.y + first.face.height / 2, v.fs(30), theme.fade(theme.cream, e));
+        theme.center(theme.heavy, accept, second.face.x + second.face.width / 2, second.face.y + second.face.height / 2, v.fs(30), theme.fade(theme.cream, e));
+
+        if (!v.keyed()) return;
+
+        const keys = [_]theme.Hint{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Cancel" } };
+        const buttons = [_]theme.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Cancel" } };
+        const items: []const theme.Hint = if (pad) &buttons else &keys;
+        const size = v.fs(16);
+
+        theme.hints(items, @round(v.cx() - theme.hintsWidth(items, size) / 2), l.hints + lift, size, e);
+    }
+};
+
+const ConfirmLayout = struct {
+    panel: rl.Rectangle,
+    title: f32,
+    stay: rl.Rectangle,
+    leave: rl.Rectangle,
+    hints: f32,
+};
+
+fn confirmLayout() ConfirmLayout {
+    const v = theme.view();
+    const inset = v.sp(32);
+    const gap = v.sp(16);
+    const cap = theme.capHeight(theme.heavy, v.fs(44));
+    const bh = v.up(v.tap(80));
+    const keys_h = if (v.keyed()) theme.hintHeight(v) + v.sp(24) else 0;
+    const pw = v.down(@min(v.sp(640), v.width()));
+    const ph = inset * 3 + cap + bh + keys_h;
+    const px = @round(v.cx() - pw / 2);
+    const py = @round(v.top + (v.height() - ph) / 2);
+    const row = py + inset * 2 + cap;
+    const bw = v.down((pw - inset * 2 - gap) / 2);
+
+    return .{
+        .panel = .{ .x = px, .y = py, .width = pw, .height = ph },
+        .title = py + inset + cap / 2,
+        .stay = .{ .x = px + inset, .y = row, .width = bw, .height = bh },
+        .leave = .{ .x = px + pw - inset - bw, .y = row, .width = bw, .height = bh },
+        .hints = row + bh + v.sp(24) + theme.hintHeight(v) / 2,
+    };
 }

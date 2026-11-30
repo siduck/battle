@@ -135,6 +135,16 @@ def clean_image(img):
 
 cleaned = set()
 dark_uv = [0.5, 0.5]
+GLOSS = {}
+
+
+def source_of(nt, sock):
+    if sock.links:
+        return sock.links[0].from_socket
+
+    v = sock.default_value
+
+    return float(v) if not hasattr(v, "__len__") else float(sum(v[:3]) / 3)
 
 
 def prepare_materials(ob, cfg):
@@ -158,6 +168,13 @@ def prepare_materials(ob, cfg):
         nt = m.node_tree
 
         for n in list(nt.nodes):
+            if n.type == "BSDF_PRINCIPLED" and m.name not in GLOSS:
+                GLOSS[m.name] = {
+                    "metal": source_of(nt, n.inputs["Metallic"]),
+                    "rough": source_of(nt, n.inputs["Roughness"]),
+                    "coat": source_of(nt, n.inputs["Coat Weight"]) if "Coat Weight" in n.inputs else 0.0,
+                }
+
             if n.type == "BSDF_PRINCIPLED":
                 for key, val in (("Metallic", 0.0), ("Transmission Weight", 0.0), ("Coat Weight", 0.0), ("Alpha", 1.0)):
                     if key in n.inputs:
@@ -467,6 +484,32 @@ def bake_and_paint(scene, ob, cfg, label, size, air, hero):
     nrm = run("nrm", "EMIT", 1)[..., :3] * 2 - 1
     restore()
 
+    def gloss_pass(nt, em, i):
+        g = GLOSS.get(mats[i].name, {})
+        comb = nt.nodes.new("ShaderNodeCombineXYZ")
+        comb.name = "bake_comb"
+
+        for idx, key in enumerate(("metal", "rough", "coat")):
+            src = g.get(key, 1.0 if key == "rough" else 0.0)
+
+            if isinstance(src, float):
+                comb.inputs[idx].default_value = 1.0 - src if key == "rough" else src
+            elif key == "rough":
+                inv = nt.nodes.new("ShaderNodeMath")
+                inv.name = "bake_inv"
+                inv.operation = "SUBTRACT"
+                inv.inputs[0].default_value = 1.0
+                nt.links.new(src, inv.inputs[1])
+                nt.links.new(inv.outputs[0], comb.inputs[idx])
+            else:
+                nt.links.new(src, comb.inputs[idx])
+
+        nt.links.new(comb.outputs[0], em.inputs["Color"])
+
+    emit(gloss_pass)
+    gloss = np.clip(run("gloss", "EMIT", 1)[..., :3], 0, 1)
+    restore()
+
     radius = 0.08 if air else (0.012 if label.startswith("wheel") else 0.03)
 
     def edge_pass(nt, em, i):
@@ -498,7 +541,7 @@ def bake_and_paint(scene, ob, cfg, label, size, air, hero):
     mask = mat_index >= 0
     mat_index = np.clip(mat_index, 0, len(mats) - 1)
     cat = cats[mat_index]
-    rgb = paint(base, cat, mat_index, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, lo, hi)
+    rgb = paint(base, cat, mat_index, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, lo, hi, gloss)
 
     if label == "body":
         lum = rgb @ np.array([0.3, 0.59, 0.11], np.float32)
@@ -531,7 +574,7 @@ def bake_and_paint(scene, ob, cfg, label, size, air, hero):
     return out
 
 
-def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, lo, hi):
+def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, lo, hi, gloss=None):
     col = base.copy()
     names = [m.name for m in mats]
     body_key = cfg.get("body_mat")
@@ -543,7 +586,7 @@ def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, 
     else:
         body = lin((0.55, 0.55, 0.53))
 
-    if cfg.get("body_color") is not None and body_sel.any():
+    if cfg.get("body_color") is not None and body_sel.any() and not label.startswith("wheel"):
         want = lin(cfg["body_color"])
         lum = col[body_sel] @ np.array([0.3, 0.59, 0.11], np.float32)
         ref = max(float(np.median(lum)), 1e-3)
@@ -552,7 +595,7 @@ def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, 
 
     rp = cfg.get("repaint")
 
-    if rp:
+    if rp and not label.startswith("wheel"):
         srgb_col = srgb(col)
         mx = srgb_col.max(-1)
         mn = srgb_col.min(-1)
@@ -569,11 +612,14 @@ def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, 
         col = col + (want - col) * k[..., None]
         print("REPAINT", int(sel.sum()))
 
-    for lo_box, hi_box, bright in cfg.get("erase", []):
+    for rule in cfg.get("erase", []):
+        lo_box, hi_box, bright = rule[:3]
+        grey = rule[3] if len(rule) > 3 else 9.0
         p3 = pos
         inbox = mask & np.all(p3 >= np.array(lo_box), -1) & np.all(p3 <= np.array(hi_box), -1)
         lum = col @ np.array([0.3, 0.59, 0.11], np.float32)
-        hot = inbox & (lum > bright)
+        sat = (col.max(-1) - col.min(-1)) / np.maximum(col.max(-1), 1e-4)
+        hot = inbox & (lum > bright) & (sat < grey)
         rest = inbox & ~hot
 
         if hot.any():
@@ -596,7 +642,7 @@ def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, 
         cat = np.where(bluish, GLASS, cat)
 
     if label.startswith("wheel"):
-        return wheel(col, cat, ao, edge, pos, nrm, mask)
+        return wheel(col, cat, ao, edge, pos, nrm, mask, gloss, cfg)
 
     p = pos.astype(np.float32)
     height = float(hi[2] - lo[2])
@@ -605,22 +651,39 @@ def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, 
     panel = fbm(p, 0.28, 1, 101) - 0.5
     fine = fbm(p, 7.0, 2, 23) - 0.5
     occ = np.clip(ao, 0, 1)
+
+    if not air:
+        occ = np.where(cat == 0, occ + (1 - occ) * 0.6 * smooth(0.3, 0.65, occ), occ)
+
     e = smooth(0.997, 0.95, edge)
     convex = e * smooth(0.5, 0.82, occ)
     crev = smooth(0.8, 0.35, occ)
     up = np.clip(nrm[..., 2], -1, 1)
-    out = col * (1 + 0.11 * w * big + 0.05 * w * fine + 0.2 * (w - 1) * panel)[..., None]
+    polish = bool(cfg.get("polish"))
+    out = col * (1 + 0.11 * w * big + (0 if polish else 0.05 * w) * fine + 0.2 * (w - 1) * panel)[..., None]
     out *= (0.5 + 0.5 * occ ** 1.1)[..., None]
     out *= (1 - 0.22 * crev)[..., None]
     lum = out @ np.array([0.3, 0.59, 0.11], np.float32)
     chip = convex * smooth(0.5, 0.7, fbm(p, 11.0, 2, 41))
     worn = np.where((lum < 0.18)[..., None], out * 0.45 + lin((0.34, 0.33, 0.31)) * 0.55, out * 1.25 + 0.02)
-    out = out + (worn - out) * np.clip(chip * 0.45 * w + convex * 0.12 * w, 0, 1)[..., None]
+    out = out + (worn - out) * np.clip((chip * 0.45 * w + convex * 0.12 * w) * (0 if polish else 1), 0, 1)[..., None]
     dust = lin((0.47, 0.43, 0.37))
 
     if air:
         flow = fbm(p, 1.0, 3, 57, stretch=(2.5, 0.12, 2.5)) - 0.5
         out *= (1 + 0.09 * flow)[..., None]
+
+        if cfg.get("panels"):
+            across, along = cfg["panels"]
+            u = p[..., 0] / across
+            v = p[..., 1] / along + 0.37 * np.floor(u)
+            tone = _hash(np.floor(u).astype(np.int64), np.floor(v).astype(np.int64), np.zeros(u.shape, np.int64), 7) - 0.5
+            du = (u - np.round(u)) * across
+            dv = (v - np.round(v)) * along
+            seam = np.maximum(smooth(0.045, 0.012, np.abs(du)), smooth(0.045, 0.012, np.abs(dv)))
+            lip = np.maximum(smooth(0.04, 0.01, np.abs(du - 0.05)), smooth(0.04, 0.01, np.abs(dv - 0.05)))
+            skin = (cat == 0) & mask
+            out = np.where(skin[..., None], out * (1 + 0.14 * tone - 0.3 * seam + 0.14 * lip * (1 - seam))[..., None], out)
         under = smooth(0.1, -0.6, up)
         out = out + (dust * 0.55 - out) * (under * 0.18)[..., None]
         hot = smooth(hi[1] - (hi[1] - lo[1]) * 0.12, hi[1], p[..., 1])
@@ -639,7 +702,7 @@ def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, 
         mottle = 0.55 + 0.9 * (fbm(p, 1.7, 3, 63) - 0.5)
         grime = np.clip(low * 0.6 + well * 0.55 + smooth(-0.2, -0.8, up) * 0.35, 0, 1) * mottle
         streak = (fbm(p, 1.0, 3, 91, stretch=(6, 6, 0.35)) - 0.5) * smooth(0.6, 0.2, np.abs(up))
-        out *= (1 + 0.1 * w * streak)[..., None]
+        out *= (1 + (0 if polish else 0.1 * w) * streak)[..., None]
         out = out + (dust * (0.75 + 0.5 * fine)[..., None] - out) * (np.clip(grime * (0.75 + 0.25 * w), 0, 1) * min(0.38 * w, 0.62))[..., None]
         top = smooth(0.65, 0.95, up) * smooth(0.45, 0.7, fbm(p, 2.2, 3, 99))
         out = out + (dust * 1.15 - out) * (top * 0.08 * w)[..., None]
@@ -649,12 +712,27 @@ def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, 
     k = smooth(-0.12, 0.12, (p[..., 2] - zmid) / max(height, 1e-3))
     side = smooth(0.75, 0.3, np.abs(up))
     horizon = np.exp(-(((p[..., 2] - zmid) / max(height * 0.025, 0.01)) ** 2))
-    coat = 1 + side * (0.1 * (k - 0.5) * 2) * 0.6
+    shoulder = np.exp(-(((p[..., 2] - lo[2] - height * (0.6 if not air else 0.7)) / max(height * 0.03, 0.012)) ** 2))
+    coat = 1 + side * (k - 0.5) * 2 * np.where(k > 0.5, 0.07, 0.022)
     sky_tint = lin((0.78, 0.84, 0.95))
     top = smooth(0.35, 0.95, up)
+    shiny = np.ones_like(up)
+    metal = np.zeros_like(up)
+
+    if gloss is not None:
+        metal = gloss[..., 0]
+        shiny = np.clip(np.maximum(np.maximum(metal * 0.9, gloss[..., 1] ** 1.5), gloss[..., 2]), 0, 1)
+
     if not cfg.get("matte"):
-        out = np.where(paintish[..., None], out * coat[..., None], out)
-        out = np.where(paintish[..., None], out + (sky_tint * np.maximum(out.max(-1, keepdims=True), 0.05) * 1.25 - out) * (top * 0.14 + side * horizon * 0.22)[..., None], out)
+        k2 = 0.15 + 1.25 * shiny
+        out = np.where(paintish[..., None], out * (1 + (coat - 1) * k2)[..., None], out)
+        glow = np.clip((top * 0.2 + side * horizon * 0.28) * k2, 0, 0.5)[..., None]
+        out = np.where(paintish[..., None], out * (1 + glow * 0.55) + sky_tint * glow * 0.1, out)
+        crease = smooth(0.995, 0.93, edge) * smooth(0.45, 0.8, occ)
+        line = (crease * shiny * (0.12 if polish else 0.55))[..., None]
+        out = np.where(paintish[..., None], out + (0.05 + out * 0.65) * line, out)
+        band = (side * shoulder * np.clip(k2, 0, 1) * smooth(0.45, 0.8, occ) * (0.4 if polish else 0.8))[..., None]
+        out = np.where(paintish[..., None], out * (1 + band * 0.5) + sky_tint * band * 0.07, out)
     glass = cat == GLASS
     t = np.clip((p[..., 2] - lo[2] - height * 0.35) / max(height * 0.65, 1e-3), 0, 1)
     sky = smooth(-0.35, 0.85, up) * 0.7 + t * 0.3
@@ -672,17 +750,107 @@ def paint(base, cat, mi, mats, ao, edge, pos, nrm, mask, cfg, label, air, hero, 
     inside = cat == INSIDE
     out = np.where(inside[..., None], out * 0.78, out)
 
+    for lo_box, hi_box in cfg.get("slats", []):
+        lum = out @ np.array([0.3, 0.59, 0.11], np.float32)
+        box = mask & (nrm[..., 1] < -0.2) & (lum < 0.03) & np.all(p >= np.array(lo_box, np.float32), -1) & np.all(p <= np.array(hi_box, np.float32), -1)
+        row = p[..., 2] / 0.036
+        dash = (p[..., 0] / 0.07 + np.floor(row) * 0.5) % 1
+        bar = box & (row % 1 < 0.34) & (dash < 0.78)
+        out[bar] = lin((0.24, 0.25, 0.27))
+
+    for lo_box, hi_box, color in cfg.get("scrub", []):
+        lo_a, hi_a = np.array(lo_box, np.float32), np.array(hi_box, np.float32)
+        mid = (lo_a + hi_a) / 2
+        outward = np.array((0, np.sign(mid[1]), 0) if abs(mid[1]) > 1.4 else (np.sign(mid[0]), 0, 0), np.float32)
+        facing = nrm @ outward > -0.3
+        box = mask & facing & np.all(p >= lo_a, -1) & np.all(p <= hi_a, -1)
+
+        if not box.any():
+            continue
+
+        if color is None:
+            depth = p @ outward
+            front = float(np.percentile(depth[box], 80))
+            ring = mask & ~box & (nrm @ outward > 0.35) & (cat == 0) & (np.abs(depth - front) < 0.07) & np.all(p >= lo_a - 0.06, -1) & np.all(p <= hi_a + 0.06, -1)
+
+            axes = [0, 2] if outward[1] != 0 else [1, 2]
+            area = mask & np.all(p[..., axes] >= lo_a[axes] - 0.08, -1) & np.all(p[..., axes] <= hi_a[axes] + 0.08, -1) & (np.abs(depth - front) < 0.25)
+            cells = np.floor((p[area][:, axes] - (lo_a[axes] - 0.08)) / 0.008).astype(np.int64)
+            key = cells[:, 0] * 4096 + cells[:, 1]
+            best = np.full(int(key.max()) + 1, -1e9)
+            np.maximum.at(best, key, depth[area])
+            seen = np.zeros_like(mask)
+            seen[area] = depth[area] > best[key] - 0.012
+            ring &= seen
+
+            if not ring.any():
+                ring = seen & ~box
+
+            lum = out @ np.array([0.3, 0.59, 0.11], np.float32)
+            middle = float(np.median(lum[ring]))
+            ring &= np.abs(lum - middle) < 0.2 * middle + 0.02
+            tone = np.median(out[ring], 0)
+            ring &= np.abs(out - tone).sum(-1) < 0.35 * tone.sum() + 0.05
+            src_at = p[ring][:, axes]
+            src_col = out[ring]
+            pick = np.random.default_rng(3).permutation(len(src_at))[:600]
+            src_at, src_col = src_at[pick], src_col[pick]
+            at = p[box][:, axes]
+            fill = np.empty((len(at), 3), np.float32)
+
+            for k in range(0, len(at), 4000):
+                d = ((at[k : k + 4000, None, :] - src_at[None, :, :]) ** 2).sum(-1)
+                weight = 1.0 / (d + 1e-4) ** 2
+                fill[k : k + 4000] = (weight @ src_col) / weight.sum(1, keepdims=True)
+
+            out[box] = fill
+        else:
+            out[box] = lin(color)
+
+        grown = box
+
+        for _ in range(4):
+            near = grown.copy()
+
+            for axis in (0, 1):
+                for step in (-1, 1):
+                    near |= np.roll(grown, step, axis)
+
+            spill = near & ~grown & ~mask
+
+            if not spill.any():
+                break
+
+            for axis in (0, 1):
+                for step in (-1, 1):
+                    take = spill & np.roll(grown, step, axis)
+                    out[take] = np.roll(out, step, axis)[take]
+
+            grown = grown | spill
+
+        print("SCRUB", int(box.sum()))
+
     return np.clip(out, 0, 1)
 
 
-def wheel(col, cat, ao, edge, pos, nrm, mask):
+def wheel(col, cat, ao, edge, pos, nrm, mask, gloss=None, cfg={}):
+    rim_color = cfg.get("rim_color")
     p = pos
     r = np.sqrt(p[..., 1] ** 2 + p[..., 2] ** 2)
     rr = float(np.percentile(r[mask], 99.5)) if mask.any() else 1
     hw = float(np.percentile(np.abs(p[..., 0][mask]), 99)) if mask.any() else 0.1
     lum = col @ np.array([0.3, 0.59, 0.11], np.float32)
-    tyre = ((cat == RUBBER) | ((lum < 0.07) & (r > rr * 0.6))) & mask
+    tyre = ((cat == RUBBER) | ((lum < 0.07) & (r > rr * 0.6)) | (r > rr * cfg.get("tyre_from", 9.0))) & mask
     ang = np.arctan2(p[..., 2], p[..., 1])
+
+    if rim_color is not None:
+        metal = ~tyre & mask
+
+        if metal.any():
+            ref = max(float(np.median(lum[metal])), 1e-3)
+            col = np.where(metal[..., None], lin(rim_color) * np.clip(lum / ref, 0.45, 1.7)[..., None], col)
+            gloss = None if gloss is None else np.where(metal[..., None], np.array([0.85, 0.75, 0.5], np.float32), gloss)
+
     occ = np.clip(ao, 0, 1)
     fine = fbm(p, 30.0, 2, 5) - 0.5
     side = np.abs(nrm[..., 0]) > 0.55
@@ -706,7 +874,22 @@ def wheel(col, cat, ao, edge, pos, nrm, mask):
     rim = rim * (1 + 0.3 * e)[..., None] + 0.02 * e[..., None]
     brake = smooth(0.45, 0.75, fbm(p, 9.0, 3, 29)) * 0.35
     rim = rim + (lin((0.16, 0.12, 0.09)) - rim) * brake[..., None]
+    if gloss is not None:
+        shine = np.clip(np.maximum(gloss[..., 0] * 0.9, gloss[..., 1] ** 1.5), 0, 1) * (~tyre)
+        up = nrm[..., 2]
+        mirror = lin((0.1, 0.1, 0.1)) + (lin((0.82, 0.85, 0.9)) - lin((0.1, 0.1, 0.1))) * smooth(-0.1, 0.15, up)[..., None]
+        rim = rim + (mirror * (0.5 + 0.5 * occ)[..., None] - rim) * (np.clip(gloss[..., 0] - 0.4, 0, 0.6) / 0.6 * shine * 0.7)[..., None]
+        rim = rim + lin((0.9, 0.92, 0.95)) * (smooth(0.995, 0.95, edge) * shine * 0.25)[..., None]
+
     out = np.where(tyre[..., None], tcol, rim)
+    hub = cfg.get("hub_scrub")
+
+    if hub:
+        cap = mask & ~tyre & (r < hub)
+        ring = mask & ~tyre & (r >= hub) & (r < hub * 1.6)
+
+        if cap.any() and ring.any():
+            out[cap] = np.median(out[ring], 0)
 
     return np.clip(out, 0, 1)
 
@@ -757,11 +940,18 @@ def decimate_copy(ob, ratio, label):
     bpy.context.scene.collection.objects.link(low)
     target = max(64, int(len(ob.data.polygons) * ratio))
     msimp.reduce(low, [{"name": label, "mats": None, "tris": target, "error": 1.0, "options": msimp.PRUNE | msimp.PERMISSIVE, "protect": ratio > 0.2}])
+
+    if len(low.data.polygons) > target * 1.5:
+        msimp.reduce(low, [{"name": label, "mats": None, "tris": target, "error": 1.0, "options": msimp.PRUNE | msimp.PERMISSIVE, "protect": False}])
+
     me = low.data
     me.uv_layers.active = me.uv_layers[0]
-    ca = me.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
-    ca.data.foreach_set("color", np.ones(len(ca.data) * 4, np.float32))
-    me.color_attributes.active_color = ca
+
+    if not me.color_attributes:
+        ca = me.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+        ca.data.foreach_set("color", np.ones(len(ca.data) * 4, np.float32))
+
+    me.color_attributes.active_color = me.color_attributes[0]
 
     return low
 

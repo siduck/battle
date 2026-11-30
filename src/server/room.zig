@@ -782,6 +782,8 @@ fn botWeapon(r: *Room) u8 {
         const i = r.prng.random().uintLessThan(u8, @intCast(weapons.specs.len));
         const s = weapons.specs[i];
 
+        if (s.look.optic == .scope12 and r.rand() > 0.3) continue;
+
         if (s.fire == .hitscan and !weapons.isMelee(s) and s.spinup == 0) return i;
     }
 

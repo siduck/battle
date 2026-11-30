@@ -23,6 +23,10 @@ in our code, so every new system has to be designed for it from the start.
   - about 150k triangles or fewer
   - about 60 prop kinds or fewer
 - **Draw calls:** a few hundred per frame on mobile.
+- **Vehicles:** LOD0 at most 30k triangles in total (body + glass + interior + 4 wheels), LOD1 about 35%,
+  LOD2 about 12%, LOD0 for the nearest 4 only. A21s: 30k 55.6, 40k 53.9, 50k 52.9 FPS with 16 cars in
+  view. Reduce with meshoptimizer attribute-aware simplification (`fleet/msimp.py`) or gltfpack safe
+  mode, never Blender Decimate or gltfpack `-sa` on textured meshes. See `docs/performance.md`.
 - **Never meet a budget by making the game look worse:**
   - no Low mode
   - no hardcoded resolution caps

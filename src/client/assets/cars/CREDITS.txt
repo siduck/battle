@@ -1,20 +1,53 @@
-Vehicle models "Rescue Pickup", "Utility Carrier", "Farm Tractor" and "Bastion Tank" (rescue, carrier,
-tractor, tank) are built for Dronefire from our own Blender recipes (tools/blender/vehicles/fleet:
-pickup.py, tractor.py, tank.py), no third-party assets.
-
-All vehicles are prepared for Dronefire with tools/blender/vehicles/fleet (prep.py, look.py):
-wheels split, brands and badges painted out, materials baked into one painted texture, LODs.
+All cars are prepared for Dronefire with tools/blender/vehicles/fleet (mid.py, msimp.py, prep.py, look.py):
+reduced from the original sources with meshoptimizer (seam-aware attribute simplification), wheels split,
+brands and badges painted out, materials baked into one painted texture, LODs.
 
 "Swift GT" (swift) is based on "McLaren F1 1993 By Alex.Ka." by Alex.Ka.
 (https://sketchfab.com/Alex.Ka.), CC-BY-NC-4.0.
-"Marauder" (marauder) is based on "2012 Marussia B2 - Patrol" by Ddiaz Design
-(https://sketchfab.com/ddiaz-design), CC-BY-NC-SA-4.0. This modified model is shared under CC-BY-NC-SA-4.0.
+"Marauder" (marauder) is based on "Fictional supercar - V12 Goblin" by ollitei (https://sketchfab.com/ollitei)
+(https://sketchfab.com/3d-models/fictional-supercar-v12-goblin-0a20e49ad5774d778567cb5c3f345786), CC-BY-4.0. Repainted deep green.
 "Volt Roadster" (volt) is based on "2010 | Porsche 918 Spyder Concept Study updated" by kevin
 (https://sketchfab.com/sohyalebret), CC-BY-4.0.
-"Trekker SUV" (trekker) is based on "2015 Toyota Fortuner" by BHP3D (https://sketchfab.com/BHP3D), CC-BY-4.0.
-"Dune Buggy" (buggy) is based on "Sci - Fi Buggy" by TiyaMakes (https://sketchfab.com/tiyamakes), CC-BY-4.0.
+"Trekker SUV" (trekker) is based on "Cadillac XT6 Luxury 2023 (free)" by 3dShowroom (https://sketchfab.com/3dshowroom)
+(https://sketchfab.com/3d-models/cadillac-xt6-luxury-2023-free-b6a0be0c32e343b4812ec47660142824), CC-BY-4.0.
+"Arrow GT" (arrow) is based on "Mclaren W1" by Ricy (https://sketchfab.com/ngon_3d)
+(https://sketchfab.com/3d-models/mclaren-w1-b4183ce6d52a4a8796b82481f2fc8119), CC-BY-4.0.
+"Apex One" (apex) is based on "Mercedes Amg One" by 3dblender_1 (https://sketchfab.com/3dblender_1)
+(https://sketchfab.com/3d-models/mercedes-amg-one-77b02e5a555d4819b490f67eeb348d22), CC-BY-4.0.
+"Behemoth" (behemoth) is based on "Karlmann King" by Lexyc16 (https://sketchfab.com/Lexyc16)
+(https://sketchfab.com/3d-models/karlmann-king-2fc7c5a5c3814663a0a75cd03a9a0bcf), CC-BY-4.0.
+"Vista SUV" (vista) is based on "Range Rover Evoque" by minghauLoh (https://sketchfab.com/minghau)
+(https://sketchfab.com/3d-models/range-rover-evoque-e0bb09118ab84fe0a0530bd0df2fd74a), CC-BY-4.0.
+"Surge EV" (surge) is based on "Rimac Nevera" by 3dblender_1 (https://sketchfab.com/3dblenderlol)
+(https://sketchfab.com/3d-models/rimac-nevera-a56cbbb94174426c8011031ca6ca24ac), CC-BY-4.0.
+"Cheetah" (cheetah) is based on "Generic Supercar "Cheetah"" by mk2design (https://sketchfab.com/mk2design)
+(https://sketchfab.com/3d-models/generic-supercar-cheetah-f5420af7b30c4e8c874be33cc58724f2), CC-BY-4.0.
+"Prism GT" (prism) is based on "BENTLEY CAR MODEL | CAR MODEL | CAR" by Render_Vendor (https://sketchfab.com/Render_Vendor)
+(https://sketchfab.com/3d-models/bentley-car-model-car-model-car-e18f4334187d4604b386a31a4fd7a5e8), CC-BY-4.0.
+"Hatch GT" (hatch) is based on "(FREE) 1995 Fiat Punto GT" by Karol Miklas (https://sketchfab.com/karolmiklas)
+(https://sketchfab.com/3d-models/free-1995-fiat-punto-gt-48db6facb4b64e99b60f36b8c01185e1), CC-BY-4.0.
+"City Cab" (cab) is based on "2001 Crown Victoria Taxi Game Prop" by 8sianDude (https://sketchfab.com/haoliu95)
+(https://sketchfab.com/3d-models/2001-crown-victoria-taxi-game-prop-2429a825ff1646568e8e6e1453f9c501), CC-BY-4.0.
 "Nomad Bike" (nomad) is based on "concept_bike" by AndreiV (https://sketchfab.com/vav206)
 (https://sketchfab.com/3d-models/concept-bike-fc620434ba24428fabf1454e301d2923), CC-BY-4.0.
-"Phantom Bike" (phantom) is based on "Concept Bike model" by Naveen Manja (https://sketchfab.com/naveen)
-(https://sketchfab.com/3d-models/concept-bike-model-c790563efa58462b83334ae4e5842aff), CC-BY-4.0.
-Bike wheels are split from the baked body with tools/blender/vehicles/fleet/bikesplit.py.
+"Cafe Racer" (cafe) is based on "Motorcycle - Custom Bike "JAWA" (LOW-POLY)" by kreems (https://sketchfab.com/kreems)
+(https://sketchfab.com/3d-models/motorcycle-custom-bike-jawa-low-poly-13771fe558604aedae09b5157029e790), CC-BY-4.0.
+Brand lettering and badges removed, LODs made with gltfpack.
+"Scrambler" (scrambler) is based on "Motorcycle Bonda" by TraianDumbrava (https://sketchfab.com/TraianDumbrava)
+(https://sketchfab.com/3d-models/motorcycle-bonda-290e77e5a7f44a47aa76910e59dfc806), CC-BY-4.0. Simplified with meshoptimizer.
+All bikes: one atlas texture of the original textures, wheels split for spin and steer (tools/blender/vehicles/fleet/bikeprep.py).
+"Iron Cruiser" (cruiser) is based on "Harley Davidson Iron 883 2018" by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez)
+(https://sketchfab.com/3d-models/harley-davidson-iron-883-2018-94c9d48a23a1407190e973001da63e50), CC-BY-4.0.
+"Strike 750" (sport) is based on "Suzuki GSXR 750" by Silyboy (https://sketchfab.com/kaleemullah550)
+(https://sketchfab.com/3d-models/suzuki-gsxr-750-3e05cd872ef0458ca3d6b0770bb03622), CC-BY-4.0. Brand lettering and badges painted out.
+"Enduro 125" (enduro) is based on "yamaha dt 125 repainted" by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez)
+(https://sketchfab.com/3d-models/yamaha-dt-125-repainted-b58452d1b65e4db4b7fb3efad59862c3), CC-BY-4.0. Brand lettering painted out.
+"Vector MX" (vector) is based on "Scifi Motorcycle Project_MX_2" by JonnyMANSON (https://sketchfab.com/JonnyMANSON)
+(https://sketchfab.com/3d-models/scifi-motorcycle-project-mx-2-017d95fd42b2445f905dfe4613ee859e), CC-BY-4.0.
+"Shade Custom" (shade) is based on "Low poly Bike Free" by AlekseiPresnaykov (https://sketchfab.com/AlekseiPresnaykov)
+(https://sketchfab.com/3d-models/low-poly-bike-free-9e7b28fc297a47d6bd6fa45b64a80c5c), CC-BY-4.0.
+"Dieselpunk" (diesel) is based on "Dieselpunk Motorbike" by TheAlex (https://sketchfab.com/TheAlex)
+(https://sketchfab.com/3d-models/dieselpunk-motorbike-d8e0b4a69ad54ab19ffbbe6238f945cb), CC-BY-4.0.
+"Classic 900" (classic) is based on "Triumph motorbike" by alban (https://sketchfab.com/alban)
+(https://sketchfab.com/3d-models/triumph-motorbike-b4141e61ada9458f9d6c2acaebea6ee8), CC-BY-4.0. Badges and plate
+painted out; scanned wheels and front forks replaced with modelled ones.

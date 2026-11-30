@@ -30,7 +30,7 @@ pub fn start(workers: usize) void {
     if (!info.threads or worker_count > 0) return;
 
     for (0..@min(workers, max_workers)) |_| {
-        const thread = std.Thread.spawn(.{ .stack_size = 256 * 1024 }, work, .{}) catch break;
+        const thread = std.Thread.spawn(.{ .stack_size = 1024 * 1024 }, work, .{}) catch break;
 
         thread.detach();
         worker_count += 1;

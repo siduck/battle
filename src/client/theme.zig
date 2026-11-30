@@ -3,6 +3,7 @@ const rl = @import("raylib");
 const ui = @import("ui.zig");
 const assets = @import("assets.zig");
 const touch = @import("touch.zig");
+const pads = @import("pads.zig");
 const mips = @import("mips.zig");
 
 const rgba = ui.rgba;
@@ -653,6 +654,9 @@ pub var pointer: Pointer = .{};
 pub var delta: f32 = 0;
 var armed: u32 = 0;
 pub var pad_live: bool = false;
+pub var pad_id: ?c_int = null;
+var pad_since: f64 = 0;
+const pad_settle: f64 = 0.75;
 var age: f32 = 0;
 var scene: u32 = 0;
 
@@ -685,7 +689,7 @@ pub fn begin(dt: f32) void {
     age += delta;
     pointer = .{
         .at = rl.GetMousePosition(),
-        .moved = d.x != 0 or d.y != 0,
+        .moved = (d.x != 0 or d.y != 0) and (!assets.mobile or rl.GetTouchPointCount() > 0),
         .pressed = rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT),
         .down = rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT),
         .released = rl.IsMouseButtonReleased(rl.MOUSE_BUTTON_LEFT),
@@ -698,11 +702,36 @@ pub fn begin(dt: f32) void {
     refreshInsets();
 }
 
+pub fn syncPad() ?c_int {
+    const found = pads.find();
+
+    if ((found != null) != (pad_id != null)) {
+        pad_live = found != null;
+        pad_since = rl.GetTime();
+    }
+
+    pad_id = found;
+
+    return found;
+}
+
+pub fn mouseMoved(d: rl.Vector2) bool {
+    if (assets.mobile) return false;
+
+    return d.x * d.x + d.y * d.y > 4 and rl.GetTime() - pad_since > pad_settle;
+}
+
 fn trackDevice() void {
     var i: c_int = 0;
 
+    if (mouseMoved(rl.GetMouseDelta()) or pointer.pressed) pad_live = false;
+
+    for ([_]c_int{ rl.KEY_UP, rl.KEY_DOWN, rl.KEY_LEFT, rl.KEY_RIGHT, rl.KEY_ENTER, rl.KEY_ESCAPE, rl.KEY_TAB, rl.KEY_SPACE }) |key| {
+        if (rl.IsKeyPressed(key)) pad_live = false;
+    }
+
     while (i < 4) : (i += 1) {
-        if (!rl.IsGamepadAvailable(i) or rl.GetGamepadAxisCount(i) < 4) continue;
+        if (!rl.IsGamepadAvailable(i) or !pads.real(pads.name(i))) continue;
 
         var b: c_int = 1;
 
@@ -710,14 +739,14 @@ fn trackDevice() void {
             if (rl.IsGamepadButtonPressed(i, b)) pad_live = true;
         }
 
-        if (@abs(rl.GetGamepadAxisMovement(i, rl.GAMEPAD_AXIS_LEFT_X)) > 0.6 or @abs(rl.GetGamepadAxisMovement(i, rl.GAMEPAD_AXIS_LEFT_Y)) > 0.6) pad_live = true;
+        for ([_]c_int{ rl.GAMEPAD_AXIS_LEFT_X, rl.GAMEPAD_AXIS_LEFT_Y, rl.GAMEPAD_AXIS_RIGHT_X, rl.GAMEPAD_AXIS_RIGHT_Y }) |ax| {
+            if (@abs(rl.GetGamepadAxisMovement(i, ax)) > 0.6) pad_live = true;
+        }
+
+        if (pads.trigger(i, rl.GAMEPAD_AXIS_LEFT_TRIGGER) > 0.6 or pads.trigger(i, rl.GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.6) pad_live = true;
     }
 
-    if (pointer.moved or pointer.pressed) pad_live = false;
-
-    for ([_]c_int{ rl.KEY_UP, rl.KEY_DOWN, rl.KEY_LEFT, rl.KEY_RIGHT, rl.KEY_ENTER, rl.KEY_ESCAPE, rl.KEY_TAB, rl.KEY_SPACE }) |key| {
-        if (rl.IsKeyPressed(key)) pad_live = false;
-    }
+    _ = syncPad();
 }
 
 pub fn enterScene(id: u32) void {
@@ -899,6 +928,10 @@ pub const Hit = struct {
     hot: bool = false,
     face: rl.Rectangle,
 };
+
+pub fn disarm() void {
+    armed = 0;
+}
 
 pub fn press(key: u32, r: rl.Rectangle) bool {
     const over = pointer.over(r);

@@ -434,3 +434,347 @@ def export_all():
 
 if MODE == "export":
     export_all()
+
+
+def textured():
+    import json
+
+    rects = json.load(open(f"{OUT}/rects.json"))
+    look = os.environ.get("LOOK", "swat")
+    img = bpy.data.images.load(f"{OUT}/vmhands_{look}.png")
+    names = ONLY or list(hp.SOLVERS)
+    shots = []
+
+    for name in names:
+        reset()
+        img = bpy.data.images.load(f"{OUT}/vmhands_{look}.png")
+        workbench((900, 900))
+        bpy.context.scene.display.shading.color_type = "TEXTURE"
+        pose, proxy = hp.SOLVERS[name]()
+        left = name in hp.LEFT
+        ob = to_object(name, hg.build(pose), left, rects)
+        mat = bpy.data.materials.new("t")
+        mat.use_nodes = True
+        tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+        tex.image = img
+        mat.node_tree.links.new(tex.outputs[0], mat.node_tree.nodes["Principled BSDF"].inputs[0])
+        mat.node_tree.nodes.active = tex
+        ob.data.materials.clear()
+        ob.data.materials.append(mat)
+        proxy_object("proxy", proxy, left)
+        sx = -1 if left else 1
+
+        for v, (loc, tgt) in {"vm": ((sx * 0.1, -0.3, 0.12), (0, 0.02, -0.04)), "back": ((sx * 0.3, -0.05, 0.05), (0, 0.0, -0.04)), "under": ((-sx * 0.15, 0.2, -0.25), (0, 0.0, -0.04))}.items():
+            camera(loc, tgt)
+            path = f"{OUT}/tex_{name}_{v}.png"
+            bpy.context.scene.render.filepath = path
+            bpy.ops.render.render(write_still=True)
+            shots.append(path)
+
+    print("SHOTS", " ".join(shots))
+
+
+if MODE == "textured":
+    textured()
+
+
+def fit_view():
+    gun = os.environ["GUN"]
+    length = float(os.environ["GLEN"])
+    gy, gz, rake, fy, fz = [float(x) for x in os.environ["HOLD"].split(",")]
+    sign = float(os.environ.get("SIGN", "1"))
+    pistol = os.environ.get("PISTOL") == "1"
+    assets = os.path.expanduser("~/projects/dronefire/src/client/assets")
+    reset()
+    workbench((900, 600))
+    bpy.ops.import_scene.gltf(filepath=f"{assets}/guns/{gun}.glb")
+    meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    pts = []
+
+    for o in meshes:
+        o.data.transform(o.matrix_world)
+        o.parent = None
+        o.matrix_world = __import__("mathutils").Matrix.Identity(4)
+
+        for v in o.data.vertices:
+            pts.append((v.co.x, v.co.z, -v.co.y))
+
+    pts = np.array(pts)
+    lo, hi = pts.min(0), pts.max(0)
+    c = (lo + hi) / 2
+    s = length * 0.85 / (hi[0] - lo[0])
+    shift = length * 0.42
+
+    for o in meshes:
+        for v in o.data.vertices:
+            g = np.array((v.co.x, v.co.z, -v.co.y)) - c
+            n = (g[2] * sign * s, g[1] * s, -g[0] * sign * s - shift)
+            v.co = (n[0], -n[2], n[1])
+
+    def place(name, at, angle):
+        before = set(bpy.context.scene.objects)
+        bpy.ops.import_scene.gltf(filepath=f"{assets}/characters/vmhand_{name}.glb")
+
+        for o in set(bpy.context.scene.objects) - before:
+            if o.type != "MESH":
+                continue
+
+            from mathutils import Matrix
+
+            o.matrix_world = Matrix.Translation((0, -at[1], at[0])) @ Matrix.Rotation(angle, 4, "X")
+            mat = bpy.data.materials.new("h")
+            mat.diffuse_color = (0.12, 0.13, 0.16, 1)
+            o.data.materials.clear()
+            o.data.materials.append(mat)
+
+    d = math.radians(16) - math.radians(rake)
+    place("grip_r", (gy, gz), d)
+    place("cup_l" if pistol else "guard_l", (gy, gz) if pistol else (fy, fz), d if pistol else 0.0)
+    out = []
+
+    for v, (loc, tgt, lens) in {
+        "vm": ((-0.19, -0.18 - gz, 0.17 + gy), (0.0, 0.5 - gz, gy), 30),
+        "right": ((0.6, -gz + 0.1, gy), (0, -gz + 0.1, gy - 0.02), 40),
+        "left": ((-0.6, -gz + 0.1, gy), (0, -gz + 0.1, gy - 0.02), 40),
+    }.items():
+        camera(loc, tgt, lens)
+        path = f"{OUT}/fit_{gun}_{v}.png"
+        bpy.context.scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        out.append(path)
+
+    print("SHOTS", " ".join(out))
+
+
+if MODE == "fit":
+    fit_view()
+
+
+GUNS = [
+    ("Mid_Nine", 0.24, 1, "pistol"), ("Mid_HandCannon", 0.24, 1, "pistol"), ("Mid_Buzz", 0.68, -1, "smg"), ("Mid_Hornet", 0.68, 1, "smg"),
+    ("Mid_Whip", 0.68, 1, "smg"), ("Mid_Liner", 1.04, 1, "rifle"), ("Mid_Brick", 1.04, 1, "rifle"), ("Mid_TriShot", 1.04, 1, "rifle"),
+    ("Mid_ScoutCarbine", 1.04, 1, "rifle"), ("Mid_Bruiser", 1.04, 1, "rifle"), ("Mid_Marksman", 1.12, 1, "dmr"), ("Mid_Tapper", 1.12, 1, "dmr"),
+    ("Mid_Hunter", 1.12, 1, "dmr"), ("Mid_Longshot", 1.3, 1, "sniper"), ("Mid_Scatter", 1.1, 1, "shotgun"), ("Mid_BarrelRoll", 1.1, 1, "shotgun"),
+    ("Mid_Chatter", 1.15, 1, "lmg"), ("Mid_Anchor", 1.15, 1, "lmg"), ("Mid_Spinner", 1.15, 1, "special"), ("Mid_Boomer", 1.15, 1, "launcher"),
+    ("Mid_Farsight", 1.3, 1, "sniper"),
+]
+
+def sample_tris(p, tris, step):
+    out = [p]
+
+    for t in tris:
+        a, b, c = p[t[0]], p[t[1]], p[t[2]]
+        edge = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c))
+        n = int(min(16, math.ceil(edge / step)))
+
+        if n < 2:
+            continue
+
+        for i in range(n + 1):
+            for j in range(n + 1 - i):
+                u, v = i / n, j / n
+                out.append((a + (b - a) * u + (c - a) * v)[None])
+
+    return np.concatenate(out)
+
+
+MAG_WORDS = ("clip", "magazine", "magbox", "cartridge", "warhead")
+
+
+def load_gun(gun, length, sign):
+    from mathutils import Matrix
+
+    assets = os.path.expanduser("~/projects/dronefire/src/client/assets")
+    before = set(bpy.context.scene.objects)
+    bpy.ops.import_scene.gltf(filepath=f"{assets}/guns/{gun}.glb")
+    meshes = [o for o in set(bpy.context.scene.objects) - before if o.type == "MESH"]
+    pts = []
+
+    for o in meshes:
+        o.data.transform(o.matrix_world)
+        o.parent = None
+        o.matrix_world = Matrix.Identity(4)
+
+        for v in o.data.vertices:
+            pts.append((v.co.x, v.co.z, -v.co.y))
+
+    pts = np.array(pts)
+    lo, hi = pts.min(0), pts.max(0)
+    c = (lo + hi) / 2
+    s = length * 0.85 / (hi[0] - lo[0])
+    shift = length * 0.42
+    frame, mag = [], []
+
+    for o in meshes:
+        for v in o.data.vertices:
+            g = np.array((v.co.x, v.co.z, -v.co.y)) - c
+            v.co = (g[2] * sign * s, g[0] * sign * s + shift, g[1] * s)
+
+        names = (o.name + " " + o.data.name + " " + " ".join(m.name for m in o.data.materials if m)).lower()
+        game = np.array([(v.co.x, v.co.z, -v.co.y) for v in o.data.vertices])
+        o.data.calc_loop_triangles()
+        tris = np.array([t.vertices[:] for t in o.data.loop_triangles])
+        (mag if any(w in names for w in MAG_WORDS) else frame).append(sample_tris(game, tris, length * 0.85 / 96))
+
+    return meshes, np.concatenate(frame), (np.concatenate(mag) if mag else None)
+
+
+WINDOWS = {"Mid_Hunter": (0.5, 0.65), "Mid_BarrelRoll": (0.58, 0.75), "Mid_TriShot": (0.68, 0.8)}
+
+
+def measure_py(frame, mag, cls, gun=""):
+    n = 96
+    lo, hi = frame.min(0), frame.max(0)
+
+    if mag is not None:
+        lo = np.minimum(lo, mag.min(0))
+        hi = np.maximum(hi, mag.max(0))
+
+    length = hi[2] - lo[2]
+    upper = frame[frame[:, 1] > (lo[1] + hi[1]) / 2]
+    xc = (upper[:, 0].min() + upper[:, 0].max()) / 2
+    central = frame[np.abs(frame[:, 0] - xc) <= 0.04]
+    k = np.clip(((central[:, 2] - lo[2]) / length * n).astype(int), 0, n - 1)
+    low = np.full(n, 1e9)
+    np.minimum.at(low, k, central[:, 1])
+    wide = np.zeros(n)
+    near = central[:, 1] <= low[k] + 0.025
+    kk = k[near]
+    np.maximum.at(wide, kk, np.abs(central[near, 0] - xc))
+    if os.environ.get("DUMP"):
+        print("LOW", gun, " ".join(f"{i}:{low[i]:.3f}/{wide[i]:.3f}" for i in range(n) if low[i] < 1e8))
+
+    pistol = cls == "pistol"
+    a, b = (n * 3 // 10, n) if pistol else (n // 4, n * 82 // 100)
+
+    if gun in WINDOWS:
+        a, b = int(WINDOWS[gun][0] * n), int(WINDOWS[gun][1] * n)
+    cand = [i for i in range(a, b) if low[i] < 1e8 and wide[i] <= WIDTH]
+    deepest = min(cand, key=lambda i: low[i]) if cand else min(range(a, b), key=lambda i: low[i])
+    bottom = low[deepest]
+    reach = int(min(24, 0.06 / length * n))
+    top = max(low[i] for i in range(max(0, deepest - reach), min(n, deepest + reach + 1)) if low[i] < 1e8)
+    top = min(max(top, bottom + 0.05), bottom + 0.11)
+    span = top - bottom
+    cut = top - span * 0.2
+    first = last = deepest
+
+    while first > a and low[first - 1] <= cut:
+        first -= 1
+
+    while last + 1 < b and low[last + 1] <= cut:
+        last += 1
+
+    zof = lambda i: lo[2] + (i + 0.5) / n * length
+    step = length / n
+    za, zb = zof(first) - step, zof(last) + step
+
+    def rear(y):
+        m = (np.abs(frame[:, 0] - xc) <= 0.04) & (np.abs(frame[:, 1] - y) <= 0.007) & (frame[:, 2] >= za) & (frame[:, 2] <= zb)
+
+        return frame[m, 2].max() if m.any() else zof(last)
+
+    hi_y = top - span * 0.35
+    lo_y = bottom + span * 0.2
+    hz, lz = rear(hi_y), rear(lo_y)
+    rake = min(max(math.atan2(lz - hz, hi_y - lo_y), -0.05), 0.6)
+    back = hz + (hz - lz) / max(hi_y - lo_y, 0.01) * (top - hi_y)
+    fore = back - (0.28 if cls == "launcher" else min(max(0.5 * (back - lo[2]), 0.17), 0.4))
+
+    if mag is not None and cls != "launcher":
+        seat = (mag.min(0) + mag.max(0)) / 2
+
+        if abs(fore - seat[2]) < 0.09:
+            fore = seat[2] - 0.09
+
+    fore = max(fore, lo[2] + 0.05)
+    fk = int(np.clip((fore - lo[2]) / length * n, 0, n - 1))
+    under = min(low[max(0, fk - 1):min(n, fk + 2)])
+
+    if under > 1e8:
+        under = top
+
+    return top, back, rake, under, fore, xc
+
+
+WIDTH = float(os.environ.get("WIDTH", "0.026"))
+
+
+def fit_all():
+    from mathutils import Matrix
+
+    assets = os.path.expanduser("~/projects/dronefire/src/client/assets")
+    names = [g for g in GUNS if not ONLY or g[0] in ONLY]
+    shots = []
+
+    for gun, length, sign, cls in names:
+        reset()
+        workbench((640, 420))
+        meshes, frame, mag = load_gun(gun, length, sign)
+        fixed = {"Mid_Chatter": (-0.005, -0.25, math.radians(16), -0.026, -0.62, 0.0), "Mid_Boomer": (0.0, -0.426, 0.0, 0.0, -0.515, 0.0), "Mid_Farsight": (0.004, -0.29, 0.1, 0.004, -0.66, 0.0)}
+        gy, gz, rake, fy, fz, xc = fixed[gun] if gun in fixed else measure_py(frame, mag, cls, gun)
+        print("FIT", gun, round(gy, 3), round(gz, 3), round(math.degrees(rake), 1), round(fy, 3), round(fz, 3), "x", round(xc, 3))
+        d = math.radians(16) - rake
+        pistol = cls == "pistol"
+        low = cls == "launcher"
+        fg = {"Mid_Buzz": (-0.012, -0.308, -0.2), "Mid_Whip": (0.032, -0.289, 0.0), "Mid_ScoutCarbine": (0.003, -0.416, 0.0), "Mid_Boomer": (0.0, -0.515, 0.0)}
+
+        for name, at, angle in ((("grip_low_r" if low else "grip_r"), (gy, gz), d), (("cup_l" if pistol else ("vgrip_low_l" if low else ("vgrip_l" if gun in fg else "guard_l"))), (gy, gz) if pistol else ((fg[gun][0], fg[gun][1]) if gun in fg else (fy, fz)), d if pistol else ((math.radians(16) - fg[gun][2]) if gun in fg else 0.0))):
+            before = set(bpy.context.scene.objects)
+            bpy.ops.import_scene.gltf(filepath=f"{assets}/characters/vmhand_{name}.glb")
+
+            for o in set(bpy.context.scene.objects) - before:
+                if o.type == "MESH":
+                    o.matrix_world = Matrix.Translation((xc, -at[1], at[0])) @ Matrix.Rotation(angle, 4, "X")
+                    mat = bpy.data.materials.new("h")
+                    mat.diffuse_color = (0.12, 0.13, 0.16, 1)
+                    o.data.materials.clear()
+                    o.data.materials.append(mat)
+
+        mid = -(gz + fz) / 2 if not pistol else -gz + 0.05
+        span = max(0.35, abs(gz - fz) + 0.3)
+
+        for v, (loc, tgt, lens) in {
+            "right": ((1.4 * span, mid, gy), (0, mid, gy - 0.02), 40),
+            "vm": ((-0.19, -0.2 - gz, 0.16 + gy), (0.0, 0.5 - gz, gy - 0.02), 28),
+        }.items():
+            camera(loc, tgt, lens)
+            path = f"{OUT}/fitall_{gun}_{v}.png"
+            bpy.context.scene.render.filepath = path
+            bpy.ops.render.render(write_still=True)
+            shots.append(path)
+
+    print("SHOTS", " ".join(shots))
+
+
+if MODE == "fitall":
+    fit_all()
+
+
+def gun_sides():
+    out = []
+
+    for gun, length, sign, cls in [g for g in GUNS if g[0] in ONLY]:
+        reset()
+        workbench((1000, 500))
+        meshes, frame, mag = load_gun(gun, length, sign)
+        lo = frame.min(0)
+        hi = frame.max(0)
+        cam = bpy.data.cameras.new("c")
+        cam.type = "ORTHO"
+        cam.ortho_scale = length
+        o = bpy.data.objects.new("c", cam)
+        bpy.context.collection.objects.link(o)
+        midz = (lo[2] + hi[2]) / 2
+        side = float(os.environ.get("SIDE", "1"))
+        o.location = (side, -midz, (lo[1] + hi[1]) / 2)
+        o.rotation_euler = (math.pi / 2, 0, math.pi / 2 if side > 0 else -math.pi / 2)
+        bpy.context.scene.camera = o
+        path = f"{OUT}/side_{gun}{'' if side > 0 else '_l'}.png"
+        bpy.context.scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        print("SIDE", gun, "zmin", round(lo[2], 3), "zmax", round(hi[2], 3), "ymid", round((lo[1] + hi[1]) / 2, 3), "len", round(length, 3))
+
+
+if MODE == "sides":
+    gun_sides()

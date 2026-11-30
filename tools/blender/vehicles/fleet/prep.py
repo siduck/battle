@@ -12,6 +12,7 @@ from mathutils import Matrix, Vector
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 
+import gear
 import look
 import spec as S
 
@@ -21,7 +22,7 @@ cfg = S.VEHICLES[name]
 kind = cfg["kind"]
 air = kind == "jet" or cfg.get("air", False)
 out = args[1] if len(args) > 1 else os.path.join(S.ASSETS, cfg.get("out", ("air/" if air else "cars/") + name))
-res = int(os.environ.get("RES", "1024"))
+res = int(os.environ.get("RES", "2048"))
 wheel_res = int(os.environ.get("WHEEL_RES", "512"))
 preview = os.environ.get("PREVIEW")
 os.makedirs(out, exist_ok=True)
@@ -320,6 +321,23 @@ def gear_split(ob, rule):
     return split_faces(ob, lambda f: f.index in picked, "gear")
 
 
+def lower_gear(ob, y_lo, y_hi, drop, rigid):
+    picked = [v for v in ob.data.vertices if y_lo <= v.co.y <= y_hi]
+
+    if not picked:
+        raise SystemExit("gear_drop picked nothing")
+
+    low = min(v.co.z for v in picked)
+    top = max(v.co.z for v in picked)
+
+    for v in picked:
+        w = min(max((top - v.co.z) / max(top - low - rigid, 0.05), 0.0), 1.0)
+        v.co.z = max(v.co.z - drop * w, 0.0)
+
+    ob.data.update()
+    print("GEARDROP", len(picked), round(low, 3), "->", round(min(v.co.z for v in picked), 3))
+
+
 def components(ob, faces):
     me = ob.data
     vf = {}
@@ -463,6 +481,7 @@ if kind == "existing":
         parts[label] = import_glb(path, label)
 else:
     body = import_glb(cfg["src"], "body")
+    look.weld(body)
 
     if cfg.get("align"):
         align_length(body)
@@ -492,11 +511,20 @@ else:
         wheels, hero = wheel_split(body)
         parts.update(wheels)
 
-    if kind == "jet" and cfg.get("gear"):
-        gear = gear_split(body, cfg["gear"])
+    if cfg.get("make_gear"):
+        parts["gear"] = gear.build(scene, body, cfg["make_gear"])
+    elif kind == "jet" and cfg.get("gear"):
+        legs = gear_split(body, cfg["gear"])
 
-        if gear:
-            parts["gear"] = gear
+        if legs:
+            parts["gear"] = legs
+
+    if cfg.get("new_gear"):
+        bpy.data.objects.remove(parts["gear"])
+        parts["gear"] = gear.build(scene, body, cfg["new_gear"])
+
+    for y_lo, y_hi, drop, rigid in cfg.get("gear_drop", []):
+        lower_gear(parts["gear"], y_lo, y_hi, drop, rigid)
 
 for ob in parts.values():
     ensure_color_base(ob)

@@ -26,6 +26,7 @@ ERROR_ABSOLUTE = 1 << 2
 PRUNE = 1 << 3
 PERMISSIVE = 1 << 5
 PROTECT = 1 << 1
+LAST = []
 
 
 def ptr(a, t):
@@ -57,6 +58,12 @@ def corners(ob):
 
     mat = np.empty(len(me.polygons), np.int32)
     me.polygons.foreach_get("material_index", mat)
+    col = None
+
+    if me.color_attributes and me.color_attributes[0].domain == "CORNER":
+        col = np.empty(len(me.loops) * 4, np.float32)
+        me.color_attributes[0].data.foreach_get("color", col)
+        col = np.ascontiguousarray(col.reshape(-1, 4)[tri_loops])
 
     return {
         "pos": np.ascontiguousarray(co[loop_vert[tri_loops]]),
@@ -65,13 +72,14 @@ def corners(ob):
         "uv_names": [l.name for l in me.uv_layers],
         "mat": np.repeat(mat[tri_poly], 3).astype(np.float32),
         "tri_poly": tri_poly,
+        "col": col,
     }
 
 
 def unique(c):
     n = len(c["pos"])
     seq = np.arange(n, dtype=np.uint32)
-    keep = [c["pos"], c["nrm"], c["mat"].reshape(-1, 1)] + c["uv"]
+    keep = [c["pos"], c["nrm"], c["mat"].reshape(-1, 1)] + c["uv"] + ([c["col"]] if c.get("col") is not None else [])
     keep = [np.ascontiguousarray(k, np.float32) for k in keep]
     streams = (Stream * len(keep))(*[Stream(k.ctypes.data, k.shape[1] * 4, k.shape[1] * 4) for k in keep])
     remap = np.zeros(n, np.uint32)
@@ -95,7 +103,7 @@ def simplify(pos, attrs, weights, idx, target, error, lock, options):
     return out[:n].copy(), float(result.value)
 
 
-def reduce(ob, groups, uv_weight=1.0, nrm_weight=0.35):
+def reduce(ob, groups, uv_weight=20.0, nrm_weight=0.5):
     c = corners(ob)
     remap, first = unique(c)
     pos = np.ascontiguousarray(c["pos"][first], np.float32)
@@ -159,11 +167,12 @@ def reduce(ob, groups, uv_weight=1.0, nrm_weight=0.35):
 
     tris = np.vstack(out) if out else np.zeros((0, 3), np.uint32)
     print("REDUCE", report)
+    LAST[:] = report
 
-    return rebuild(ob, pos, nrm, mat, uvs, c["uv_names"], tris)
+    return rebuild(ob, pos, nrm, mat, uvs, c["uv_names"], tris, c["col"][first] if c.get("col") is not None else None)
 
 
-def rebuild(ob, pos, nrm, mat, uvs, uv_names, tris):
+def rebuild(ob, pos, nrm, mat, uvs, uv_names, tris, col=None):
     key = np.round(pos * 1e6).astype(np.int64)
     uniq, weld = np.unique(key, axis=0, return_inverse=True)
     weld = weld.reshape(-1)
@@ -194,6 +203,10 @@ def rebuild(ob, pos, nrm, mat, uvs, uv_names, tris):
     for name, u in zip(uv_names, uvs):
         layer = me.uv_layers.new(name=name)
         layer.data.foreach_set("uv", u[corner].astype(np.float32).ravel())
+
+    if col is not None:
+        ca = me.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+        ca.data.foreach_set("color", col[corner].astype(np.float32).ravel())
 
     me.update(calc_edges=True)
 

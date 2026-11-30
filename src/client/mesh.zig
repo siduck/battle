@@ -129,7 +129,24 @@ pub fn smoothModel(model: rl.Model, max_angle_deg: f32) void {
     while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) smoothMesh(@ptrCast(&model.meshes[i]), max_angle_deg);
 }
 
-const Key = struct { x: i32, y: i32, z: i32 };
+const Spot = struct {
+    x: i32,
+    y: i32,
+    z: i32,
+    v: u32,
+
+    fn before(_: void, a: Spot, b: Spot) bool {
+        if (a.x != b.x) return a.x < b.x;
+        if (a.y != b.y) return a.y < b.y;
+        if (a.z != b.z) return a.z < b.z;
+
+        return a.v < b.v;
+    }
+
+    fn shares(a: Spot, b: Spot) bool {
+        return a.x == b.x and a.y == b.y and a.z == b.z;
+    }
+};
 
 fn smoothMesh(m: *rl.Mesh, max_angle_deg: f32) void {
     if (m.vertices == null or m.normals == null or m.animVertices != null) return;
@@ -142,37 +159,34 @@ fn smoothMesh(m: *rl.Mesh, max_angle_deg: f32) void {
     const out = gpa.alloc(f32, n * 3) catch return;
     defer gpa.free(out);
 
-    var groups = std.AutoHashMap(Key, std.ArrayList(u32)).init(gpa);
-    defer {
-        var it = groups.valueIterator();
-
-        while (it.next()) |l| l.deinit(gpa);
-        groups.deinit();
-    }
+    const spots = gpa.alloc(Spot, n) catch return;
+    defer gpa.free(spots);
 
     const pos = m.vertices[0 .. n * 3];
     const nor = m.normals[0 .. n * 3];
     const limit = @cos(max_angle_deg * std.math.pi / 180.0);
-    var v: usize = 0;
 
-    while (v < n) : (v += 1) {
-        const key: Key = .{ .x = @intFromFloat(@round(pos[v * 3] * 2000)), .y = @intFromFloat(@round(pos[v * 3 + 1] * 2000)), .z = @intFromFloat(@round(pos[v * 3 + 2] * 2000)) };
-        const entry = groups.getOrPut(key) catch return;
+    for (spots, 0..) |*s, v| s.* = .{ .x = @intFromFloat(@round(pos[v * 3] * 2000)), .y = @intFromFloat(@round(pos[v * 3 + 1] * 2000)), .z = @intFromFloat(@round(pos[v * 3 + 2] * 2000)), .v = @intCast(v) };
 
-        if (!entry.found_existing) entry.value_ptr.* = .empty;
+    std.sort.pdq(Spot, spots, {}, Spot.before);
 
-        entry.value_ptr.append(gpa, @intCast(v)) catch return;
-    }
+    var start: usize = 0;
 
-    var it = groups.valueIterator();
+    while (start < n) {
+        var end = start + 1;
 
-    while (it.next()) |list| {
-        for (list.items) |a| {
+        while (end < n and spots[end].shares(spots[start])) end += 1;
+
+        const group = spots[start..end];
+
+        for (group) |first| {
+            const a: usize = first.v;
             var sx: f32 = 0;
             var sy: f32 = 0;
             var sz: f32 = 0;
 
-            for (list.items) |b| {
+            for (group) |second| {
+                const b: usize = second.v;
                 const d = nor[a * 3] * nor[b * 3] + nor[a * 3 + 1] * nor[b * 3 + 1] + nor[a * 3 + 2] * nor[b * 3 + 2];
 
                 if (d < limit) continue;
@@ -194,6 +208,8 @@ fn smoothMesh(m: *rl.Mesh, max_angle_deg: f32) void {
                 out[a * 3 + 2] = sz / len;
             }
         }
+
+        start = end;
     }
 
     @memcpy(nor, out);

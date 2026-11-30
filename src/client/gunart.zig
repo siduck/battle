@@ -1,6 +1,7 @@
 const std = @import("std");
 
 pub var tick: ?*const fn () void = null;
+pub var optics_loaded = false;
 const rl = @import("raylib");
 const mesh = @import("mesh.zig");
 const shared = @import("shared");
@@ -29,6 +30,16 @@ pub const Art = struct {
     box: ?rl.BoundingBox = null,
     optic: ?Mount = null,
     mag: ?gunmag.Mag = null,
+    bolt: ?gunmag.Mag = null,
+    back: f32 = 0,
+    irons: ?Irons = null,
+};
+
+pub const Irons = struct {
+    rear: Vec3,
+    front: Vec3,
+    relief: f32,
+    roll: f32 = 0,
 };
 
 pub const Mount = struct {
@@ -64,6 +75,8 @@ pub var optic_lods: [optic_info.len][2]?rl.Model = @splat(.{ null, null });
 
 pub var full_pixels: f32 = 32;
 pub var optic_pixels: f32 = 16;
+pub var near_pixels: f32 = 150;
+pub var middle_pixels: f32 = 56;
 var open_meshes: [optic_info.len][48]rl.Mesh = undefined;
 var open_mats: [optic_info.len][48]c_int = undefined;
 
@@ -138,7 +151,6 @@ pub fn relief(o: Mount) f32 {
     return reliefs[o.kind] * o.scale;
 }
 
-
 pub const none: usize = 255;
 
 fn opticKind(o: weapons.Optic) usize {
@@ -147,11 +159,11 @@ fn opticKind(o: weapons.Optic) usize {
         .holo => 1,
         .scope2 => 2,
         .scope4 => 3,
-        .scope8 => 4,
+        .scope8, .scope12 => 4,
     };
 }
 
-fn fitOptic(body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec) ?Mount {
+fn fitOptic(body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec, rail_at: ?f32) ?Mount {
     const slices = 32;
     const len = box.max.z - box.min.z;
 
@@ -218,7 +230,7 @@ fn fitOptic(body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec) ?Mount {
     }
 
     const mid_slice = @as(f32, @floatFromInt(best)) + 0.5 - @as(f32, @floatFromInt(best_run)) / 2;
-    var z = box.min.z + mid_slice / slices * len;
+    var z = if (rail_at) |t| box.min.z + t * len else box.min.z + mid_slice / slices * len;
 
     z = std.math.clamp(z, box.min.z + half + len * 0.15, box.max.z - half);
 
@@ -247,30 +259,44 @@ const Plan = struct {
     file: []const u8,
     extra: ?[]const u8 = null,
     flip: bool = false,
+    rail: ?f32 = null,
+    axis: ?f32 = null,
+    length: ?f32 = null,
+    lift: f32 = 0,
+    ahead: f32 = 0,
+    sight: ?[2]f32 = null,
+    back: f32 = 0,
+    irons: ?Irons = null,
 };
 
 const plans = [_]Plan{
-    .{ .weapon = "Nine", .file = "Mid_Nine" },
-    .{ .weapon = "Hand Cannon", .file = "Mid_HandCannon" },
-    .{ .weapon = "Buzz", .file = "Mid_Buzz", .flip = true },
-    .{ .weapon = "Hornet", .file = "Mid_Hornet" },
+    .{ .weapon = "Nine", .file = "Mid_Nine", .sight = .{ 0.0675, -0.045 } },
+    .{ .weapon = "Hand Cannon", .file = "Mid_HandCannon", .sight = .{ 0.061, -0.048 } },
+    .{ .weapon = "Buzz", .file = "Mid_Buzz", .sight = .{ 0.092, -0.34 } },
+    .{ .weapon = "Hornet", .file = "Mid_Hornet", .length = 0.5, .sight = .{ 0.095, -0.19 }, .back = 0.3 },
     .{ .weapon = "Whip", .file = "Mid_Whip" },
     .{ .weapon = "Liner", .file = "Mid_Liner" },
-    .{ .weapon = "Brick", .file = "Mid_Brick" },
+    .{ .weapon = "Brick", .file = "Mid_Brick", .irons = .{ .rear = .{ .x = -0.0077, .y = 0.1355, .z = -0.47 }, .front = .{ .x = -0.0111, .y = 0.14025, .z = -0.855 }, .relief = 0.3 } },
     .{ .weapon = "Tri-Shot", .file = "Mid_TriShot" },
     .{ .weapon = "Scout Carbine", .file = "Mid_ScoutCarbine" },
     .{ .weapon = "Bruiser", .file = "Mid_Bruiser" },
-    .{ .weapon = "Marksman", .file = "Mid_Marksman" },
-    .{ .weapon = "Tapper", .file = "Mid_Tapper" },
+    .{ .weapon = "Marksman", .file = "Mid_Marksman", .sight = .{ 0.041, -0.3 } },
+    .{ .weapon = "Tapper", .file = "Mid_Tapper", .sight = .{ 0.091, -0.33 } },
     .{ .weapon = "Hunter", .file = "Mid_Hunter" },
-    .{ .weapon = "Longshot", .file = "Mid_Longshot" },
-    .{ .weapon = "Scatter", .file = "Mid_Scatter" },
-    .{ .weapon = "Barrel Roll", .file = "Mid_BarrelRoll" },
+    .{ .weapon = "Longshot", .file = "Mid_Longshot", .sight = .{ 0.099, -0.4 } },
+    .{ .weapon = "Scatter", .file = "Mid_Scatter", .sight = .{ 0.075, -0.36 } },
+    .{ .weapon = "Barrel Roll", .file = "Mid_BarrelRoll", .sight = .{ 0.127, -0.45 } },
     .{ .weapon = "Chatter", .file = "Mid_Chatter" },
     .{ .weapon = "Anchor", .file = "Mid_Anchor" },
-    .{ .weapon = "Spinner", .file = "Mid_Spinner" },
+    .{ .weapon = "Spinner", .file = "Mid_Spinner", .length = 0.9, .lift = -0.15, .ahead = 0.22 },
     .{ .weapon = "Boomer", .file = "Mid_Boomer" },
     .{ .weapon = "Edge", .file = "Bayonet" },
+    .{ .weapon = "Farsight", .file = "Mid_Farsight", .rail = 0.584, .axis = -0.0264 },
+    .{ .weapon = "Wheelgun", .file = "Mid_Nagant", .lift = 0.00005, .irons = .{ .rear = .{ .x = 0.0004, .y = 0.056, .z = -0.06 }, .front = .{ .x = -0.0014, .y = 0.056, .z = -0.193 }, .relief = 0.24 } },
+    .{ .weapon = "Relic", .file = "Mid_Sturm", .irons = .{ .rear = .{ .x = -0.007, .y = 0.1567, .z = -0.465 }, .front = .{ .x = 0.0058, .y = 0.1567, .z = -0.855 }, .relief = 0.23, .roll = 0.099 } },
+    .{ .weapon = "Hush", .file = "Mid_Hush", .lift = 0.00342, .irons = .{ .rear = .{ .x = -0.0093, .y = 0.0923, .z = -0.606 }, .front = .{ .x = -0.0093, .y = 0.0923, .z = -0.9295 }, .relief = 0.4 } },
+    .{ .weapon = "Ranger", .file = "Mid_Ranger", .sight = .{ 0.08, -0.43 } },
+    .{ .weapon = "Breacher", .file = "Mid_Breacher", .sight = .{ 0.08, -0.4 } },
 };
 
 const blades = [_]Plan{
@@ -459,13 +485,45 @@ fn loadLods(dir: []const u8, file: []const u8, fit: ?Fit) [2]?rl.Model {
     return lods;
 }
 
-fn addBare(art: *Art, dir: []const u8, file: []const u8) void {
+fn loadNear(body: rl.Model, dir: []const u8, file: []const u8, fit: Fit) ?rl.Model {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.near.glb", .{ dir, file }, 0) catch return null;
+
+    if (!assets.exists(path)) return null;
+
+    const model = rl.LoadModel(path.ptr);
+
+    if (model.meshCount == 0) return null;
+
+    if (model.materialCount != body.materialCount) {
+        rl.UnloadModel(model);
+
+        return null;
+    }
+
+    for (1..@intCast(model.materialCount)) |j| model.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].texture = body.materials[j].maps[rl.MATERIAL_MAP_ALBEDO].texture;
+
+    place(model, fit);
+    mesh.smoothModel(model, 38);
+
+    return model;
+}
+
+fn addBare(art: *Art, dir: []const u8, file: []const u8, fit: ?Fit) void {
     const body = art.body orelse return;
     var buf: [512]u8 = undefined;
     const stem = std.fmt.bufPrint(&buf, "{s}/{s}", .{ dir, file }) catch return;
 
     mesh.smoothModel(body, 38);
-    art.bare = merge.one(body, stem);
+
+    const near = if (fit) |f| loadNear(body, dir, file, f) else null;
+    const bare = merge.one(near orelse body, stem);
+
+    art.bare = bare;
+
+    if (near) |model| {
+        if (bare.meshes != model.meshes) rl.UnloadModel(model);
+    }
 }
 
 pub fn loadAll(dir: []const u8) [weapons.count]Art {
@@ -476,52 +534,38 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
     for (plans) |plan| {
         if (tick) |t| t();
 
-        const index = indexOf(plan.weapon) orelse continue;
-        const spec = weapons.specs[index];
-        var model = load(dir, plan.file) orelse continue;
+        loadPlan(dir, &arts, plan);
+    }
 
-        const length = targetLength(spec.class);
-        const mid = std.mem.startsWith(u8, plan.file, "Mid_");
-        const shape = if (mid) normalizeEx(&model, length * 0.85, length * 0.42, false, if (plan.flip) -1 else 1) else normalize(&model, length * 0.85, length * 0.42);
+    for (blades) |plan| loadBlade(dir, &arts, plan);
 
-        arts[index] = .{ .body = model, .top = shape.top, .bottom = shape.bottom, .lods = if (mid) loadLods(dir, plan.file, shape) else .{ null, null } };
-        arts[index].mag = gunmag.split(model, dir, plan.file, index);
-        addBare(&arts[index], dir, plan.file);
+    loadOptics(dir);
 
-        const extra_file = plan.extra orelse continue;
-        var extra = load(dir, extra_file) orelse continue;
-        const is_bipod = std.mem.eql(u8, extra_file, "Bipod");
-        const extra_len: f32 = if (is_bipod) 0.16 else length * 0.32;
+    for (0..weapons.count) |wi| finishArt(&arts, wi);
 
-        _ = normalize(&extra, extra_len, 0);
+    return arts;
+}
 
-        arts[index].extra = .{
-            .model = extra,
-            .offset = if (is_bipod) .{ .y = shape.bottom * 0.4, .z = -length * 0.38 } else .{ .y = shape.top + 0.02, .z = -length * 0.08 },
-        };
+pub fn loadWeapon(dir: []const u8, arts: *[weapons.count]Art, index: usize) void {
+    if (arts[index].body != null) return;
+
+    vmhands.log = std.c.getenv("DF_HOLDLOG") != null;
+
+    for (plans) |plan| {
+        if (indexOf(plan.weapon) == index) loadPlan(dir, arts, plan);
     }
 
     for (blades) |plan| {
-        const index = indexOf(plan.weapon) orelse continue;
-
-        if (loadGlb(dir, plan.file)) |model| {
-            arts[index] = .{ .body = model, .top = 0.03, .bottom = -0.03, .blade = true };
-            addBare(&arts[index], dir, plan.file);
-
-            continue;
-        }
-
-        const model = load(dir, plan.file) orelse continue;
-
-        for (model.materials[0..@intCast(model.materialCount)]) |*mat| {
-            const c = mat.maps[0].color;
-
-            mat.maps[0].color = .{ .r = toDisplay(c.r), .g = toDisplay(c.g), .b = toDisplay(c.b), .a = 255 };
-        }
-
-        arts[index] = .{ .body = model, .top = 0.03, .bottom = -0.03, .blade = true };
-        addBare(&arts[index], dir, plan.file);
+        if (indexOf(plan.weapon) == index) loadBlade(dir, arts, plan);
     }
+
+    finishArt(arts, index);
+}
+
+pub fn loadOptics(dir: []const u8) void {
+    if (optics_loaded) return;
+
+    optics_loaded = true;
 
     for (optic_info, 0..) |info, i| {
         if (load(dir, info.file)) |m| {
@@ -535,31 +579,123 @@ pub fn loadAll(dir: []const u8) [weapons.count]Art {
             optic_lods[i] = loadLods(dir, info.file, null);
         }
     }
+}
 
-    for (&arts, 0..) |*art, wi| {
-        if (art.body) |body| {
-            art.box = rl.GetModelBoundingBox(body);
+fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
+    const index = indexOf(plan.weapon) orelse return;
+    const spec = weapons.specs[index];
+    var model = load(dir, plan.file) orelse return;
 
-            const spec = weapons.specs[wi];
-            const skip = art.blade or spec.class == .melee;
+    const length = plan.length orelse targetLength(spec.class);
+    const mid = std.mem.startsWith(u8, plan.file, "Mid_");
+    const shape = if (mid) midFit(model, length, plan) else normalize(&model, length * 0.85, length * 0.42);
 
-            if (!skip and art.box != null) art.optic = fitOptic(body, art.box.?, spec) orelse fallbackOptic(art.box.?, spec);
+    arts[index] = .{ .body = model, .top = shape.top, .bottom = shape.bottom, .lods = if (mid) loadLods(dir, plan.file, shape) else .{ null, null } };
+    arts[index].back = plan.back;
+    arts[index].irons = plan.irons;
+    arts[index].mag = gunmag.split(model, dir, plan.file, index);
 
-            if (!skip and art.box != null) vmhands.measure(wi, body, art.box.?, spec, art.mag);
+    if (arts[index].mag == null and weapons.singleShot(spec)) arts[index].bolt = gunmag.bolt(model, dir, plan.file, index);
 
-            if (art.optic) |*o| {
-                for (&o.risers, 0..) |*lift, step| lift.* = riser(body, o.*, step);
-            }
+    addBare(&arts[index], dir, plan.file, if (mid) shape else null);
 
-            mesh.dropCpu(body);
+    const extra_file = plan.extra orelse return;
+    var extra = load(dir, extra_file) orelse return;
+    const is_bipod = std.mem.eql(u8, extra_file, "Bipod");
+    const extra_len: f32 = if (is_bipod) 0.16 else length * 0.32;
 
-            if (art.bare) |bare| mesh.dropCpu(bare);
-        }
+    _ = normalize(&extra, extra_len, 0);
 
-        if (art.extra) |extra| mesh.dropCpu(extra.model);
+    arts[index].extra = .{
+        .model = extra,
+        .offset = if (is_bipod) .{ .y = shape.bottom * 0.4, .z = -length * 0.38 } else .{ .y = shape.top + 0.02, .z = -length * 0.08 },
+    };
+}
+
+fn loadBlade(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
+    const index = indexOf(plan.weapon) orelse return;
+
+    if (loadGlb(dir, plan.file)) |model| {
+        arts[index] = .{ .body = model, .top = 0.03, .bottom = -0.03, .blade = true };
+        addBare(&arts[index], dir, plan.file, null);
+
+        return;
     }
 
-    return arts;
+    const model = load(dir, plan.file) orelse return;
+
+    for (model.materials[0..@intCast(model.materialCount)]) |*mat| {
+        const c = mat.maps[0].color;
+
+        mat.maps[0].color = .{ .r = toDisplay(c.r), .g = toDisplay(c.g), .b = toDisplay(c.b), .a = 255 };
+    }
+
+    arts[index] = .{ .body = model, .top = 0.03, .bottom = -0.03, .blade = true };
+    addBare(&arts[index], dir, plan.file, null);
+}
+
+fn finishArt(arts: *[weapons.count]Art, wi: usize) void {
+    const art = &arts[wi];
+
+    if (art.body) |body| {
+        art.box = rl.GetModelBoundingBox(body);
+
+        const spec = weapons.specs[wi];
+        const skip = art.blade or spec.class == .melee;
+
+        if (!skip and !spec.look.irons and art.box != null) art.optic = fitOptic(body, art.box.?, spec, railOf(spec.name)) orelse fallbackOptic(art.box.?, spec);
+
+        if (!skip and art.box != null) vmhands.measure(wi, body, art.box.?, spec, art.mag);
+
+        if (art.optic) |*o| {
+            if (sightOf(spec.name)) |at| seat(o, at);
+
+            for (&o.risers, 0..) |*lift, step| lift.* = riser(body, o.*, step);
+        }
+
+        mesh.dropCpu(body);
+
+        if (art.bare) |bare| mesh.dropCpu(bare);
+    }
+
+    if (art.extra) |extra| mesh.dropCpu(extra.model);
+}
+
+fn midFit(model: rl.Model, length: f32, plan: Plan) Fit {
+    var fit = measure(model, length * 0.85, length * 0.42, if (plan.flip) -1 else 1);
+
+    if (plan.axis) |z| fit.center.z = z;
+
+    fit.center.y -= plan.lift / fit.scale;
+    fit.shift += plan.ahead;
+    fit.top += plan.lift;
+    fit.bottom += plan.lift;
+
+    place(model, fit);
+
+    return fit;
+}
+
+fn seat(o: *Mount, at: [2]f32) void {
+    o.eye = at[0] + o.eye - o.y;
+    o.y = at[0];
+    o.z = at[1];
+}
+
+fn sightOf(name: []const u8) ?[2]f32 {
+    for (plans) |plan| {
+        if (std.mem.eql(u8, plan.weapon, name)) return plan.sight;
+    }
+
+    return null;
+}
+
+fn railOf(name: []const u8) ?f32 {
+    for (plans) |plan| {
+        if (std.mem.eql(u8, plan.weapon, name)) return plan.rail;
+    }
+
+    return null;
 }
 
 fn indexOf(name: []const u8) ?usize {

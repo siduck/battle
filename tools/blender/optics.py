@@ -104,12 +104,12 @@ def ring(y, z, r, w, m, verts=14):
 
 
 def mount(length, height):
-    box((0, 0, 0.004), (0.022, length, 0.008), "rail", 0.0015)
-    for k in range(int(length / 0.02)):
-        y = -length / 2 + 0.006 + k * 0.02
-        box((0, y, 0.0095), (0.024, 0.005, 0.003), "dark", 0.0008)
-    box((0, 0, 0.008 + height / 2), (0.018, length * 0.7, height), "body", 0.002)
-    box((0.014, 0, 0.012), (0.006, length * 0.5, 0.01), "dark", 0.0015)
+    box((0, 0, 0.0035), (0.015, length * 0.72, 0.007), "rail", 0.0015)
+    for k in range(max(int(length * 0.72 / 0.02), 1)):
+        y = -length * 0.36 + 0.006 + k * 0.02
+        box((0, y, 0.008), (0.0165, 0.004, 0.002), "dark", 0.0006)
+    box((0, 0, 0.007 + height / 2), (0.01, length * 0.42, height + 0.002), "body", 0.0015)
+    box((0.0095, 0, 0.0055), (0.004, length * 0.18, 0.005), "dark", 0.001)
 
 
 def tones():
@@ -125,7 +125,14 @@ def tones():
 
         o.select_set(False)
         me = o.data
-        name = me.materials[0].name if me.materials else ""
+        own = next(m for m in me.materials if m)
+        me.materials.clear()
+        me.materials.append(own)
+
+        for face in me.polygons:
+            face.material_index = 0
+
+        name = own.name
         g = GLOW.get(name, 1.0)
         zs = [v.co.z for v in me.vertices] or [0]
         lo, hi = min(zs), max(zs)
@@ -196,7 +203,12 @@ def red_dot():
 def holo():
     clear()
     mount(0.06, 0.006)
-    box((0, 0.01, 0.02), (0.034, 0.05, 0.012), "body", 0.003)
+    box((0, 0.006, 0.0196), (0.027, 0.034, 0.0085), "body", 0.0035)
+    box((0, 0.006, 0.0243), (0.018, 0.022, 0.0012), "dark", 0.0005)
+
+    for x in (-0.0138, 0.0138):
+        knob((x, 0.012, 0.0196), "x", 0.0028, 0.0022, "rail")
+
     box((0.0155, -0.012, 0.038), (0.004, 0.006, 0.026), "body", 0.0015)
     box((-0.0155, -0.012, 0.038), (0.004, 0.006, 0.026), "body", 0.0015)
     box((0, -0.012, 0.0515), (0.035, 0.006, 0.004), "body", 0.0015)
@@ -215,7 +227,7 @@ def scope(name, length, r_tube, r_obj, r_eye, turrets, bell):
     mount(length * 0.55, 0.004)
     for y in (-length * 0.18, length * 0.18):
         post = rise - r_tube + 0.0015
-        box((0, y, 0.012 + post / 2), (0.016, 0.012, post), "body", 0.002)
+        box((0, y, 0.008 + (post + 0.004) / 2), (0.009, 0.007, post + 0.004), "body", 0.0015)
         ring(y, zc, r_tube + 0.0025, 0.012, "dark")
     front = -length / 2
     back = length / 2
@@ -298,7 +310,7 @@ def body(length, eye, rear_in, rear_out, front_in, front_out, waist):
     shell(eye, [(half, rear_out), (half - lip, rear_out), (half - lip - 0.002, waist), (-half + lip + 0.002, waist), (-half + lip, front_out), (-half, front_out), (-half, front_in), (half - 0.0015, rear_in), (half, rear_in + 0.0008)], "dark")
     mount(length * 0.92, 0.002)
     gap = eye - waist
-    box((0, 0, 0.009 + gap / 2), (0.019, length * 0.6, max(gap - 0.001, 0.003)), "body", 0.0015)
+    box((0, 0, 0.007 + gap / 2), (0.011, length * 0.4, max(gap + 0.003, 0.003)), "body", 0.0015)
 
     for y in (-length * 0.2, length * 0.2):
         knob((-0.0115, y, 0.0075), "x", 0.0036, 0.004, "dark")

@@ -88,7 +88,7 @@ Benchmark: POLYGON-style stylised low-to-mid poly (Synty POLYGON Military).
 | Building, small or medium | 3,000 to 6,000 | 8,000 |
 | Landmark building | 6,000 to 12,000 | 15,000 |
 | Weapon (first person) | 2,000 to 5,000 | 6,000 |
-| Vehicle | 5,000 to 12,000 | 15,000 |
+| Vehicle (LOD0, body + glass + interior + 4 wheels) | lowest that looks the same | 30,000 |
 
 Then run `tools/lod.sh <props dir>` for the far LOD (meshoptimizer, error-bounded, keeps colours and layers). Many instances of one prop matter more than
 one big asset: a 600-triangle crate placed 200 times is 120,000 triangles. Check the map's total

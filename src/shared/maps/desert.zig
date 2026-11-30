@@ -29,7 +29,6 @@ const kit = dk.kit;
 pub const def: api.Def = .{
     .name = "Frontier Town",
     .note = "Western main street, mine camp",
-    .cars = &.{ 7, 9, 6, 3 },
     .tint = .{ 232, 168, 90 },
     .facet = 2.5,
     .configure = setup,

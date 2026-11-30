@@ -48,7 +48,6 @@ fn blockUse(i: usize, j: usize) Use {
 pub const def: api.Def = .{
     .name = "Suburb",
     .note = "Shop streets, blossoms and alleys",
-    .cars = &.{ 5, 6, 10, 7 },
     .tint = .{ 226, 150, 170 },
     .ready = true,
     .half = api.arena_half + api.arena_rim,

@@ -6,4 +6,9 @@ markings painted out, materials baked into one painted texture, LODs.
 "Stingray" (stingray) is based on "F/A-18F Super Hornet Fighter Jet" by Muhamad Mirza Arrafi, CC-BY-4.0.
 "Wasp" (wasp) is based on "Low poly F18 super hornet" by SIpriv (https://sketchfab.com/S1Priv), CC-BY-4.0.
 "Vortex" (vortex) is based on "Low poly SU-30" by SIpriv (https://sketchfab.com/S1Priv), CC-BY-4.0.
-"Duskwing" (duskwing) is based on "Lowpoly B2 Spirit bomber" by SIpriv (https://sketchfab.com/S1Priv), CC-BY-4.0.
+"Duskwing" (duskwing) is based on "Lowpoly B2 Spirit bomber" by SIpriv (https://sketchfab.com/S1Priv), CC-BY-4.0. Landing gear modelled for Dronefire.
+"Gyrfalcon" (gyrfalcon) is based on "Shenyang J31 "Gyrfalcon"" by andertan (https://sketchfab.com/andertan), CC-BY-4.0. Repainted for Dronefire, source textures not used.
+"Foxhound" (foxhound) is based on "Миг - 31" by mamont nikita (https://sketchfab.com/mamontnikita62), CC-BY-4.0.
+"Raptor" (raptor) is based on "F22 Raptor FREE" by NLM (https://sketchfab.com/NLM-Group), CC-BY-4.0. Landing gear modelled for Dronefire.
+"Typhoon" (typhoon) is based on "Eurofighter Typhoon EF-2000" by andertan (https://sketchfab.com/andertan), CC-BY-4.0. Landing gear modelled for Dronefire. Repainted for Dronefire, source textures not used.
+"Falcon" (falcon) is based on "Lockheed Martin F-16e/f "Fighting Falcon"" by andertan (https://sketchfab.com/andertan), CC-BY-4.0. Landing gear modelled for Dronefire. Repainted for Dronefire, source textures not used.

@@ -42,13 +42,7 @@ fn collect() []const Entry {
 }
 
 fn padId() ?c_int {
-    var i: c_int = 0;
-
-    while (i < 4) : (i += 1) {
-        if (rl.IsGamepadAvailable(i) and rl.GetGamepadAxisCount(i) >= 4) return i;
-    }
-
-    return null;
+    return @import("pads.zig").find();
 }
 
 pub fn setDir(dir: []const u8) void {

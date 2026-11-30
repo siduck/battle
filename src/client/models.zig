@@ -1273,7 +1273,7 @@ fn optic(b: *Builder, o: weapons.Optic, h: f32, body: f32) void {
             part(b, body_paint, -0.014, top + 0.03, -body * 0.15 - 0.022, 0.003, 0.018, 0.004);
             part(b, body_paint, 0, top + 0.046, -body * 0.15 - 0.022, 0.016, 0.003, 0.004);
         },
-        .scope2, .scope4, .scope8 => {
+        .scope2, .scope4, .scope8, .scope12 => {
             const len: f32 = switch (o) {
                 .scope2 => 0.07,
                 .scope4 => 0.1,
@@ -1390,7 +1390,7 @@ fn firearm(b: *Builder, s: weapons.Spec) void {
     }
 
     magazine(b, l.mag, h, body, accent);
-    optic(b, l.optic, h, body);
+    if (!l.irons) optic(b, l.optic, h, body);
 }
 
 fn knife(b: *Builder) void {

@@ -10,6 +10,7 @@ pub const vehicle = @import("vehicle.zig");
 pub const maps = @import("maps/registry.zig");
 pub const net = @import("net.zig");
 pub const grid = @import("grid.zig");
+pub const floor = @import("floor.zig");
 pub const login = @import("login.zig");
 pub const profile = @import("profile.zig");
 pub const worldhash = @import("worldhash.zig");

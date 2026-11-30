@@ -85,6 +85,7 @@ const bot_reaction: f32 = 0.45;
 const bot_strike: f32 = 0.45;
 const bot_swing: f32 = 0.85;
 const melee_bot_share: f32 = 0.3;
+const farsight_bot_share: f32 = 0.04;
 const max_alive: usize = 6;
 fn bounds() f32 {
     return terrain.play - 4;
@@ -221,7 +222,7 @@ pub const rocket_exit: f32 = 0.35;
 pub const rocket_thrust: f32 = 520;
 pub const rocket_drop: f32 = 1.6;
 const rocket_top = weapons.specs[weapons.indexOf("Boomer")].speed;
-const trail_life: f32 = 1.9;
+const trail_life: f32 = 1.6;
 const trail_gap: f32 = 1.0 / 40.0;
 
 pub const Puff = struct {
@@ -387,7 +388,9 @@ pub const Drop = struct {
     spot: ?u8 = null,
 };
 
-pub const FeedKind = enum { bot_down, wave_clear, ammo, health, weapon };
+pub const FeedKind = enum { bot_down, wave_clear, ammo, health, weapon, eliminated };
+
+pub const eliminated_life: f32 = 2.6;
 
 pub const Feed = struct {
     active: bool = false,
@@ -395,6 +398,7 @@ pub const Feed = struct {
     value: u32 = 0,
     weapon: u8 = 0,
     rarity: Rarity = .common,
+    name: [shared.net.name_len]u8 = @splat(0),
     life: f32 = 0,
 };
 
@@ -616,7 +620,8 @@ pub const Game = struct {
             .pistol, .smg, .shotgun, .launcher => 2,
             .rifle, .lmg => 4,
             .dmr => 6,
-            .sniper, .special => 8,
+            .sniper => if (spec.look.optic == .scope12) 12 else 8,
+            .special => 8,
             else => 0,
         };
     }
@@ -651,6 +656,10 @@ pub const Game = struct {
         const full = if (g.hasScope()) g.currentZoom() else g.arsenal.spec().ads_zoom;
 
         return 1 + (full - 1) * g.ads;
+    }
+
+    pub fn fullScope(g: Game) bool {
+        return g.dead <= 0 and g.ads > 0.85 and g.arsenal.spec().look.optic == .scope12;
     }
 
     pub fn scoped(g: Game) bool {
@@ -1050,8 +1059,9 @@ pub const Game = struct {
 
         const spec = a.spec();
         const aim_target: f32 = if (c.aim and spec.fire != .melee and a.switching <= 0 and a.reloading <= 0) 1 else 0;
+        const ads_rate: f32 = if (aim_target > g.ads) spec.ads_speed else 9;
 
-        g.ads = math.approach(g.ads, aim_target, dt * 9);
+        g.ads = math.approach(g.ads, aim_target, dt * ads_rate);
 
         if (a.switching > 0) {
             a.switching -= dt;
@@ -1069,7 +1079,6 @@ pub const Game = struct {
 
                 a.reloading = 0;
                 held.mag += take;
-                held.reserve -= take;
             }
         }
 
@@ -2291,9 +2300,9 @@ pub const Game = struct {
                 .vel = heading.scale(-(4 + g.rand() * 10)).add(jitter.scale(5)),
                 .life = life,
                 .total = life,
-                .size = 0.35 + g.rand() * 0.3,
-                .grow = 1.3 + g.rand(),
-                .shade = 150 + g.rand() * 55,
+                .size = 0.9 + g.rand() * 0.4,
+                .grow = 2.6 + g.rand() * 1.2,
+                .shade = 60 + g.rand() * 30,
                 .drag = 3.2,
                 .rise = 0.35,
             });
@@ -2301,9 +2310,25 @@ pub const Game = struct {
 
         g.puffs.spawn(.{ .pos = rear, .vel = heading.scale(-5), .life = 0.13, .total = 0.13, .size = 0.6, .grow = 7, .drag = 6, .hot = true });
 
+        for (0..4) |_| {
+            const life = 0.9 + g.rand() * 0.4;
+
+            g.puffs.spawn(.{
+                .pos = front.add(heading.scale(g.rand() * 0.3)),
+                .vel = heading.scale(1 + g.rand() * 2).add(.{ .x = (g.rand() - 0.5) * 0.6, .y = 0.4 + g.rand() * 0.4, .z = (g.rand() - 0.5) * 0.6 }),
+                .life = life,
+                .total = life,
+                .size = 0.3,
+                .grow = 1.4 + g.rand() * 0.6,
+                .shade = 80 + g.rand() * 25,
+                .drag = 2.2,
+                .rise = 0.4,
+            });
+        }
+
         const across = heading.cross(math.up).normalize();
 
-        for (0..4) |i| {
+        for (0..2) |i| {
             const side: f32 = if (i % 2 == 0) 1 else -1;
             const life = 1.1 + g.rand() * 0.6;
 
@@ -2312,26 +2337,26 @@ pub const Game = struct {
                 .vel = across.scale(side * (3 + g.rand() * 3)).add(heading.scale(g.rand() * 2)).add(.{ .y = 0.3 }),
                 .life = life,
                 .total = life,
-                .size = 0.4,
-                .grow = 1.2,
-                .shade = 175 + g.rand() * 30,
+                .size = 0.5,
+                .grow = 1.4,
+                .shade = 68 + g.rand() * 26,
                 .drag = 3,
                 .rise = 0.3,
             });
         }
 
-        for (0..4) |_| {
+        for (0..10) |_| {
             const jitter: Vec3 = .{ .x = g.rand() - 0.5, .y = g.rand() - 0.4, .z = g.rand() - 0.5 };
-            const life = 0.8 + g.rand() * 0.5;
+            const life = 0.75 + g.rand() * 0.25;
 
             g.puffs.spawn(.{
-                .pos = front.add(jitter.scale(0.1)),
-                .vel = heading.scale(1 + g.rand() * 2.5).add(jitter.scale(1.2)),
+                .pos = front.add(heading.scale(1.2 + g.rand() * 1.4)).add(jitter.scale(0.5)),
+                .vel = heading.scale(1.5 + g.rand() * 3).add(jitter.scale(2.4)),
                 .life = life,
                 .total = life,
-                .size = 0.16,
-                .grow = 0.8 + g.rand() * 0.4,
-                .shade = 190 + g.rand() * 30,
+                .size = 2 + g.rand() * 0.6,
+                .grow = 3.4 + g.rand() * 1,
+                .shade = 55 + g.rand() * 25,
                 .drag = 2.5,
                 .rise = 0.25,
             });
@@ -2386,8 +2411,10 @@ pub const Game = struct {
 
         if (g.rand() < melee_bot_share) return weapons.swords[g.prng.random().uintLessThan(usize, weapons.swords.len)];
 
+        if (g.rand() < farsight_bot_share) return comptime weapons.indexOf("Farsight");
+
         while (attempt < 40) : (attempt += 1) {
-            const pick = g.prng.random().uintLessThan(u8, weapons.knife);
+            const pick = g.prng.random().uintLessThan(u8, weapons.count);
             const spec = weapons.specs[pick];
 
             if (spec.fire != .hitscan or spec.spinup > 0) continue;
@@ -2646,8 +2673,8 @@ pub const Game = struct {
     }
 
     pub fn parkVehicles(g: *Game) void {
-        driving.park(g);
         air.park(g);
+        driving.park(g);
     }
 
     pub fn spotlight(g: *Game, index: usize) void {

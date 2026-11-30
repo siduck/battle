@@ -35,12 +35,17 @@ pub var tab: Tab = .overview;
 pub var in_content = false;
 var cur_row: usize = 0;
 var cur_col: usize = 0;
+pub var scroll: f32 = 0;
+var drag_from: ?f32 = null;
+var drag_start: f32 = 0;
+var follow = false;
 
 pub fn open() void {
     tab = .overview;
     in_content = false;
     cur_row = 0;
     cur_col = 0;
+    menustage.drag_yaw = 0;
 }
 
 var text: [20][48]u8 = undefined;
@@ -227,6 +232,8 @@ fn steer(nav: Nav) void {
 
     if (nav.dx == 0 and nav.dy == 0 and !nav.ok) return;
 
+    follow = true;
+
     if (cur_row < grid_rows) {
         pickOperator(@min(cur_row * grid_cols + cur_col, settings.character_count - 1));
     } else {
@@ -259,10 +266,18 @@ fn character(v: View) void {
     const label_cap = theme.capHeight(theme.body, label_size);
     const card_h = v.up(@max(v.sp(80), v.tap(56)));
     const card_w = v.down((left_w - gap * (grid_cols - 1)) / grid_cols);
-    const sw = v.down(@min(v.tap(40), (left_w - v.sp(96) - gap * 2 - v.sp(8) * (swatch_count - 2)) / (swatch_count - 1)));
-    const def_w = left_w - (sw + v.sp(8)) * (swatch_count - 1);
+    const wide = (v.tap(40) + v.sp(8)) * swatch_count + v.sp(96) <= left_w;
+    const per_row: usize = if (wide) swatch_count else (swatch_count + 1) / 2;
+    const sw = if (wide) v.tap(40) else v.down(@min(v.tap(40), (left_w - v.sp(8) * @as(f32, @floatFromInt(per_row - 1))) / @as(f32, @floatFromInt(per_row))));
+    const def_w = if (wide) left_w - (sw + v.sp(8)) * (swatch_count - 1) else sw;
+    const clip: rl.Rectangle = .{ .x = b.x - v.sp(8), .y = b.y, .width = left_w + v.sp(16), .height = b.height };
+    const inside = theme.pointer.over(clip);
     const e = theme.reveal(1);
-    var y = b.y;
+    const top = b.y - scroll;
+    var y = top;
+    var focus_rect: ?rl.Rectangle = null;
+
+    rl.BeginScissorMode(@intFromFloat(clip.x), @intFromFloat(clip.y), @intFromFloat(clip.width), @intFromFloat(clip.height));
 
     theme.write(theme.body, "OPERATOR", b.x, y + label_cap / 2, label_size, theme.fade(theme.cream, 0.6 * e.a));
     y += label_cap + v.sp(16);
@@ -283,7 +298,9 @@ fn character(v: View) void {
         theme.write(theme.heavy, name, f.x + v.sp(16), at.title, name_size, theme.fade(theme.cream, ce.a));
         theme.write(theme.body, theatres[i], f.x + v.sp(16), at.sub, v.fs(18), theme.fade(theme.cream, 0.72 * ce.a));
 
-        if (hit.click) {
+        if (focus) focus_rect = r;
+
+        if (hit.click and inside) {
             cur_row = cr;
             cur_col = cc;
             in_content = true;
@@ -307,26 +324,32 @@ fn character(v: View) void {
         var x = b.x;
 
         for (0..swatch_count) |k| {
+            if (k > 0 and k % per_row == 0) {
+                x = b.x;
+                y += sw + v.sp(8);
+            }
+
             const w = if (k == 0) def_w else sw;
             const r: rl.Rectangle = .{ .x = x, .y = y, .width = w, .height = sw };
             const focus = in_content and cur_row == grid_rows + p and cur_col == k;
             const on = chosen == k;
-            const key = theme.tag("swatch", p * 16 + k);
 
             if (on) theme.round(theme.grow(r, v.unit * 2), v.sp(10) + v.unit * 2, theme.fade(theme.teal, pe.a));
 
-            const hit = theme.button(key, r, v.sp(10), tones.navy_tone, focus, pe);
+            const hit = theme.button(theme.tag("swatch", p * 16 + k), r, v.sp(10), tones.navy_tone, focus, pe);
             const f = hit.face;
 
             if (k == 0) {
-                theme.center(theme.heavy, "DEFAULT", f.x + f.width / 2, f.y + f.height / 2, theme.fit(theme.heavy, "DEFAULT", v.fs(18), f.width - v.sp(16)), theme.fade(theme.cream, pe.a));
+                theme.center(theme.heavy, "DEFAULT", f.x + f.width / 2, f.y + f.height / 2, theme.fit(theme.heavy, "DEFAULT", v.fs(18), f.width - v.sp(12)), theme.fade(theme.cream, pe.a));
             } else {
                 const c = soldier.swatches[k - 1].rgb;
 
                 theme.round(theme.grow(f, -v.unit), v.sp(10) - v.unit, theme.fade(.{ .r = @intFromFloat(c[0] * 255), .g = @intFromFloat(c[1] * 255), .b = @intFromFloat(c[2] * 255), .a = 255 }, pe.a));
             }
 
-            if (hit.click) {
+            if (focus) focus_rect = r;
+
+            if (hit.click and inside) {
                 cur_row = grid_rows + p;
                 cur_col = k;
                 in_content = true;
@@ -339,13 +362,50 @@ fn character(v: View) void {
         y += sw + v.sp(24);
     }
 
+    rl.EndScissorMode();
+
+    const room = @max(0, y - v.sp(24) - top - b.height);
+
+    if (follow) {
+        follow = false;
+
+        if (focus_rect) |r| {
+            if (r.y < b.y) scroll -= b.y - r.y + v.sp(8);
+            if (r.y + r.height > b.y + b.height) scroll += r.y + r.height - b.y - b.height + v.sp(8);
+        }
+    }
+
+    if (inside) scroll -= rl.GetMouseWheelMove() * v.sp(64);
+
+    if (theme.pointer.pressed and inside) {
+        drag_from = theme.pointer.at.y;
+        drag_start = scroll;
+    }
+
+    if (drag_from) |from| {
+        const moved = theme.pointer.at.y - from;
+
+        if (@abs(moved) > v.sp(12)) {
+            theme.disarm();
+            scroll = drag_start - moved;
+        }
+
+        if (!theme.pointer.down) drag_from = null;
+    }
+
+    scroll = std.math.clamp(scroll, 0, room);
+
     const stage_x = b.x + left_w + v.sp(32);
+    const stage: rl.Rectangle = .{ .x = stage_x, .y = b.y, .width = b.x + b.width - stage_x, .height = b.height };
+    const fit = @min(stage.height - v.sp(16), stage.width - v.sp(48));
+    const room_top = @round(stage.y + (stage.height - fit) / 2);
 
-    menustage.x_frac = (stage_x + (b.x + b.width - stage_x) / 2) / v.w;
-    menustage.top_px = b.y;
-    menustage.bottom_px = v.h - b.y - b.height;
+    menustage.x_frac = (stage.x + stage.width / 2) / v.w;
+    menustage.top_px = room_top;
+    menustage.bottom_px = v.h - room_top - fit;
+
+    menustage.area = stage;
 }
-
 fn message(v: View) ?Action {
     const u = v.u;
     const e = theme.reveal(1);

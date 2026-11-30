@@ -7,6 +7,7 @@ import sys
 sys.path.insert(0, os.environ.get("PYLIB", os.path.expanduser("~/.cache/battle/pylib")))
 
 import etcpak
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 CHARACTERS = [
@@ -28,6 +29,19 @@ KEEP = (
 )
 
 ETC_SIZE = int(os.environ.get("CHAR_ETC", "1024"))
+
+BULK = float(os.environ.get("CHAR_BULK", "1"))
+
+GROWTH = {
+    "DEF-upper_arm": (1.2, "DEF-forearm"),
+    "DEF-forearm": (1.2, "DEF-hand"),
+    "DEF-thigh": (1.08, "DEF-shin"),
+    "DEF-shin": (1.08, "DEF-foot"),
+    "DEF-shoulder": (1.1, None),
+    "DEF-spine.003": (1.1, None),
+    "DEF-spine.002": (1.07, None),
+    "DEF-spine.001": (1.04, None),
+}
 
 
 def read(path):
@@ -198,16 +212,101 @@ def mask(work, base, path):
     return means
 
 
+def accessor(doc, blob, index):
+    a = doc["accessors"][index]
+    v = doc["bufferViews"][a["bufferView"]]
+    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}[a["type"]]
+    kind = {5121: np.uint8, 5123: np.uint16, 5126: np.float32}[a["componentType"]]
+    start = v.get("byteOffset", 0) + a.get("byteOffset", 0)
+    count = a["count"] * width
+    stride = v.get("byteStride", 0)
+
+    if stride and stride != width * np.dtype(kind).itemsize:
+        raise ValueError("interleaved accessor")
+
+    return np.frombuffer(blob, kind, count, start).reshape(a["count"], width).copy(), start
+
+
+def bulk(doc, blob):
+    if BULK == 0:
+        return blob
+
+    skin = doc["skins"][0]
+    joints = skin["joints"]
+    names = [doc["nodes"][k]["name"] for k in joints]
+    ibm, _ = accessor(doc, blob, skin["inverseBindMatrices"])
+    heads = np.array([np.linalg.inv(m.reshape(4, 4).T)[:3, 3] for m in ibm])
+    index = {n: i for i, n in enumerate(names)}
+    axes = []
+
+    for n in names:
+        side = n[-2:] if n.endswith((".L", ".R")) else ""
+        stem = n[: -len(side)] if side else n
+        rule = GROWTH.get(stem)
+
+        if rule is None:
+            axes.append(None)
+            continue
+
+        grow, child = rule
+
+        if stem in ("DEF-shoulder", "DEF-spine.003", "DEF-spine.002", "DEF-spine.001"):
+            a, b = heads[index["DEF-spine.001"]], heads[index["DEF-neck"]]
+        else:
+            a, b = heads[index[n]], heads[index[child + side]]
+
+        axis = (b - a) / np.linalg.norm(b - a)
+        axes.append((1 + (grow - 1) * BULK, a, axis))
+
+    out = bytearray(blob)
+
+    for mesh in doc["meshes"]:
+        for prim in mesh["primitives"]:
+            attrs = prim["attributes"]
+            pos, start = accessor(doc, blob, attrs["POSITION"])
+            ids, _ = accessor(doc, blob, attrs["JOINTS_0"])
+            weights, _ = accessor(doc, blob, attrs["WEIGHTS_0"])
+            weights = weights.astype(np.float64)
+
+            if weights.max() > 1.5:
+                weights /= 255 if weights.max() <= 255 else 65535
+
+            moved = np.zeros_like(pos, dtype=np.float64)
+
+            for k in range(4):
+                for j, rule in enumerate(axes):
+                    if rule is None:
+                        continue
+
+                    sel = ids[:, k] == j
+
+                    if not sel.any():
+                        continue
+
+                    grow, a, axis = rule
+                    rel = pos[sel] - a
+                    radial = rel - np.outer(rel @ axis, axis)
+                    moved[sel] += radial * (grow - 1) * weights[sel, k][:, None]
+
+            new = (pos + moved).astype(np.float32)
+            out[start : start + new.nbytes] = new.tobytes()
+            acc = doc["accessors"][attrs["POSITION"]]
+            acc["min"] = new.min(axis=0).tolist()
+            acc["max"] = new.max(axis=0).tolist()
+
+    return bytes(out)
+
+
 def pack(src, dst, name, source, work):
     doc, blob = read(os.path.join(src, f"{source}.glb"))
     image = Image.open(io.BytesIO(view_bytes(doc, blob, doc["images"][0]["bufferView"])))
     doc, blob = strip(doc, blob, True)
-    write(os.path.join(dst, f"{name}.glb"), doc, blob)
+    write(os.path.join(dst, f"{name}.glb"), doc, bulk(doc, blob))
 
     for k in (1, 2):
         d, b = read(os.path.join(src, f"{source}_lod{k}.glb"))
         d, b = strip(d, b, False)
-        write(os.path.join(dst, f"{name}.lod{k}.glb"), d, b)
+        write(os.path.join(dst, f"{name}.lod{k}.glb"), d, bulk(d, b))
 
     etc(image, os.path.join(dst, f"{name}.m1.etc"), ETC_SIZE)
 

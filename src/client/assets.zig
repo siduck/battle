@@ -7,8 +7,38 @@ pub const mobile = builtin.abi.isAndroid();
 
 const share = if (builtin.os.tag == .macos) "../Resources" else "../share/dronefire";
 
+var vehicle_source: ?[]const u8 = null;
+
+pub fn vehicles(dev: bool) bool {
+    vehicle_source = null;
+
+    if (present()) return true;
+    if (mobile or !dev) return false;
+
+    vehicle_source = if (std.c.getenv("DF_VEHICLES")) |d| std.mem.span(d) else "src/client/assets";
+
+    if (present()) return true;
+
+    vehicle_source = null;
+
+    return false;
+}
+
+fn present() bool {
+    var buf: [512]u8 = undefined;
+
+    return exists(file(&buf, "cars/CREDITS.txt"));
+}
+
+fn fromSource(sub: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, sub, "cars") and !std.mem.startsWith(u8, sub, "air/")) return null;
+
+    return vehicle_source;
+}
+
 pub fn dir(buf: []u8, sub: []const u8) []const u8 {
     if (mobile) return sub;
+    if (fromSource(sub)) |root| return std.fmt.bufPrint(buf, "{s}/{s}", .{ root, sub }) catch sub;
 
     const app = std.mem.span(rl.GetApplicationDirectory());
 
@@ -17,6 +47,7 @@ pub fn dir(buf: []u8, sub: []const u8) []const u8 {
 
 pub fn file(buf: []u8, sub: []const u8) [:0]const u8 {
     if (mobile) return std.fmt.bufPrintSentinel(buf, "{s}", .{sub}, 0) catch "";
+    if (fromSource(sub)) |root| return std.fmt.bufPrintSentinel(buf, "{s}/{s}", .{ root, sub }, 0) catch "";
 
     const app = std.mem.span(rl.GetApplicationDirectory());
 

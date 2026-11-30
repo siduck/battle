@@ -136,6 +136,8 @@ fn process(ctx: *Ctx, rel: []const u8) !void {
 
     if (std.mem.endsWith(u8, rel, ".etc") and ctx.platform == .desktop) return;
 
+    if (ctx.platform == .android and std.mem.endsWith(u8, rel, ".png") and hasEtc(ctx, rel)) return;
+
     const data = try ctx.src.readFileAlloc(ctx.io, rel, gpa, .unlimited);
 
     defer gpa.free(data);
@@ -155,6 +157,15 @@ fn process(ctx: *Ctx, rel: []const u8) !void {
     if (std.fs.path.dirname(rel)) |dir| try ctx.out.createDirPath(ctx.io, dir);
 
     try ctx.out.writeFile(ctx.io, .{ .sub_path = rel, .data = bytes });
+}
+
+fn hasEtc(ctx: *Ctx, rel: []const u8) bool {
+    var buf: [512]u8 = undefined;
+    const etc = std.fmt.bufPrint(&buf, "{s}.etc", .{rel[0 .. rel.len - 4]}) catch return false;
+
+    ctx.src.access(ctx.io, etc, .{}) catch return false;
+
+    return true;
 }
 
 fn convert(ctx: *Ctx, arena: Allocator, rel: []const u8, data: []const u8) !?[]const u8 {

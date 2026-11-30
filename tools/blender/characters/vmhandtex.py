@@ -1,3 +1,4 @@
+import math
 import json
 import os
 import struct
@@ -167,12 +168,19 @@ def glove_detail(c):
 
 def sleeve_detail(c):
     sl, u, v, (pw, ph) = c.grid("sleeve")
-    seam(c, "sleeve", u, v, at_v=0.072, groove=0.6, stitch=1.25)
-    seam(c, "sleeve", u, v, at_v=0.058, groove=0.8, stitch=1.2, side=-1)
-    seam(c, "sleeve", u, v, at_u=0.5, vr=(0.072, 1.0), groove=0.65, stitch=1.2)
+    seam(c, "sleeve", u, v, at_v=0.047, groove=0.6, stitch=1.25)
+    seam(c, "sleeve", u, v, at_v=0.038, groove=0.8, stitch=1.2, side=-1)
+    seam(c, "sleeve", u, v, at_u=0.0, vr=(0.047, 1.0), groove=0.65, stitch=1.2)
     folds = noise((ph // 6 + 1, pw // 3 + 1), 11, 1.2)
     folds = np.asarray(Image.fromarray((folds * 255).astype(np.uint8)).resize((pw, ph), Image.BILINEAR), np.float32) / 255.0
-    c.img[sl] *= (0.9 + 0.2 * folds)[..., None]
+    folds = 0.5 * (folds + folds[:, ::-1])
+    c.img[sl] *= (0.74 + 0.48 * folds)[..., None]
+
+    for k, vf in enumerate((0.1, 0.15, 0.2, 0.26, 0.33, 0.41, 0.52, 0.66)):
+        bend = 0.006 * np.sin(u * math.tau + k * 1.7)
+        crease = band((v - vf - bend) * ph, 9.0 + k)
+        lift = band((v - vf - bend + 0.02) * ph, 10.0)
+        c.img[sl] *= (1 - 0.24 * crease + 0.12 * lift)[..., None]
     rim = band((v - 0.03) * ph, 6.0)
     c.img[sl] *= (1 + 0.08 * rim)[..., None]
 
@@ -188,7 +196,7 @@ def compose(look, rects):
         sl, _, _, _ = c.grid(part)
         img[sl] = hang[sl]
 
-    glove_k = 0.4 + 0.6 * ao
+    glove_k = (0.55 + 0.45 * ao) * 1.9
     img *= glove_k
     sl, _, _, _ = c.grid("sleeve")
     img[sl] = img[sl] / np.maximum(glove_k[sl], 1e-3) * (0.62 + 0.38 * ao[sl])

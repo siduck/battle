@@ -55,11 +55,13 @@ pub fn begin() void {
     if (thread == null) worker();
 
     stage = .world;
-    wait = 0.7;
+    wait = 0.25;
     shown = 0;
 }
 
 pub fn step() void {
+    if (stage != .idle) menustage.preload();
+
     if (wait > 0) return;
 
     switch (stage) {
@@ -119,7 +121,7 @@ pub fn draw(dt: f32) void {
     wait -= dt;
     rl.ClearBackground(menustage.backdrop);
 
-    if (stage != .ready) return;
+    if (@backingInt(stage) < @backingInt(Stage.props)) return;
 
     clock += @min(dt, 0.05);
     shown += @min(dt, 0.05);

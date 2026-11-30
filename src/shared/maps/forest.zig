@@ -16,7 +16,6 @@ const water: f32 = -0.9;
 pub const def: api.Def = .{
     .name = "Forest Camp",
     .note = "Pine woods, lake camp and river",
-    .cars = &.{ 7, 6, 3 },
     .tint = .{ 96, 160, 88 },
     .ready = true,
     .half = api.arena_half + api.arena_rim,
