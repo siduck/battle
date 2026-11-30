@@ -82,6 +82,8 @@ const migrate_v2 =
     \\COMMIT;
 ;
 
+const migrate_names = "UPDATE accounts SET name = lower(name) WHERE name <> lower(name) COLLATE BINARY";
+
 pub const Account = struct {
     id: u32,
     name: [net.name_len]u8,
@@ -217,6 +219,8 @@ pub const Auth = struct {
 
         try migrate(h);
 
+        if (sqlite3_exec(h, migrate_names, null, null, null) != ok) return error.SchemaFailed;
+
         if (sqlite3_exec(h, indexes, null, null, null) != ok) return error.SchemaFailed;
 
         const a = try std.heap.c_allocator.create(Auth);
@@ -274,7 +278,7 @@ pub const Auth = struct {
 
         if (sqlite3_step(a.find_name) == row) {
             const id: u32 = @intCast(sqlite3_column_int64(a.find_name, 0));
-            const account: Account = .{ .id = id, .name = net.nameOf(columnText(a.find_name, 1)) };
+            const account: Account = .{ .id = id, .name = login.lowerName(net.nameOf(columnText(a.find_name, 1))) };
             var stored: [160]u8 = undefined;
             const hash = columnText(a.find_name, 2);
 
@@ -298,8 +302,11 @@ pub const Auth = struct {
         var buf: [160]u8 = undefined;
         const hash = argon2.strHash(password, .{ .allocator = std.heap.c_allocator, .params = hash_params }, &buf, io) catch return .{ .refused = .busy };
 
+        const lowered = login.lowerName(net.nameOf(name));
+        const stored_name = net.nameSlice(&lowered);
+
         _ = sqlite3_reset(a.insert);
-        _ = sqlite3_bind_text(a.insert, 1, name.ptr, @intCast(name.len), transient);
+        _ = sqlite3_bind_text(a.insert, 1, stored_name.ptr, @intCast(stored_name.len), transient);
         _ = sqlite3_bind_text(a.insert, 2, hash.ptr, @intCast(hash.len), transient);
         _ = sqlite3_bind_int64(a.insert, 3, wall);
 
@@ -309,7 +316,7 @@ pub const Auth = struct {
 
         if (rc != done) return a.failed(ip, name, now);
 
-        return .{ .ok = .{ .id = @intCast(sqlite3_last_insert_rowid(a.db)), .name = net.nameOf(name) } };
+        return .{ .ok = .{ .id = @intCast(sqlite3_last_insert_rowid(a.db)), .name = lowered } };
     }
 
     pub fn noteLogin(a: *Auth, id: u32, wall: i64) void {
@@ -601,13 +608,13 @@ test "create, login, wrong password, case insensitive, persistence, rate limit" 
 
     const id = created.ok.id;
 
-    try std.testing.expectEqualStrings("Rex", net.nameSlice(&created.ok.name));
+    try std.testing.expectEqualStrings("rex", net.nameSlice(&created.ok.name));
 
     const again = a.attempt(ip, "rEX", "hunter22", 2, 1001);
 
     try std.testing.expect(again == .ok);
     try std.testing.expectEqual(id, again.ok.id);
-    try std.testing.expectEqualStrings("Rex", net.nameSlice(&again.ok.name));
+    try std.testing.expectEqualStrings("rex", net.nameSlice(&again.ok.name));
 
     const wrong = a.attempt(ip, "Rex", "hunter23", 3, 1002);
 
@@ -743,7 +750,7 @@ test "migrates a version 1 database" {
 
     const old = a.card(1).?;
 
-    try std.testing.expectEqualStrings("Old", net.nameSlice(&old.name));
+    try std.testing.expectEqualStrings("old", net.nameSlice(&old.name));
     try std.testing.expectEqual(@as(u32, 40), old.totals.kills);
     try std.testing.expectEqual(@as(u32, 12), old.totals.deaths);
     try std.testing.expectEqual(@as(u32, 0), old.totals.headshots);
@@ -758,10 +765,10 @@ test "migrates a version 1 database" {
     const top = a.board(.xp, net.nameOf("old"), 0);
 
     try std.testing.expectEqual(@as(u8, 2), top.len);
-    try std.testing.expectEqualStrings("New", net.nameSlice(&top.rows[0].name));
+    try std.testing.expectEqualStrings("new", net.nameSlice(&top.rows[0].name));
     try std.testing.expectEqual(@as(u32, 5100), top.rows[0].xp);
     try std.testing.expectEqual(@as(u32, 2), top.you_rank);
-    try std.testing.expectEqualStrings("Old", net.nameSlice(&top.you.name));
+    try std.testing.expectEqualStrings("old", net.nameSlice(&top.you.name));
     try std.testing.expectEqual(@as(u32, 2), a.card(1).?.rank);
 
     a.close();

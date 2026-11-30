@@ -204,27 +204,27 @@ pub fn savedName() []const u8 {
 }
 
 pub fn defaultName() [net.name_len]u8 {
+    return login.lowerName(sourceName());
+}
+
+fn sourceName() [net.name_len]u8 {
     if (c.getenv("DF_NAME")) |n| return net.nameOf(std.mem.sliceTo(n, 0));
 
     if (savedName().len > 0) return net.nameOf(savedName());
 
     if (!assets.mobile) {
         if (c.getenv(if (windows) "USERNAME" else "USER")) |n| {
-            var name = net.nameOf(std.mem.sliceTo(n, 0));
-
-            if (name[0] >= 'a' and name[0] <= 'z') name[0] -= 32;
-
-            return name;
+            return net.nameOf(std.mem.sliceTo(n, 0));
         }
     }
 
-    return net.nameOf("Player");
+    return net.nameOf("player");
 }
 
 pub fn setName(text: []const u8) void {
-    my_name = net.nameOf(std.mem.trim(u8, text, " "));
+    my_name = login.lowerName(net.nameOf(std.mem.trim(u8, text, " ")));
 
-    if (my_name[0] == 0) my_name = net.nameOf("Player");
+    if (my_name[0] == 0) my_name = net.nameOf("player");
 
     settings.player_name = @splat(0);
     @memcpy(settings.player_name[0..net.name_len], &my_name);

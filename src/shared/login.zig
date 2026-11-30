@@ -69,6 +69,14 @@ pub fn validName(text: []const u8) bool {
     return true;
 }
 
+pub fn lowerName(name: [net.name_len]u8) [net.name_len]u8 {
+    var out = name;
+
+    for (&out) |*ch| ch.* = std.ascii.toLower(ch.*);
+
+    return out;
+}
+
 pub fn validPassword(text: []const u8) bool {
     if (text.len < pass_min or text.len > pass_max) return false;
 

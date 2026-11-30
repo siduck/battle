@@ -1495,6 +1495,8 @@ fn session(ui_dir: []const u8) bool {
         confirm.ask(if (std.mem.eql(u8, std.mem.sliceTo(what, 0), "home")) .home else .quit);
     }
 
+    if (playing) rl.DisableCursor();
+
     var skip_click = false;
     var settle: u8 = 3;
     var had_pad_log: ?c_int = null;

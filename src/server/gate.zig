@@ -273,7 +273,7 @@ test "full handshake: create, login, wrong password, bad name, restart" {
 
     try std.testing.expect(first == .go);
     try std.testing.expectEqual(@as(u16, 321), first.go.code);
-    try std.testing.expectEqualStrings("Rex", net.nameSlice(&first.go.name));
+    try std.testing.expectEqualStrings("rex", net.nameSlice(&first.go.name));
 
     const wrong = try run(&g, ip, 1001, "rex", "hunter23", 2);
 

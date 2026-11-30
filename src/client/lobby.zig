@@ -123,7 +123,11 @@ const NameEntry = struct {
 
     fn select(e: *NameEntry, field: u8) void {
         e.field = field;
-        e.upper = field == 0 and e.len == 0;
+        e.upper = false;
+    }
+
+    fn shift(e: *NameEntry) void {
+        e.upper = e.field != 0 and !e.upper;
     }
 
     fn put(e: *NameEntry, ch: u8) void {
@@ -135,7 +139,7 @@ const NameEntry = struct {
 
         var c = ch;
 
-        if (std.ascii.isAlphabetic(c)) c = if (e.upper) std.ascii.toUpper(c) else std.ascii.toLower(c);
+        if (std.ascii.isAlphabetic(c)) c = if (e.upper and e.field != 0) std.ascii.toUpper(c) else std.ascii.toLower(c);
 
         s.buf[s.len.*] = c;
         s.len.* += 1;
@@ -150,7 +154,7 @@ const NameEntry = struct {
 
         if (e.field == 0 and ch == ' ' and e.len == 0) return;
 
-        s.buf[s.len.*] = ch;
+        s.buf[s.len.*] = if (e.field == 0) std.ascii.toLower(ch) else ch;
         s.len.* += 1;
         e.upper = false;
     }
@@ -162,8 +166,6 @@ const NameEntry = struct {
 
         s.len.* -= 1;
         s.buf[s.len.*] = 0;
-
-        if (e.len == 0 and e.field == 0) e.upper = true;
     }
 
     fn nameOk(e: NameEntry) bool {
@@ -211,7 +213,7 @@ const NameEntry = struct {
 
         switch (k.action) {
             .char => e.put(k.label[0]),
-            .shift => e.upper = !e.upper,
+            .shift => e.shift(),
             .space => e.put(' '),
             .erase => e.erase(),
             .done => {
@@ -1282,7 +1284,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                     if (in.erase) entry.erase();
 
-                    if (in.shift) entry.upper = !entry.upper;
+                    if (in.shift) entry.shift();
 
                     if (rl.IsKeyPressed(rl.KEY_TAB)) entry.select(1 - entry.field);
 

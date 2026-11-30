@@ -25,7 +25,7 @@ jobs:
           restore-keys: zig-cache-macos-${{ hashFiles('build.zig', 'build.zig.zon') }}-
 
       - name: Build
-        run: zig build -Drelease
+        run: zig build -Drelease -Dcpu=apple_m1
 
       - name: Package app
         run: tools/macos/package.sh

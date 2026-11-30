@@ -63,12 +63,12 @@ jobs:
 
       - name: Linux build
         run: |
-          zig build -Drelease
+          zig build -Drelease -Dcpu=x86_64_v2
           tar -czf dronefire-linux-x86_64.tar.gz -C zig-out bin share
 
       - name: Windows build
         run: |
-          zig build -Drelease -Dtarget=x86_64-windows-gnu --prefix zig-out-win
+          zig build -Drelease -Dtarget=x86_64-windows-gnu -Dcpu=x86_64_v2 --prefix zig-out-win
           mkdir -p win && cp -r zig-out-win win/dronefire
           (cd win && zip -qr ../dronefire-windows-x86_64.zip dronefire)
 
