@@ -60,7 +60,7 @@ pub fn place(game: *game_mod.Game) void {
     game.player.vel = .{};
     game.yaw = v[3];
     game.pitch = v[4];
-    game.wave_break = 1e9;
+    game.bots_off = true;
 }
 
 pub fn shoot() void {

@@ -1,6 +1,5 @@
 const std = @import("std");
 const brawl = @import("brawl.zig");
-const waveresults = @import("waveresults.zig");
 const nitro = @import("nitro.zig");
 const builtin = @import("builtin");
 const rl = @import("raylib");
@@ -515,7 +514,7 @@ fn placeCamera(game: *Game, spec: []const u8) void {
     game.step_offset = 0;
     game.yaw = v[3];
     game.pitch = v[4];
-    game.wave_break = 1e9;
+    game.bots_off = true;
 }
 
 extern "c" fn _execv(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) isize;
@@ -907,7 +906,7 @@ fn placeTestAssets(g: *Game, list: []const u8) void {
         render.test_spots[i] = mesh_mod.transform(.{ .x = at.x, .y = ground, .z = at.z }, mesh_mod.Basis.yawed(g.yaw + std.math.pi + turn), 1);
     }
 
-    g.wave_break = 1e9;
+    g.bots_off = true;
 }
 
 fn nearUsable(g: *Game) bool {
@@ -1582,7 +1581,7 @@ fn session(ui_dir: []const u8) bool {
         game_mod.net_hit = &net.hit;
         game_mod.net_fire = &net.fire;
         game_mod.net_boom = &net.boom;
-        game.wave_break = 1e9;
+        game.bots_off = true;
     }
 
     defer net.leave();
@@ -1700,6 +1699,10 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_BLAST")) |pick| driving.blast_test = std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch null;
     var playing = true;
     var race_results_open = false;
+
+    net.local = false;
+    game_mod.on_kill = net.localKill;
+    game_mod.on_match = net.localSync;
     var resume_armed = false;
 
     if (std.c.getenv("DF_SETTINGS")) |tab| {
@@ -1818,7 +1821,7 @@ fn session(ui_dir: []const u8) bool {
             loadout.open = false;
         }
 
-        const showing_results = (game.racing and game.race.phase == .results) or game.over;
+        const showing_results = game.racing and game.race.phase == .results;
 
         if (showing_results != race_results_open) {
             race_results_open = showing_results;
@@ -2144,13 +2147,7 @@ fn session(ui_dir: []const u8) bool {
             net.draw(game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active));
             hints.draw(&game, pad.active and pad.id != null);
 
-            if (game.over) {
-                switch (waveresults.draw(game, pad.active and pad.id != null)) {
-                    .none => {},
-                    .again => game.restartRun(),
-                    .menu => go_home = true,
-                }
-            } else if (showing_results) {
+            if (showing_results) {
                 switch (hud.raceResults(game, font, pad.active and pad.id != null)) {
                     .none => {},
                     .restart => game.startRace(race.config),

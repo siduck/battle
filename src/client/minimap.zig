@@ -185,7 +185,7 @@ fn rim(r: rl.Rectangle, k: f32) [4 * (arc + 1)][2]f32 {
 }
 
 pub fn combat(g: *const Game) ?rl.Rectangle {
-    if (!settings.minimap or g.over or air.flying()) return null;
+    if (!settings.minimap or g.match_phase == .results or air.flying()) return null;
 
     bakePlan();
 

@@ -23,7 +23,10 @@ const haptics = @import("haptics.zig");
 
 var pieces: []const map.Piece = &.{};
 var bot_clear: [16]bool = @splat(false);
-var chase: shared.nav.Field = .{};
+var chases: shared.nav.Pool(4) = .{ .per_field = 1500, .per_tick = 3000 };
+var nav_frame: u64 = 0;
+pub const you: u8 = shared.net.max_slots - 1;
+const nobody: u8 = shared.net.none;
 const tau: f32 = std.math.pi * 2;
 
 pub const max_hp: f32 = 100;
@@ -44,6 +47,8 @@ pub const Difficulty = enum { easy, normal, hard };
 
 pub var difficulty: Difficulty = .normal;
 pub var online = false;
+pub var on_kill: ?*const fn (killer: u8, victim: u8) void = null;
+pub var on_match: ?*const fn (g: *const Game, fresh: bool) void = null;
 pub var net_hit: ?*const fn (index: usize, amount: f32, at: Vec3, head: bool, splash: bool) void = null;
 pub var net_fire: ?*const fn (p: Projectile) void = null;
 pub var net_boom: ?*const fn (p: Projectile, at: Vec3) void = null;
@@ -71,15 +76,16 @@ fn botSpread() f32 {
     };
 }
 
-fn botDamage(wave: u32) f32 {
-    const level: f32 = switch (difficulty) {
-        .easy => 0.75,
-        .normal => 0.9,
-        .hard => 1.05,
-    };
-    const ramp = 0.75 + 0.035 * @as(f32, @floatFromInt(@min(wave, 10)));
+fn killed(killer: u8, victim: u8) void {
+    if (on_kill) |f| f(killer, victim);
+}
 
-    return level * ramp;
+fn botDamage() f32 {
+    return switch (difficulty) {
+        .easy => 0.68,
+        .normal => 0.81,
+        .hard => 0.95,
+    };
 }
 
 fn botToughness() f32 {
@@ -103,8 +109,6 @@ const bot_swing: f32 = 0.85;
 const melee_bot_share: f32 = 0.3;
 const farsight_bot_share: f32 = 0.04;
 const max_alive: usize = 6;
-pub const run_lives: u8 = 3;
-const nav_budget: usize = 2500;
 fn bounds() f32 {
     return terrain.play - 4;
 }
@@ -335,6 +339,12 @@ pub const Bot = struct {
     strafe_t: f32 = 0,
     seen: f32 = 0,
     stuck: f32 = 0,
+    foe: u8 = nobody,
+    pick_t: f32 = 0,
+    attacker: u8 = nobody,
+    hurt_t: f32 = 10,
+    kills: u8 = 0,
+    deaths: u8 = 0,
     mark: Vec3 = .{},
     mark_t: f32 = 0,
     detour_t: f32 = 0,
@@ -410,13 +420,13 @@ pub const Drop = struct {
     spot: ?u8 = null,
 };
 
-pub const FeedKind = enum { bot_down, wave_clear, ammo, health, weapon, eliminated };
+pub const FeedKind = enum { ammo, health, weapon, eliminated };
 
 pub const eliminated_life: f32 = 2.6;
 
 pub const Feed = struct {
     active: bool = false,
-    kind: FeedKind = .bot_down,
+    kind: FeedKind = .ammo,
     value: u32 = 0,
     weapon: u8 = 0,
     rarity: Rarity = .common,
@@ -424,7 +434,7 @@ pub const Feed = struct {
     life: f32 = 0,
 };
 
-pub const Banner = enum { none, wave_start, wave_clear, erased };
+pub const Banner = enum { none, erased };
 
 pub const Assist = struct {
     target: ?usize = null,
@@ -606,20 +616,15 @@ pub const Game = struct {
     spot_timers: [128]f32 = @splat(0.1),
     feed: Pool(Feed, 5) = .{},
     near_drop: ?usize = null,
-    wave: u32 = 0,
-    to_spawn: u32 = 0,
-    spawn_timer: f32 = 0,
-    wave_break: f32 = 2.5,
+    bots_off: bool = false,
+    match_phase: shared.net.Phase = .waiting,
+    match_left: f32 = 0,
+    match_sync: f32 = 0,
     banner: f32 = 0,
     banner_kind: Banner = .none,
-    score: u32 = 0,
     kills: u32 = 0,
-    lives: u8 = run_lives,
-    over: bool = false,
-    run_start: f32 = 0,
-    run_time: f32 = 0,
-    fired: u32 = 0,
-    landed: u32 = 0,
+    deaths: u8 = 0,
+    hit_by: u8 = nobody,
     hit_marker: f32 = 0,
     hit_kill: bool = false,
     hurt_flash: f32 = 0,
@@ -921,10 +926,106 @@ pub const Game = struct {
     fn lookBot(g: *Game, i: usize) void {
         const b = g.bots.items[i];
         const eye = b.body.eye();
-        const to = g.player.center().sub(eye);
+        const at = g.foeAt(b.foe) orelse {
+            bot_clear[i] = false;
+
+            return;
+        };
+        const to = at.sub(eye);
         const dist = @max(to.length(), 0.01);
 
         bot_clear[i] = b.active and !b.remote and b.dead < 0 and dist < 70 and movement.raycast(pieces, eye, to.scale(1 / dist), dist - 0.5) == null;
+    }
+
+    fn foeAt(g: *const Game, foe: u8) ?Vec3 {
+        if (foe == you) return if (g.dead <= 0) g.player.center() else null;
+
+        if (foe >= g.bots.items.len) return null;
+
+        const o = g.bots.items[foe];
+
+        return if (o.alive() and !o.remote) o.body.center() else null;
+    }
+
+    fn pickFoe(g: *Game, i: usize) void {
+        const b = &g.bots.items[i];
+        const eye = b.body.eye();
+        var first: u8 = nobody;
+        var second: u8 = nobody;
+        var first_score: f32 = 1e9;
+        var second_score: f32 = 1e9;
+        var j: u8 = 0;
+
+        while (j <= you) : (j += 1) {
+            if (j == i or (j != you and j >= g.bots.items.len)) continue;
+
+            const at = g.foeAt(j) orelse continue;
+            const score = shared.net.foeScore(at.distance(eye), j == b.foe, j == b.attacker and b.hurt_t < 4, g.rand());
+
+            if (score < first_score) {
+                second = first;
+                second_score = first_score;
+                first = j;
+                first_score = score;
+            } else if (score < second_score) {
+                second = j;
+                second_score = score;
+            }
+        }
+
+        b.foe = first;
+
+        for ([_]u8{ first, second }) |c| {
+            const at = g.foeAt(c) orelse continue;
+            const to = at.sub(eye);
+            const d = @max(to.length(), 0.01);
+
+            if (d < 70 and movement.raycast(pieces, eye, to.scale(1 / d), d - 0.5) == null) {
+                b.foe = c;
+
+                return;
+            }
+        }
+    }
+
+    fn botHurtBot(g: *Game, vi: usize, amount: f32, from: usize) void {
+        const v = &g.bots.items[vi];
+
+        if (!v.alive()) return;
+
+        v.hp -= amount;
+        v.flash = 0.12;
+        v.seen = @max(v.seen, botReaction());
+        v.attacker = @intCast(from);
+        v.hurt_t = 0;
+
+        if (v.hp > 0) return;
+
+        v.dead = 0;
+        v.anim = 0;
+        v.deaths +|= 1;
+        g.bots.items[from].kills +|= 1;
+
+        if (g.match_phase == .live) killed(@intCast(from), @intCast(vi));
+    }
+
+    fn respawnBot(g: *Game, b: *Bot) void {
+        const at = g.spawnSpot();
+        const weapon = g.botWeapon();
+
+        b.body = movement.Player.spawn(at);
+        b.prev = at;
+        b.hp = b.max_hp;
+        b.dead = -1;
+        b.weapon = weapon;
+        b.mag = weapons.specs[weapon].mag;
+        b.reload = 0;
+        b.fire_cd = 1 + g.rand();
+        b.foe = nobody;
+        b.attacker = nobody;
+        b.seen = 0;
+        b.mark = at;
+        b.mark_t = 0;
     }
 
     fn walk(g: *Game, input: movement.Input) void {
@@ -1068,7 +1169,7 @@ pub const Game = struct {
         g.updateProjectiles(dt);
         g.updateBots(dt);
         g.updatePickups(dt);
-        g.updateWaves(dt);
+        g.updateMatch(dt);
     }
 
     fn updateScope(g: *Game, dt: f32, c: Controls) void {
@@ -1345,13 +1446,6 @@ pub const Game = struct {
     fn fireHitscan(g: *Game, v: View, spec: weapons.Spec, damage: f32) void {
         const spread = g.aimSpread();
         var pellet: u8 = 0;
-        var landed = false;
-
-        g.fired += 1;
-
-        defer {
-            if (landed) g.landed += 1;
-        }
 
         while (pellet < spec.pellets) : (pellet += 1) {
             const dir = g.spreadDir(v, spread);
@@ -1377,8 +1471,6 @@ pub const Game = struct {
 
             if (struck) |hit| {
                 const falloff: f32 = if (limit > spec.range * 0.5) 0.7 else 1;
-
-                landed = true;
                 g.damageBot(hit.index, g.headKill(hit.index, damage * falloff, hit.head), end, hit.head);
             } else if (wall_hit != null or jet_hit != null) {
                 if (world.breakGlass(end)) |at| {
@@ -1782,6 +1874,18 @@ pub const Game = struct {
     }
 
     fn botStrike(g: *Game, b: *Bot, spec: weapons.Spec, dist: f32) void {
+        if (b.foe != you) {
+            const at = g.foeAt(b.foe) orelse return;
+            const reach = at.sub(b.body.eye());
+            const facing = (Vec3{ .x = reach.x, .z = reach.z }).normalize();
+
+            if (dist > spec.range + 0.5 or math.flatDir(b.yaw).dot(facing) < 0.5) return;
+
+            g.botHurtBot(b.foe, spec.damage * 0.55 * botDamage(), bot_index(g, b));
+
+            return;
+        }
+
         const m = &g.melee_state;
         const to = g.player.center().sub(b.body.eye());
         const flat = (Vec3{ .x = to.x, .z = to.z }).normalize();
@@ -1826,7 +1930,8 @@ pub const Game = struct {
             m.shake = @max(m.shake, 0.3);
         }
 
-        g.hurt(spec.damage * 0.55 * botDamage(g.wave) * (if (guarded) @as(f32, 0.15) else 1), b.body.eye());
+        g.hit_by = @intCast(bot_index(g, b));
+        g.hurt(spec.damage * 0.55 * botDamage() * (if (guarded) @as(f32, 0.15) else 1), b.body.eye());
     }
 
     fn melee(g: *Game, v: View, spec: weapons.Spec) void {
@@ -1923,6 +2028,8 @@ pub const Game = struct {
         b.hp -= amount;
         b.flash = 0.12;
         b.seen = @max(b.seen, botReaction());
+        b.attacker = you;
+        b.hurt_t = 0;
         g.hit_marker = 0.15;
         g.hit_kill = false;
         g.popups.spawn(.{ .pos = at.add(.{ .y = 0.3 }), .value = @intFromFloat(@max(1, @round(amount))), .life = 0.8 });
@@ -1931,11 +2038,12 @@ pub const Game = struct {
 
         b.dead = 0;
         b.anim = 0;
+        b.deaths +|= 1;
         g.kills += 1;
-        g.score += if (head) 150 else 100;
         g.hit_kill = true;
         haptics.play(.kill, 1);
-        g.feed.spawn(.{ .kind = .bot_down, .value = if (head) 150 else 100, .life = 3 });
+
+        if (g.match_phase == .live) killed(you, @intCast(index));
 
         const ground = b.body.pos;
 
@@ -1983,17 +2091,18 @@ pub const Game = struct {
         g.banner = respawn_time;
         g.banner_kind = .erased;
 
-        if (g.wave > 0 and !g.racing) {
-            g.lives -|= 1;
+        if (g.match_phase == .live) {
+            g.deaths +|= 1;
 
-            if (g.lives == 0) {
-                g.over = true;
-                g.dead = 1e9;
-                g.banner = 0;
-                g.banner_kind = .none;
-                g.run_time = g.time - g.run_start;
+            if (g.hit_by < g.bots.items.len) {
+                g.bots.items[g.hit_by].kills +|= 1;
+                killed(g.hit_by, you);
+            } else {
+                killed(nobody, you);
             }
         }
+
+        g.hit_by = nobody;
 
         if (driving.passenger()) driving.exit(g);
     }
@@ -2626,17 +2735,14 @@ pub const Game = struct {
     }
 
     fn updateBots(g: *Game, dt: f32) void {
-        const wave_f: f32 = @floatFromInt(g.wave);
-        const target = g.player.center();
+        const player_at = g.player.center();
 
         shared.grid.prepare(pieces);
         jobs.each(g.bots.items.len, g, lookBot);
 
-        if (!online and !g.racing) {
-            shared.nav.prepare(pieces, bounds());
+        if (!online and !g.racing) shared.nav.prepare(pieces, bounds());
 
-            if (g.bots.countActive() > 0) chase.update(g.player.pos, nav_budget);
-        }
+        nav_frame +%= 1;
 
         for (&g.bots.items, 0..) |*b, bot_i| {
             if (!b.active) continue;
@@ -2651,7 +2757,9 @@ pub const Game = struct {
                 b.dead += dt;
                 b.input = .{ .yaw = b.yaw };
 
-                if (b.dead > 6) b.active = false;
+                if (g.match_phase != .waiting and b.dead > shared.net.bot_respawn_s) {
+                    if (g.match_phase == .live) g.respawnBot(b);
+                } else if (b.dead > 6) b.active = false;
 
                 continue;
             }
@@ -2659,10 +2767,10 @@ pub const Game = struct {
             if (bots_passive and !b.frozen) {
                 const ahead = math.flatDir(g.yaw);
                 const side = ahead.cross(math.up);
-                const spot = target.add(ahead.scale(12)).add(side.scale((@as(f32, @floatFromInt(bot_index(g, b))) - 2.5) * 2.5));
+                const spot = player_at.add(ahead.scale(12)).add(side.scale((@as(f32, @floatFromInt(bot_index(g, b))) - 2.5) * 2.5));
                 const to = spot.sub(b.body.pos);
                 const far = to.flatLength() > 0.8;
-                const face = target.sub(b.body.pos);
+                const face = player_at.sub(b.body.pos);
 
                 b.yaw = std.math.atan2(-face.x, -face.z);
                 b.input = .{ .yaw = b.yaw, .forward = if (far) 1 else 0 };
@@ -2692,11 +2800,29 @@ pub const Game = struct {
                 continue;
             }
 
+            if (g.match_phase == .results) {
+                b.input = .{ .yaw = b.yaw };
+
+                continue;
+            }
+
+            const had = b.foe;
+
+            b.pick_t -= dt;
+            b.hurt_t += dt;
+
+            if (b.pick_t <= 0 or (b.attacker != b.foe and b.hurt_t < 0.1 and g.foeAt(b.attacker) != null) or g.foeAt(b.foe) == null) {
+                if (b.hurt_t < 0.1 and g.foeAt(b.attacker) != null) b.foe = b.attacker else g.pickFoe(bot_i);
+
+                b.pick_t = shared.net.foe_pick_s + @as(f32, @floatFromInt(bot_i % 4)) * 0.1;
+            }
+
+            const target = g.foeAt(b.foe) orelse player_at;
             const eye = b.body.eye();
             const to = target.sub(eye);
             const dist = @max(to.length(), 0.01);
             const dir = to.scale(1 / dist);
-            const los = g.dead <= 0 and dist < 70 and bot_clear[bot_i];
+            const los = b.foe == had and g.foeAt(b.foe) != null and dist < 70 and bot_clear[bot_i];
 
             b.seen = if (los) b.seen + dt else @max(0, b.seen - dt * 0.5);
             b.retarget -= dt;
@@ -2708,7 +2834,9 @@ pub const Game = struct {
             }
 
             var input: movement.Input = .{};
-            const route = chase.toward(b.body.pos, 2);
+            const feet = target.sub(.{ .y = movement.height / 2 });
+            const field = if (b.foe != nobody and (!los or dist > 24)) chases.get(b.foe, feet, nav_frame) else null;
+            const route = if (field) |f| f.toward(b.body.pos, 2) else null;
 
             b.mark_t += dt;
 
@@ -2725,7 +2853,7 @@ pub const Game = struct {
                 input.jump = true;
             }
 
-            if (!los and (b.mark_t > 6 or (b.mark_t > 4 and chase.valid and !chase.reaches(b.body.pos)))) {
+            if (!los and (b.mark_t > 6 or (b.mark_t > 4 and field != null and field.?.valid and !field.?.reaches(b.body.pos)))) {
                 const spot = g.spawnSpot();
 
                 b.body = movement.Player.spawn(spot);
@@ -2820,12 +2948,15 @@ pub const Game = struct {
 
             const right = (Vec3{ .x = @cos(b.yaw), .z = -@sin(b.yaw) }).neg();
             const muzzle = eye.add(math.flatDir(b.yaw).scale(0.6)).add(right.scale(0.18)).add(.{ .y = -0.15 });
-            const spread = (0.5 + dist * 0.05 + g.player.vel.flatLength() * 0.07 - @min(wave_f * 0.012, 0.2)) * botSpread();
+            const foe_speed = if (b.foe == you) g.player.vel.flatLength() else if (b.foe < g.bots.items.len) g.bots.items[b.foe].body.vel.flatLength() else 0;
+            const spread = (0.5 + dist * 0.05 + foe_speed * 0.07) * botSpread();
 
             if (spec.fire == .rocket) {
+                if (b.foe != you) continue;
+
                 const aim = target.sub(muzzle).normalize();
 
-                g.projectiles.spawn(.{ .kind = .rocket, .pos = muzzle, .vel = aim.scale(spec.speed * rocket_exit), .life = rocket_life, .gravity = rocket_drop, .damage = spec.damage * 0.3 * botDamage(g.wave), .splash = spec.splash, .knockback = spec.knockback, .heading = aim, .owner = @intCast(bot_i) });
+                g.projectiles.spawn(.{ .kind = .rocket, .pos = muzzle, .vel = aim.scale(spec.speed * rocket_exit), .life = rocket_life, .gravity = rocket_drop, .damage = spec.damage * 0.3 * botDamage(), .splash = spec.splash, .knockback = spec.knockback, .heading = aim, .owner = @intCast(bot_i) });
                 g.backblast(muzzle.sub(aim.scale(1.1)), muzzle.add(aim.scale(0.3)), aim);
 
                 continue;
@@ -2846,7 +2977,10 @@ pub const Game = struct {
                 g.tracers.spawn(.{ .from = muzzle, .to = if (closest.distance(target) < 0.5) end else muzzle.add(shot_dir.scale(reach)), .life = 0.07 });
 
                 if (closest.distance(target) < 0.5 and along < reach) {
-                    g.hurt(spec.damage * 0.3 * botDamage(g.wave), muzzle);
+                    if (b.foe == you) {
+                        g.hit_by = @intCast(bot_i);
+                        g.hurt(spec.damage * 0.3 * botDamage(), muzzle);
+                    } else g.botHurtBot(b.foe, spec.damage * 0.3 * botDamage(), bot_i);
                 } else if (wall != null) {
                     g.impacts.spawn(.{ .pos = muzzle.add(shot_dir.scale(reach)), .life = 1.2, .seed = g.rand() });
                 }
@@ -2900,8 +3034,7 @@ pub const Game = struct {
         g.race = race_rules.State.init(config);
         g.race_bots.init(config);
         g.accumulator = 0;
-        g.wave_break = 1e9;
-        g.to_spawn = 0;
+        g.bots_off = true;
         g.bots = .{};
         const requested = config.player_car;
         const player_kind = if (requested < vehicle.count) requested else race_rules.carKind(0);
@@ -2946,7 +3079,7 @@ pub const Game = struct {
 
         if (index >= g.vehicles.len) return;
 
-        g.wave_break = 1e9;
+        g.bots_off = true;
 
         for (&g.vehicles) |*v| v.pos = v.pos.add(.{ .y = -50 });
 
@@ -2998,7 +3131,7 @@ pub const Game = struct {
         g.prev_pos = g.player.pos;
         g.yaw = std.math.atan2(d.x, d.z);
         g.pitch = std.math.atan2(d.y, @sqrt(d.x * d.x + d.z * d.z));
-        g.wave_break = 1e9;
+        g.bots_off = true;
     }
 
     pub fn garage(g: *Game, start: usize) void {
@@ -3006,7 +3139,7 @@ pub const Game = struct {
         const side = fwd.cross(math.up);
         const base = g.player.pos.add(fwd.scale(8));
 
-        g.wave_break = 1e9;
+        g.bots_off = true;
 
         for (&g.vehicles, 0..) |*v, i| {
             if (i < start or i >= start + 5) {
@@ -3046,7 +3179,7 @@ pub const Game = struct {
 
         g.arsenal.slots[0] = Held.fresh(w, .rare);
         g.arsenal.active = 0;
-        g.wave_break = 1e9;
+        g.bots_off = true;
         g.bots.spawn(.{
             .active = true,
             .body = movement.Player.spawn(.{ .x = at.x, .y = terrain.height(at.x, at.z) + 0.5, .z = at.z }),
@@ -3068,7 +3201,7 @@ pub const Game = struct {
         g.arsenal.slots[0] = Held.fresh(weapon, .rare);
         g.melee_auto = std.c.getenv("DF_SWORD_AUTO") != null;
         g.arsenal.active = 0;
-        g.wave_break = 1e9;
+        g.bots_off = true;
 
         var k: u32 = 0;
 
@@ -3092,7 +3225,7 @@ pub const Game = struct {
     pub fn showcase(g: *Game, angle: f32, dist: f32) void {
         const ahead = g.player.pos.add(math.flatDir(g.yaw + angle).scale(dist));
 
-        g.wave_break = 1e9;
+        g.bots_off = true;
         g.bots.spawn(.{
             .body = movement.Player.spawn(.{ .x = ahead.x, .y = terrain.height(ahead.x, ahead.z), .z = ahead.z }),
             .prev = ahead,
@@ -3119,7 +3252,7 @@ pub const Game = struct {
 
             at = p;
 
-            if (!chase.valid or chase.reaches(p) or attempt > 24) break;
+            break;
         }
 
         return at;
@@ -3128,7 +3261,7 @@ pub const Game = struct {
     fn spawnBot(g: *Game) void {
         const at = g.spawnSpot();
         const weapon = g.botWeapon();
-        const hp = (80 + @as(f32, @floatFromInt(g.wave)) * 8) * botToughness();
+        const hp = 100 * botToughness();
 
         g.bots.spawn(.{
             .body = movement.Player.spawn(at),
@@ -3173,74 +3306,51 @@ pub const Game = struct {
         }
     }
 
-    fn updateWaves(g: *Game, dt: f32) void {
-        if (online or g.over) return;
+    fn updateMatch(g: *Game, dt: f32) void {
+        if (online or g.racing or g.bots_off) return;
 
-        if (g.wave_break > 0) {
-            g.wave_break -= dt;
+        if (g.match_phase == .waiting) return g.startMatch();
 
-            if (g.wave_break <= 0) {
-                if (g.wave == 0) g.run_start = g.time;
+        g.match_left -= dt;
+        g.match_sync -= dt;
 
-                g.wave += 1;
-                g.to_spawn = 2 + g.wave * 2;
-                g.spawn_timer = 0;
-                g.banner = 2.2;
-                g.banner_kind = .wave_start;
+        if (g.match_phase == .live) {
+            if (g.bots.countActive() < shared.net.bot_fill) g.spawnBot();
+
+            if (g.match_left <= 0) {
+                g.match_phase = .results;
+                g.match_left = shared.net.results_s;
+                g.match_sync = 0;
             }
-
-            return;
+        } else if (g.match_left <= 0) {
+            return g.startMatch();
         }
 
-        const alive = g.bots.countActive();
+        if (g.match_sync > 0) return;
 
-        if (g.to_spawn > 0) {
-            g.spawn_timer -= dt;
+        g.match_sync = 0.5;
 
-            if (g.spawn_timer <= 0 and alive < max_alive) {
-                g.spawnBot();
-                g.to_spawn -= 1;
-                g.spawn_timer = 0.9;
-            }
-
-            return;
-        }
-
-        if (alive > 0) return;
-
-        const bonus = 250 * g.wave;
-
-        g.score += bonus;
-        g.feed.spawn(.{ .kind = .wave_clear, .value = bonus, .life = 3.5 });
-        g.banner = 3;
-        g.banner_kind = .wave_clear;
-        g.wave_break = 4;
+        if (on_match) |f| f(g, false);
     }
 
-    pub fn restartRun(g: *Game) void {
+    fn startMatch(g: *Game) void {
+        g.match_phase = .live;
+        g.match_left = @as(f32, @floatFromInt(shared.net.default_minutes)) * 60;
+        g.match_sync = 0.5;
+        g.kills = 0;
+        g.deaths = 0;
+        g.hit_by = nobody;
         g.bots = .{};
         g.pickups = .{};
         g.projectiles = .{};
-        g.wave = 0;
-        g.to_spawn = 0;
-        g.spawn_timer = 0;
-        g.wave_break = 2.5;
         g.banner = 0;
         g.banner_kind = .none;
-        g.score = 0;
-        g.kills = 0;
-        g.lives = run_lives;
-        g.over = false;
-        g.run_time = 0;
-        g.fired = 0;
-        g.landed = 0;
+
+        for (0..shared.net.bot_fill) |_| g.spawnBot();
+
         g.respawn();
-    }
 
-    pub fn accuracy(g: Game) u32 {
-        if (g.fired == 0) return 0;
-
-        return @intCast(g.landed * 100 / g.fired);
+        if (on_match) |f| f(g, true);
     }
 
     pub fn respawn(g: *Game) void {

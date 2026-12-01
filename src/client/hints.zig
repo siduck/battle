@@ -59,7 +59,7 @@ fn seen(set: Set) bool {
 }
 
 fn wanted(g: *const Game) ?Set {
-    if (bench.active or g.over) return null;
+    if (bench.active or g.match_phase == .results) return null;
 
     if (g.racing) {
         if (g.race.phase != .running or g.race.go_timer > 0) return null;

@@ -8,7 +8,7 @@ const Vec3 = @import("math.zig").Vec3;
 
 const max_side: usize = 200;
 const rows_per_call: usize = 2;
-const settle_cells: usize = 3;
+const settle_cells: usize = 4;
 const climb: f32 = movement.step_height + 0.05;
 const drop: f32 = 3.5;
 const unknown: u16 = 0xffff;
@@ -330,3 +330,55 @@ pub const Field = struct {
         return (Vec3{ .x = @floatFromInt(steps[k][0]), .z = @floatFromInt(steps[k][1]) }).normalize();
     }
 };
+
+pub fn Pool(comptime count: usize) type {
+    return struct {
+        slots: [count]Slot = @splat(.{}),
+        tick: u64 = 0,
+        left: usize = 0,
+        per_field: usize,
+        per_tick: usize,
+
+        const Slot = struct { key: u32 = 0xffffffff, seen: u64 = 0, stepped: u64 = 0, field: Field = .{} };
+        const Self = @This();
+
+        pub fn get(p: *Self, key: u32, goal: Vec3, tick: u64) ?*Field {
+            if (!ready()) return null;
+
+            const now = tick +% 1;
+            var pick: *Slot = &p.slots[0];
+
+            for (&p.slots) |*s| {
+                if (s.key == key) {
+                    pick = s;
+
+                    break;
+                }
+
+                if (s.seen < pick.seen) pick = s;
+            } else {
+                pick.key = key;
+                pick.field.valid = false;
+                pick.field.running = false;
+                pick.field.goal = null;
+            }
+
+            pick.seen = now;
+
+            if (p.tick != now) {
+                p.tick = now;
+                p.left = p.per_tick;
+            }
+
+            if (pick.stepped != now and p.left > 0) {
+                const share = @min(p.left, p.per_field);
+
+                pick.stepped = now;
+                pick.field.update(goal, share);
+                p.left -= share;
+            }
+
+            return &pick.field;
+        }
+    };
+}

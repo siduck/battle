@@ -621,6 +621,18 @@ pub const Snapshot = struct {
 pub const round_lengths = [_]u8{ 10, 15, 20 };
 pub const default_minutes: u8 = round_lengths[0];
 pub const results_s: f32 = 15;
+pub const bot_respawn_s: f32 = 4;
+pub const bot_fill: u8 = 6;
+pub const foe_pick_s: f32 = 0.6;
+
+pub fn foeScore(dist: f32, current: bool, revenge: bool, jitter: f32) f32 {
+    var score = dist + jitter * 6;
+
+    if (current) score -= 12;
+    if (revenge) score -= 30;
+
+    return score;
+}
 
 pub fn matchMinutes(asked: u8) u8 {
     if (asked < 13) return 10;

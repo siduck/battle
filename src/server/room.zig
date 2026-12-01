@@ -25,46 +25,14 @@ const human_timeout: f64 = 20;
 const room_idle: f64 = 45;
 const history = 64;
 const bot_reaction: f32 = 0.45;
-const nav_budget: usize = 2500;
-const chase_count = 8;
-
-const Chase = struct { room: u16 = 0, slot: usize = net.max_slots, seen: u64 = 0, stepped: u64 = 0, field: nav.Field = .{} };
-
-var chases: [chase_count]Chase = @splat(.{});
+var chases: nav.Pool(8) = .{ .per_field = 1500, .per_tick = 3000 };
 
 fn bounds() f32 {
     return terrain.play - 4;
 }
 
 fn chaseFor(r: *Room, slot: usize) ?*nav.Field {
-    if (!nav.ready()) return null;
-
-    var pick: *Chase = &chases[0];
-
-    for (&chases) |*ch| {
-        if (ch.room == r.code and ch.slot == slot) {
-            pick = ch;
-
-            break;
-        }
-
-        if (ch.seen < pick.seen) pick = ch;
-    } else {
-        pick.room = r.code;
-        pick.slot = slot;
-        pick.field.valid = false;
-        pick.field.running = false;
-        pick.field.goal = null;
-    }
-
-    pick.seen = r.tick +% 1;
-
-    if (pick.stepped != r.tick +% 1) {
-        pick.stepped = r.tick +% 1;
-        pick.field.update(r.ents[slot].pos, nav_budget);
-    }
-
-    return &pick.field;
+    return chases.get(@as(u32, r.code) << 8 | @as(u32, @intCast(slot)), r.ents[slot].pos, r.tick);
 }
 const event_ring = 64;
 const event_ticks = 12;
@@ -121,6 +89,8 @@ const Ent = struct {
     fire_cd: f32 = 1,
     seen: f32 = 0,
     stuck: f32 = 0,
+    foe: u8 = net.none,
+    pick_t: f32 = 0,
     mark: Vec3 = .{},
     mark_t: f32 = 0,
     detour_t: f32 = 0,
@@ -401,7 +371,7 @@ const Room = struct {
 
         e.hp = 0;
         e.alive = false;
-        e.dead_t = if (e.bot) 4 else net.respawn_s;
+        e.dead_t = if (e.bot) net.bot_respawn_s else net.respawn_s;
         e.deaths +|= 1;
         e.streak = 0;
 
@@ -666,22 +636,69 @@ const Room = struct {
         r.resetHistory(slot);
     }
 
+    fn foeOk(r: *Room, slot: usize, i: usize) bool {
+        if (i >= r.ents.len or i == slot) return false;
+
+        const o = r.ents[i];
+
+        return o.used and o.alive and o.spawned;
+    }
+
+    fn pickFoe(r: *Room, slot: usize) void {
+        const b = &r.ents[slot];
+        const eye = b.eye();
+        var first: ?usize = null;
+        var second: ?usize = null;
+        var first_score: f32 = 1e9;
+        var second_score: f32 = 1e9;
+
+        for (r.ents, 0..) |o, i| {
+            if (!r.foeOk(slot, i)) continue;
+
+            const score = net.foeScore(o.center().distance(eye), i == b.foe, i == b.attacker and b.since_hurt < 4, r.rand());
+
+            if (score < first_score) {
+                second = first;
+                second_score = first_score;
+                first = i;
+                first_score = score;
+            } else if (score < second_score) {
+                second = i;
+                second_score = score;
+            }
+        }
+
+        b.foe = net.none;
+
+        for ([_]?usize{ first, second }) |maybe| {
+            const i = maybe orelse continue;
+            const to = r.ents[i].center().sub(eye);
+            const d = @max(to.length(), 0.01);
+
+            if (d < 70 and movement.raycast(world.pieces, eye, to.scale(1 / d), d - 0.5) == null) {
+                b.foe = @intCast(i);
+
+                return;
+            }
+        }
+
+        if (first) |i| b.foe = @intCast(i);
+    }
+
     fn thinkBot(r: *Room, slot: usize, dt: f32) void {
         const b = &r.ents[slot];
         const eye = b.eye();
-        var target: ?usize = null;
-        var best: f32 = 70;
 
-        for (r.ents, 0..) |o, i| {
-            if (i == slot or !o.used or o.bot or !o.alive or !o.spawned) continue;
+        b.pick_t -= dt;
 
-            const d = o.center().distance(eye);
+        const revenge = b.attacker != b.foe and b.since_hurt < 0.1 and r.foeOk(slot, b.attacker);
 
-            if (d < best) {
-                best = d;
-                target = i;
-            }
+        if (b.pick_t <= 0 or revenge or !r.foeOk(slot, b.foe)) {
+            r.pickFoe(slot);
+            b.pick_t = net.foe_pick_s + @as(f32, @floatFromInt(slot % 4)) * 0.1;
         }
+
+        const target: ?usize = if (b.foe != net.none) b.foe else null;
 
         var los = false;
         var dir: Vec3 = .{ .z = 1 };
@@ -705,7 +722,7 @@ const Room = struct {
         }
 
         var input: movement.Input = .{};
-        const field = if (target) |t| chaseFor(r, t) else null;
+        const field = if (target != null and (!los or dist > 24)) chaseFor(r, target.?) else null;
         const route = if (field) |f| f.toward(b.pos, 2) else null;
 
         b.mark_t += dt;
@@ -977,7 +994,7 @@ fn botWeapon(r: *Room) u8 {
 var rooms: [1000]?*Room = @splat(null);
 var udp_fd: c_int = -1;
 var master_fd: c_int = -1;
-var fill_to: u8 = 6;
+var fill_to: u8 = net.bot_fill;
 var seed_rng: std.Random.DefaultPrng = undefined;
 
 fn joined(addr: Addr, r: *Room, slot: usize, nonce: u32) void {

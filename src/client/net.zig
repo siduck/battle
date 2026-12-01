@@ -165,6 +165,8 @@ var clock_left: f64 = 0;
 var clock_at: f64 = 0;
 var round_fresh = false;
 pub var board_open = false;
+pub var local = false;
+var local_board: net.Snapshot = .{};
 pub var board_rect: ?rl.Rectangle = null;
 
 fn now() f64 {
@@ -456,7 +458,80 @@ pub fn timeLeft() f64 {
     return @max(0, clock_left - (now() - clock_at));
 }
 
+pub fn localStart(you: u8, minutes: u8) void {
+    slot = you;
+    kill_count = 0;
+    my_deaths = 0;
+    board_open = false;
+    names = @splat(@splat(0));
+    is_bot = @splat(false);
+    names[you] = my_name;
+
+    if (names[you][0] == 0) names[you] = defaultName();
+
+    localClock(.live, @as(f64, @floatFromInt(minutes)) * 60, minutes);
+}
+
+pub fn localName(i: usize, name: []const u8) void {
+    names[i] = net.nameOf(name);
+    is_bot[i] = true;
+}
+
+pub fn localClock(at: net.Phase, left: f64, minutes: u8) void {
+    clock = .{ .phase = at, .minutes = minutes, .left_ds = @intFromFloat(@min(65535, @max(0, left * 10))) };
+    clock_left = left;
+    clock_at = now();
+    clock_known = true;
+}
+
+pub fn localBoard(board: net.Snapshot, deaths: u8) void {
+    local_board = board;
+    my_deaths = deaths;
+}
+
+pub fn localSync(g: *const Game, fresh: bool) void {
+    const you = game_mod.you;
+
+    if (fresh) {
+        local = true;
+        localStart(you, net.default_minutes);
+
+        for (0..g.bots.items.len) |i| {
+            if (i < you) localName(i, net.callsigns[i]);
+        }
+    }
+
+    var board: net.Snapshot = .{};
+
+    for (g.bots.items, 0..) |b, i| {
+        if (!b.active or i >= you) continue;
+
+        board.ents[board.count] = .{ .slot = @intCast(i), .kills = b.kills, .deaths = b.deaths };
+        board.count += 1;
+    }
+
+    board.ents[board.count] = .{ .slot = you, .kills = @intCast(@min(255, g.kills)), .deaths = g.deaths };
+    board.count += 1;
+    localBoard(board, g.deaths);
+    localClock(g.match_phase, g.match_left, net.default_minutes);
+}
+
+pub fn localKill(killer: u8, victim: u8) void {
+    feedKill(killer, victim);
+}
+
+pub fn localTick(dt: f32) void {
+    for (kills[0..kill_count]) |*k| k.life -= dt;
+
+    while (kill_count > 0 and kills[0].life <= 0) {
+        std.mem.copyForwards(Kill, kills[0 .. kill_count - 1], kills[1..kill_count]);
+        kill_count -= 1;
+    }
+}
+
 pub fn over() bool {
+    if (local and !active) return clock_known and (clock.phase == .results or (clock.phase == .live and timeLeft() <= 0));
+
     if (!active or status != .joined or !clock_known or lost) return false;
 
     return clock.phase == .results or (clock.phase == .live and timeLeft() <= 0);
@@ -1011,6 +1086,8 @@ fn findEnt(s: *const net.Snapshot, which: u8) ?net.Ent {
 }
 
 fn newest() ?*const net.Snapshot {
+    if (local and !active) return &local_board;
+
     if (snap_count == 0) return null;
 
     return &snaps[(snap_head + ring - 1) % ring];
@@ -1233,7 +1310,11 @@ fn applyOthers(g: *Game, dt: f32) void {
 }
 
 pub fn frame(g: *Game, dt: f32) void {
-    if (!active) return;
+    if (!active) {
+        if (local) localTick(dt);
+
+        return;
+    }
 
     in_match = true;
     pump();
@@ -1555,7 +1636,7 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool) void {
 
     if (std.c.getenv("DF_LOSTVIEW") != null) drawLost();
 
-    if (!active) return;
+    if (!active and !local) return;
 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
@@ -1571,10 +1652,12 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool) void {
     const blink = urgent and @mod(timeLeft(), 1) > 0.5;
     const time_text = clockText(buf[96..112], remaining);
     const time_cell: kit.Cell = .{ .text = time_text, .min = "00:00", .dot = if (urgent) (if (blink) kit.red else kit.line) else kit.muted, .color = if (urgent) kit.red else if (ending) kit.muted else kit.cream };
-    const cells = [_]kit.Cell{ time_cell, .{ .text = room }, .{ .text = ping, .dot = pingColor() }, .{ .text = score, .color = kit.muted } };
-    const total = kit.infoWidth(u, &cells);
+    const online_cells = [_]kit.Cell{ time_cell, .{ .text = room }, .{ .text = ping, .dot = pingColor() }, .{ .text = score, .color = kit.muted } };
+    const local_cells = [_]kit.Cell{ time_cell, .{ .text = score, .color = kit.muted } };
+    const cells: []const kit.Cell = if (active) &online_cells else &local_cells;
+    const total = kit.infoWidth(u, cells);
 
-    kit.infoBar(@round(w / 2 - total / 2), y, u, &cells);
+    kit.infoBar(@round(w / 2 - total / 2), y, u, cells);
 
     if (touch_ui) board_rect = touch.boardButton(w / 2 + total / 2, y + 17 * u, board_open);
 

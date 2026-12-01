@@ -73,7 +73,6 @@ pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool
     prompt(g, font, u, cx, cy, pad, &buf);
 
     if (!playing) pause(pad, .none);
-    if (!game_mod.online and !menu.showing) topBar(g, u, w, &buf);
 
     if (settings.show_fps) {
         const n = rl.GetFPS();
@@ -895,33 +894,6 @@ fn ammo(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
     rl.DrawCircleV(v2(right - nw - 9 * u, base - 74 * u + nsize * 0.55), 3.5 * u, rc);
 }
 
-fn topBar(g: Game, u: f32, w: f32, buf: []u8) void {
-    const left = g.to_spawn + @as(u32, @intCast(g.bots.countActive()));
-    const y = @round(22 * u);
-
-    if (g.wave == 0) {
-        const cells = [_]kit.Cell{.{ .text = "GET READY" }};
-
-        kit.infoBar(@round(w / 2 - kit.infoWidth(u, &cells) / 2), y, u, &cells);
-
-        return;
-    }
-
-    const cells = [_]kit.Cell{
-        .{ .text = print(buf[0..32], "WAVE {d}", .{g.wave}) },
-        .{ .text = print(buf[32..64], "{d} LEFT", .{left}) },
-        .{ .text = switch (g.lives) {
-            0 => "0 LIVES",
-            1 => "1 LIFE",
-            2 => "2 LIVES",
-            else => "3 LIVES",
-        }, .color = if (g.lives <= 1) kit.red else kit.cream },
-        .{ .text = print(buf[64..96], "{d} PTS", .{g.score}), .color = kit.muted },
-    };
-
-    kit.infoBar(@round(w / 2 - kit.infoWidth(u, &cells) / 2), y, u, &cells);
-}
-
 fn lowAmmo(held: game_mod.Held) bool {
     const full = held.spec().mag;
 
@@ -976,8 +948,6 @@ fn feed(g: Game, font: rl.Font, u: f32, w: f32, top: f32, buf: []u8) void {
         if (!f.active or f.kind == .eliminated) continue;
 
         const line = switch (f.kind) {
-            .bot_down => print(buf, "Enemy down  +{d}", .{f.value}),
-            .wave_clear => print(buf, "Wave cleared  +{d}", .{f.value}),
             .ammo => print(buf, "Ammo restocked", .{}),
             .health => print(buf, "Healed  +{d}", .{f.value}),
             .weapon => print(buf, "{s} {s}", .{ weapons.rarity_names[@backingInt(f.rarity)], weapons.specs[f.weapon].name }),
@@ -986,7 +956,7 @@ fn feed(g: Game, font: rl.Font, u: f32, w: f32, top: f32, buf: []u8) void {
         const size = 16 * u;
         const color = switch (f.kind) {
             .weapon => ui.rarity[@backingInt(f.rarity)],
-            .bot_down, .wave_clear, .eliminated => ui.accent,
+            .eliminated => ui.accent,
             .ammo, .health => ui.green,
         };
         const tw = ui.width(font, line, size);
@@ -1038,18 +1008,11 @@ fn banner(g: Game, font: rl.Font, u: f32, cx: f32, h: f32, buf: []u8) void {
 
     const line = switch (g.banner_kind) {
         .none => return,
-        .wave_start => print(buf, "WAVE {d}", .{g.wave}),
-        .wave_clear => print(buf, "WAVE {d} CLEARED", .{g.wave}),
         .erased => print(buf, "DOWN  BACK IN {d:.1}", .{@max(0, g.dead)}),
     };
-    const sub: [:0]const u8 = switch (g.banner_kind) {
-        .wave_start => "INCOMING",
-        .wave_clear => "WELL DONE",
-        else => "",
-    };
+    const sub: [:0]const u8 = "";
     const color = switch (g.banner_kind) {
         .erased => ui.red,
-        .wave_clear => ui.green,
         else => ui.accent,
     };
     const alpha = @min(1, g.banner * 2);

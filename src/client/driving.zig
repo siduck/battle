@@ -1214,7 +1214,7 @@ pub fn start(g: *Game, index: usize) void {
     g.prev_pos = g.player.pos;
     g.yaw = v.yaw;
     g.pitch = -0.12;
-    g.wave_break = 1e9;
+    g.bots_off = true;
 
     if (vtest and std.c.getenv("DF_VYAW") != null) {
         const v2 = &g.vehicles[index];

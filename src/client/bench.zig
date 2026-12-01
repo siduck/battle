@@ -392,8 +392,7 @@ pub fn drive(g: *Game) Controls {
     }
 
     if (crowded()) {
-        g.wave_break = 1e9;
-        g.to_spawn = 0;
+        g.bots_off = true;
         g.fill(crowd);
     }
 

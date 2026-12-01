@@ -111,8 +111,7 @@ pub fn drive(g: *Game, c: *Controls) void {
     if (!active) return;
 
     @import("gfx.zig").clock = @as(f32, @floatFromInt(frame)) * step;
-    g.wave_break = 1e9;
-    g.to_spawn = 0;
+    g.bots_off = true;
     g.hp = game_mod.max_hp;
 
     if (frame == warm) base_yaw = g.yaw;
