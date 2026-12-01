@@ -78,7 +78,7 @@ const atlas_h = 512;
 const icon_cap = 320;
 const art_slots = 128;
 
-pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down };
+pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down, close };
 
 pub var body: rl.Font = undefined;
 pub var bold: rl.Font = undefined;
@@ -447,7 +447,7 @@ pub fn screenView() View {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const mobile = handheld();
-    const u = if (mobile) @min(h / 780, w / 1380) else @min(h / 900, w / 1440);
+    const u = if (mobile) @min(h / 780, w / 1380) else @min(h / 750, w / 1200);
     const unit = @max(2, @round(4 * u));
     const margin = unit * 8;
     const safe = unit * 2;
@@ -953,12 +953,62 @@ pub const Lines = struct {
     sub: f32,
 };
 
-pub fn lines(cy: f32, title_size: f32, sub_size: f32, gap: f32) Lines {
-    const a = capHeight(heavy, title_size);
-    const b = capHeight(body, sub_size);
-    const top = cy - (a + gap + b) / 2;
+pub const Type = enum { title, section, label, body, caption };
+
+pub fn typeSize(v: View, t: Type) f32 {
+    return v.fs(switch (t) {
+        .title => 40,
+        .section => 28,
+        .label => 22,
+        .body => 22,
+        .caption => 18,
+    });
+}
+
+pub fn typeFont(t: Type) rl.Font {
+    return switch (t) {
+        .title, .section, .label => heavy,
+        .body, .caption => body,
+    };
+}
+
+pub fn typeCap(v: View, t: Type) f32 {
+    return capHeight(typeFont(t), typeSize(v, t));
+}
+
+pub fn typeLead(v: View, t: Type) f32 {
+    const ratio: f32 = if (typeFont(t).texture.id == heavy.texture.id) 1.3 else 1.5;
+
+    return @round(typeSize(v, t) * ratio);
+}
+
+pub fn gapBelow(v: View, upper_size: f32) f32 {
+    return @round(upper_size * 0.25 + v.fs(10));
+}
+
+pub fn pairGap(v: View) f32 {
+    return gapBelow(v, typeSize(v, .label));
+}
+
+pub fn displayGap(v: View) f32 {
+    return gapBelow(v, typeSize(v, .title));
+}
+
+pub fn linePitch(size: f32) f32 {
+    return @round(size * 1.5);
+}
+
+pub fn pair(cy: f32, upper: rl.Font, upper_size: f32, lower: rl.Font, lower_size: f32) Lines {
+    const a = capHeight(upper, upper_size);
+    const b = capHeight(lower, lower_size);
+    const gap = gapBelow(view(), upper_size);
+    const top = @round(cy - (a + gap + b) / 2);
 
     return .{ .title = top + a / 2, .sub = top + a + gap + b / 2 };
+}
+
+pub fn lines(cy: f32, title_size: f32, sub_size: f32) Lines {
+    return pair(cy, heavy, title_size, body, sub_size);
 }
 
 pub fn center(font: rl.Font, str: [:0]const u8, cx: f32, cy: f32, size: f32, color: rl.Color) void {
@@ -1078,7 +1128,7 @@ pub fn action(key: u32, r: rl.Rectangle, tone: Tone, focused: bool, e: Reveal, w
         write(heavy, title, tx, mid, ts, fade(tone.ink, e.a));
     } else {
         const ss = fit(body, sub, @max(@round(title_size * 0.42), v.fs(21)), room);
-        const at = lines(mid, ts, ss, v.sp(8));
+        const at = lines(mid, ts, ss);
 
         write(heavy, title, tx, at.title, ts, fade(tone.ink, e.a));
         write(body, sub, tx, at.sub, ss, fade(tone.ink, 0.86 * e.a));
@@ -1206,15 +1256,17 @@ pub fn spinner(cx: f32, cy: f32, r: f32, track: rl.Color, fill: rl.Color) void {
 }
 
 pub fn headerHeight(v: View) f32 {
-    return v.up(v.tap(64));
+    const title = titleSize(v);
+
+    return @max(@round(v.fs(38)), capHeight(heavy, title) + gapBelow(v, title) + capHeight(body, subSize(v)));
 }
 
 pub fn titleSize(v: View) f32 {
-    return v.fs(48);
+    return typeSize(v, .title);
 }
 
 pub fn subSize(v: View) f32 {
-    return v.fs(22);
+    return typeSize(v, .body);
 }
 
 pub fn backButton(v: View, e: Reveal) Hit {
@@ -1230,10 +1282,10 @@ pub fn headerTitle(v: View, x: f32, title: [:0]const u8, sub: [:0]const u8, e: R
     if (sub.len == 0) {
         writeInk(heavy, title, x, mid, titleSize(v), fade(cream, e.a));
     } else {
-        const at = lines(mid, titleSize(v), subSize(v), v.sp(12));
+        const at = lines(mid, titleSize(v), subSize(v));
 
         writeInk(heavy, title, x, at.title, titleSize(v), fade(cream, e.a));
-        writeInk(body, sub, x, at.sub, subSize(v), fade(cream, 0.72 * e.a));
+        writeInk(body, sub, x, at.sub, subSize(v), fade(rgba(168, 164, 160, 255), e.a));
     }
 }
 

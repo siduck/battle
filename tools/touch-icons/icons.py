@@ -1,5 +1,5 @@
 from sdf import arc, arc_end, bez, box, chevron, circle, line, mirrored, poly, rotated, rounded, scaled, seg, shifted, sub, ucap, union
-NAMES = ['fire', 'aim', 'jump', 'brake', 'boost', 'reload', 'swap', 'grenade', 'enter', 'exit', 'pickup', 'missile', 'pause', 'board', 'sprint', 'gas', 'pedal', 'horn', 'camera', 'flip', 'seat', 'hit_left', 'hit_right', 'kick', 'grab', 'block', 'target', 'knife']
+NAMES = ['fire', 'aim', 'jump', 'brake', 'boost', 'reload', 'swap', 'grenade', 'enter', 'exit', 'pickup', 'missile', 'pause', 'board', 'sprint', 'gas', 'pedal', 'horn', 'camera', 'flip', 'seat', 'hit_left', 'hit_right', 'kick', 'grab', 'block', 'target', 'knife', 'handbrake']
 
 def ogive(x0, x1, base, tip, bulge=0.0):
     cx = (x0 + x1) / 2
@@ -129,6 +129,10 @@ def L_gas():
 
 def L_pedal():
     return dict(f=box(2.4, 5.8, 21.6, 18.2, 3.2), s=union(seg((6.6, 10.0), (17.4, 10.0)), seg((6.6, 14.0), (17.4, 14.0))))
+
+def L_handbrake():
+    grip = poly(rounded([(13.4, 3.6), (18.6, 7.8), (16.8, 10.0), (11.6, 5.8)], 0.9))
+    return dict(m=seg((7.6, 16.6), (14.6, 7.6)), o=circle(7.6, 16.6, 2.3), f=grip, s=seg((3.6, 21.0), (20.4, 21.0)))
 
 def L_horn():
     tube = box(2.4, 10.2, 7.6, 13.8, 1.0)

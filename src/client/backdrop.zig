@@ -3,7 +3,6 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const models = @import("models.zig");
-const propart = @import("propart.zig");
 const assets = @import("assets.zig");
 const pack = @import("pack.zig");
 const theme = @import("theme.zig");
@@ -11,7 +10,9 @@ const mesh = @import("mesh.zig");
 const game = @import("main.zig");
 const menustage = @import("menustage.zig");
 const plate = @import("plate.zig");
-const homeview = @import("homeview.zig");
+const kit = @import("kit.zig");
+const soldier = @import("soldier.zig");
+const mips = @import("mips.zig");
 
 const Map = shared.terrain.Map;
 const Vec3 = shared.math.Vec3;
@@ -19,26 +20,22 @@ const Vec3 = shared.math.Vec3;
 const map: Map = .coast;
 const focus: Vec3 = .{ .x = -4, .y = 4, .z = -8 };
 
-const Stage = enum { idle, world, scenery, renderer, props, ready };
+const Stage = enum { idle, renderer, ground, operator, warm, ready };
 
 var stage: Stage = .idle;
-var thread: ?std.Thread = null;
-var built = std.atomic.Value(bool).init(false);
-var set: models.Scenery = undefined;
+var sky: ?rl.Mesh = null;
 var renderer: gfx.Renderer = undefined;
 var pristine: gfx.Renderer = undefined;
-var props: propart.Props = .{};
 var previous: Map = .facility;
 var facet: f32 = 0;
 var clock: f32 = 0;
-var wait: f32 = 0;
 var shown: f32 = 0;
+var held_at: f64 = 0;
+var ground_path: [1024]u8 = undefined;
+var ground_image: rl.Image = std.mem.zeroes(rl.Image);
+var ground_job: ?std.Thread = null;
+var ground_done = std.atomic.Value(bool).init(false);
 pub var reuse: ?gfx.Renderer = null;
-
-fn worker() void {
-    shared.world.build(std.heap.page_allocator);
-    built.store(true, .release);
-}
 
 pub fn name() [:0]const u8 {
     return if (shared.maps.get(map)) |d| d.name else "";
@@ -51,50 +48,104 @@ pub fn begin() void {
     facet = shared.terrain.facet;
     shared.terrain.current = map;
     shared.terrain.configure();
-    built.store(false, .release);
-    thread = std.Thread.spawn(.{}, worker, .{}) catch null;
-
-    if (thread == null) worker();
-
-    stage = .world;
-    wait = 0.25;
+    stage = .renderer;
     shown = 0;
+
+    if (reuse == null) decodeGround();
+}
+
+fn decodeGround() void {
+    var dir: [1024]u8 = undefined;
+    const path = gfx.Renderer.groundPath(&ground_path, assets.dir(&dir, "textures"));
+
+    if (path.len == 0 or !assets.exists(path)) return;
+
+    ground_done.store(false, .release);
+    ground_job = std.Thread.spawn(.{}, groundWorker, .{path}) catch null;
+}
+
+fn groundWorker(path: [:0]const u8) void {
+    ground_image = rl.LoadImage(path.ptr);
+    ground_done.store(true, .release);
+}
+
+pub fn ready() bool {
+    return stage == .ready or stage == .idle;
+}
+
+pub fn hold() void {
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+    const v = theme.view();
+    const spin = v.sp(24);
+
+    rl.BeginDrawing();
+    rl.ClearBackground(menustage.backdrop);
+
+    if (stage == .warm) warm();
+
+    plate.draw(menustage.scene(w, h), 1);
+    theme.spinner(v.right - spin, v.bottom - spin, spin, kit.line, kit.cream);
+    rl.EndDrawing();
+    held_at = rl.GetTime();
+}
+
+fn warm() void {
+    const was = .{ menustage.visible, menustage.scenic };
+
+    menustage.visible = true;
+    menustage.scenic = true;
+    menustage.draw(&renderer, clock, 0);
+    menustage.visible = was[0];
+    menustage.scenic = was[1];
+}
+
+fn pace() void {
+    if (rl.GetTime() - held_at > 1.0 / 60.0) hold();
 }
 
 pub fn step() void {
-    if (stage != .idle) menustage.preload();
-
-    if (wait > 0) return;
-
     switch (stage) {
         .idle, .ready => {},
-        .world => {
-            if (!built.load(.acquire)) return;
-
-            join();
-            stage = .scenery;
-        },
-        .scenery => {
-            set = models.buildScenery();
-            models.buildGroundMap();
-            stage = .renderer;
-        },
         .renderer => {
-            var sky: [1024]u8 = undefined;
-            var ground: [1024]u8 = undefined;
+            var sky_path: [1024]u8 = undefined;
+
+            menustage.prefetch();
+            assets.tick = &pace;
+
+            if (sky == null) sky = models.buildSky();
 
             if (reuse) |r| {
                 renderer = r;
-                renderer.sky_mesh = set.sky;
+                renderer.sky_mesh = sky.?;
             } else {
-                renderer = gfx.Renderer.init(assets.file(&sky, "sky/sky.hdr"), set.sky);
+                renderer = gfx.Renderer.init(assets.file(&sky_path, "sky/sky.hdr"), sky.?);
+            }
+
+            assets.tick = null;
+            stage = .ground;
+        },
+        .ground => {
+            if (ground_job) |t| {
+                if (!ground_done.load(.acquire)) return;
+
+                t.join();
+                ground_job = null;
+
+                if (ground_image.data != null) renderer.useGround(mips.upload(ground_image));
+
+                rl.UnloadImage(ground_image);
+                ground_image = std.mem.zeroes(rl.Image);
+            } else if (reuse == null) {
+                var ground: [1024]u8 = undefined;
+
                 renderer.loadGround(assets.dir(&ground, "textures"));
             }
 
             pristine = renderer;
-            renderer.setGroundMap(models.ground_map, models.ground_extent);
+            renderer.setGroundMap(null, 0);
 
-            if (shared.maps.current()) |d| renderer.applyPalette(d.palette);
+            if (shared.maps.get(map)) |d| renderer.applyPalette(d.palette);
 
             renderer.shadows_on = false;
             renderer.post = false;
@@ -104,23 +155,23 @@ pub fn step() void {
                 renderer.endShadow();
             }
 
-            stage = .props;
+            stage = .operator;
         },
-        .props => {
-            var dir: [1024]u8 = undefined;
+        .operator => {
+            if (!soldier.animsReady()) return;
 
-            props.load(std.heap.page_allocator, assets.dir(&dir, "props"));
+            assets.tick = &pace;
+            menustage.load(&renderer);
+            assets.tick = null;
             pack.release();
             mesh.releaseScratch();
-            stage = .ready;
+            stage = .warm;
         },
+        .warm => stage = .ready,
     }
-
-    wait = 0.02;
 }
 
 pub fn draw(dt: f32) void {
-    wait -= dt;
     rl.ClearBackground(if (menustage.visible) menustage.studio_color else menustage.backdrop);
 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
@@ -128,7 +179,7 @@ pub fn draw(dt: f32) void {
 
     if (menustage.scenic) plate.draw(menustage.scene(w, h), 1);
 
-    if (@backingInt(stage) < @backingInt(Stage.props)) return;
+    if (stage != .ready) return;
 
     clock += @min(dt, 0.05);
     shown += @min(dt, 0.05);
@@ -163,33 +214,18 @@ pub fn close(dt: f32) void {
     step();
 }
 
-fn join() void {
-    if (thread) |t| t.join();
-
-    thread = null;
-}
-
 pub fn finish() ?gfx.Renderer {
-    plate.unload();
-
     if (stage == .idle) return null;
 
-    const reached = @backingInt(stage);
-    const gpa = std.heap.page_allocator;
-    var out: ?gfx.Renderer = null;
-
-    join();
-
-    if (reached >= @backingInt(Stage.ready)) props.unload(gpa);
-
-    if (reached >= @backingInt(Stage.props)) {
-        out = pristine;
+    if (ground_job) |t| {
+        t.join();
+        ground_job = null;
+        rl.UnloadImage(ground_image);
+        ground_image = std.mem.zeroes(rl.Image);
     }
 
-    if (reached >= @backingInt(Stage.renderer)) models.dropScenery(set);
+    const out: ?gfx.Renderer = if (@backingInt(stage) > @backingInt(Stage.ground)) pristine else null;
 
-    mesh.releaseScratch();
-    shared.world.reset(gpa);
     shared.terrain.current = previous;
     shared.terrain.facet = facet;
     stage = .idle;

@@ -1269,27 +1269,54 @@ pub const Renderer = struct {
 
     pub fn init(sky_path: [:0]const u8, sky_mesh: rl.Mesh) Renderer {
         const lit = fastShader(lit_vs, lit_fs);
+
+        assets.pace();
+
         const lit_open = fastShader(lit_vs, lit_fs_open);
+
+        assets.pace();
+
         var lit_inst = fastShader(lit_inst_vs, lit_fs_plain);
+
+        assets.pace();
+
         const depth = shader(depth_vs, depth_fs);
+
+        assets.pace();
+
         var depth_inst = shader(depth_inst_vs, depth_fs);
+
+        assets.pace();
 
         lit_inst.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst, "instanceTransform");
 
         const lit_solid = fastShader(lit_vs, lit_fs_opaque);
+
+        assets.pace();
+
         var solid_material = rl.LoadMaterialDefault();
 
         solid_material.shader = lit_solid;
         depth_inst.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(depth_inst, "instanceTransform");
 
         const sky = shader(sky_vs, sky_fs);
+
+        assets.pace();
+
         var lit_material = rl.LoadMaterialDefault();
         var sky_material = rl.LoadMaterialDefault();
         var image = rl.LoadImage(sky_path.ptr);
+
+        assets.pace();
+
         const sun = findSun(image);
         const env_boost: f32 = if (assets.mobile) lowRange(&image) else 1;
 
+        assets.pace();
+
         if (assets.mobile) rl.ImageMipmaps(&image);
+
+        assets.pace();
 
         var env = rl.LoadTextureFromImage(image);
 
@@ -1793,8 +1820,15 @@ pub const Renderer = struct {
     pub fn loadGround(r: *Renderer, dir: []const u8) void {
         var buf: [512]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&buf, "{s}/ground.png", .{dir}, 0) catch return;
-        const t = mips.load(path.ptr);
 
+        r.useGround(mips.load(path.ptr));
+    }
+
+    pub fn groundPath(buf: []u8, dir: []const u8) [:0]const u8 {
+        return std.fmt.bufPrintSentinel(buf, "{s}/ground.png", .{dir}, 0) catch "";
+    }
+
+    pub fn useGround(r: *Renderer, t: rl.Texture2D) void {
         if (t.id == 0) return;
 
         rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);

@@ -6,6 +6,7 @@ const settings = @import("settings.zig");
 const theme = @import("theme.zig");
 const touch = @import("touch.zig");
 const ui = @import("ui.zig");
+const kit = @import("kit.zig");
 
 const Tab = enum { foot, bike, car };
 
@@ -19,8 +20,8 @@ const snap_mm: f32 = 1.5;
 fn placeOf(t: Tab) touch.Place {
     return switch (t) {
         .foot => .foot,
-        .bike => if (settings.touch_auto_gas) .autobike else .racebike,
-        .car => if (settings.touch_auto_gas) .autoracecar else .racecar,
+        .bike => .autobike,
+        .car => .autoracecar,
     };
 }
 
@@ -69,12 +70,20 @@ pub fn load() void {
 
     const text: [*:0]const u8 = @ptrCast(data);
     var lines = std.mem.splitScalar(u8, std.mem.sliceTo(text, 0), '\n');
+    var marked = false;
+    var footed = false;
 
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \r\t");
+
+        if (std.mem.eql(u8, line, foot_mark)) marked = true;
+
         const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
         const dot = std.mem.indexOfScalar(u8, line[0..eq], '.') orelse continue;
         const place = std.meta.stringToEnum(touch.Place, line[0..dot]) orelse continue;
+
+        if (place == .foot) footed = true;
+
         const slot = slotOf(line[dot + 1 .. eq]) orelse continue;
         var parts = std.mem.splitScalar(u8, line[eq + 1 ..], ',');
         var v: [4]f32 = .{ 0, 0, 1, 1 };
@@ -89,13 +98,22 @@ pub fn load() void {
         };
     }
 
+    touch.legacy_foot = footed and !marked;
     touch.relayout();
 }
+
+const foot_mark = "foot=poxel";
 
 fn save() void {
     const file = path() orelse return;
     var buf: [8192]u8 = undefined;
     var len: usize = 0;
+
+    if (!touch.legacy_foot) {
+        const mark = std.fmt.bufPrint(&buf, "{s}\n", .{foot_mark}) catch return;
+
+        len = mark.len;
+    }
 
     for (std.enums.values(touch.Place)) |place| {
         for (touch.tweaks[@intFromEnum(place)], 0..) |t, i| {
@@ -130,17 +148,24 @@ const Ui = struct {
 
 const key_names = [_][:0]const u8{ "Size -", "Size +", "Fade -", "Fade +", "Default", "Close" };
 
+const Look = enum { normal, on, primary };
+
 fn panel(w: f32, mm: f32) Ui {
-    const bh = 8 * mm;
-    const bw = 18 * mm;
+    const v = theme.view();
+    const bh = kit.control(v, .sm);
+    const bw = @max(v.sp(144), 18 * mm);
+    const kw = @max(v.sp(112), 12 * mm);
+    const between = kit.tight(v);
+    const edge = kit.group(v);
+    const top = @max(edge, v.top - v.sp(16));
     var out: Ui = undefined;
 
-    for (&out.tabs, 0..) |*r, i| r.* = .{ .x = w / 2 - 1.5 * bw - 2 * mm + @as(f32, @floatFromInt(i)) * (bw + 2 * mm), .y = 3 * mm, .width = bw, .height = bh };
+    for (&out.tabs, 0..) |*r, i| r.* = .{ .x = @round(w / 2 - 1.5 * bw - between + @as(f32, @floatFromInt(i)) * (bw + between)), .y = top, .width = bw, .height = bh };
 
-    out.reset = .{ .x = w - 2 * bw - 6 * mm, .y = 3 * mm, .width = bw, .height = bh };
-    out.done = .{ .x = w - bw - 3 * mm, .y = 3 * mm, .width = bw, .height = bh };
+    out.reset = .{ .x = w - edge - 2 * bw - between, .y = top, .width = bw, .height = bh };
+    out.done = .{ .x = w - edge - bw, .y = top, .width = bw, .height = bh };
 
-    for (&out.keys, 0..) |*r, i| r.* = .{ .x = w / 2 - 3 * (14 * mm) + @as(f32, @floatFromInt(i)) * (14 * mm), .y = 13 * mm, .width = 12 * mm, .height = bh };
+    for (&out.keys, 0..) |*r, i| r.* = .{ .x = @round(w / 2 - 3 * kw - 2.5 * between + @as(f32, @floatFromInt(i)) * (kw + between)), .y = top + bh + between, .width = kw, .height = bh };
 
     return out;
 }
@@ -149,13 +174,26 @@ fn hit(r: rl.Rectangle, p: rl.Vector2) bool {
     return rl.CheckCollisionPointRec(p, r);
 }
 
-fn chip(r: rl.Rectangle, label: [:0]const u8, on: bool, mm: f32) void {
-    theme.round(r, 2 * mm, if (on) theme.sun else theme.fade(theme.night, 0.85));
-    theme.center(theme.heavy, label, r.x + r.width / 2, r.y + r.height / 2, theme.fit(theme.heavy, label, 3.2 * mm, r.width - 2 * mm), if (on) theme.night else theme.cream);
+fn chip(r: rl.Rectangle, label: [:0]const u8, look: Look) void {
+    const v = theme.view();
+    const face = switch (look) {
+        .normal => kit.raised,
+        .on => kit.line,
+        .primary => kit.red,
+    };
+
+    kit.rounded(r, kit.radius(v), face, 1);
+    kit.writeCenter(.label, label, r.x + r.width / 2, r.y + r.height / 2, r.width - kit.group(v) * 2, if (look == .normal) kit.muted else kit.cream, 1);
+}
+
+fn footY(h: f32) f32 {
+    const v = theme.view();
+
+    return @round(h - kit.pad(v) - kit.cap(v, .body) / 2);
 }
 
 fn circleOf(l: touch.Layout, slot: usize) ?touch.Circle {
-    if (slot == std.enums.values(touch.Button).len) return .{ .x = l.stick.x, .y = l.stick.y, .r = touch.stickBase(l) };
+    if (slot == std.enums.values(touch.Button).len) return if (l.stick_on) .{ .x = l.stick.x, .y = l.stick.y, .r = touch.stickBase(l) } else null;
 
     return l.buttons[slot];
 }
@@ -210,6 +248,11 @@ pub fn run() void {
             if (hit(bar.reset, p.at)) {
                 list.* = @splat(.{});
                 selected = null;
+
+                if (place == .foot) {
+                    touch.legacy_foot = false;
+                    touch.relayout();
+                }
             } else if (selected != null and hit(bar.keys[0], p.at)) {
                 list[selected.?].size = @max(size_min, list[selected.?].size - 0.1);
             } else if (selected != null and hit(bar.keys[1], p.at)) {
@@ -339,19 +382,19 @@ pub fn run() void {
             var note_buf: [64]u8 = undefined;
             const note = std.fmt.bufPrintSentinel(&note_buf, "{s}  size {d:.0}%  opacity {d:.0}%", .{ slotName(slot), t.size * 100, t.alpha * 100 }, 0) catch "";
 
-            theme.center(theme.body, note, w / 2, h - 9 * mm, 3.2 * mm, theme.cream);
+            kit.writeCenter(.label, note, w / 2, footY(h) - kit.lead(theme.view(), .body), w, kit.cream, 1);
 
-            for (bar.keys, 0..) |r, i| chip(r, key_names[i], false, mm);
+            for (bar.keys, 0..) |r, i| chip(r, key_names[i], .normal);
         }
 
-        for (bar.tabs, 0..) |r, i| chip(r, tab_names[i], @intFromEnum(tab) == i, mm);
+        for (bar.tabs, 0..) |r, i| chip(r, tab_names[i], if (@intFromEnum(tab) == i) .on else .normal);
 
-        chip(bar.reset, "Reset", false, mm);
-        chip(bar.done, "Done", true, mm);
+        chip(bar.reset, "Reset", .normal);
+        chip(bar.done, "Done", .primary);
 
         const hint: [:0]const u8 = if (clash) "Red rings overlap: move them apart" else if (selected == null) "Tap a control to move it, resize it or fade it" else "Drag to move. It snaps to lines of other controls";
 
-        theme.center(theme.body, hint, w / 2, h - 4 * mm, 3 * mm, if (clash) ui.rgba(240, 120, 110, 255) else theme.fade(theme.cream, 0.8));
+        kit.writeCenter(.body, hint, w / 2, footY(h), w, if (clash) ui.rgba(240, 120, 110, 255) else kit.muted, 1);
         rl.EndDrawing();
     }
 }

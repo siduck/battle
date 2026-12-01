@@ -93,7 +93,7 @@ pub const racing_handling: Handling = .{
     .offroad_drag = 12,
     .corner_scrub = 6,
     .slide_scrub = 0.35,
-    .handbrake_decel = 3,
+    .handbrake_decel = 1.2,
     .drift = true,
 };
 
@@ -573,7 +573,7 @@ const unstick_speed: f32 = 3;
 const unstick_wait: f32 = 0.5;
 const unstick_push: f32 = 3;
 const unstick_turn: f32 = 2.2;
-const drift_angle: f32 = 0.36;
+const drift_angle: f32 = 0.44;
 const drift_range: f32 = 0.2;
 const drift_gain: f32 = 3;
 const drift_spin: f32 = 1.8;
@@ -867,7 +867,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
         v.side = math.approach(v.side, 0, lat_grip * dt);
 
-        if (slide > 1) v.speed = math.approach(v.speed, 0, slide * h.slide_scrub * dt);
+        if (slide > 1) v.speed = math.approach(v.speed, 0, slide * h.slide_scrub * (if (handbrake and v.racing) @as(f32, 0.4) else 1) * dt);
 
         const overdrive = math.clamp01((@abs(v.speed * v.yaw_rate) / lat_max - 0.95) / 0.2);
 

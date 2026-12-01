@@ -32,7 +32,7 @@ fn bounds() f32 {
 }
 
 fn chaseFor(r: *Room, slot: usize) ?*nav.Field {
-    return chases.get(@as(u32, r.code) << 8 | @as(u32, @intCast(slot)), r.ents[slot].pos, r.tick);
+    return chases.get(@as(u32, r.code) << 8 | @as(u32, @intCast(slot)), nav.goalFor(r.ents[slot].pos), r.tick);
 }
 const event_ring = 64;
 const event_ticks = 12;

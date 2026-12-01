@@ -4,6 +4,7 @@ const geom = @import("geom.zig");
 const grid = @import("grid.zig");
 const movement = @import("movement.zig");
 const terrain = @import("terrain.zig");
+const jumppads = @import("jumppads.zig");
 const Vec3 = @import("math.zig").Vec3;
 
 const max_side: usize = 200;
@@ -13,6 +14,9 @@ const climb: f32 = movement.step_height + 0.05;
 const drop: f32 = 3.5;
 const unknown: u16 = 0xffff;
 const blocked: f32 = -1e9;
+const no_pad: u8 = 0xff;
+const max_pads: usize = 4;
+const pad_cells: usize = 25;
 
 const gpa = std.heap.page_allocator;
 
@@ -25,11 +29,25 @@ var side: usize = 0;
 var cell: f32 = 1;
 var origin: f32 = 0;
 var floor_y: []f32 = &.{};
+var pad_of: []u8 = &.{};
 var serial: u32 = 0;
+
+const Link = struct {
+    land: ?usize = null,
+    cost: u16 = 0,
+    cells: [pad_cells]u32 = undefined,
+    count: usize = 0,
+};
+
+var links: [max_pads]Link = @splat(.{});
+var link_count: usize = 0;
 
 fn release() void {
     gpa.free(floor_y);
+    gpa.free(pad_of);
     floor_y = &.{};
+    pad_of = &.{};
+    link_count = 0;
     side = 0;
     rows_done = 0;
 }
@@ -82,6 +100,13 @@ pub fn prepare(pieces: []const map.Piece, bounds: f32) void {
 
             return;
         };
+        pad_of = gpa.alloc(u8, side * side) catch {
+            gpa.free(floor_y);
+            floor_y = &.{};
+            side = 0;
+
+            return;
+        };
     }
 
     if (side == 0 or rows_done >= side) return;
@@ -91,10 +116,61 @@ pub fn prepare(pieces: []const map.Piece, bounds: f32) void {
     const end = @min(side, rows_done + rows_per_call);
 
     for (rows_done..end) |z| {
-        for (0..side) |x| floor_y[z * side + x] = standOn(pieces, centre(x), centre(z));
+        for (0..side) |x| {
+            const y = standOn(pieces, centre(x), centre(z));
+
+            floor_y[z * side + x] = y;
+            pad_of[z * side + x] = if (y > blocked) padTag(centre(x), y, centre(z)) else no_pad;
+        }
     }
 
     rows_done = end;
+
+    if (rows_done >= side) linkPads();
+}
+
+fn padTag(x: f32, y: f32, z: f32) u8 {
+    const i = jumppads.under(.{ .x = x, .y = y, .z = z }) orelse return no_pad;
+
+    return if (i < max_pads) @intCast(i) else no_pad;
+}
+
+fn linkPads() void {
+    const pads = jumppads.list();
+
+    link_count = @min(pads.len, max_pads);
+
+    for (links[0..link_count], pads[0..link_count], 0..) |*l, p, k| {
+        const land = p.landing();
+        const ticks: f32 = @floatFromInt(jumppads.ticksTo(p.up, land.y - p.y));
+        const walk = ticks * movement.dt * movement.walk_speed / cell;
+
+        l.* = .{ .land = nearestOpen(land, 2), .cost = @intFromFloat(@min(walk * 2 + 4, 4000)) };
+
+        const reach: i32 = @intFromFloat(@ceil(jumppads.half / cell) + 1);
+        const cx: i32 = @intCast(cellOf(p.x) orelse continue);
+        const cz: i32 = @intCast(cellOf(p.z) orelse continue);
+        const n: i32 = @intCast(side);
+        var dz: i32 = -reach;
+
+        while (dz <= reach) : (dz += 1) {
+            var dx: i32 = -reach;
+
+            while (dx <= reach) : (dx += 1) {
+                const x = cx + dx;
+                const z = cz + dz;
+
+                if (x < 0 or z < 0 or x >= n or z >= n or l.count >= pad_cells) continue;
+
+                const i: usize = @intCast(z * n + x);
+
+                if (pad_of[i] != k) continue;
+
+                l.cells[l.count] = @intCast(i);
+                l.count += 1;
+            }
+        }
+    }
 }
 
 pub fn ready() bool {
@@ -125,7 +201,7 @@ fn open(i: usize) bool {
 }
 
 fn passable(from: usize, to: usize) bool {
-    if (!open(from) or !open(to)) return false;
+    if (!open(from) or !open(to) or pad_of[from] != no_pad) return false;
 
     const rise = floor_y[to] - floor_y[from];
 
@@ -194,6 +270,28 @@ fn close(a: usize, b: usize) bool {
     return @abs(ax - bx) < settle_cells and @abs(az - bz) < settle_cells;
 }
 
+pub fn goalFor(target: Vec3) Vec3 {
+    if (!ready() or nearestOpen(target, 3) != null) return target;
+
+    var best = target;
+    var best_d: f32 = 12;
+
+    for (jumppads.list()) |p| {
+        const land = p.landing();
+
+        if (@abs(land.y - target.y) > 2.5) continue;
+
+        const d = land.sub(target).flatLength();
+
+        if (d < best_d) {
+            best_d = d;
+            best = p.pos();
+        }
+    }
+
+    return best;
+}
+
 pub const Field = struct {
     dist: []u16 = &.{},
     work: []u16 = &.{},
@@ -205,6 +303,7 @@ pub const Field = struct {
     pending: ?usize = null,
     valid: bool = false,
     serial: u32 = 0,
+    pend: [max_pads]u16 = @splat(unknown),
 
     fn own(f: *Field) bool {
         const n = side * side;
@@ -238,16 +337,26 @@ pub const Field = struct {
             f.tail = 1;
             f.pending = seed;
             f.running = true;
+            f.pend = @splat(unknown);
         }
 
         var left = budget;
 
-        while (left > 0 and f.head < f.tail) : (left -= 1) {
+        while (left > 0) : (left -= 1) {
+            if (f.head >= f.tail and !f.flushPads(unknown)) break;
+
+            if (f.head >= f.tail) continue;
+
             const at: usize = f.queue[f.head];
+            const d = f.work[at];
+
+            if (f.flushPads(d)) continue;
 
             f.head += 1;
 
-            const d = f.work[at];
+            for (links[0..link_count], 0..) |l, k| {
+                if (l.land == at) f.pend[k] = @min(f.pend[k], @as(u16, @intCast(@min(@as(u32, d) + l.cost, unknown - 1))));
+            }
 
             for (0..8) |k| {
                 const from = neighbour(at, k) orelse continue;
@@ -266,6 +375,29 @@ pub const Field = struct {
         f.goal = f.pending;
         f.valid = true;
         f.running = false;
+    }
+
+    fn flushPads(f: *Field, below: u16) bool {
+        var pushed = false;
+
+        for (links[0..link_count], 0..) |l, k| {
+            const due = f.pend[k];
+
+            if (due == unknown or due > below) continue;
+
+            f.pend[k] = unknown;
+
+            for (l.cells[0..l.count]) |c| {
+                if (f.work[c] != unknown) continue;
+
+                f.work[c] = due;
+                f.queue[f.tail] = c;
+                f.tail += 1;
+                pushed = true;
+            }
+        }
+
+        return pushed;
     }
 
     pub fn reaches(f: *const Field, pos: Vec3) bool {

@@ -105,10 +105,10 @@ const rocket_load = [_]Key{
 
 const bolt_cycle = [_]Key{
     .{ .t = 0 },
-    .{ .t = 0.16, .gun = .{ .cant = 0.22, .rise = 0.05 }, .hand = 1 },
-    .{ .t = 0.4, .gun = .{ .z = 0.015, .cant = 0.26, .rise = 0.06 }, .item = .{ .z = 0.08 }, .hand = 1 },
-    .{ .t = 0.62, .gun = .{ .cant = 0.22, .rise = 0.05 }, .hand = 1 },
-    .{ .t = 0.82, .gun = .{ .cant = 0.05 } },
+    .{ .t = 0.16, .gun = .{ .x = -0.035, .y = 0.012, .rise = 0.09, .cant = 0.38 }, .item = .{ .y = 0.035 }, .hand = 1 },
+    .{ .t = 0.4, .gun = .{ .x = -0.04, .y = 0.012, .z = 0.04, .rise = 0.13, .cant = 0.46 }, .item = .{ .y = 0.05, .z = 0.12 }, .hand = 1 },
+    .{ .t = 0.62, .gun = .{ .x = -0.03, .y = 0.01, .z = -0.01, .rise = 0.08, .cant = 0.34 }, .item = .{ .y = 0.03 }, .hand = 1 },
+    .{ .t = 0.82, .gun = .{ .x = -0.008, .rise = 0.02, .cant = 0.07 } },
     .{ .t = 1 },
 };
 
@@ -157,7 +157,7 @@ pub fn rocketSeated(p: Pose) bool {
 }
 
 pub fn boltAction(spec: weapons.Spec) bool {
-    return spec.class == .sniper and spec.interval >= 0.8;
+    return spec.class == .sniper;
 }
 
 pub fn sample(k: Kind, t: f32, empty: bool, shells: u16) Pose {

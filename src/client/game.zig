@@ -1036,7 +1036,12 @@ pub const Game = struct {
         movement.step(&g.player, input, pieces);
 
         if (!was and g.player.grounded) haptics.landing(sink);
-        if (was and !g.player.grounded and g.player.vel.y > 2) haptics.play(.jump, 0.7);
+
+        if (g.player.launched) {
+            haptics.play(.launch, 0.7);
+            g.feel.camera_dip.kick(-0.05, feel.tuning.camera_hz);
+            g.recoil -= 0.03;
+        } else if (was and !g.player.grounded and g.player.vel.y > 2) haptics.play(.jump, 0.7);
 
         const rise = g.player.pos.y - from;
 
@@ -2835,7 +2840,7 @@ pub const Game = struct {
 
             var input: movement.Input = .{};
             const feet = target.sub(.{ .y = movement.height / 2 });
-            const field = if (b.foe != nobody and (!los or dist > 24)) chases.get(b.foe, feet, nav_frame) else null;
+            const field = if (b.foe != nobody and (!los or dist > 24)) chases.get(b.foe, shared.nav.goalFor(feet), nav_frame) else null;
             const route = if (field) |f| f.toward(b.body.pos, 2) else null;
 
             b.mark_t += dt;

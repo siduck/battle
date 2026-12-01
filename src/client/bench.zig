@@ -644,7 +644,7 @@ pub fn overlay() void {
     kit.fill(.{ .x = v.cx() - w / 2, .y = y, .width = w, .height = h }, kit.navy, 0.9);
     theme.center(theme.heavy, label, v.cx(), y + h / 2, size, kit.cream);
 
-    const click = kit.button(theme.tag("benchcancel", 0), r, "CANCEL", .{ .primary = true, .size = v.fs(28) }, 1);
+    const click = kit.button(theme.tag("benchcancel", 0), r, "CANCEL", .{ .primary = true }, 1);
 
     if (click or rl.IsKeyPressed(rl.KEY_BACK) or rl.IsKeyPressed(rl.KEY_ESCAPE)) cancel();
 }
@@ -752,7 +752,7 @@ pub fn results() void {
 
     const bw = v.sp(232);
     const close: rl.Rectangle = .{ .x = panel.x + panel.width - pad - bw, .y = close_y, .width = bw, .height = close_h };
-    const click = kit.button(theme.tag("benchclose", 0), close, "CLOSE", .{ .primary = true, .size = v.fs(28), .radius = kit.soft(v) }, 1);
+    const click = kit.button(theme.tag("benchclose", 0), close, "CLOSE", .{ .primary = true, .radius = kit.soft(v) }, 1);
 
     var file_buf: [360]u8 = undefined;
     const saved = std.fmt.bufPrintSentinel(&file_buf, "Saved to {s}", .{std.mem.sliceTo(&json_path, 0)}, 0) catch "";

@@ -29,6 +29,7 @@ pub const Outcome = struct {
     leap_along: f32 = 0,
     leap_air: bool = false,
     righted: bool = false,
+    barrel: bool = false,
     peak: f32 = 0,
     reach: f32 = 0,
 };
@@ -53,7 +54,7 @@ pub fn run(c: Case) Outcome {
     const aim = r.origin.add(r.fwd.scale(-8));
     const d0 = r.distance - back;
     const edge = t.at(t.indexAt(d0));
-    const lateral = std.math.clamp(r.lateral + c.angle * 14, -edge.left + 1.3, edge.width_right - 1.3);
+    const lateral = std.math.clamp(r.lateral + c.angle * 14 + c.offset, -edge.left + 1.3, edge.width_right - 1.3);
     var start = t.point(d0, lateral);
     const toward = aim.sub(start);
     const heading = std.math.atan2(toward.x, toward.z);
@@ -152,6 +153,7 @@ pub fn run(c: Case) Outcome {
 
         if (!was_air and car.rush.air != .none) {
             out.launched = true;
+            out.barrel = car.rush.air == .barrel and car.rush.roll_goal + car.rush.bank != 0;
             takeoff = car.speed;
             from = car.pos;
         }
@@ -238,6 +240,37 @@ test "every ramp takes cars and bikes cleanly" {
     std.debug.print("ramp runs {d}, faulty {d}\n", .{ total, bad });
 
     try std.testing.expectEqual(@as(usize, 0), bad);
+}
+
+test "half on a ramp rolls by its tilt and lands wheels down" {
+    load(.t6);
+
+    var rolled: usize = 0;
+    var launched: usize = 0;
+
+    for (0..ramps.count) |i| {
+        const r = ramps.list[i];
+
+        for ([_]u8{ race.carKind(0), bikeKind() }) |kind| {
+            for ([_]f32{ -1, 1 }) |side| {
+                const o = run(.{ .ramp = i, .kind = kind, .speed = 40, .angle = 0, .offset = side * (r.width * 0.5 + 0.2) });
+
+                if (!o.launched) continue;
+
+                launched += 1;
+
+                if (o.barrel) rolled += 1;
+
+                if (o.unrolled > 0.35 or o.fell or o.righted) std.debug.print("partial ramp {d} side {d:.0} {s}: unrolled {d:.2} fell {} righted {}\n", .{ i + 1, side, if (vehicle.specs[kind].class == .bike) "bike" else "car", o.unrolled, o.fell, o.righted });
+
+                try std.testing.expect(o.unrolled <= 0.35 and !o.fell and !o.righted);
+            }
+        }
+    }
+
+    std.debug.print("partial ramp launches {d}, rolled {d}\n", .{ launched, rolled });
+
+    try std.testing.expect(rolled > 0);
 }
 
 test "nitro races keep every vehicle on the road" {

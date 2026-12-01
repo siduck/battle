@@ -1,6 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 const mips = @import("mips.zig");
+const assets = @import("assets.zig");
 const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const palette = @import("palette.zig");
@@ -116,12 +117,17 @@ pub const Models = struct {
         var models: Models = undefined;
 
         buildBlobs();
+        assets.pace();
 
         if (shared.maps.current() != null or shared.terrain.current == .conquest or shared.terrain.current == .valley or shared.terrain.current == .facility) buildChunks();
 
+        assets.pace();
         models.world = buildWorld();
+        assets.pace();
         models.backdrop = buildBackdrop();
+        assets.pace();
         models.clouds = buildClouds();
+        assets.pace();
 
         for (&models.guns, weapons.specs) |*g, s| {
             g.* = buildGun(s);
@@ -398,6 +404,8 @@ fn buildChunks() void {
 
     for (0..n) |ci| {
         for (0..n) |cj| {
+            assets.pace();
+
             const x0 = -t.half + @as(f32, @floatFromInt(ci)) * per;
             const z0 = -t.half + @as(f32, @floatFromInt(cj)) * per;
             const x1 = @min(x0 + per, t.half);
@@ -850,6 +858,7 @@ fn buildWorld() rl.Mesh {
         for (shared.world.structures, 0..) |st, i| {
             if (!outreaches(st)) continue;
 
+            assets.pace();
             flush(&b);
             chunkPiece(&b, i, st);
         }
@@ -867,6 +876,8 @@ fn buildWorld() rl.Mesh {
 
     while (x < t.half) : (x += cell) {
         var z: f32 = -t.half;
+
+        assets.pace();
 
         while (z < t.half) : (z += cell) {
             const p00 = vec(x, t.height(x, z), z);
@@ -1586,7 +1597,7 @@ fn buildMedkit() rl.Mesh {
     return b.finish();
 }
 
-fn buildSky() rl.Mesh {
+pub fn buildSky() rl.Mesh {
     var b: Builder = .{};
 
     b.sphere(.{}, 500, 24, 48);

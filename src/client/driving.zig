@@ -28,6 +28,7 @@ pub var seat: ?usize = null;
 pub var place: u8 = 0;
 pub var camera: Camera = .chase;
 pub var honking: [vehicle.count]bool = @splat(false);
+pub var horn_pulse: f32 = 0;
 
 pub const Camera = enum { chase, hood };
 pub const max_seats = 4;
@@ -347,6 +348,7 @@ fn raceTick(g: *Game, c: Controls) void {
         const v = g.vehicles[i];
 
         boost_view = v.boosting;
+        roll_want = if (v.twoWheeled()) 0 else std.math.clamp(v.rush.roll * 0.14, -0.3, 0.3) + std.math.clamp(v.yaw_rate * v.speed * 0.0025, -0.05, 0.05);
         speed_fov = math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 6 + nitro.fov();
         cam_shake = @max(cam_shake * @exp(-dt * 7), @max(v.impact * 0.6, nitro.shake(v)));
         g.player.pos = seatPoint(v, 1, place).sub(.{ .y = 0.9 });
@@ -675,7 +677,9 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
 
     lean = if (place == 0 and !g.vehicles[i].twoWheeled()) brawl.lean_view else 0;
 
-    if (drives(i)) honking[i] = c.horn;
+    if (drives(i)) honking[i] = c.horn or horn_pulse > 0;
+
+    horn_pulse = @max(0, horn_pulse - dt);
 
     if (place == 0 and c.camera) camera = if (camera == .chase) .hood else .chase;
 
@@ -707,6 +711,8 @@ pub fn resetRace() void {
     cam_shake = 0;
     fov_extra = 0;
     speed_fov = 0;
+    cam_roll = 0;
+    roll_want = 0;
     boost_view = false;
     look_idle = 0;
     lean = 0;
@@ -721,6 +727,8 @@ pub fn recenterRace(v: vehicle.Vehicle) void {
     cam_shake = 0;
     fov_extra = 0;
     speed_fov = 0;
+    cam_roll = 0;
+    roll_want = 0;
     boost_view = false;
     look_idle = 0;
     last_yaw = v.yaw;
@@ -926,6 +934,8 @@ pub var cam_shake: f32 = 0;
 pub var fov_extra: f32 = 0;
 pub var boost_view = false;
 var speed_fov: f32 = 0;
+var cam_roll: f32 = 0;
+var roll_want: f32 = 0;
 pub var lean: f32 = 0;
 pub var lean_test = false;
 var lean_hold: f32 = 0;
@@ -1080,9 +1090,19 @@ pub fn smooth(raw: View, dt: f32) View {
     const narrow = if (attached) 0 else render.base_fov * chase_narrow;
     const want_fov = (if (boost_view) @as(f32, 16) else 0) + speed_fov - narrow;
 
-    fov_extra += (want_fov - fov_extra) * @min(1, dt * (if (boost_view) @as(f32, 5) else 3));
+    fov_extra += (want_fov - fov_extra) * @min(1, dt * (if (boost_view) @as(f32, 9) else 3));
 
     var out = raw;
+
+    cam_roll += (roll_want - cam_roll) * @min(1, dt * 4);
+
+    if (@abs(cam_roll) > 0.0005 and !attached) {
+        const c = @cos(cam_roll);
+        const sn = @sin(cam_roll);
+
+        out.right = raw.right.scale(c).add(raw.up.scale(sn));
+        out.up = raw.up.scale(c).sub(raw.right.scale(sn));
+    }
 
     out.eye = cam_pos.add(.{ .x = @sin(cam_time * 47) * cam_shake * 0.35, .y = @sin(cam_time * 61 + 1.1) * cam_shake * 0.25, .z = @sin(cam_time * 53 + 2.3) * cam_shake * 0.35 });
 

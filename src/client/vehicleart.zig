@@ -183,10 +183,13 @@ fn loadStripped(dir: []const u8, name: []const u8, part: []const u8, wheels_of: 
 
     if (!assets.exists(path)) return null;
 
+    assets.pace();
+
     const model = rl.LoadModel(path.ptr);
 
     if (model.meshCount == 0) return null;
 
+    assets.pace();
     etc.apply(model, path);
 
     if (wheels_of) |h| stripWheels(model, h);

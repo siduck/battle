@@ -183,12 +183,8 @@ pub fn pick(mode: shared.maps.Mode) ?Map {
         const v = theme.view();
         const gap = kit.gap(v);
         const edge = kit.stroke(v);
-        const inset = gap;
-        const name_size = v.fs(26);
-        const note_size = v.fs(20);
-        const name_cap = theme.capHeight(theme.heavy, name_size);
-        const note_cap = theme.capHeight(theme.body, note_size);
-        const text_h = inset + name_cap + inset + note_cap + inset;
+        const inset = kit.group(v);
+        const text_h = inset + kit.pairHeight(v, .label, .body) + inset;
         const top = kit.bodyTop(v);
         const avail_w = v.width();
         const avail_h = kit.bodyBottom(v) - top;
@@ -228,7 +224,7 @@ pub fn pick(mode: shared.maps.Mode) ?Map {
         const grid_h = ch * @as(f32, @floatFromInt(rows)) + gap * @as(f32, @floatFromInt(rows - 1));
         const gy = top + v.down((avail_h - grid_h) / 2);
 
-        if (kit.header("CHOOSE A MAP", "")) back = true;
+        if (kit.header("Choose a map", "")) back = true;
 
         for (entries, 0..) |e, i| {
             const row = i / cols;
@@ -249,18 +245,16 @@ pub fn pick(mode: shared.maps.Mode) ?Map {
 
             const image: rl.Rectangle = .{ .x = f.x + edge, .y = f.y + edge, .width = f.width - edge * 2, .height = f.height - edge - text_h };
             const tx = f.x + inset;
-            const name_cy = image.y + image.height + inset + name_cap / 2;
-            const note_cy = name_cy + name_cap / 2 + inset + note_cap / 2;
+            const text_cy = image.y + image.height + text_h / 2;
             const text_w = f.width - inset * 2;
 
             kit.row(f, if (i == sel) .selected else .normal, in.a);
             picture(e.map, image, 0, kit.slab, rl.WHITE, in.a);
             theme.notchTop(image, kit.radius(v) - edge, theme.fade(if (i == sel) kit.yellow else kit.slab, in.a));
-            theme.writeInk(theme.heavy, e.name, tx, name_cy, theme.fitInk(theme.heavy, e.name, name_size, text_w), theme.fade(kit.cream, in.a));
-            theme.writeInk(theme.body, e.note, tx, note_cy, theme.fitInk(theme.body, e.note, note_size, text_w), theme.fade(kit.muted, in.a));
+            kit.heading(tx, text_cy, text_w, .label, e.name, .body, e.note, in.a);
 
             if (i == sel) {
-                const badge_s = @min(v.sp(48), image.height);
+                const badge_s = @min(kit.control(v, .sm), image.height);
                 const badge: rl.Rectangle = .{ .x = image.x + image.width - badge_s - gap, .y = image.y + image.height - badge_s - gap, .width = badge_s, .height = badge_s };
 
                 kit.card(badge, kit.red, in.a);
@@ -270,7 +264,7 @@ pub fn pick(mode: shared.maps.Mode) ?Map {
 
         const verb: [:0]const u8 = if (mode == .racing) "Select" else "Play";
 
-        kit.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = verb }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = verb }, .{ .key = "B", .label = "Back" } });
+        kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = verb }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = verb }, .{ .key = "B", .label = "Back" } });
 
         if (std.c.getenv("DF_MAPSHOT")) |shot| {
             shot_frames += 1;
@@ -343,7 +337,7 @@ pub fn loading(label: [:0]const u8, progress: f32) void {
     const note_cap = theme.capHeight(theme.body, note_size);
     const line_cap = theme.capHeight(theme.body, line_size);
     const bar_h = v.sp(8);
-    const words = kit.pad(v) + name_cap + gap + note_cap;
+    const words = kit.pad(v) + name_cap + theme.pairGap(v) + note_cap;
     const tail = kit.pad(v) + bar_h + gap + line_cap;
     const tallest = v.down(@min(v.sp(440), v.height() - words - tail));
     const iw = if (def != null) @min(tallest * 2, v.down(v.width())) else v.down(@min(v.sp(560), v.width() * 0.62));
@@ -359,7 +353,7 @@ pub fn loading(label: [:0]const u8, progress: f32) void {
     if (def) |d| {
         picture(m, .{ .x = x, .y = y, .width = iw, .height = ih }, kit.dialogRadius(v), kit.navy, rl.WHITE, 1);
         theme.writeInk(theme.heavy, d.name, x, y + ih + kit.pad(v) + name_cap / 2, theme.fitInk(theme.heavy, d.name, name_size, iw), kit.cream);
-        theme.writeInk(theme.body, d.note, x, y + ih + kit.pad(v) + name_cap + gap + note_cap / 2, theme.fitInk(theme.body, d.note, note_size, iw), kit.muted);
+        theme.writeInk(theme.body, d.note, x, y + ih + kit.pad(v) + name_cap + theme.pairGap(v) + note_cap / 2, theme.fitInk(theme.body, d.note, note_size, iw), kit.muted);
     } else {
         logo(x, y, iw);
     }

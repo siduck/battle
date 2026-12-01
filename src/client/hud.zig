@@ -32,7 +32,7 @@ pub var asking = false;
 pub var left_edge: ?f32 = null;
 
 pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool, pad: bool) void {
-    if (g.racing) {
+    if (g.racing or g.race.phase == .results) {
         raceHud(g, icons, playing, pad);
 
         return;
@@ -210,9 +210,15 @@ fn raceHud(g: Game, icons: *const icons_mod.Icons, playing: bool, pad: bool) voi
         raceStat(v, clock.x + pad_x + time_w, first, "TOTAL", total, label_w, big, theme.cream);
         raceStat(v, clock.x + pad_x, second, "LAST", last, label_w, small, theme.fade(theme.cream, 0.82));
         raceStat(v, clock.x + pad_x + time_w, second, "BEST", best, label_w, small, if (records.lap_beaten) theme.sun else theme.fade(theme.cream, 0.82));
-        nitroview.gauge(g, place, clock);
+        const docked = touch.shown and settings.minimap;
+        const mini_x = clock.x - v.sp(12);
+        const neighbour: rl.Rectangle = if (docked) .{ .x = mini_x - minimap.raceSize(), .y = clock.y, .width = clock.x + clock.width - mini_x + minimap.raceSize(), .height = clock.height } else clock;
 
-        if (playing) minimap.racing(&g, clock.y + clock.height + v.sp(12));
+        nitroview.gauge(g, place, neighbour);
+
+        touch.hud_floor = clock.y + (if (docked) @max(clock.height, minimap.raceSize()) else clock.height) + v.sp(14);
+
+        if (playing) minimap.racing(&g, if (docked) mini_x else v.right, if (docked) clock.y else clock.y + clock.height + v.sp(12));
 
         if (state.racers[player].wrong_way) {
             const w = v.sp(300);
@@ -256,21 +262,26 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
 
     const v = theme.view();
     const state = &g.race;
+    const inset = kit.pad(v);
+    const gap = kit.gap(v);
     const width = v.down(@min(v.sp(920), v.width()));
-    const row_h = v.sp(34);
+    const wide = width - inset * 2;
     const recorded = records.kept(shared.terrain.current);
-    const head_h = v.sp(if (recorded) 148 else 112);
-    const buttons_h = v.up(v.tap(64));
-    const gap = v.sp(20);
+    const tcap = kit.cap(v, .section);
+    const record_h: f32 = if (recorded) kit.group(v) + kit.pairHeight(v, .caption, .label) else 0;
+    const column_cap = kit.cap(v, .caption);
+    const head_h = inset + tcap + record_h + inset + column_cap + kit.tight(v);
+    const buttons_h = kit.control(v, .md);
+    const room = v.height() - head_h - inset - buttons_h - inset;
+    const row_h = @floor(@min(kit.control(v, .sm), room / 11));
     const table_h = row_h * 11;
-    const height = head_h + table_h + gap + buttons_h + v.sp(24);
+    const height = head_h + table_h + inset + buttons_h + inset;
     const r: rl.Rectangle = .{ .x = @round(v.cx() - width / 2), .y = @round(v.h / 2 - height / 2), .width = width, .height = height };
     var action: RaceAction = .none;
     var total_buf: [32]u8 = undefined;
 
-    kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, kit.navy, 0.66);
-    kit.fill(r, kit.navy, 0.96);
-    kit.fill(.{ .x = r.x, .y = r.y, .width = kit.stroke(v) * 3, .height = r.height }, kit.red, 1);
+    kit.shade(1);
+    kit.dialog(r, 0.96);
 
     const player = shared.race.player_slot;
     const place = state.position(player);
@@ -280,10 +291,12 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
 
     results_seen = now;
     const ready = now - results_since > 0.6;
-    const title = print(&total_buf, "FINISHED  {d} / 11", .{place});
+    const title = print(&total_buf, "Finished {d} of 11", .{place});
+    const tx = r.x + inset;
+    const title_cy = r.y + inset + tcap / 2;
 
-    theme.write(theme.heavy, "RACE RESULTS", r.x + v.sp(28), r.y + v.sp(38), v.fs(40), kit.cream);
-    theme.writeRight(theme.body, title, r.x + r.width - v.sp(28), r.y + v.sp(38), v.fs(28), kit.yellow);
+    kit.write(.section, "Race results", tx, title_cy, wide * 0.6, kit.cream, 1);
+    kit.writeRight(.body, title, tx + wide, title_cy, wide * 0.4, kit.muted, 1);
 
     if (recorded) {
         const kind = g.vehicles[player].kind;
@@ -291,33 +304,32 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
         var saved_time: [32]u8 = undefined;
         var race_label: [32]u8 = undefined;
         const entries = [_]struct { label: [:0]const u8, value: [:0]const u8, beaten: bool }{
-            .{ .label = "BEST LAP", .value = raceTime(&saved_lap, records.lap(kind)), .beaten = records.lap_beaten },
-            .{ .label = print(&race_label, "BEST {d} LAP RACE", .{state.config.laps}), .value = raceTime(&saved_time, records.time(kind, state.config.laps)), .beaten = records.time_beaten },
+            .{ .label = "Best lap", .value = raceTime(&saved_lap, records.lap(kind)), .beaten = records.lap_beaten },
+            .{ .label = print(&race_label, "Best {d} lap race", .{state.config.laps}), .value = raceTime(&saved_time, records.time(kind, state.config.laps)), .beaten = records.time_beaten },
         };
+        const at = kit.pairAt(v, r.y + inset + tcap + kit.group(v) + kit.pairHeight(v, .caption, .label) / 2, .caption, .label);
 
         for (entries, 0..) |entry, i| {
-            const x = r.x + v.sp(28) + (width - v.sp(56)) / 2 * @as(f32, @floatFromInt(i));
-            const mid = r.y + v.sp(80);
-            const after = x + theme.measure(theme.body, entry.label, v.fs(19)) + v.sp(12);
+            const x = tx + wide / 2 * @as(f32, @floatFromInt(i));
 
-            theme.write(theme.body, entry.label, x, mid, v.fs(19), kit.muted);
-            theme.write(theme.heavy, entry.value, after, mid, v.fs(23), if (entry.beaten) kit.yellow else kit.cream);
+            kit.write(.caption, entry.label, x, at.upper, wide / 2, kit.muted, 1);
+            kit.write(.label, entry.value, x, at.lower, wide / 2, if (entry.beaten) kit.yellow else kit.cream, 1);
 
-            if (entry.beaten) theme.write(theme.heavy, "NEW", after + theme.measure(theme.heavy, entry.value, v.fs(23)) + v.sp(12), mid, v.fs(19), kit.yellow);
+            if (entry.beaten) kit.write(.caption, "New record", x + kit.width(.label, entry.value) + kit.tight(v), at.lower, wide / 4, kit.yellow, 1);
         }
     }
 
-    const tx = r.x + v.sp(28);
-    const col_pos = tx;
-    const col_name = tx + v.sp(82);
-    const col_best = tx + width * 0.52;
-    const col_total = tx + width * 0.72;
+    const col_pos = tx + inset;
+    const col_name = col_pos + kit.width(.label, "11") + kit.section(v);
+    const col_best = tx + wide * 0.52;
+    const col_total = tx + wide * 0.76;
     const rows_y = r.y + head_h;
+    const column_cy = rows_y - kit.tight(v) - column_cap / 2;
 
-    theme.write(theme.body, "POS", col_pos, rows_y - v.sp(18), v.fs(17), kit.muted);
-    theme.write(theme.body, "RACER", col_name, rows_y - v.sp(18), v.fs(17), kit.muted);
-    theme.write(theme.body, "BEST LAP", col_best, rows_y - v.sp(18), v.fs(17), kit.muted);
-    theme.write(theme.body, "TOTAL", col_total, rows_y - v.sp(18), v.fs(17), kit.muted);
+    kit.columnLabel("Pos", col_pos, column_cy, 1);
+    kit.columnLabel("Racer", col_name, column_cy, 1);
+    kit.columnLabel("Best lap", col_best, column_cy, 1);
+    kit.columnLabel("Total", col_total, column_cy, 1);
 
     var order: [race_rules.racer_count]usize = undefined;
 
@@ -339,52 +351,43 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
         var name_buf: [32]u8 = undefined;
         var best_buf: [32]u8 = undefined;
         const pos_text = print(&pos_buf, "{d}", .{rank + 1});
-        var sign_buf: [shared.net.name_len]u8 = undefined;
-        const name = if (slot == player) "YOU" else print(&name_buf, "{s}", .{std.ascii.upperString(&sign_buf, shared.net.callsigns[slot % shared.net.callsigns.len])});
+        const name = if (slot == player) "You" else print(&name_buf, "{s}", .{shared.net.callsigns[slot % shared.net.callsigns.len]});
         const best = raceTime(&best_buf, racer.best_lap);
-        const total = if (racer.finish_place > 0) raceTime(&total_buf, racer.finish_time) else "RACING";
+        const total = if (racer.finish_place > 0) raceTime(&total_buf, racer.finish_time) else "Racing";
+        const ink = if (racer.finish_place > 0) kit.cream else kit.muted;
 
-        if (slot == player) kit.fill(.{ .x = tx - v.sp(10), .y = y + v.sp(2), .width = width - v.sp(36), .height = row_h - v.sp(4) }, kit.raised, 1);
+        if (slot == player) kit.card(.{ .x = tx, .y = y, .width = wide, .height = row_h - kit.hair(v) }, kit.raised, 1);
 
-        theme.write(theme.heavy, pos_text, col_pos, mid, v.fs(21), if (slot == player) kit.yellow else kit.cream);
-        theme.write(theme.heavy, name, col_name, mid, v.fs(22), if (slot == player) kit.yellow else kit.cream);
-        theme.write(theme.body, best, col_best, mid, v.fs(22), kit.cream);
-        theme.write(theme.body, total, col_total, mid, v.fs(22), if (racer.finish_place > 0) kit.cream else kit.muted);
+        kit.write(.label, pos_text, col_pos, mid, col_name - col_pos, kit.muted, 1);
+        kit.write(.label, name, col_name, mid, col_best - col_name - kit.gap(v), kit.cream, 1);
+        kit.write(.label, best, col_best, mid, col_total - col_best - kit.gap(v), kit.cream, 1);
+        kit.write(.label, total, col_total, mid, tx + wide - col_total, ink, 1);
     }
 
-    const button_y = r.y + height - v.sp(24) - buttons_h;
-    const button_w = (width - v.sp(56) - gap * 2) / 3;
-    const labels = [_][:0]const u8{ "RESTART", "CHANGE RIDE", "MAIN MENU" };
+    const button_y = r.y + height - inset - buttons_h;
+    const button_w = @floor((wide - gap * 2) / 3);
+    const labels = [_][:0]const u8{ "Restart", "Change ride", "Main menu" };
     const actions = [_]RaceAction{ .restart, .setup, .menu };
 
     for (labels, actions, 0..) |label, act, i| {
-        const rect: rl.Rectangle = .{ .x = r.x + v.sp(28) + (button_w + gap) * @as(f32, @floatFromInt(i)), .y = button_y, .width = button_w, .height = buttons_h };
+        const rect: rl.Rectangle = .{ .x = tx + (button_w + gap) * @as(f32, @floatFromInt(i)), .y = button_y, .width = button_w, .height = buttons_h };
         const e = theme.reveal(@floatFromInt(i));
         const face = e.move(rect);
         const click = kit.button(theme.tag("raceresult", i), face, "", .{ .primary = i == 0 }, e.a);
-        const b: theme.Hit = .{ .click = click, .face = face };
-
         const keyed = v.keyed() or pad;
-        const hint: [:0]const u8 = if (pad) ([_][:0]const u8{ "A", "Y", "B" })[i] else ([_][:0]const u8{ "ENTER", "C", "ESC" })[i];
-        const ks = v.fs(17);
-        const key_h = v.sp(28);
-        const key_w = if (keyed) @max(key_h, v.up(theme.measure(theme.heavy, hint, ks)) + v.sp(16)) else 0;
-        const gap_w = if (keyed) v.sp(12) else 0;
-        const size = theme.fit(theme.heavy, label, v.fs(26), b.face.width - key_w - gap_w - v.sp(24));
-        const text_w = theme.measure(theme.heavy, label, size);
-        const x = @round(b.face.x + (b.face.width - text_w - gap_w - key_w) / 2);
-        const mid = b.face.y + b.face.height / 2;
+        const hint: [:0]const u8 = if (pad) ([_][:0]const u8{ "A", "Y", "B" })[i] else ([_][:0]const u8{ "Enter", "C", "Esc" })[i];
+        const key_w = if (keyed) kit.keycapWidth(v, hint) else 0;
+        const gap_w = if (keyed) kit.tight(v) else 0;
+        const label_room = face.width - key_w - gap_w - kit.pad(v) * 2;
+        const text_w = @min(kit.width(.label, label), label_room);
+        const x = @round(face.x + (face.width - text_w - gap_w - key_w) / 2);
+        const mid = face.y + face.height / 2;
 
-        theme.write(theme.heavy, label, x, mid, size, kit.cream);
+        kit.write(.label, label, x, mid, label_room, kit.cream, e.a);
 
-        if (keyed) {
-            const key: rl.Rectangle = .{ .x = x + text_w + gap_w, .y = mid - key_h / 2, .width = key_w, .height = key_h };
+        if (keyed) _ = kit.keycap(x + text_w + gap_w, mid, hint, e.a);
 
-            kit.fill(key, kit.dusk, 0.4);
-            theme.center(theme.heavy, hint, key.x + key_w / 2, mid, ks, kit.cream);
-        }
-
-        if (b.click and ready) action = act;
+        if (click and ready) action = act;
     }
 
     if (!ready) return .none;
@@ -1150,9 +1153,9 @@ fn pause(pad: bool, ride: Ride) void {
     const how: [:0]const u8 = if (pad) "Press Start to play" else if (touching) "Tap anywhere to play" else "Click anywhere to play";
     const x = l.play.x;
 
-    kit.edged(l.panel, kit.dialogRadius(v), l.edge, kit.red, kit.navy, 0.96);
-    theme.writeInk(theme.heavy, "PAUSED", x, l.title, theme.fitInk(theme.heavy, "PAUSED", l.title_size, l.play.width), kit.cream);
-    theme.writeInk(theme.body, how, x, l.how, theme.fitInk(theme.body, how, l.how_size, l.play.width), kit.muted);
+    menu.pauseSurface(0.96);
+    kit.write(.title, "Paused", x, l.title, l.play.width, kit.cream, 1);
+    kit.write(.body, how, x, l.how, l.play.width, kit.muted, 1);
     menu.drawResume();
 
     if (touching) return;
@@ -1162,29 +1165,28 @@ fn pause(pad: bool, ride: Ride) void {
     const rows: f32 = @floatFromInt((binds.len + cols - 1) / cols);
     const inset = kit.pad(v);
     const gap = kit.gap(v);
-    const key_h = v.sp(40);
+    const between = kit.tight(v);
+    const key_h = kit.keycapHeight(v);
     const from = left_edge.?;
-    const ks = v.fs(22);
-    const label_size = v.fs(26);
-    var kw = v.sp(72);
+    var kw = key_h;
     var longest: [4]f32 = @splat(0);
 
     for (binds, 0..) |b, i| {
-        kw = @max(kw, v.up(theme.inkWidth(theme.heavy, b.k, ks)) + v.sp(24));
-        longest[i % cols] = @max(longest[i % cols], @ceil(theme.inkWidth(theme.body, b.a, label_size)));
+        kw = @max(kw, kit.keycapWidth(v, b.k));
+        longest[i % cols] = @max(longest[i % cols], @ceil(kit.width(.body, b.a)));
     }
 
     const across: f32 = @floatFromInt(cols);
     var natural = inset * 2 + inset * (across - 1);
 
-    for (longest[0..cols]) |w| natural += kw + gap + w;
+    for (longest[0..cols]) |w| natural += kw + between + w;
 
     const excess = @ceil(@max(0, natural - (v.right - from)) / across);
     const wide = natural - excess * across;
     const high = inset * 2 + rows * key_h + (rows - 1) * gap;
     const card: rl.Rectangle = .{ .x = @round(from + (v.right - from - wide) / 2), .y = @round(v.top + (v.height() - high) / 2), .width = wide, .height = high };
 
-    kit.rounded(card, kit.dialogRadius(v), kit.navy, 0.96);
+    kit.dialog(card, 0.96);
 
     var bx = card.x + inset;
 
@@ -1197,13 +1199,13 @@ fn pause(pad: bool, ride: Ride) void {
             const b = binds[at];
             const mid = by + key_h / 2;
 
-            kit.rounded(.{ .x = bx, .y = by, .width = kw, .height = key_h }, kit.radius(v), kit.raised, 1);
-            theme.centerInk(theme.heavy, b.k, bx + kw / 2, mid, ks, kit.cream);
-            theme.writeInk(theme.body, b.a, bx + kw + gap, mid, theme.fitInk(theme.body, b.a, label_size, room), kit.cream);
+            kit.rounded(.{ .x = bx, .y = by, .width = kw, .height = key_h }, kit.radius(v) - kit.hair(v), kit.raised, 1);
+            theme.centerInk(theme.heavy, b.k, bx + kw / 2, mid, kit.size(v, .caption), kit.cream);
+            kit.write(.body, b.a, bx + kw + between, mid, room, kit.cream, 1);
             by += key_h + gap;
         }
 
-        bx += kw + gap + room + inset;
+        bx += kw + between + room + inset;
     }
 }
 
@@ -1229,6 +1231,8 @@ fn speedLines(w: f32, h: f32, u: f32, k: f32) void {
     }
 }
 
+const race_dial: f32 = 1.6;
+
 pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
     const driving = @import("driving.zig");
     const vehicle = shared.vehicle;
@@ -1242,7 +1246,7 @@ pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
         const x = if (touch.shown) w / 2 - 160 * u else if (g.racing) 54 * u else 40 * u;
         const floor = h - theme.bottomInset();
         const base = if (!touch.shown) h - 118 * u else if (g.racing) floor - 36 * u else dockBase(w, h, u) - 74 * u;
-        const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6))});
+        const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6 * (if (g.racing) race_dial else 1)))});
         const size = 40 * u;
         const nw = ui.width(font, kmh, size);
         const bar_x = x + @max(nw, 60 * u) + 16 * u;

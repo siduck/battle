@@ -3,4 +3,5 @@ test {
     _ = @import("gate.zig");
     _ = @import("room.zig");
     _ = @import("worldhash.zig");
+    _ = @import("jumppads.zig");
 }

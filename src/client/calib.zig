@@ -5,6 +5,7 @@ const assets = @import("assets.zig");
 const theme = @import("theme.zig");
 const touch = @import("touch.zig");
 const walkcam = @import("walkcam.zig");
+const kit = @import("kit.zig");
 
 const Point = [2]f32;
 const cap = 3000;
@@ -346,7 +347,7 @@ fn frame(s: *Session, w: f32, h: f32, dt: f32) bool {
     }
 
     rl.BeginDrawing();
-    rl.ClearBackground(theme.night);
+    rl.ClearBackground(kit.navy);
 
     const title: [:0]const u8 = switch (s.step) {
         .rest => "Hold the phone the way you play",
@@ -380,15 +381,21 @@ fn frame(s: *Session, w: f32, h: f32, dt: f32) bool {
         }
     }
 
-    theme.center(theme.heavy, title, w / 2, h * 0.3, 5 * mm, theme.cream);
-    theme.center(theme.body, note, w / 2, h * 0.3 + 7 * mm, 3 * mm, theme.fade(theme.cream, 0.8));
+    const v = theme.view();
+    const text_h = kit.pairHeight(v, .section, .body);
+    const text_top = @round(h * 0.3 - kit.cap(v, .section) / 2);
+
+    kit.headingCenter(w / 2, text_top + text_h / 2, w - kit.pad(v) * 2, .section, title, .body, note, 1);
 
     const limit = step_time[@intFromEnum(s.step)];
     const done: f32 = if (s.step == .rest) @as(f32, @floatFromInt(@min(s.taps[0], rest_taps) + @min(s.taps[1], rest_taps))) / (2 * rest_taps) else if (limit > 0) @min(1, s.clock / limit) else 1;
-    const bar: rl.Rectangle = .{ .x = w / 2 - 25 * mm, .y = h * 0.3 + 12 * mm, .width = 50 * mm, .height = 1.5 * mm };
+    const bar_w = @round(@min(50 * mm, w - kit.pad(v) * 2));
+    const bar: rl.Rectangle = .{ .x = @round(w / 2 - bar_w / 2), .y = text_top + text_h + kit.section(v), .width = bar_w, .height = kit.sliderTrackHeight(v) };
 
-    rl.DrawRectangleRec(bar, theme.fade(theme.cream, 0.2));
-    rl.DrawRectangleRec(.{ .x = bar.x, .y = bar.y, .width = bar.width * done, .height = bar.height }, theme.sun);
+    kit.pill(bar, kit.line, 1);
+
+    if (done > 0) kit.pill(.{ .x = bar.x, .y = bar.y, .width = @max(bar.height, @round(bar.width * done)), .height = bar.height }, kit.cream, 1);
+
     rl.EndDrawing();
 
     return true;

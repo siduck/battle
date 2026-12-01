@@ -8,6 +8,7 @@ const profile = @import("profile.zig");
 const net = @import("net.zig");
 const menustage = @import("menustage.zig");
 const settings = @import("settings.zig");
+const kit = @import("kit.zig");
 
 const Point = slant.Point;
 const Paint = slant.Paint;
@@ -212,6 +213,15 @@ fn centred(font: rl.Font, str: [:0]const u8, x: f32, cy: f32, size: f32, color: 
 
 fn sized(font: rl.Font, cap: f32) f32 {
     return cap / theme.capRatio(font);
+}
+
+fn stack(cy: f32, upper_size: f32, lower_size: f32) theme.Lines {
+    const a = theme.capHeight(theme.bold, upper_size);
+    const b = theme.capHeight(theme.bold, lower_size);
+    const between = theme.pairGap(theme.view());
+    const top = @round(cy - (a + between + b) / 2);
+
+    return .{ .title = top + a / 2, .sub = top + a + between + b / 2 };
 }
 
 var name_buf: [40]u8 = undefined;
@@ -434,8 +444,12 @@ fn playButton(l: Layout, p: *Picker, r: rl.Rectangle, e: theme.Reveal) void {
 
     const tx = x + 166 * l.u;
 
-    slant.wide(theme.bold, "PLAY", tx, mid - 12 * l.u, sized(theme.bold, 42 * l.u), broad, slope, faded(cream, e.a));
-    slant.wide(theme.bold, "OFFLINE VS BOTS", tx - 4 * l.u, mid + 27 * l.u, sized(theme.bold, 16 * l.u), broad, slope, faded(cream, 0.9 * e.a));
+    const title_size = sized(theme.bold, 42 * l.u);
+    const note_size = sized(theme.bold, 16 * l.u);
+    const at = stack(mid, title_size, note_size);
+
+    slant.wide(theme.bold, "PLAY", tx, at.title, title_size, broad, slope, faded(cream, e.a));
+    slant.wide(theme.bold, "OFFLINE VS BOTS", tx - 4 * l.u, at.sub, note_size, broad, slope, faded(cream, 0.9 * e.a));
 }
 
 fn rowButton(l: Layout, p: *Picker, which: Choice, glyph: theme.Icon, label: [:0]const u8, r: rl.Rectangle, reach: f32, e: theme.Reveal) void {
@@ -489,9 +503,11 @@ fn weaponTag(l: Layout, p: *Picker) void {
     const chevron = s.edge(mid) - 46 * l.u;
     const name = menustage.weaponName();
     const size = theme.fit(theme.bold, name, sized(theme.bold, 25 * l.u), chevron - tx - 20 * l.u);
+    const note_size = sized(theme.bold, 14 * l.u);
+    const at = stack(mid, size, note_size);
 
-    slant.italic(theme.bold, name, tx, mid - 11 * l.u, size, slope, faded(cream, e.a));
-    slant.italic(theme.bold, "PRIMARY", tx - 4 * l.u, mid + 18 * l.u, sized(theme.bold, 14 * l.u), slope, faded(cream, 0.66 * e.a));
+    slant.italic(theme.bold, name, tx, at.title, size, slope, faded(cream, e.a));
+    slant.italic(theme.bold, "PRIMARY", tx - 4 * l.u, at.sub, note_size, slope, faded(cream, 0.66 * e.a));
     theme.icon(.chevron, chevron, mid, @round(30 * l.u), faded(cream, 0.8 * e.a));
 }
 
@@ -510,39 +526,41 @@ fn corner(l: Layout) void {
     }
 }
 
-const key_hints = [_]theme.Hint{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "L", .label = "Loadout" }, .{ .key = "TAB", .label = "Settings" } };
-const pad_hints = [_]theme.Hint{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "Y", .label = "Settings" } };
+const key_hints = [_]theme.Hint{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "L", .label = "Loadout" }, .{ .key = "Tab", .label = "Settings" } };
+const pad_hints = [_]theme.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "Y", .label = "Settings" } };
 
 fn hints(l: Layout) void {
+    const v = theme.view();
     const a = theme.reveal(6).a;
     const items: []const theme.Hint = if (theme.pad_live) &pad_hints else &key_hints;
     const from = l.left(430);
     const room = l.right(1270) - from;
-    var u = l.u;
+    const key_px = kit.size(v, .caption);
+    const label_px = kit.size(v, .body);
+    const key_h = kit.keycapHeight(v);
+    const lean = @round(key_h * 0.25);
     var total: f32 = 0;
 
-    for (items) |h| total += @max(32 * u, theme.measure(theme.bold, h.key, 21 * u) + 22 * u) + 9 * u + theme.measure(theme.body, h.label, 24 * u) + 24 * u;
+    for (items, 0..) |h, i| {
+        total += kit.keycapWidth(v, h.key) + lean + kit.tight(v) + theme.inkWidth(theme.body, h.label, label_px);
 
-    total -= 24 * u;
-
-    if (total > room) {
-        u *= room / total;
-        total = room;
+        if (i + 1 < items.len) total += kit.pad(v);
     }
 
-    var x = from + (room - total) / 2;
+    const scale = @min(1, room / @max(1, total));
+    var x = @round(from + (room - total * scale) / 2);
     const cy = l.low(955);
 
     for (items) |h| {
-        const w = @max(32 * u, theme.measure(theme.bold, h.key, 21 * u) + 22 * u);
-        const cap = slant.slab(.{ .x = x, .y = cy - 16 * u, .width = w, .height = 32 * u }, 8 * u, 5 * u);
+        const w = @round((kit.keycapWidth(v, h.key) + lean) * scale);
+        const cap = slant.slab(.{ .x = x, .y = @round(cy - key_h * scale / 2), .width = w, .height = key_h * scale }, lean * scale, kit.hair(v));
 
         slant.fill(cap, Paint.solid(faded(ink, 0.88 * a)));
-        slant.stroke(cap, 1.5 * u, Paint.solid(faded(cream, 0.55 * a)));
-        centred(theme.bold, h.key, x + w / 2, cy, 21 * u, faded(cream, a));
-        x += w + 9 * u;
-        theme.write(theme.body, h.label, x, cy, 24 * u, faded(cream, 0.86 * a));
-        x += theme.measure(theme.body, h.label, 24 * u) + 24 * u;
+        slant.stroke(cap, kit.border(v), Paint.solid(faded(cream, 0.55 * a)));
+        centred(theme.bold, h.key, x + w / 2, cy, key_px * scale, faded(cream, a));
+        x += w + @round(kit.tight(v) * scale);
+        theme.writeInk(theme.body, h.label, x, cy, label_px * scale, faded(cream, 0.86 * a));
+        x += @round((theme.inkWidth(theme.body, h.label, label_px) + kit.pad(v)) * scale);
     }
 }
 

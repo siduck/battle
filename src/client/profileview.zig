@@ -27,7 +27,7 @@ pub const Nav = struct {
     back: bool = false,
 };
 
-const tab_names = [_][:0]const u8{ "OVERVIEW", "CHARACTER", "GUNS" };
+const tab_names = [_][:0]const u8{ "Overview", "Character", "Guns" };
 const theatres: [settings.character_count][:0]const u8 = .{ "Urban", "Cyber", "Stealth", "Marksman", "Street", "Gun for hire", "Rider", "Desert", "Hazard", "Recon" };
 const operator_count = settings.character_count;
 const operator_row = soldier.part_names.len;
@@ -96,8 +96,8 @@ pub fn hintRow(v: View, keys: []const kit.Hint, pad: []const kit.Hint) void {
 }
 
 pub fn body(v: View) rl.Rectangle {
-    const top = v.top + theme.headerHeight(v) + kit.gap(v);
-    const bottom = if (v.keyed()) v.bottom - kit.hintBarHeight(v) - kit.gap(v) else v.bottom;
+    const top = kit.bodyTop(v);
+    const bottom = kit.bodyBottom(v);
 
     return .{ .x = v.left, .y = top, .width = v.width(), .height = bottom - top };
 }
@@ -108,9 +108,9 @@ pub fn showsStage() bool {
 
 fn tabStrip(v: View) rl.Rectangle {
     const head = theme.headerHeight(v);
-    const h = @min(head, v.up(v.tap(56)));
-    const words = @max(theme.measure(theme.heavy, "PROFILE", theme.titleSize(v)), theme.measure(theme.body, "Stats from every online match", theme.subSize(v)));
-    const free = v.width() - head - kit.gap(v) - words - kit.pad(v);
+    const h = @min(head, kit.control(v, .sm));
+    const words = @max(kit.width(.title, "Profile"), kit.width(.body, "Stats from every online match"));
+    const free = v.width() - head - kit.group(v) - words - kit.pad(v);
     const w = v.down(@min(v.sp(660), free));
 
     return .{ .x = v.right - w, .y = v.top + @round((head - h) / 2), .width = w, .height = h };
@@ -121,7 +121,7 @@ fn header(v: View, sub: [:0]const u8) bool {
     const side = theme.headerHeight(v);
     const back = kit.button(theme.tag("back", 0), e.move(.{ .x = v.left, .y = v.top, .width = side, .height = side }), "", .{ .icon = .back }, e.a);
 
-    theme.headerTitle(v, v.left + side + kit.gap(v), "PROFILE", sub, e);
+    theme.headerTitle(v, v.left + side + kit.group(v), "Profile", sub, e);
 
     const strip = e.move(tabStrip(v));
 
@@ -181,7 +181,7 @@ pub fn draw(v: View, nav: Nav) Action {
 
             if (showing) {
                 card(v, area);
-                hintRow(v, &.{ .{ .key = "LEFT / RIGHT", .label = "Tabs" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Tabs" }, .{ .key = "B", .label = "Back" } });
+                hintRow(v, &.{ .{ .key = "Left / Right", .label = "Tabs" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Tabs" }, .{ .key = "B", .label = "Back" } });
             } else if (message(v, area)) |a| {
                 out = a;
             }
@@ -192,7 +192,7 @@ pub fn draw(v: View, nav: Nav) Action {
             character(v);
 
             if (in_content) {
-                hintRow(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ESC", .label = "Tabs" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "B", .label = "Tabs" } });
+                hintRow(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Esc", .label = "Tabs" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "B", .label = "Tabs" } });
             } else {
                 openHint(v);
             }
@@ -204,7 +204,7 @@ pub fn draw(v: View, nav: Nav) Action {
 }
 
 fn openHint(v: View) void {
-    hintRow(v, &.{ .{ .key = "ENTER", .label = "Open" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "A", .label = "Open" }, .{ .key = "B", .label = "Back" } });
+    hintRow(v, &.{ .{ .key = "Enter", .label = "Open" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = "Open" }, .{ .key = "B", .label = "Back" } });
 }
 
 fn chosenIn(row: usize) usize {
@@ -267,16 +267,16 @@ fn rowFocused(v: View, row: usize) bool {
 
 fn operatorStrip(v: View) rl.Rectangle {
     const b = body(v);
-    const h = v.up(@max(v.sp(76), v.tap(52)));
+    const h = kit.control(v, .lg);
 
     return .{ .x = b.x, .y = b.y + b.height - h, .width = b.width, .height = h };
 }
 
 fn operatorLabel(v: View) rl.Rectangle {
     const strip = operatorStrip(v);
-    const h = theme.capHeight(theme.heavy, v.fs(18));
+    const h = kit.cap(v, .label);
 
-    return .{ .x = strip.x, .y = strip.y - kit.gap(v) - h, .width = strip.width, .height = h };
+    return .{ .x = strip.x, .y = strip.y - kit.group(v) - h, .width = strip.width, .height = h };
 }
 
 fn partsLeft(v: View) f32 {
@@ -289,7 +289,7 @@ pub fn stand(v: View) ?homeview.Stand {
     const feet = operatorStrip(v).y - kit.pad(v);
     const x = (v.left + partsLeft(v)) / 2;
 
-    return .{ .feet = .{ .x = @round(x), .y = feet }, .height = feet - body(v).y - v.sp(16) };
+    return .{ .feet = .{ .x = @round(x), .y = feet }, .height = feet - body(v).y - kit.group(v) };
 }
 
 fn ground(v: View) void {
@@ -298,7 +298,7 @@ fn ground(v: View) void {
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const plate_end = menustage.scene(v.w, h);
     const end = @floor(@min(h, plate_end.y + plate_end.height)) - 2;
-    const start = @min(at.feet.y + v.sp(12), end - 1);
+    const start = @min(at.feet.y + kit.gap(v), end - 1);
 
     rl.DrawRectangleGradientV(0, @intFromFloat(start), w, @intFromFloat(end - start), theme.fade(kit.navy, 0), kit.navy);
     rl.DrawRectangle(0, @intFromFloat(end), w, @intFromFloat(h - end), kit.navy);
@@ -327,16 +327,16 @@ fn character(v: View) void {
 
 fn partPanel(v: View, r: rl.Rectangle, p: usize, a: f32) void {
     const inset = kit.pad(v);
-    const space = v.sp(8);
-    const between = v.sp(12);
+    const space = kit.tight(v);
+    const between = kit.gap(v);
     const title: [:0]const u8 = soldier.part_names[p];
-    const title_size = @round(@min(v.fs(22), r.height * 0.2));
-    const cap = theme.capHeight(theme.heavy, title_size);
+    const title_size = kit.size(v, .label);
+    const cap = kit.cap(v, .label);
     const chosen = soldier.swatchOf(settings.outfit(), p);
     const shade: [:0]const u8 = if (chosen == 0 or chosen > soldier.swatches.len) "Default" else soldier.swatches[chosen - 1].name;
     const count: f32 = swatch_count - 1;
     const by_width = @floor((r.width - inset * 2 - space * count) / (count + default_span));
-    const side = @min(by_width, r.height - cap - between - v.sp(16), v.tap(48));
+    const side = @min(by_width, r.height - cap - between - kit.group(v), kit.control(v, .sm));
     const top = @round(r.y + (r.height - cap - between - side) / 2);
     const default_w = r.width - inset * 2 - (side + space) * count;
     var x = r.x + inset;
@@ -344,7 +344,7 @@ fn partPanel(v: View, r: rl.Rectangle, p: usize, a: f32) void {
     if (rowFocused(v, p)) kit.ring(r, kit.yellow, kit.slab, a) else kit.panel(r, a);
 
     theme.writeInk(theme.heavy, title, x, top + cap / 2, title_size, theme.fade(kit.cream, a));
-    theme.writeInk(theme.body, shade, x + theme.inkWidth(theme.heavy, title, title_size) + between, top + cap / 2, title_size, theme.fade(kit.muted, a));
+    kit.write(.body, shade, x + theme.inkWidth(theme.heavy, title, title_size) + kit.tight(v), top + cap / 2, r.width, kit.muted, a);
 
     for (0..swatch_count) |k| {
         const w = if (k == 0) default_w else side;
@@ -368,7 +368,7 @@ fn partPanel(v: View, r: rl.Rectangle, p: usize, a: f32) void {
 
         if (k == 0) {
             kit.card(s, kit.raised, a);
-            theme.centerInk(theme.heavy, "DEFAULT", s.x + w / 2, s.y + side / 2, theme.fitInk(theme.heavy, "DEFAULT", v.fs(18), w - v.sp(16)), theme.fade(kit.cream, a));
+            kit.writeCenter(.body, "Default", s.x + w / 2, s.y + side / 2, w - kit.group(v), kit.cream, a);
         } else {
             const c = soldier.swatches[k - 1].rgb;
 
@@ -384,7 +384,7 @@ fn operators(v: View) void {
     const label = operatorLabel(v);
     const gap = kit.gap(v);
     const count: f32 = operator_count;
-    const least = v.up(@max(v.sp(184), v.tap(104)));
+    const least = v.up(@max(v.sp(184), kit.control(v, .sm) * 2));
     const even = (strip.width - gap * (count - 1)) / count;
     const shown = @max(1, @floor(strip.width / (least + gap) - 0.5));
     const w = @floor(if (even < least) (strip.width - gap * shown) / (shown + 0.5) else @min(v.sp(248), even));
@@ -392,7 +392,7 @@ fn operators(v: View) void {
     const e = theme.reveal(2.5);
     const inside = theme.pointer.over(strip);
 
-    theme.writeInk(theme.heavy, "OPERATOR", label.x, label.y + label.height / 2 + e.dy, v.fs(18), theme.fade(if (rowFocused(v, operator_row)) kit.yellow else kit.cream, e.a));
+    kit.write(.label, "Operator", label.x, label.y + label.height / 2 + e.dy, label.width, if (rowFocused(v, operator_row)) kit.yellow else kit.cream, e.a);
 
     if (follow) {
         const at = (w + gap) * @as(f32, @floatFromInt(settings.character));
@@ -448,8 +448,8 @@ fn badgeButton(v: View, r: rl.Rectangle, i: usize, a: f32) void {
     const lean = @round(r.height * 0.24);
     const foot = r.y + r.height;
     const br = r.x + r.width - lean;
-    const inset = v.sp(8);
-    const face = slant.slab(r, lean, v.sp(8));
+    const inset = kit.tight(v);
+    const face = slant.slab(r, lean, kit.tight(v));
     const hover = kit.hovering(r);
     const color = if (on) kit.cream else if (hover) kit.raised else kit.slab;
     const ink = if (on) kit.navy else kit.cream;
@@ -459,14 +459,12 @@ fn badgeButton(v: View, r: rl.Rectangle, i: usize, a: f32) void {
     slant.fill(slant.Path.from(&.{ .{ .x = br + lean * 0.34 - inset, .y = foot - r.height * 0.34 }, .{ .x = br - inset * 0.7, .y = foot - inset * 0.6 }, .{ .x = br - r.height * 0.22, .y = foot - inset * 0.6 } }), slant.Paint.solid(theme.fade(kit.red, a)));
 
     const name = soldier.look_names[i];
-    const x = r.x + lean + v.sp(12);
-    const room = r.width - lean * 2 - v.sp(24);
-    const name_size = theme.fit(theme.heavy, name, v.fs(24), room);
-    const sub_size = theme.fit(theme.body, theatres[i], v.fs(20), room);
-    const at = theme.lines(r.y + r.height / 2, name_size, sub_size, v.sp(12));
+    const x = r.x + lean + kit.gap(v);
+    const room = r.width - lean * 2 - kit.gap(v) * 2;
+    const at = kit.pairAt(v, r.y + r.height / 2, .label, .body);
 
-    theme.writeInk(theme.heavy, name, x, at.title, name_size, theme.fade(ink, a));
-    theme.writeInk(theme.body, theatres[i], x, at.sub, sub_size, theme.fade(ink, 0.8 * a));
+    kit.write(.label, name, x, at.upper, room, ink, a);
+    kit.write(.body, theatres[i], x, at.lower, room, ink, 0.8 * a);
 }
 
 fn overview(v: View) rl.Rectangle {
@@ -499,55 +497,46 @@ fn message(v: View, area: rl.Rectangle) ?Action {
     const pw = half * 2 + gap + inset * 2;
     const login = needsLogin();
     const failed = profile.state == .failed;
-    const title: [:0]const u8 = if (login) "LOG IN TO SEE STATS" else if (failed and profile.reason == null) "SERVER NOT REACHABLE" else if (failed) "COULD NOT LOAD STATS" else "LOADING STATS";
+    const title: [:0]const u8 = if (login) "Log in to see stats" else if (failed and profile.reason == null) "Server not reachable" else if (failed) "Could not load stats" else "Loading stats";
     const note: [:0]const u8 = if (!profile.signedIn()) "Kills, levels and playtime live on your account" else if (failed) reasonText(profile.reason) else "Talking to the server";
-    const bh = v.up(@max(v.sp(64), v.tap(52)));
-    const art = v.sp(96);
-    const title_size = theme.fitInk(theme.heavy, title, v.fs(40), pw - inset * 2);
-    const note_size = theme.fitInk(theme.body, note, v.fs(26), pw - inset * 2);
-    const title_cap = theme.capHeight(theme.heavy, title_size);
-    const note_cap = theme.capHeight(theme.body, note_size);
-    const ph = inset + art + gap + title_cap + gap + note_cap + gap + bh + inset;
+    const bh = kit.control(v, .md);
+    const art = v.sp(64);
+    const text_h = kit.pairHeight(v, .section, .body);
+    const ph = inset + art + inset + text_h + inset + bh + inset;
     const r = e.move(.{ .x = @round(area.x + (area.width - pw) / 2), .y = @round(area.y + (area.height - ph) / 2), .width = pw, .height = ph });
     const cx = r.x + pw / 2;
     const top = r.y + inset;
-    const title_y = top + art + gap + title_cap / 2;
     const by = r.y + ph - bh - inset;
     var out: ?Action = null;
 
-    kit.panel(r, e.a);
+    kit.dialog(r, e.a);
 
     if (login or failed) {
-        kit.card(.{ .x = @round(cx - art / 2), .y = top, .width = art, .height = art }, if (login) kit.raised else kit.red, e.a);
-        theme.icon(if (login) .rank else .signal, cx, top + art / 2, v.sp(48), theme.fade(if (login) kit.yellow else kit.cream, e.a));
+        kit.card(.{ .x = @round(cx - art / 2), .y = top, .width = art, .height = art }, kit.raised, e.a);
+        theme.icon(if (login) .rank else .signal, cx, top + art / 2, kit.iconSize(v), theme.fade(kit.cream, e.a));
     } else {
-        theme.spinner(cx, top + art / 2, art / 2, theme.fade(kit.line, e.a), theme.fade(kit.yellow, e.a));
+        theme.spinner(cx, top + art / 2, art / 2, theme.fade(kit.line, e.a), theme.fade(kit.cream, e.a));
     }
 
-    theme.centerInk(theme.heavy, title, cx, title_y, title_size, theme.fade(kit.cream, e.a));
-    theme.centerInk(theme.body, note, cx, title_y + title_cap / 2 + gap + note_cap / 2, note_size, theme.fade(kit.muted, e.a));
+    kit.headingCenter(cx, top + art + inset + text_h / 2, pw - inset * 2, .section, title, .body, note, e.a);
 
     const left = r.x + inset;
 
     if (login or failed) {
-        const label: [:0]const u8 = if (login) "LOG IN" else "RETRY";
+        const label: [:0]const u8 = if (login) "Log in" else "Retry";
         const back: rl.Rectangle = .{ .x = left + half + gap, .y = by, .width = half, .height = bh };
 
         if (kit.button(theme.tag("profile", 0), .{ .x = left, .y = by, .width = half, .height = bh }, label, .{ .primary = true, .state = if (v.keyed()) .selected else .normal }, e.a)) out = if (login) .login else .retry;
 
-        kit.rounded(back, kit.radius(v), kit.line, e.a);
+        if (kit.button(theme.tag("profile", 1), back, "Back", .{}, e.a)) out = .back;
 
-        if (kit.button(theme.tag("profile", 1), theme.grow(back, -kit.stroke(v)), "BACK", .{ .radius = kit.radius(v) - kit.stroke(v) }, e.a)) out = .back;
-
-        hintRow(v, &.{ .{ .key = "ENTER", .label = if (login) "Log in" else "Retry" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "A", .label = if (login) "Log in" else "Retry" }, .{ .key = "B", .label = "Back" } });
+        hintRow(v, &.{ .{ .key = "Enter", .label = if (login) "Log in" else "Retry" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = if (login) "Log in" else "Retry" }, .{ .key = "B", .label = "Back" } });
     } else {
         const back: rl.Rectangle = .{ .x = left, .y = by, .width = half * 2 + gap, .height = bh };
 
-        kit.rounded(back, kit.radius(v), kit.line, e.a);
+        if (kit.button(theme.tag("profile", 2), back, "Back", .{}, e.a)) out = .back;
 
-        if (kit.button(theme.tag("profile", 2), theme.grow(back, -kit.stroke(v)), "BACK", .{ .radius = kit.radius(v) - kit.stroke(v) }, e.a)) out = .back;
-
-        hintRow(v, &.{.{ .key = "ESC", .label = "Back" }}, &.{.{ .key = "B", .label = "Back" }});
+        hintRow(v, &.{.{ .key = "Esc", .label = "Back" }}, &.{.{ .key = "B", .label = "Back" }});
     }
 
     return out;
@@ -583,9 +572,9 @@ fn headlines() [3]kit.Stat {
     var g: [2][24]u8 = undefined;
 
     return .{
-        .{ .label = "KILLS", .value = z(5, "{s}", .{stats.grouped(&g[0], t.kills)}), .icon = .crosshair, .color = kit.red },
-        .{ .label = "K/D RATIO", .value = z(6, "{d:.2}", .{t.kdr()}), .icon = .ratio, .color = kit.cream },
-        .{ .label = "HEADSHOTS", .value = z(7, "{s}", .{stats.grouped(&g[1], t.headshots)}), .icon = .target, .color = kit.yellow },
+        .{ .label = "Kills", .value = z(5, "{s}", .{stats.grouped(&g[0], t.kills)}), .icon = .crosshair, .color = kit.red },
+        .{ .label = "K/D ratio", .value = z(6, "{d:.2}", .{t.kdr()}), .icon = .ratio, .color = kit.cream },
+        .{ .label = "Headshots", .value = z(7, "{s}", .{stats.grouped(&g[1], t.headshots)}), .icon = .target, .color = kit.yellow },
     };
 }
 
@@ -622,13 +611,13 @@ fn badge(v: View, cx: f32, cy: f32, size: f32, level: u32, a: f32) void {
     const color = tier(level);
     const height = theme.iconInk(.hexagon, size).height;
     const num = theme.fitInk(theme.heavy, t, @round(height * 0.34), height * 0.5);
-    const label = @round(@max(height * 0.13, v.fs(14)));
-    const at = theme.lines(cy, num, label, v.sp(8));
+    const label = kit.size(v, .caption);
+    const at = theme.pair(cy, theme.heavy, num, kit.face(.caption), label);
 
     theme.icon(.hexagon, cx, cy, size, theme.fade(color, a));
     theme.icon(.hexagon, cx, cy, @round(size * 0.82), theme.fade(kit.navy, a));
     theme.centerInk(theme.heavy, t, cx, at.title, num, theme.fade(color, a));
-    theme.centerInk(theme.body, "LEVEL", cx, at.sub, label, theme.fade(kit.cream, a));
+    theme.centerInk(kit.face(.caption), "Level", cx, at.sub, label, theme.fade(kit.muted, a));
 }
 
 fn banner(v: View, r: rl.Rectangle, a: f32) void {
@@ -641,15 +630,15 @@ fn banner(v: View, r: rl.Rectangle, a: f32) void {
     const right = r.x + r.width - inset;
     const room = right - tx;
     const name = z(3, "{s}", .{wire.nameSlice(&c.name)});
-    const name_size = theme.fitInk(theme.heavy, name, @round(@min(v.fs(52), r.height * 0.26)), room);
+    const name_size = theme.fitInk(theme.heavy, name, kit.size(v, .title), room);
     const name_cap = theme.capHeight(theme.heavy, name_size);
-    const chip_h = @min(v.sp(32), @round(r.height * 0.22));
-    const bar_h = v.sp(12);
-    const spread = @min(v.sp(20), @floor((r.height - name_cap - chip_h - bar_h) / 4));
+    const chip_h = kit.keycapHeight(v);
+    const bar_h = kit.sliderTrackHeight(v);
+    const spread = @min(kit.group(v), @floor((r.height - name_cap - chip_h - bar_h) / 4));
     const top = @round(r.y + (r.height - name_cap - chip_h - bar_h - spread * 2) / 2);
     const chip_y = top + name_cap + spread;
     const mid = chip_y + chip_h / 2;
-    const meta = @min(v.fs(22), chip_h);
+    const meta = kit.size(v, .body);
     var date_buf: [24]u8 = undefined;
     const joined = z(2, "Joined {s}", .{stats.date(&date_buf, c.totals.joined)});
     var jx = tx;
@@ -659,18 +648,18 @@ fn banner(v: View, r: rl.Rectangle, a: f32) void {
     theme.writeInk(theme.heavy, name, tx, top + name_cap / 2, name_size, theme.fade(kit.cream, a));
 
     if (c.rank > 0) {
-        const rank = z(1, "RANK #{d}", .{c.rank});
-        const size = @min(v.fs(18), @round(chip_h * 0.66));
+        const rank = z(1, "Rank #{d}", .{c.rank});
+        const size = kit.size(v, .caption);
         const w = @round(theme.inkWidth(theme.heavy, rank, size)) + kit.gap(v) * 2;
 
         kit.card(.{ .x = tx, .y = chip_y, .width = w, .height = chip_h }, kit.red, a);
         theme.centerInk(theme.heavy, rank, tx + w / 2, mid, size, theme.fade(kit.cream, a));
-        jx += w + kit.gap(v);
+        jx += w + kit.group(v);
     }
 
     const xp_text = z(4, "{s}", .{xpText()});
     const joined_size = theme.fitInk(theme.body, joined, meta, (right - jx) * 0.55);
-    const used = jx + theme.inkWidth(theme.body, joined, joined_size) + kit.gap(v);
+    const used = jx + theme.inkWidth(theme.body, joined, joined_size) + kit.group(v);
 
     theme.writeInk(theme.body, joined, jx, mid, joined_size, theme.fade(kit.muted, a));
     theme.writeInkRight(theme.body, xp_text, right, mid, theme.fitInk(theme.body, xp_text, meta, right - used), theme.fade(kit.cream, a));

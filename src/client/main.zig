@@ -483,6 +483,22 @@ fn bakeSky(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void 
     logLine("sky ao {d:.0} ms", .{(rl.GetTime() - a0) * 1000});
 }
 
+fn staticWanted() bool {
+    const map = shared.terrain.current;
+
+    return settings.shadows == 0 and std.c.getenv("DF_NOSTATIC") == null and static_map != map and map != .prism and map != .courtyard and map != .facility;
+}
+
+fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
+    var centre = now;
+
+    centre.eye = .{ .y = 10 };
+    r.beginStatic(.{}, 170);
+    render.statics(r, set, scenery, centre);
+    r.endShadow();
+    static_map = shared.terrain.current;
+}
+
 fn bakeStatics(r: *gfx.Renderer, ctx: anytype) void {
     render.statics(r, ctx[0], ctx[1], ctx[2]);
 }
@@ -647,7 +663,7 @@ fn padToast(on: bool, name: [:0]const u8, left: f32) void {
 
     if (!named) return theme.write(theme.heavy, title, tx, iy, ts, ink);
 
-    const at = theme.lines(iy, ts, ns, @round(8 * s));
+    const at = theme.lines(iy, ts, ns);
 
     theme.write(theme.heavy, title, tx, at.title, ts, ink);
     theme.write(theme.body, name, tx, at.sub, ns, theme.fade(kit_ui.muted, a));
@@ -705,6 +721,10 @@ var bot_count: usize = 0;
 var bot_clock: f32 = 0;
 
 var bot_sum: f32 = 0;
+
+fn pausePressed(r: rl.Rectangle) bool {
+    return rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and rl.CheckCollisionPointRec(rl.GetMousePosition(), r);
+}
 
 fn raceRestartWanted(pad: ?c_int) bool {
     if (rl.IsKeyPressed(rl.KEY_L)) return true;
@@ -1095,7 +1115,11 @@ fn buildWorldAnimated() void {
 var tick_label: [:0]const u8 = "Loading";
 var tick_progress: f32 = 0;
 
+var shown_at: f64 = 0;
+
 fn loadTick() void {
+    if (rl.GetTime() - shown_at < 1.0 / 60.0) return;
+
     tick_progress = @min(tick_progress + 0.004, 0.97);
     loadStep(tick_label, tick_progress);
 }
@@ -1107,6 +1131,7 @@ fn loadStep(label: [:0]const u8, progress: f32) void {
     tick_label = label;
     tick_progress = @max(tick_progress, progress);
     mapselect.loading(label, tick_progress);
+    shown_at = rl.GetTime();
 }
 
 extern fn mallopt(param: c_int, value: c_int) callconv(.c) c_int;
@@ -1307,6 +1332,10 @@ fn session(ui_dir: []const u8) bool {
 
     gunart.tick = &loadTick;
     vehicleart.tick = &loadTick;
+    assets.tick = &loadTick;
+
+    defer assets.tick = null;
+
     loadStep("Building map", 0.1);
 
     if (std.c.getenv("DF_MENUSCENE") != null) menuscene.activate();
@@ -1744,7 +1773,14 @@ fn session(ui_dir: []const u8) bool {
         bakeSky(&renderer, &models, scenery, game.view());
     }
 
+    if (staticWanted()) {
+        loadStep("Lighting the map", 0.98);
+        bakeStatic(&renderer, &models, scenery, game.view());
+        loadStep("Lighting the map", 0.99);
+    }
+
     releaseHeap();
+    assets.tick = null;
 
     if (bench.active) bench.configure();
 
@@ -1861,6 +1897,10 @@ fn session(ui_dir: []const u8) bool {
             playing = false;
             rl.EnableCursor();
             loadout.show(&game, from_game);
+        } else if (game.racing and !showing_results and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(0))) {
+            driving.camera = if (driving.camera == .chase) .hood else .chase;
+        } else if (game.racing and !showing_results and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(1))) {
+            driving.horn_pulse = 0.4;
         } else if (game.racing and !showing_results and !menu_was_open and !menu.open and !playing and confirm.what == null and raceRestartWanted(pad.id)) {
             game.startRace(race.config);
             playing = true;
@@ -1997,7 +2037,7 @@ fn session(ui_dir: []const u8) bool {
             const ads_k = 1 + (settings.touch_ads - 1) * game.ads;
 
             if (!round_over) game.look(tap.look_x, tap.look_y * flip, touch_mod.lookScale() * settings.touch_look * ads_k * slow);
-        }
+        } else _ = touch.trigger.drop();
 
         gyro.frame(&game, playing and touch_mod.active() and !showing_results and !round_over and !pad.active, controls.aim);
 
@@ -2080,15 +2120,7 @@ fn session(ui_dir: []const u8) bool {
 
         if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
 
-        if (settings.shadows == 0 and std.c.getenv("DF_NOSTATIC") == null and static_map != shared.terrain.current and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility) {
-            var centre = now;
-
-            centre.eye = .{ .y = 10 };
-            renderer.beginStatic(.{}, 170);
-            render.statics(&renderer, &models, scenery, centre);
-            renderer.endShadow();
-            static_map = shared.terrain.current;
-        }
+        if (staticWanted()) bakeStatic(&renderer, &models, scenery, now);
 
         if (shared.terrain.current == .prism or shared.terrain.current == .courtyard or shared.terrain.current == .facility) renderer.static_shadow = false;
 
@@ -2160,7 +2192,7 @@ fn session(ui_dir: []const u8) bool {
             }
         }
 
-        if (render.skip & (128 | 131072) == 0 and touch_mod.active() and playing and !showing_results and !(pad.id != null and pad.active)) touch.draw(font, @floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()));
+        if (render.skip & (128 | 131072) == 0 and touch_mod.active() and playing and !showing_results and !net.dialogUp() and !(pad.id != null and pad.active)) touch.draw(font, @floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()));
 
         if (!playing and !hud.asking) menu.drawGear(pad.active and pad.id != null);
 
@@ -2168,7 +2200,11 @@ fn session(ui_dir: []const u8) bool {
 
         if (!playing and !hud.asking) {
             if (game.racing) {
-                if (!showing_results and !menu.open) menu_mod.pauseButton(0, menu_mod.pauseSlot(0), .refresh, "RESTART", if (pad.active and pad.id != null) "LB" else "L", menu.t);
+                if (!showing_results and !menu.open) {
+                    menu_mod.pauseButton(0, menu_mod.pauseSlot(0), .refresh, "Restart", if (pad.active and pad.id != null) "LB" else "L", menu.t);
+                    menu_mod.pauseButton(4, menu_mod.raceExtraRect(0), .target, if (driving.camera == .chase) "Hood view" else "Chase view", "C", menu.t);
+                    menu_mod.pauseButton(5, menu_mod.raceExtraRect(1), .signal, "Horn", "H", menu.t);
+                }
             } else {
                 loadout.drawButton(pad.active and pad.id != null, menu.t);
             }

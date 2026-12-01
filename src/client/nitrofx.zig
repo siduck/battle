@@ -129,7 +129,7 @@ fn shape(t: Tier) Aura {
         .yellow => .{ .color = tierColor(t), .hot = hotColor(t), .length = 2.4, .width = 0.5, .fill = 0, .strength = 0, .lines = 0 },
         .blue => .{ .color = tierColor(t), .hot = hotColor(t), .length = 2.9, .width = 0.54, .fill = 0.26, .strength = 0.68, .lines = 0.25 },
         .orange => .{ .color = tierColor(t), .hot = hotColor(t), .length = 3.4, .width = 0.64, .fill = 0.02, .strength = 0.48, .lines = 0.15 },
-        .shock => .{ .color = tierColor(t), .hot = hotColor(t), .length = 4.6, .width = 0.62, .fill = 0.3, .strength = 1.0, .lines = 1 },
+        .shock => .{ .color = tierColor(t), .hot = hotColor(t), .length = 4.6, .width = 0.62, .fill = 0.03, .strength = 0.8, .lines = 1 },
     };
 }
 
@@ -300,6 +300,8 @@ pub fn event(g: *const Game, e: rush.Event) void {
 
             bursts[burst_head % burst_cap] = .{ .slot = e.from, .tier = e.tier, .age = 0, .seed = rand() * 91 };
             burst_head +%= 1;
+
+            if (e.tier == .shock) ring(car);
         },
         .wreck => {
             explode(e.at, e.vel, 1);
@@ -325,6 +327,19 @@ pub fn event(g: *const Game, e: rush.Event) void {
             shower(car.pos.add(.{ .y = 0.15 }), car.forward().scale(car.speed), 20, .{ 255, 186, 90 }, 5, 0.35);
         },
         .near, .spin, .stray => {},
+    }
+}
+
+fn ring(car: vehicle.Vehicle) void {
+    const carry = car.forward().scale(car.speed * 0.55);
+    const count: usize = 22;
+
+    for (0..count) |i| {
+        const ang = (@as(f32, @floatFromInt(i)) + rand() * 0.6) / @as(f32, @floatFromInt(count)) * std.math.tau;
+        const out = Vec3{ .x = @cos(ang), .z = @sin(ang) };
+        const at = car.pos.add(out.scale(1.6)).add(.{ .y = 0.5 + rand() * 0.6 });
+
+        puffAt(.{ .pos = at, .vel = carry.add(out.scale(9 + rand() * 5)).add(.{ .y = 0.6 + rand() * 1.4 }), .life = 0.7 + rand() * 0.35, .total = 1.05, .size = 0.9, .grow = 4.2, .shade = .{ 236, 228, 240 }, .alpha = 0.55 });
     }
 }
 
@@ -1378,7 +1393,7 @@ fn arcs(v: View, car: vehicle.Vehicle, f: Frame, slot: usize) void {
         .off, .yellow => 0,
         .blue => 6,
         .orange => 5,
-        .shock => 9,
+        .shock => 3,
     };
 
     if (count == 0) return;

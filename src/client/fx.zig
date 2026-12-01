@@ -6,6 +6,7 @@ const gfx = @import("gfx.zig");
 const game_mod = @import("game.zig");
 const vehicleart = @import("vehicleart.zig");
 const brawlpose = @import("brawlpose.zig");
+const jumppadart = @import("jumppadart.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -154,6 +155,8 @@ pub const Fx = struct {
         if (g.racing) brawlpose.draw(fx.soft, v);
 
         rl.EndBlendMode();
+
+        if (!g.racing) jumppadart.glow(v.eye, g.time);
         rlgl.rlDrawRenderBatchActive();
         rlgl.rlEnableDepthMask();
         rlgl.rlEnableBackfaceCulling();

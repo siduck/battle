@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
 const assets = @import("assets.zig");
+const pack = @import("pack.zig");
 const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
@@ -218,7 +219,8 @@ const Listener = struct {
     right: Vec3 = .{ .x = 1 },
 };
 
-var ready = false;
+var ready = std.atomic.Value(bool).init(false);
+var loader: ?std.Thread = null;
 var banks: [clip_count]Bank = @splat(.{});
 var engine: ?rl.Music = null;
 var tank_engine: ?rl.Music = null;
@@ -238,6 +240,7 @@ const Memory = struct {
     bob_step: i64 = 0,
     grounded: bool = true,
     fall: f32 = 0,
+    boost: bool = false,
     hit_marker: f32 = 0,
     hurt_flash: f32 = 0,
     melee_t: f32 = 0,
@@ -253,6 +256,7 @@ const Memory = struct {
     bot_hp: [16]f32 = @splat(0),
     bot_dead: [16]f32 = @splat(-1),
     bot_swing: [16]f32 = @splat(-1),
+    bot_boost: [16]bool = @splat(false),
     blast: [16]bool = @splat(false),
     blast_pos: [16]Vec3 = @splat(.{}),
     proj: [96]bool = @splat(false),
@@ -319,6 +323,12 @@ pub fn init() void {
         if (std.mem.eql(u8, std.mem.sliceTo(d, 0), ":77")) return;
     }
 
+    loader = std.Thread.spawn(.{}, load, .{}) catch null;
+
+    if (loader == null) load();
+}
+
+fn load() void {
     rl.InitAudioDevice();
 
     if (!rl.IsAudioDeviceReady()) return;
@@ -330,8 +340,14 @@ pub fn init() void {
 
         var sub: [64]u8 = undefined;
         const rel = std.fmt.bufPrint(&sub, "sounds/{s}.ogg", .{fileName(c)}) catch "";
-        const path = assets.file(&buf, rel);
-        const base = rl.LoadSound(path.ptr);
+        const bytes = pack.readLoose(assets.file(&buf, rel)) orelse continue;
+        const wave = rl.LoadWaveFromMemory(".ogg", bytes.ptr, @intCast(bytes.len));
+
+        rl.MemFree(bytes.ptr);
+
+        const base = rl.LoadSoundFromWave(wave);
+
+        rl.UnloadWave(wave);
 
         if (base.frameCount > 0) {
             const bank = &banks[i];
@@ -350,7 +366,7 @@ pub fn init() void {
     engine = loadLoop(&buf, "sounds/engine.ogg");
     tank_engine = loadLoop(&buf, "sounds/tank_engine.ogg");
     rl.AttachAudioMixedProcessor(limiter);
-    ready = true;
+    ready.store(true, .release);
 }
 
 fn limiter(data: ?*anyopaque, frames: c_uint) callconv(.c) void {
@@ -437,7 +453,11 @@ fn loadLoop(buf: []u8, rel: []const u8) ?rl.Music {
 }
 
 pub fn deinit() void {
-    if (!ready) return;
+    if (loader) |t| t.join();
+
+    loader = null;
+
+    if (!ready.load(.acquire)) return;
 
     for (&banks) |*b| {
         if (b.count == 0) continue;
@@ -455,7 +475,7 @@ pub fn deinit() void {
 
     rl.DetachAudioMixedProcessor(limiter);
     rl.CloseAudioDevice();
-    ready = false;
+    ready.store(false, .release);
 }
 
 fn rand() f32 {
@@ -467,7 +487,7 @@ fn emit(c: Clip, volume: f32, pitch: f32, pan: f32) void {
 }
 
 fn voice(c: Clip, want: Lane, volume: f32, pitch: f32, pan: f32) void {
-    if (!ready or volume <= 0.005) return;
+    if (!ready.load(.acquire) or volume <= 0.005) return;
 
     const bank = &banks[@intFromEnum(c)];
 
@@ -783,7 +803,7 @@ fn onStone(p: Vec3) bool {
 }
 
 pub fn update(g: *const Game, dt: f32, fire_pressed: bool) void {
-    if (!ready) {
+    if (!ready.load(.acquire)) {
         reloadSounds(g);
         mem.slot = g.arsenal.active;
         mem.weapon = g.arsenal.current().weapon;
@@ -1042,8 +1062,11 @@ fn player(g: *const Game, fire_pressed: bool) void {
 
         if (!mem.grounded and g.player.grounded and mem.fall < -4) near(.land, std.math.clamp(-mem.fall / 14, 0.3, 1), 0.08);
 
+        if (g.player.boost and !mem.boost) padWhoosh(null);
+
         mem.grounded = g.player.grounded;
         mem.fall = g.player.vel.y;
+        mem.boost = g.player.boost;
     }
 
     if (g.hit_marker > mem.hit_marker + 0.01) {
@@ -1086,7 +1109,17 @@ fn bots(g: *const Game) void {
         mem.bot_hp[i] = b.hp;
         mem.bot_dead[i] = b.dead;
         mem.bot_swing[i] = b.swing;
+
+        if (b.body.boost and !mem.bot_boost[i]) padWhoosh(b.body.pos);
+
+        mem.bot_boost[i] = b.body.boost;
     }
+}
+
+fn padWhoosh(pos: ?Vec3) void {
+    cue(.nitro, pos, 0.42, 1.3);
+    cue(.swing1, pos, 0.8, 0.58);
+    cue(.bounce, pos, 0.35, 0.72);
 }
 
 fn blasts(g: *const Game) void {
@@ -1242,7 +1275,7 @@ fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {
 }
 
 pub fn reset() void {
-    stopLoops();
+    if (ready.load(.acquire)) stopLoops();
     mem = .{};
 }
 

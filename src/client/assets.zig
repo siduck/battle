@@ -8,6 +8,11 @@ pub const mobile = builtin.abi.isAndroid();
 const share = if (builtin.os.tag == .macos) "../Resources" else "../share/dronefire";
 
 var vehicle_source: ?[]const u8 = null;
+pub var tick: ?*const fn () void = null;
+
+pub fn pace() void {
+    if (tick) |t| t();
+}
 
 pub fn vehicles(dev: bool) bool {
     vehicle_source = null;

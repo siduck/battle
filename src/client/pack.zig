@@ -48,6 +48,10 @@ pub fn release() void {
     archive = .{};
 }
 
+pub fn readLoose(path: [:0]const u8) ?[]u8 {
+    return readFile(path.ptr, 0);
+}
+
 pub fn exists(path: [:0]const u8) bool {
     if (openRead(path.ptr)) |f| {
         _ = fclose(f);

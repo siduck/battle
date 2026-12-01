@@ -5,7 +5,7 @@ const assets = @import("assets.zig");
 
 pub const Preset = enum { low, medium, high, custom };
 
-const tuning_level: u8 = 2;
+const tuning_level: u8 = 3;
 
 pub var master: f32 = 1;
 pub var sfx: f32 = 1;
@@ -52,7 +52,8 @@ pub var touch_opacity: f32 = 1;
 pub var touch_look: f32 = 1;
 pub var touch_ads: f32 = 0.95;
 pub var touch_assist: f32 = 0.5;
-pub var touch_auto_gas = false;
+pub var touch_auto_gas = true;
+pub var race_stick = false;
 pub var gyro_mode: u8 = 0;
 pub var gyro_sens: f32 = 1;
 pub var gyro_invert = false;
@@ -180,7 +181,8 @@ pub fn reset() void {
     touch_look = 1;
     touch_ads = 0.95;
     touch_assist = 0.5;
-    touch_auto_gas = false;
+    touch_auto_gas = true;
+    race_stick = false;
     gyro_mode = 0;
     gyro_sens = 1;
     gyro_invert = false;
@@ -239,7 +241,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [57 + character_count]Field {
+fn fields() [58 + character_count]Field {
     return .{
         .{ .name = "master", .ptr = .{ .f = &master } },
         .{ .name = "sfx", .ptr = .{ .f = &sfx } },
@@ -280,6 +282,7 @@ fn fields() [57 + character_count]Field {
         .{ .name = "touch_ads", .ptr = .{ .f = &touch_ads } },
         .{ .name = "touch_assist", .ptr = .{ .f = &touch_assist } },
         .{ .name = "touch_auto_gas", .ptr = .{ .b = &touch_auto_gas } },
+        .{ .name = "race_stick", .ptr = .{ .b = &race_stick } },
         .{ .name = "gyro_mode", .ptr = .{ .u = &gyro_mode } },
         .{ .name = "gyro_sens", .ptr = .{ .f = &gyro_sens } },
         .{ .name = "gyro_invert", .ptr = .{ .b = &gyro_invert } },
@@ -393,6 +396,8 @@ fn retune() void {
     }
 
     if (@abs(deadzone - 0.12) < 0.0005) deadzone = -0.01;
+
+    if (tuning < 3) touch_auto_gas = true;
 
     tuning = tuning_level;
 }

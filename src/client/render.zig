@@ -29,6 +29,7 @@ const reload = @import("reload.zig");
 const brawlpose = @import("brawlpose.zig");
 const settings = @import("settings.zig");
 const vmhands = @import("vmhands.zig");
+const jumppadart = @import("jumppadart.zig");
 
 const math = shared.math;
 const map = shared.map;
@@ -1322,6 +1323,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         r.draw(m, mesh.transform(at, Basis.yawed(p.phase * 0.6), 1), true);
     }
+
+    if (!g.racing) jumppadart.solid(r, v.eye);
 
     if (g.racing and !brawl.disabled) {
         brawlart.pickups(r, models, arts, v.eye, g.time);

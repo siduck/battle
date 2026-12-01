@@ -198,6 +198,8 @@ fn compressedArray(set: usize) bool {
     var format: c_uint = 0;
 
     for (0..layer_count[set]) |layer| {
+        assets.pace();
+
         const sub = std.fmt.bufPrint(&name, "tracks/near/{c}{d}.etc", .{ prefix[set], layer }) catch return false;
         var size: c_int = 0;
         const raw = rl.LoadFileData(assets.file(&buf, sub).ptr, &size) orelse return false;
@@ -242,6 +244,8 @@ fn plainArray(set: usize) bool {
     const ext: []const u8 = if (set == @intFromEnum(Set.alpha)) "png" else "jpg";
 
     for (0..layer_count[set]) |layer| {
+        assets.pace();
+
         const sub = std.fmt.bufPrint(&name, "tracks/near/{c}{d}.{s}", .{ prefix[set], layer, ext }) catch return false;
         var image = rl.LoadImage(assets.file(&buf, sub).ptr);
 
@@ -278,6 +282,8 @@ fn plainArray(set: usize) bool {
 
 fn loadTextures() bool {
     for (0..textures.len) |set| {
+        assets.pace();
+
         const ok = if (comptime assets.mobile) compressedArray(set) else plainArray(set);
 
         if (!ok) return false;
@@ -373,6 +379,7 @@ fn parse(data: []const u8) !void {
     for (chunks) |*c| c.* = .{ .center = .{}, .radius = 0, .parts = @splat(&.{}) };
 
     for (chunks) |*c| {
+        assets.pace();
         c.center = .{ .x = try readF(data, &at), .y = try readF(data, &at), .z = try readF(data, &at) };
         c.radius = try readF(data, &at);
 
@@ -417,7 +424,13 @@ pub fn load(tag: []const u8) void {
             medium = !(__system_property_get("debug.df.tsmedium", &prop) > 0 and prop[0] == '0');
         }
 
-        programs = .{ program(fs_road), program(fs_ground), program(fs_solid), program(fs_cutout), program(fs_decal) };
+        assets.pace();
+
+        inline for (.{ fs_road, fs_ground, fs_solid, fs_cutout, fs_decal }, 0..) |fs, k| {
+            programs[k] = program(fs);
+            assets.pace();
+        }
+
         programs_ready = true;
     }
 

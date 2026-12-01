@@ -168,6 +168,7 @@ pub var board_open = false;
 pub var local = false;
 var local_board: net.Snapshot = .{};
 pub var board_rect: ?rl.Rectangle = null;
+pub var board_dialog: ?rl.Rectangle = null;
 
 fn now() f64 {
     if (windows) {
@@ -535,6 +536,12 @@ pub fn over() bool {
     if (!active or status != .joined or !clock_known or lost) return false;
 
     return clock.phase == .results or (clock.phase == .live and timeLeft() <= 0);
+}
+
+pub fn dialogUp() bool {
+    if (!active and !local) return false;
+
+    return lost or over();
 }
 
 pub fn clockText(buf: []u8, seconds: f64) [:0]const u8 {
@@ -1633,6 +1640,7 @@ pub fn scoreboardHeld(pad: ?c_int) bool {
 
 pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool) void {
     board_rect = null;
+    board_dialog = null;
 
     if (std.c.getenv("DF_LOSTVIEW") != null) drawLost();
 
@@ -1659,7 +1667,7 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool) void {
 
     kit.infoBar(@round(w / 2 - total / 2), y, u, cells);
 
-    if (touch_ui) board_rect = touch.boardButton(w / 2 + total / 2, y + 17 * u, board_open);
+    if (touch_ui and !dialogUp()) board_rect = touch.boardButton(w / 2 + total / 2, y + 17 * u, board_open);
 
     drawKills(font, u, hud.left_edge orelse if (touch_ui) touch.feedLeft(w, h) else 36 * u);
 
@@ -1716,71 +1724,65 @@ fn drawResults(pad: ?c_int) void {
 
     const v = theme.screenView();
     const inset = kit.pad(v);
-    const gap = kit.gap(v);
-    const title_size = v.fs(28);
-    const column_size = v.fs(15);
-    const tcap = theme.capHeight(theme.heavy, title_size);
-    const column_cap = theme.capHeight(theme.heavy, column_size);
-    const win_h = v.sp(56);
-    const keys_h: f32 = if (v.keyed()) kit.hintBarHeight(v) + gap else 0;
-    const head = tcap + gap + win_h + gap + column_cap + gap;
+    const tcap = kit.cap(v, .section);
+    const column_cap = kit.cap(v, .caption);
+    const win_h = kit.control(v, .md);
+    const keys_h: f32 = if (v.keyed()) kit.hintBarHeight(v) + kit.group(v) else 0;
+    const head = tcap + inset + win_h + inset + column_cap + kit.group(v);
     const count: f32 = @floatFromInt(n);
     const room = v.height() - inset * 2 - head - keys_h;
-    const between = if (@floor((room + gap) / count) - gap < v.sp(24)) v.sp(4) else gap;
-    const row_h = @min(v.sp(36), @floor((room + between) / count) - between);
+    const between = kit.hair(v);
+    const row_h = @min(kit.control(v, .sm), @floor((room + between) / count) - between);
     const pw = v.down(@min(v.sp(600), v.width()));
     const ph = inset * 2 + head + (row_h + between) * count - between + keys_h;
     const x = @round(v.cx() - pw / 2);
     const y = @round(v.top + (v.height() - ph) / 2);
     const left_x = x + inset;
     const wide = pw - inset * 2;
-    const death_x = left_x + wide - inset - theme.inkWidth(theme.heavy, "DEATHS", column_size);
-    const kill_x = death_x - inset - theme.inkWidth(theme.heavy, "KILLS", column_size);
+    const death_right = left_x + wide - inset;
+    const kill_right = death_right - kit.width(.caption, "Deaths") - kit.section(v);
     const title_cy = y + inset + tcap / 2;
-    const size = @min(v.fs(22), @round(row_h * 0.6));
     const top = order[0];
     const draw_game = n > 1 and order[1].kills == top.kills and order[1].deaths == top.deaths;
-    const win_r: rl.Rectangle = .{ .x = left_x, .y = y + inset + tcap + gap, .width = wide, .height = win_h };
+    const win_r: rl.Rectangle = .{ .x = left_x, .y = y + inset * 2 + tcap, .width = wide, .height = win_h };
     const win_cy = win_r.y + win_h / 2;
     const art = kit.iconSize(v);
     const mark = theme.iconInk(.trophy, art).width;
-    const edge = kit.stroke(v) * 2;
-    const next_size = v.fs(20);
     var buf: [96]u8 = undefined;
-    const next = print(buf[0..32], "NEXT ROUND {s}", .{clockText(buf[32..48], if (clock.phase == .results) timeLeft() else net.results_s)});
-    const winner = if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{net.nameSlice(&names[top.slot])});
+    const next = print(buf[0..32], "Next round {s}", .{clockText(buf[32..48], if (clock.phase == .results) timeLeft() else net.results_s)});
+    const winner = if (draw_game) print(buf[48..96], "Draw", .{}) else if (top.slot == slot) print(buf[48..96], "You win", .{}) else print(buf[48..96], "{s} wins", .{net.nameSlice(&names[top.slot])});
 
     kit.shade(0.6);
     kit.dialog(.{ .x = x, .y = y, .width = pw, .height = ph }, 0.97);
-    theme.writeInk(theme.heavy, "ROUND OVER", left_x, title_cy, title_size, kit.cream);
-    theme.writeInkRight(theme.body, next, left_x + wide, y + inset + theme.capHeight(theme.body, next_size) / 2, next_size, kit.muted);
-    kit.edged(win_r, kit.radius(v), edge, kit.yellow, kit.raised, 1);
+    kit.write(.section, "Round over", left_x, title_cy, wide * 0.6, kit.cream, 1);
+    kit.writeRight(.body, next, left_x + wide, title_cy, wide * 0.4, kit.muted, 1);
+    kit.card(win_r, kit.raised, 1);
     theme.icon(.trophy, win_r.x + inset + mark / 2, win_cy, art, kit.yellow);
-    theme.writeInk(theme.heavy, winner, win_r.x + inset + mark + gap, win_cy, theme.fitInk(theme.heavy, winner, v.fs(26), wide * 0.6), kit.cream);
-    theme.writeInkRight(theme.heavy, print(buf[0..32], "{d} {s}", .{ top.kills, if (top.kills == 1) "KILL" else "KILLS" }), win_r.x + wide - inset, win_cy, v.fs(20), kit.muted);
+    kit.write(.label, winner, win_r.x + inset + mark + kit.tight(v), win_cy, wide * 0.6, kit.cream, 1);
+    kit.writeRight(.body, print(buf[0..32], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" }), win_r.x + wide - inset, win_cy, wide * 0.3, kit.muted, 1);
 
-    const rows_y = win_r.y + win_h + gap + column_cap + gap;
-    const column_cy = rows_y - gap - column_cap / 2;
+    const rows_y = win_r.y + win_h + inset + column_cap + kit.group(v);
+    const column_cy = rows_y - kit.group(v) - column_cap / 2;
 
-    theme.writeInk(theme.heavy, "KILLS", kill_x, column_cy, column_size, kit.muted);
-    theme.writeInk(theme.heavy, "DEATHS", death_x, column_cy, column_size, kit.muted);
+    kit.columnLabel("Player", left_x + inset, column_cy, 1);
+    kit.columnLabelRight("Kills", kill_right, column_cy, 1);
+    kit.columnLabelRight("Deaths", death_right, column_cy, 1);
 
     for (order[0..n], 0..) |e, i| {
         const r: rl.Rectangle = .{ .x = left_x, .y = rows_y + (row_h + between) * @as(f32, @floatFromInt(i)), .width = wide, .height = row_h };
         const mid = r.y + row_h / 2;
         const name = print(buf[0..24], "{s}", .{net.nameSlice(&names[e.slot])});
-        const nx = r.x + inset + theme.inkWidth(theme.heavy, "16", size) + gap;
+        const nx = r.x + inset + kit.width(.label, "16") + kit.group(v);
 
-        kit.row(r, if (e.slot == slot) .selected else .normal, 1);
-        theme.writeInk(theme.heavy, print(buf[24..32], "{d}", .{i + 1}), r.x + inset, mid, size, kit.muted);
-        theme.writeInk(theme.heavy, name, nx, mid, size, kit.cream);
-
-        theme.writeInk(theme.heavy, print(buf[32..44], "{d}", .{e.kills}), kill_x, mid, size, kit.cream);
-        theme.writeInk(theme.heavy, print(buf[44..56], "{d}", .{e.deaths}), death_x, mid, size, kit.muted);
+        kit.card(r, if (e.slot == slot) kit.raised else kit.slab, 1);
+        kit.write(.label, print(buf[24..32], "{d}", .{i + 1}), r.x + inset, mid, wide, kit.muted, 1);
+        kit.write(.label, name, nx, mid, kill_right - nx - kit.section(v), kit.cream, 1);
+        kit.writeRight(.label, print(buf[32..44], "{d}", .{e.kills}), kill_right, mid, wide, kit.cream, 1);
+        kit.writeRight(.label, print(buf[44..56], "{d}", .{e.deaths}), death_right, mid, wide, kit.muted, 1);
     }
 
     if (v.keyed()) {
-        const items: []const kit.Hint = if (pad != null and theme.pad_live) &.{.{ .key = "START", .label = "Menu" }} else &.{.{ .key = "ESC", .label = "Menu" }};
+        const items: []const kit.Hint = if (pad != null and theme.pad_live) &.{.{ .key = "Start", .label = "Menu" }} else &.{.{ .key = "Esc", .label = "Menu" }};
         const bar_h = kit.hintBarHeight(v);
 
         kit.hintBar(.{ .x = left_x, .y = y + ph - inset - bar_h, .width = @min(wide, kit.hintBarWidth(v, items)), .height = bar_h }, items, 1);
@@ -1795,31 +1797,28 @@ fn drawBoard() void {
 
     const v = theme.screenView();
     const inset = kit.pad(v);
-    const gap = kit.gap(v);
-    const title_size = v.fs(28);
-    const column_size = v.fs(20);
-    const tcap = theme.capHeight(theme.heavy, title_size);
-    const head = tcap + gap;
+    const tcap = kit.cap(v, .section);
+    const head = tcap + inset;
     const count: f32 = @floatFromInt(@max(1, n));
     const room = v.height() - inset * 2 - head;
-    const between = if (@floor((room + gap) / count) - gap < v.sp(24)) v.sp(4) else gap;
-    const row_h = @min(v.sp(40), @floor((room + between) / count) - between);
+    const between = kit.hair(v);
+    const row_h = @min(kit.control(v, .sm), @floor((room + between) / count) - between);
     const pw = v.down(@min(v.sp(560), v.width()));
     const ph = inset * 2 + head + (row_h + between) * count - between;
     const x = @round(v.cx() - pw / 2);
     const y = @round(v.top + (v.height() - ph) / 2);
     const left = x + inset;
     const wide = pw - inset * 2;
-    const death_x = left + wide - inset - theme.inkWidth(theme.heavy, "00", column_size);
-    const kill_x = death_x - inset - theme.inkWidth(theme.heavy, "00", column_size);
+    const death_right = left + wide - inset;
+    const kill_right = death_right - kit.width(.caption, "Deaths") - kit.section(v);
     const title_cy = y + inset + tcap / 2;
-    const size = @min(v.fs(22), @round(row_h * 0.6));
     var buf: [48]u8 = undefined;
 
-    kit.dialog(.{ .x = x, .y = y, .width = pw, .height = ph }, 0.96);
-    theme.writeInk(theme.heavy, "SCOREBOARD", left, title_cy, title_size, kit.cream);
-    theme.writeInk(theme.heavy, "K", kill_x, title_cy, column_size, kit.muted);
-    theme.writeInk(theme.heavy, "D", death_x, title_cy, column_size, kit.muted);
+    board_dialog = .{ .x = x, .y = y, .width = pw, .height = ph };
+    kit.dialog(board_dialog.?, 0.96);
+    kit.write(.section, "Scoreboard", left, title_cy, wide * 0.5, kit.cream, 1);
+    kit.columnLabelRight("Kills", kill_right, title_cy, 1);
+    kit.columnLabelRight("Deaths", death_right, title_cy, 1);
 
     for (order[0..n], 0..) |e, i| {
         const r: rl.Rectangle = .{ .x = left, .y = y + inset + head + (row_h + between) * @as(f32, @floatFromInt(i)), .width = wide, .height = row_h };
@@ -1827,33 +1826,26 @@ fn drawBoard() void {
         const name = print(buf[0..24], "{s}", .{net.nameSlice(&names[e.slot])});
         const nx = r.x + inset;
 
-        kit.row(r, if (e.slot == slot) .selected else .normal, 1);
-        theme.writeInk(theme.heavy, name, nx, mid, size, kit.cream);
-
-        theme.writeInk(theme.heavy, print(buf[24..36], "{d}", .{e.kills}), kill_x, mid, size, kit.cream);
-        theme.writeInk(theme.heavy, print(buf[36..48], "{d}", .{e.deaths}), death_x, mid, size, kit.muted);
+        kit.card(r, if (e.slot == slot) kit.raised else kit.slab, 1);
+        kit.write(.label, name, nx, mid, kill_right - nx - kit.section(v), kit.cream, 1);
+        kit.writeRight(.label, print(buf[24..36], "{d}", .{e.kills}), kill_right, mid, wide, kit.cream, 1);
+        kit.writeRight(.label, print(buf[36..48], "{d}", .{e.deaths}), death_right, mid, wide, kit.muted, 1);
     }
 }
 
 fn drawLost() void {
     const v = theme.screenView();
-    const title: [:0]const u8 = "CONNECTION LOST";
+    const title: [:0]const u8 = "Connection lost";
     const sub: [:0]const u8 = if (status == .rejected and reason == .no_room) "Room closed, opening a new one" else "Reconnecting to the server";
-    const title_size = v.fs(40);
-    const sub_size = v.fs(26);
     const inset = kit.pad(v);
-    const art = v.sp(48);
-    const gap = kit.gap(v);
-    const tcap = theme.capHeight(theme.heavy, title_size);
-    const scap = theme.capHeight(theme.body, sub_size);
-    const pw = v.down(@min(v.sp(640), v.width()));
-    const ph = inset + art + gap + tcap + gap + scap + inset;
+    const art = v.sp(40);
+    const text_h = kit.pairHeight(v, .section, .body);
+    const pw = v.down(@min(v.sp(560), v.width()));
+    const ph = inset + art + inset + text_h + inset;
     const r: rl.Rectangle = .{ .x = @round(v.cx() - pw / 2), .y = @round(v.top + (v.height() - ph) / 2), .width = pw, .height = ph };
-    const title_cy = r.y + inset + art + gap + tcap / 2;
 
     kit.shade(1);
     kit.dialog(r, 1);
     theme.spinner(v.cx(), r.y + inset + art / 2, art / 2, kit.line, kit.cream);
-    theme.centerInk(theme.heavy, title, v.cx(), title_cy, theme.fitInk(theme.heavy, title, title_size, pw - inset * 2), kit.cream);
-    theme.centerInk(theme.body, sub, v.cx(), title_cy + tcap / 2 + gap + scap / 2, theme.fitInk(theme.body, sub, sub_size, pw - inset * 2), kit.muted);
+    kit.headingCenter(v.cx(), r.y + inset * 2 + art + text_h / 2, pw - inset * 2, .section, title, .body, sub, 1);
 }

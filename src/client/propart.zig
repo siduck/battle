@@ -713,6 +713,8 @@ pub const Props = struct {
         for (&p.slots, 0..) |*slot, i| {
             if (counts[i] == 0) continue;
 
+            assets.pace();
+
             var buf: [512]u8 = undefined;
             const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, props.info(@fromBackingInt(@intCast(i))).file }, 0) catch continue;
             const model = rl.LoadModel(path.ptr);

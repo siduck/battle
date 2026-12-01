@@ -46,28 +46,28 @@ const Art = union(enum) {
 };
 
 const difficulty_options = [_]Option{
-    .{ .name = "EASY", .note = "Slow bots, loose aim", .art = .{ .bars = 1 } },
-    .{ .name = "NORMAL", .note = "The usual fight", .art = .{ .bars = 2 } },
-    .{ .name = "HARD", .note = "Fast, tough and accurate", .art = .{ .bars = 3 } },
+    .{ .name = "Easy", .note = "Slow bots, loose aim", .art = .{ .bars = 1 } },
+    .{ .name = "Normal", .note = "The usual fight", .art = .{ .bars = 2 } },
+    .{ .name = "Hard", .note = "Fast, tough and accurate", .art = .{ .bars = 3 } },
 };
 
 const online_options = [_]Option{
-    .{ .name = "CREATE ROOM", .note = "Pick a map, share the code", .art = .{ .icon = .flag } },
-    .{ .name = "JOIN ROOM", .note = "Type a friend's 3 digit code", .art = .{ .icon = .join } },
+    .{ .name = "Create room", .note = "Pick a map, share the code", .art = .{ .icon = .flag } },
+    .{ .name = "Join room", .note = "Type a friend's 3 digit code", .art = .{ .icon = .join } },
 };
 
 const length_options = [_]Option{
-    .{ .name = "QUICK", .note = "10 minute rounds", .art = .{ .digits = "10" } },
-    .{ .name = "STANDARD", .note = "15 minute rounds", .art = .{ .digits = "15" } },
-    .{ .name = "LONG", .note = "20 minute rounds", .art = .{ .digits = "20" } },
+    .{ .name = "Quick", .note = "10 minute rounds", .art = .{ .digits = "10" } },
+    .{ .name = "Standard", .note = "15 minute rounds", .art = .{ .digits = "15" } },
+    .{ .name = "Long", .note = "20 minute rounds", .art = .{ .digits = "20" } },
 };
 
 const mode_options = [_]Option{
-    .{ .name = "COMBAT", .note = "The current game", .art = .{ .icon = .crosshair } },
-    .{ .name = "RACING", .note = "You against 10 bots", .art = .{ .icon = .flag } },
+    .{ .name = "Combat", .note = "The current game", .art = .{ .icon = .crosshair } },
+    .{ .name = "Racing", .note = "You against 10 bots", .art = .{ .icon = .flag } },
 };
 
-const keypad = [_][:0]const u8{ "1", "2", "3", "4", "5", "6", "7", "8", "9", "DEL", "0", "JOIN" };
+const keypad = [_][:0]const u8{ "1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "Join" };
 
 const KeyAction = enum { char, shift, space, erase, done };
 
@@ -93,10 +93,10 @@ const keyboard = blk: {
         }
     }
 
-    keys[n] = .{ .label = "SHIFT", .row = 4, .col = 0, .span = 2, .action = .shift };
-    keys[n + 1] = .{ .label = "SPACE", .row = 4, .col = 2, .span = 4, .action = .space };
-    keys[n + 2] = .{ .label = "DEL", .row = 4, .col = 6, .span = 2, .action = .erase };
-    keys[n + 3] = .{ .label = "DONE", .row = 4, .col = 8, .span = 2, .action = .done };
+    keys[n] = .{ .label = "Shift", .row = 4, .col = 0, .span = 2, .action = .shift };
+    keys[n + 1] = .{ .label = "Space", .row = 4, .col = 2, .span = 4, .action = .space };
+    keys[n + 2] = .{ .label = "Del", .row = 4, .col = 6, .span = 2, .action = .erase };
+    keys[n + 3] = .{ .label = "Done", .row = 4, .col = 8, .span = 2, .action = .done };
 
     break :blk keys;
 };
@@ -366,7 +366,7 @@ fn art(which: Art, cx: f32, cy: f32, s: f32, a: f32) void {
     switch (which) {
         .icon => |i| theme.icon(i, cx, cy, s, theme.fade(kit.cream, a)),
         .bars => |count| bars(count, cx, cy, s, a),
-        .digits => |text| theme.centerInk(theme.heavy, text, cx, cy, @round(s * 1.1), theme.fade(kit.cream, a)),
+        .digits => |text| kit.writeCenter(.title, text, cx, cy, s * 3, kit.cream, a),
     }
 }
 
@@ -380,11 +380,11 @@ const Row = struct {
 fn cardRow(v: View, count: usize, reserve: f32) Row {
     const gap = kit.gap(v);
     const n: f32 = @floatFromInt(count);
-    const cw = v.down(@min(v.sp(if (count == 2) 456 else 400), (v.width() - gap * (n - 1)) / n));
+    const cw = v.down(@min(v.sp(if (count == 2) 400 else 360), (v.width() - gap * (n - 1)) / n));
     const width = cw * n + gap * (n - 1);
     const top = kit.bodyTop(v);
     const space = kit.bodyBottom(v) - top;
-    const height = v.down(@min(v.sp(400), space - reserve));
+    const height = v.down(@min(v.sp(320), space - reserve));
 
     return .{ .x = @round(v.cx() - width / 2), .y = centred(top, top + space, height + reserve), .width = width, .height = height };
 }
@@ -401,13 +401,9 @@ fn cards(v: View, options: []const Option, sel: *usize, row: Row) bool {
         const key = theme.tag("card", i + options.len * 8);
         const cx = r.x + r.width / 2;
         const room = r.width - kit.pad(v) * 2;
-        const name_size = theme.fitInk(theme.heavy, o.name, @round(@min(v.fs(48), r.height * 0.14)), room);
-        const note_size = theme.fitInk(theme.body, o.note, @round(@min(v.fs(26), r.height * 0.09)), room);
-        const name_cap = theme.capHeight(theme.heavy, name_size);
-        const note_cap = theme.capHeight(theme.body, note_size);
-        const art_s = @round(@min(r.height * 0.32, v.sp(96)));
-        const top = @round(r.y + (r.height - art_s - kit.pad(v) - name_cap - gap - note_cap) / 2);
-        const name_cy = top + art_s + kit.pad(v) + name_cap / 2;
+        const text_h = kit.pairHeight(v, .section, .body);
+        const art_s = @round(@min(r.height * 0.3, v.sp(64)));
+        const top = @round(r.y + (r.height - art_s - kit.pad(v) - text_h) / 2);
 
         if (theme.pointer.moved and theme.pointer.over(r)) sel.* = i;
 
@@ -418,15 +414,14 @@ fn cards(v: View, options: []const Option, sel: *usize, row: Row) bool {
 
         kit.row(r, if (i == sel.*) .selected else .normal, e.a);
         art(o.art, cx, top + art_s / 2, art_s, e.a);
-        theme.centerInk(theme.heavy, o.name, cx, name_cy, name_size, theme.fade(kit.cream, e.a));
-        theme.centerInk(theme.body, o.note, cx, name_cy + name_cap / 2 + gap + note_cap / 2, note_size, theme.fade(kit.muted, e.a));
+        kit.headingCenter(cx, top + art_s + kit.pad(v) + text_h / 2, room, .section, o.name, .body, o.note, e.a);
     }
 
     return chosen;
 }
 
-fn plain(key: u32, r: rl.Rectangle, primary: bool, focused: bool, e: theme.Reveal, title: [:0]const u8, size: f32) bool {
-    return kit.button(key, e.move(r), title, .{ .state = if (focused) .selected else .normal, .primary = primary, .size = size }, e.a);
+fn plain(key: u32, r: rl.Rectangle, primary: bool, focused: bool, e: theme.Reveal, title: [:0]const u8, text: kit.Type) bool {
+    return kit.button(key, e.move(r), title, .{ .state = if (focused) .selected else .normal, .primary = primary, .text = text }, e.a);
 }
 
 const SetupResult = enum { none, back, start };
@@ -484,7 +479,7 @@ const grid_rows = (@as(usize, @max(rosterCount(.car), rosterCount(.bike))) + car
 
 fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, difficulty: *usize) SetupResult {
     const lap_values = [_]u8{ 1, 3, 5 };
-    const difficulty_names = [_][:0]const u8{ "EASY", "NORMAL", "HARD" };
+    const difficulty_names = [_][:0]const u8{ "Easy", "Normal", "Hard" };
     const pad = @import("pads.zig").find();
     var swap = rl.IsKeyPressed(rl.KEY_Q) or rl.IsKeyPressed(rl.KEY_E);
 
@@ -534,13 +529,13 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     }
 
     const route: [:0]const u8 = if (race_map == .racing) "Highway development route" else if (shared.maps.get(race_map)) |d| d.name else "";
-    const back = kit.header("RACE SETUP", route);
+    const back = kit.header("Race setup", route);
 
     if (back or in.back) return .back;
 
     routePreview(v, race_map);
 
-    const class_names = [_][:0]const u8{ "CARS", "BIKES" };
+    const class_names = [_][:0]const u8{ "Cars", "Bikes" };
     const classes = [_]Class{ .car, .bike };
     const head_h = theme.headerHeight(v);
     const tab_w = v.sp(176);
@@ -560,7 +555,7 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     const width = v.down(@min(v.sp(1536), v.width()));
     const x = @round(v.cx() - width / 2);
     const top = kit.bodyTop(v);
-    const action_h = v.up(v.tap(72));
+    const action_h = kit.control(v, .lg);
     const row_h = @floor((kit.bodyBottom(v) - top - action_h - gap * grid_rows) / grid_rows);
     const area_h = row_h * grid_rows + gap * (grid_rows - 1);
     const rough = @floor((width * 0.58 - gap * (car_cols - 1)) / car_cols);
@@ -590,8 +585,8 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
 
         if (chosen and focus.* != 0) kit.under(f, kit.stroke(v) * 2, kit.red, e.a);
 
-        const name_size = theme.fitInk(theme.heavy, spec.name, v.fs(21), card_w - gap * 2);
-        const name_cap = theme.capHeight(theme.heavy, v.fs(21));
+        const name_size = theme.fitInk(theme.heavy, spec.name, kit.size(v, .label), card_w - gap * 2);
+        const name_cap = kit.cap(v, .label);
         const shot_w = f.width - gap * 2;
         const shot_h = @round(@min(shot_w * 0.75, f.height - name_cap - gap * 3));
         const block_y = @round(f.y + (f.height - shot_h - gap - name_cap) / 2);
@@ -607,8 +602,8 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
 
     const picked = shared.vehicle.specs[ride.*];
     const stage: rl.Rectangle = .{ .x = x + grid_w + gap, .y = top, .width = width - grid_w - gap, .height = area_h };
-    const small_cap = theme.capHeight(theme.heavy, v.fs(19));
-    const info_h = kit.pad(v) * 2 + small_cap * 2 + gap;
+    const small_cap = kit.cap(v, .label);
+    const info_h = kit.pad(v) * 2 + small_cap + kit.lead(v, .body);
     const view_box: rl.Rectangle = .{ .x = stage.x + gap, .y = stage.y + gap, .width = stage.width - gap * 2, .height = stage.height - info_h - gap };
     var turn: f32 = 0;
 
@@ -637,31 +632,30 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
             .{ "Best lap", hud.raceTime(&lap_time, records.lap(@intCast(ride.*))) },
             .{ std.fmt.bufPrintSentinel(&run_label, "Best {d} lap race", .{count_laps}, 0) catch "", hud.raceTime(&run_time, records.time(@intCast(ride.*), count_laps)) },
         };
-        const size = v.fs(19);
-        const value_w = theme.inkWidth(theme.heavy, "00:00.000", size);
+        const value_w = kit.width(.label, "00:00.000");
 
         for (rows, 0..) |row, i| {
-            const mid = info_y + kit.pad(v) + small_cap / 2 + (small_cap + gap) * @as(f32, @floatFromInt(i));
+            const mid = info_y + kit.pad(v) + small_cap / 2 + kit.lead(v, .body) * @as(f32, @floatFromInt(i));
             const right = left_x + inner;
 
-            theme.writeInkRight(theme.heavy, row[1], right, mid, size, kit.cream);
-            theme.writeInkRight(theme.body, row[0], right - value_w - gap, mid, size, kit.muted);
-            taken = @max(taken, value_w + gap * 3 + theme.inkWidth(theme.body, row[0], size));
+            kit.writeRight(.label, row[1], right, mid, value_w * 1.2, kit.cream, 1);
+            kit.writeRight(.body, row[0], right - value_w - kit.group(v), mid, inner, kit.muted, 1);
+            taken = @max(taken, value_w + kit.group(v) + kit.section(v) + kit.width(.body, row[0]));
         }
     }
 
-    theme.writeInk(theme.heavy, picked.name, left_x, name_mid, theme.fitInk(theme.heavy, picked.name, v.fs(32), inner - taken), kit.cream);
+    kit.write(.section, picked.name, left_x, name_mid, inner - taken, kit.cream, 1);
 
     const action_y = top + area_h + gap;
     const option_w = (grid_w - gap) / 2;
     var lap_buf: [48]u8 = undefined;
     var diff_buf: [64]u8 = undefined;
-    const lap_text = std.fmt.bufPrintSentinel(&lap_buf, "LAPS   {d}", .{lap_values[laps.*]}, 0) catch "";
-    const diff_text = std.fmt.bufPrintSentinel(&diff_buf, "BOTS   {s}", .{difficulty_names[difficulty.*]}, 0) catch "";
-    const lap_hit = plain(theme.tag("raceopt", 0), .{ .x = x, .y = action_y, .width = option_w, .height = action_h }, false, focus.* == 1, theme.reveal(2.5), lap_text, v.fs(30));
-    const diff_hit = plain(theme.tag("raceopt", 1), .{ .x = x + option_w + gap, .y = action_y, .width = option_w, .height = action_h }, false, focus.* == 2, theme.reveal(3), diff_text, v.fs(30));
+    const lap_text = std.fmt.bufPrintSentinel(&lap_buf, "Laps  {d}", .{lap_values[laps.*]}, 0) catch "";
+    const diff_text = std.fmt.bufPrintSentinel(&diff_buf, "Bots  {s}", .{difficulty_names[difficulty.*]}, 0) catch "";
+    const lap_hit = plain(theme.tag("raceopt", 0), .{ .x = x, .y = action_y, .width = option_w, .height = action_h }, false, focus.* == 1, theme.reveal(2.5), lap_text, .label);
+    const diff_hit = plain(theme.tag("raceopt", 1), .{ .x = x + option_w + gap, .y = action_y, .width = option_w, .height = action_h }, false, focus.* == 2, theme.reveal(3), diff_text, .label);
     const start_x = x + (option_w + gap) * 2;
-    const go = plain(theme.tag("racestart", 0), .{ .x = start_x, .y = action_y, .width = x + width - start_x, .height = action_h }, true, focus.* == 3, theme.reveal(3.5), "START RACE", v.fs(38));
+    const go = plain(theme.tag("racestart", 0), .{ .x = start_x, .y = action_y, .width = x + width - start_x, .height = action_h }, true, focus.* == 3, theme.reveal(3.5), "Start race", .section);
 
     if (lap_hit) {
         laps.* = (laps.* + 1) % lap_values.len;
@@ -673,7 +667,7 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
         focus.* = 2;
     }
 
-    kit.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "Q E", .label = "Cars or bikes" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "LB RB", .label = "Cars or bikes" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+    kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Q E", .label = "Cars or bikes" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "LB RB", .label = "Cars or bikes" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
 
     if (start or go) {
         race.config.player_car = @intCast(ride.*);
@@ -700,29 +694,27 @@ var who_buf: [64]u8 = undefined;
 fn nameRow(r: rl.Rectangle, a: f32) bool {
     const v = theme.view();
     const click = theme.press(theme.tag("who", 0), r);
-    const inset = kit.gap(v);
+    const inset = kit.tight(v);
     const playing_as = std.fmt.bufPrintSentinel(&who_buf, "Playing as {s}", .{net.nameText()}, 0) catch "";
-    const change_size = v.fs(22);
-    const bw = v.up(theme.inkWidth(theme.heavy, "Change", change_size)) + kit.pad(v) * 2;
+    const bw = v.up(kit.width(.label, "Change")) + kit.pad(v) * 2;
     const button: rl.Rectangle = .{ .x = r.x + r.width - inset - bw, .y = r.y + inset, .width = bw, .height = r.height - inset * 2 };
     const x = r.x + kit.pad(v);
-    const size = theme.fitInk(theme.heavy, playing_as, v.fs(26), button.x - x - kit.pad(v));
+    const mid = r.y + r.height / 2;
 
     kit.panel(r, a);
-    theme.writeInk(theme.heavy, playing_as, x, r.y + r.height / 2, size, theme.fade(kit.cream, a));
+    kit.write(.label, playing_as, x, mid, button.x - x - kit.pad(v), kit.cream, a);
     kit.card(button, if (kit.hovering(r)) kit.line else kit.raised, a);
-    theme.centerInk(theme.heavy, "Change", button.x + bw / 2, button.y + button.height / 2, change_size, theme.fade(kit.cream, a));
+    kit.writeCenter(.label, "Change", button.x + bw / 2, mid, bw, kit.cream, a);
 
     return click;
 }
 
 fn drawField(f: rl.Rectangle, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8) void {
     const v = theme.view();
-    const size = @min(v.fs(36), @round(f.height * 0.46));
+    const size = kit.size(v, .section);
     const mid = f.y + f.height / 2;
     const tx = f.x + kit.pad(v);
-    const cap = theme.capHeight(theme.heavy, size);
-    const cap_size = v.fs(20);
+    const cap = kit.cap(v, .section);
 
     kit.row(f, if (focused) .selected else .normal, a);
 
@@ -730,25 +722,25 @@ fn drawField(f: rl.Rectangle, a: f32, focused: bool, hint: [:0]const u8, text: [
 
     if (secret) {
         const d = v.up(size * 0.34);
-        const step = d + v.sp(8);
+        const step = d + kit.tight(v);
         const shown = @min(text.len, 14);
 
         for (0..shown) |i| theme.dot(tx + @as(f32, @floatFromInt(i)) * step + d / 2, mid, d / 2, theme.fade(kit.cream, a));
 
-        if (shown > 0) end = tx + @as(f32, @floatFromInt(shown)) * step - v.sp(8);
+        if (shown > 0) end = tx + @as(f32, @floatFromInt(shown)) * step - kit.tight(v);
     } else if (text.len > 0) {
         theme.writeInk(theme.heavy, text, tx, mid, size, theme.fade(kit.cream, a));
         end = tx + @round(theme.inkWidth(theme.heavy, text, size));
     }
 
-    const caret_w = v.sp(4);
+    const caret_w = kit.hair(v);
     const caret_h = v.up(cap * 1.4);
 
-    if (text.len == 0) theme.writeInk(theme.body, hint, if (focused) tx + caret_w + v.sp(8) else tx, mid, @round(size * 0.9), theme.fade(kit.muted, a));
+    if (text.len == 0) kit.write(.body, hint, if (focused) tx + caret_w + kit.tight(v) else tx, mid, f.width - kit.pad(v) * 2, kit.muted, a);
 
-    if (focused and @mod(rl.GetTime(), 1.0) < 0.55) kit.rounded(.{ .x = if (text.len == 0) tx else end + v.sp(4), .y = @round(mid - caret_h / 2), .width = caret_w, .height = caret_h }, caret_w / 2, kit.cream, a);
+    if (focused and @mod(rl.GetTime(), 1.0) < 0.55) kit.rounded(.{ .x = if (text.len == 0) tx else end + kit.hair(v), .y = @round(mid - caret_h / 2), .width = caret_w, .height = caret_h }, caret_w / 2, kit.cream, a);
 
-    if (focused) theme.writeInkRight(theme.body, cap_text, f.x + f.width - kit.pad(v), mid, cap_size, theme.fade(kit.muted, a));
+    if (focused) kit.writeRight(.caption, cap_text, f.x + f.width - kit.pad(v), mid, f.width * 0.3, kit.muted, a);
 }
 
 var pass_draw: [40]u8 = undefined;
@@ -759,11 +751,11 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
     const compact = v.cramped();
     const gap = kit.gap(v);
     const head = theme.headerHeight(v);
-    const field_h = if (compact) head else v.up(v.tap(80));
+    const field_h = if (compact) head else kit.control(v, .lg);
     const rows: f32 = key_rows.len + 1;
     const keys_top = if (compact) v.top + head + gap else kit.bodyTop(v) + field_h + gap;
     const fit_h = (kit.bodyBottom(v) - keys_top - gap * (rows - 1)) / rows;
-    const kh = v.down(@min(@max(v.tap(72), v.sp(80)), fit_h));
+    const kh = v.down(@min(@max(kit.control(v, .lg), kit.reach(v)), fit_h));
     const spare = kit.bodyBottom(v) - keys_top - kh * rows - gap * (rows - 1);
     const lift = if (compact) 0 else v.down(spare / 2);
     const top = keys_top + lift;
@@ -771,25 +763,25 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
     const kw = if (compact) widest else v.down(@min(kh * 1.5, widest));
     const span = kw * key_cols + gap * (key_cols - 1);
     const kx = if (compact) v.left else @round(v.cx() - span / 2);
-    const title_x = v.left + head + gap;
+    const title_x = v.left + head + kit.group(v);
     const note: [:0]const u8 = err orelse (if (compact) "" else "A new name creates your account");
     const intro = theme.reveal(0);
     var press: ?usize = null;
 
     back.* = kit.back(v, intro);
 
-    const note_size = if (compact) theme.fit(theme.body, note, theme.subSize(v), v.width() * 0.3) else theme.subSize(v);
-    const words = if (note.len > 0) @max(theme.measure(theme.heavy, "ACCOUNT", theme.titleSize(v)), theme.measure(theme.body, note, note_size)) else theme.measure(theme.heavy, "ACCOUNT", theme.titleSize(v));
+    const note_size = if (compact) theme.fitInk(theme.body, note, kit.size(v, .body), v.width() * 0.3) else kit.size(v, .body);
+    const words = @max(kit.width(.title, "Account"), if (note.len > 0) theme.inkWidth(theme.body, note, note_size) else 0);
     const title_mid = v.top + head / 2 + intro.dy;
 
     if (note.len == 0) {
-        theme.writeInk(theme.heavy, "ACCOUNT", title_x, title_mid, theme.titleSize(v), theme.fade(kit.cream, intro.a));
+        kit.write(.title, "Account", title_x, title_mid, words, kit.cream, intro.a);
     } else {
-        const at = theme.lines(title_mid, theme.titleSize(v), note_size, v.sp(12));
-        const tint = if (err != null) theme.mix(kit.red, kit.cream, 0.35) else theme.mix(kit.muted, kit.cream, 0.4);
+        const at = kit.pairAt(v, title_mid, .title, .body);
+        const tint = if (err != null) theme.mix(kit.red, kit.cream, 0.35) else kit.muted;
 
-        theme.writeInk(theme.heavy, "ACCOUNT", title_x, at.title, theme.titleSize(v), theme.fade(kit.cream, intro.a));
-        theme.writeInk(theme.body, note, title_x, at.sub, note_size, theme.fade(tint, intro.a));
+        kit.write(.title, "Account", title_x, at.upper, words, kit.cream, intro.a);
+        theme.writeInk(theme.body, note, title_x, at.lower, note_size, theme.fade(tint, intro.a));
     }
 
     const field_x = if (compact) title_x + v.up(words) + gap else kx;
@@ -841,21 +833,21 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
         const focused = i == entry.focus and v.keyed();
         const is_done = k.action == .done;
         const state: kit.State = if (is_done and !entry.ready()) .disabled else if (focused) .selected else .normal;
-        const size = if (k.action != .char) v.fs(24) else v.fs(32);
+        const text: kit.Type = if (k.action != .char) .label else .section;
 
         if (is_done and focused and state == .disabled) kit.halo(in.move(r), kit.navy, in.a);
 
-        _ = kit.button(theme.tag("key", i), in.move(r), label, .{ .state = state, .primary = is_done, .size = size }, in.a);
+        _ = kit.button(theme.tag("key", i), in.move(r), label, .{ .state = state, .primary = is_done, .text = text }, in.a);
 
         if (k.action == .shift and entry.upper) {
             const lit = theme.grow(in.move(r), -kit.stroke(v));
 
             kit.rounded(lit, kit.radius(v) - kit.stroke(v), kit.cream, in.a);
-            theme.centerInk(theme.heavy, label, lit.x + lit.width / 2, lit.y + lit.height / 2, size, theme.fade(kit.navy, in.a));
+            theme.centerInk(theme.heavy, label, lit.x + lit.width / 2, lit.y + lit.height / 2, kit.size(v, text), theme.fade(kit.navy, in.a));
         }
     }
 
-    kit.footer(v, &.{ .{ .key = "ENTER", .label = "Done" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "Y", .label = "Shift" }, .{ .key = "START", .label = "Done" }, .{ .key = "B", .label = "Back" } });
+    kit.footer(v, &.{ .{ .key = "Enter", .label = "Done" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "Y", .label = "Shift" }, .{ .key = "Start", .label = "Done" }, .{ .key = "B", .label = "Back" } });
 
     return press;
 }
@@ -864,25 +856,24 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
     const gap = kit.gap(v);
     const top = kit.bodyTop(v);
     const space = kit.bodyBottom(v) - top;
-    const kh = v.down(@min(@max(v.tap(88), v.sp(96)), (space - gap * 3) / 4));
+    const kh = v.down(@min(@max(kit.control(v, .lg), kit.reach(v)), (space - gap * 3) / 4));
     const kw = v.down(kh * 1.5);
     const grid_w = kw * 3 + gap * 2;
     const grid_h = kh * 4 + gap * 3;
-    const bw = v.down(@min(v.sp(176), v.width() * 0.13));
-    const bh = v.down(@min(bw * 1.28, grid_h * 0.5));
+    const bw = v.down(@min(v.sp(120), v.width() * 0.1));
+    const bh = v.down(@min(bw * 1.25, grid_h * 0.5));
     const code_w = bw * 3 + gap * 2;
-    const between = v.down(@min(v.sp(160), v.width() - grid_w - code_w));
+    const between = v.down(@min(v.sp(128), v.width() - grid_w - code_w));
     const bx = @round(v.cx() - (code_w + between + grid_w) / 2);
     const kx = bx + code_w + between;
     const ky = centred(top, top + space, grid_h);
     const by = ky + v.down((grid_h - bh) / 2);
-    const label_size = v.fs(26);
-    const label_cap = theme.capHeight(theme.heavy, label_size);
+    const label_cap = kit.cap(v, .caption);
     var press: ?usize = null;
 
     const e = theme.reveal(1);
 
-    theme.writeInk(theme.heavy, "ROOM CODE", bx, by - gap - label_cap / 2 + e.dy, label_size, theme.fade(kit.muted, e.a));
+    kit.columnLabel("Room code", bx, by - kit.group(v) - label_cap / 2 + e.dy, e.a);
 
     for (0..3) |i| {
         const in = theme.reveal(1.4 + @as(f32, @floatFromInt(i)) * 0.5);
@@ -893,11 +884,11 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
         if (i < typed) {
             var one = [2:0]u8{ '0' + digits[i], 0 };
 
-            theme.centerInk(theme.heavy, one[0..1 :0], r.x + bw / 2, r.y + bh / 2, @round(bh * 0.5), theme.fade(kit.cream, in.a));
+            kit.writeCenter(.title, one[0..1 :0], r.x + bw / 2, r.y + bh / 2, bw, kit.cream, in.a);
         }
     }
 
-    if (err) |msg| kit.notice(.{ .x = bx, .y = by + bh + gap, .width = code_w, .height = v.up(v.tap(56)) }, msg, theme.reveal(0).a);
+    if (err) |msg| kit.notice(.{ .x = bx, .y = by + bh + kit.group(v), .width = code_w, .height = kit.control(v, .md) }, msg, theme.reveal(0).a);
 
     for (keypad, 0..) |label, i| {
         const col: f32 = @floatFromInt(i % 3);
@@ -919,10 +910,10 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
 
         if (focused and state == .disabled) kit.halo(in.move(r), kit.navy, in.a);
 
-        _ = kit.button(theme.tag("pad", i), in.move(r), label, .{ .state = state, .primary = join, .size = if (label.len > 1) v.fs(28) else v.fs(40) }, in.a);
+        _ = kit.button(theme.tag("pad", i), in.move(r), label, .{ .state = state, .primary = join, .text = if (label.len > 1) .label else .section }, in.a);
     }
 
-    kit.footer(v, &.{ .{ .key = "0-9", .label = "Type" }, .{ .key = "BKSP", .label = "Delete" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "B", .label = "Back" } });
+    kit.footer(v, &.{ .{ .key = "0-9", .label = "Type" }, .{ .key = "Bksp", .label = "Delete" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "B", .label = "Back" } });
 
     return press;
 }
@@ -946,11 +937,11 @@ fn connecting(v: View, joining: bool) Connect {
     const bh = v.up(v.tap(72));
     const bar_h = kit.hintBarHeight(v);
     const keys_h = if (v.keyed()) bar_h + gap else 0;
-    const ph = inset + art_s + gap + tcap + gap + ncap + gap + bh + keys_h + inset;
+    const ph = inset + art_s + inset + tcap + theme.pairGap(v) + ncap + inset + bh + keys_h + inset;
     const r = e.move(.{ .x = @round(v.cx() - pw / 2), .y = @round(v.top + (v.height() - ph) / 2), .width = pw, .height = ph });
     const art_cy = r.y + inset + art_s / 2;
-    const title_cy = r.y + inset + art_s + gap + tcap / 2;
-    const note_cy = title_cy + tcap / 2 + gap + ncap / 2;
+    const title_cy = r.y + inset * 2 + art_s + tcap / 2;
+    const note_cy = title_cy + tcap / 2 + theme.pairGap(v) + ncap / 2;
     const by = r.y + ph - inset - keys_h - bh;
     const x = r.x + inset;
     const wide = pw - inset * 2;
@@ -971,10 +962,10 @@ fn connecting(v: View, joining: bool) Connect {
     theme.centerInk(theme.body, note, v.cx(), note_cy, note_size, theme.fade(kit.muted, e.a));
 
     if (failed) {
-        if (kit.button(theme.tag("connect", 0), .{ .x = x, .y = by, .width = half, .height = bh }, "RETRY", .{ .state = .selected, .primary = true, .size = v.fs(30) }, e.a)) out = .retry;
-        if (kit.button(theme.tag("connect", 1), .{ .x = x + wide - half, .y = by, .width = half, .height = bh }, "BACK", .{ .size = v.fs(30) }, e.a)) out = .cancel;
+        if (kit.button(theme.tag("connect", 0), .{ .x = x, .y = by, .width = half, .height = bh }, "RETRY", .{ .state = .selected, .primary = true }, e.a)) out = .retry;
+        if (kit.button(theme.tag("connect", 1), .{ .x = x + wide - half, .y = by, .width = half, .height = bh }, "BACK", .{}, e.a)) out = .cancel;
     } else {
-        if (kit.button(theme.tag("connect", 2), .{ .x = x, .y = by, .width = wide, .height = bh }, "CANCEL", .{ .size = v.fs(30) }, e.a)) out = .cancel;
+        if (kit.button(theme.tag("connect", 2), .{ .x = x, .y = by, .width = wide, .height = bh }, "CANCEL", .{}, e.a)) out = .cancel;
     }
 
     if (v.keyed()) kit.hintBar(.{ .x = x, .y = by + bh + gap, .width = wide, .height = bar_h }, if (theme.pad_live) buttons else keys, e.a);
@@ -987,25 +978,25 @@ const Code = enum { none, start, close };
 fn roomClock(buf: []u8) [:0]const u8 {
     var time: [16]u8 = undefined;
 
-    if (!net.clockKnown()) return std.fmt.bufPrintSentinel(buf, "{d} MIN ROUNDS", .{net_shared.matchMinutes(net.length)}, 0) catch "";
+    if (!net.clockKnown()) return std.fmt.bufPrintSentinel(buf, "{d} min rounds", .{net_shared.matchMinutes(net.length)}, 0) catch "";
 
     return switch (net.clock.phase) {
-        .live => std.fmt.bufPrintSentinel(buf, "{s} LEFT IN THIS ROUND", .{net.clockText(&time, net.timeLeft())}, 0) catch "",
-        .results => std.fmt.bufPrintSentinel(buf, "NEXT ROUND IN {s}", .{net.clockText(&time, net.timeLeft())}, 0) catch "",
-        else => std.fmt.bufPrintSentinel(buf, "{d} MIN ROUNDS, CLOCK STARTS ON SPAWN", .{net.clock.minutes}, 0) catch "",
+        .live => std.fmt.bufPrintSentinel(buf, "{s} left in this round", .{net.clockText(&time, net.timeLeft())}, 0) catch "",
+        .results => std.fmt.bufPrintSentinel(buf, "Next round in {s}", .{net.clockText(&time, net.timeLeft())}, 0) catch "",
+        else => std.fmt.bufPrintSentinel(buf, "{d} min rounds, clock starts on spawn", .{net.clock.minutes}, 0) catch "",
     };
 }
 
 fn codeScreen(v: View, joining: bool) Code {
     var out: Code = .none;
 
-    if (kit.header(if (joining) "ROOM FOUND" else "ROOM READY", if (joining) "The match is already running, jump in" else "Share this code with your friends")) out = .close;
+    if (kit.header(if (joining) "Room found" else "Room ready", if (joining) "The match is already running, jump in" else "Share this code with your friends")) out = .close;
 
     const head = theme.headerHeight(v);
     const back: rl.Rectangle = .{ .x = v.left, .y = v.top, .width = head, .height = head };
     const gap = kit.gap(v);
     const inset = kit.pad(v);
-    const bh = v.up(v.tap(96));
+    const bh = kit.control(v, .lg);
     const top = kit.bodyTop(v);
     const space = kit.bodyBottom(v) - top;
     const left_w = @floor((v.down(@min(v.sp(1120), v.width())) - gap) / 2);
@@ -1018,8 +1009,7 @@ fn codeScreen(v: View, joining: bool) Code {
     const right = r.x + left_w + gap;
     const rw = pw - left_w - gap;
     const code_r: rl.Rectangle = .{ .x = right, .y = r.y, .width = rw, .height = ph - bh - gap };
-    const name_size = v.fs(32);
-    const name_cap = theme.capHeight(theme.heavy, name_size);
+    const name_cap = kit.cap(v, .section);
     const shot: rl.Rectangle = .{ .x = map_r.x, .y = map_r.y, .width = left_w, .height = @round(ph - inset * 2 - name_cap) };
 
     kit.panel(map_r, e.a);
@@ -1031,23 +1021,21 @@ fn codeScreen(v: View, joining: bool) Code {
         mapselect.picture(m, shot, 0, kit.slab, rl.WHITE, e.a);
         theme.notchTop(shot, kit.radius(v), theme.fade(kit.navy, e.a));
 
-        if (shared.maps.get(m)) |d| theme.writeInk(theme.heavy, d.name, map_r.x + inset, shot.y + shot.height + inset + name_cap / 2, theme.fitInk(theme.heavy, d.name, name_size, left_w - inset * 2), theme.fade(kit.cream, e.a));
+        if (shared.maps.get(m)) |d| kit.write(.section, d.name, map_r.x + inset, shot.y + shot.height + inset + name_cap / 2, left_w - inset * 2, kit.cream, e.a);
     }
 
     const mid = right + rw / 2;
-    const label_size = v.fs(26);
-    const label_cap = theme.capHeight(theme.heavy, label_size);
-    const info_size = v.fs(24);
-    const info_cap = theme.capHeight(theme.heavy, info_size);
-    const tw = v.down(@min(v.sp(144), (rw - inset * 2 - gap * 2) / 3));
-    const th = v.down(@min(tw * 1.3, code_r.height - inset * 2 - gap * 2 - label_cap - info_cap));
-    const block_top = @round(code_r.y + (code_r.height - label_cap - gap - th - gap - info_cap) / 2);
+    const label_cap = kit.cap(v, .caption);
+    const info_cap = kit.cap(v, .body);
+    const tw = v.down(@min(v.sp(120), (rw - inset * 2 - gap * 2) / 3));
+    const th = v.down(@min(tw * 1.25, code_r.height - inset * 2 - kit.group(v) * 2 - label_cap - info_cap));
+    const block_top = @round(code_r.y + (code_r.height - label_cap - kit.group(v) * 2 - th - info_cap) / 2);
     const tx = @round(mid - (tw * 3 + gap * 2) / 2);
-    const ty = block_top + label_cap + gap;
+    const ty = block_top + label_cap + kit.group(v);
     var buf: [8]u8 = undefined;
     const room = std.fmt.bufPrintSentinel(&buf, "{d:0>3}", .{net.code}, 0) catch "---";
 
-    theme.centerInk(theme.heavy, "ROOM CODE", mid, block_top + label_cap / 2, label_size, theme.fade(kit.muted, e.a));
+    theme.centerInk(kit.face(.caption), "Room code", mid, block_top + label_cap / 2, kit.size(v, .caption), theme.fade(kit.muted, e.a));
 
     for (0..3) |i| {
         const in = theme.reveal(2 + @as(f32, @floatFromInt(i)));
@@ -1055,7 +1043,7 @@ fn codeScreen(v: View, joining: bool) Code {
         var one = [2:0]u8{ room[@min(i, room.len - 1)], 0 };
 
         kit.card(tile, kit.raised, in.a);
-        theme.centerInk(theme.heavy, one[0..1 :0], tile.x + tw / 2, tile.y + th / 2, @round(th * 0.62), theme.fade(kit.cream, in.a));
+        kit.writeCenter(.title, one[0..1 :0], tile.x + tw / 2, tile.y + th / 2, tw, kit.cream, in.a);
     }
 
     var info_buf: [48]u8 = undefined;
@@ -1063,18 +1051,18 @@ fn codeScreen(v: View, joining: bool) Code {
     const info_in = theme.reveal(2.5);
     const urgent = net.clockKnown() and net.clock.phase == .live and net.timeLeft() <= 30;
 
-    theme.centerInk(theme.heavy, info, mid, ty + th + gap + info_cap / 2 + info_in.dy, theme.fitInk(theme.heavy, info, info_size, rw - inset * 2), theme.fade(if (urgent) kit.red else kit.muted, info_in.a));
+    kit.writeCenter(.body, info, mid, ty + th + kit.group(v) + info_cap / 2 + info_in.dy, rw - inset * 2, if (urgent) kit.red else kit.muted, info_in.a);
 
     const start = theme.reveal(3);
 
-    _ = kit.button(theme.tag("start", 0), start.move(.{ .x = right, .y = y + ph - bh, .width = rw, .height = bh }), if (joining) "JOIN MATCH" else "START MATCH", .{ .state = .selected, .primary = true, .icon = .play, .size = v.fs(40) }, start.a);
+    _ = kit.button(theme.tag("start", 0), start.move(.{ .x = right, .y = y + ph - bh, .width = rw, .height = bh }), if (joining) "Join match" else "Start match", .{ .state = .selected, .primary = true, .icon = .play, .text = .section }, start.a);
 
     if (!theme.pointer.over(back) and theme.press(theme.tag("anywhere", 0), .{ .x = 0, .y = 0, .width = v.w, .height = v.h })) out = .start;
 
     if (joining) {
-        kit.footer(v, &.{ .{ .key = "ENTER", .label = "Join" }, .{ .key = "ESC", .label = "Leave the room" } }, &.{ .{ .key = "A", .label = "Join" }, .{ .key = "B", .label = "Leave the room" } });
+        kit.footer(v, &.{ .{ .key = "Enter", .label = "Join" }, .{ .key = "Esc", .label = "Leave the room" } }, &.{ .{ .key = "A", .label = "Join" }, .{ .key = "B", .label = "Leave the room" } });
     } else {
-        kit.footer(v, &.{ .{ .key = "ENTER", .label = "Start" }, .{ .key = "ESC", .label = "Close the room" } }, &.{ .{ .key = "A", .label = "Start" }, .{ .key = "B", .label = "Close the room" } });
+        kit.footer(v, &.{ .{ .key = "Enter", .label = "Start" }, .{ .key = "Esc", .label = "Close the room" } }, &.{ .{ .key = "A", .label = "Start" }, .{ .key = "B", .label = "Close the room" } });
     }
 
     return out;
@@ -1130,7 +1118,7 @@ fn gunsTab(v: View, entered: bool) void {
 
     gear.draw(&(kit_icons orelse return), &stand_in, theme.pad_live);
 
-    if (profileview.in_content) profileview.hintRow(theme.screenView(), &.{ .{ .key = "Q / E", .label = "Class" }, .{ .key = "ENTER", .label = "Equip" }, .{ .key = "ESC", .label = "Tabs" } }, &.{ .{ .key = "LB / RB", .label = "Class" }, .{ .key = "A", .label = "Equip" }, .{ .key = "B", .label = "Tabs" } });
+    if (profileview.in_content) profileview.hintRow(theme.screenView(), &.{ .{ .key = "Q / E", .label = "Class" }, .{ .key = "Enter", .label = "Equip" }, .{ .key = "Esc", .label = "Tabs" } }, &.{ .{ .key = "LB / RB", .label = "Class" }, .{ .key = "A", .label = "Equip" }, .{ .key = "B", .label = "Tabs" } });
 }
 
 fn leaveGuns() void {
@@ -1250,13 +1238,20 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     while (!rl.WindowShouldClose()) {
         if (app.go_home) return null;
 
+        if (!backdrop.ready()) {
+            backdrop.hold();
+            backdrop.step();
+
+            continue;
+        }
+
         if (test_gun and app.kept_arts != null) {
             test_gun = false;
             openTestLoadout();
             screen = .loadout;
         }
 
-        const dt = rl.GetFrameTime();
+        const dt = @min(rl.GetFrameTime(), 0.05);
         var in = readInput(dt, screen == .name);
         const was_open = menu.open;
         var next = screen;
@@ -1358,10 +1353,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             .mode => {
                 if (in.dx != 0) mode_sel = @intCast(@mod(@as(i32, @intCast(mode_sel)) + in.dx, @as(i32, @intCast(mode_options.len))));
 
-                const back = kit.header("CHOOSE A MODE", "");
+                const back = kit.header("Choose a mode", "");
                 const click = cards(v, &mode_options, &mode_sel, cardRow(v, mode_options.len, 0));
 
-                kit.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+                kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
 
                 if (in.back or back) {
                     next = .home;
@@ -1391,10 +1386,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             .difficulty => {
                 if (in.dx != 0) diff_sel = @intCast(@mod(@as(i32, @intCast(diff_sel)) + in.dx, @as(i32, difficulty_options.len)));
 
-                const back = kit.header("DIFFICULTY", "Bots get faster, tougher and more accurate");
+                const back = kit.header("Difficulty", "Bots get faster, tougher and more accurate");
                 const click = cards(v, &difficulty_options, &diff_sel, cardRow(v, difficulty_options.len, 0));
 
-                kit.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+                kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
 
                 if (in.back or back) {
                     next = .mode;
@@ -1407,10 +1402,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             .online => {
                 if (in.dx != 0) online_sel = @intCast(@mod(@as(i32, @intCast(online_sel)) + in.dx, @as(i32, online_options.len)));
 
-                const back = kit.header("ONLINE", "One player creates a room, the others join with its code");
+                const back = kit.header("Online", "One player creates a room, the others join with its code");
                 const gap = kit.gap(v);
-                const chip_h = v.up(v.tap(72));
-                const notice_h = if (err != null) v.up(v.tap(56)) + gap else 0;
+                const chip_h = kit.control(v, .md);
+                const notice_h = if (err != null) kit.control(v, .md) + gap else 0;
                 const row = cardRow(v, online_options.len, notice_h + gap + chip_h);
                 const click = cards(v, &online_options, &online_sel, row);
                 const ce = theme.reveal(2);
@@ -1420,7 +1415,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                 const change = nameRow(ce.move(chip_r), ce.a);
 
-                kit.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+                kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
 
                 if (in.back or back or change) {
                     next = .name;
@@ -1442,10 +1437,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             .length => {
                 if (in.dx != 0) length_sel = @intCast(@mod(@as(i32, @intCast(length_sel)) + in.dx, @as(i32, length_options.len)));
 
-                const back = kit.header("MATCH LENGTH", "When the clock runs out, a new round starts in the same room");
+                const back = kit.header("Match length", "When the clock runs out, a new round starts in the same room");
                 const click = cards(v, &length_options, &length_sel, cardRow(v, length_options.len, 0));
 
-                kit.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Select" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+                kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
 
                 if (in.back or back) {
                     next = .online;
@@ -1505,7 +1500,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 if (in.dx != 0) focus = focus - focus % 3 + @as(usize, @intCast(@mod(@as(i32, @intCast(focus % 3)) + in.dx, 3)));
                 if (in.dy != 0) focus = @intCast(@mod(@as(i32, @intCast(focus)) + in.dy * 3, 12));
 
-                const back = kit.header("JOIN ROOM", "Type the 3 digit code your friend sees");
+                const back = kit.header("Join room", "Type the 3 digit code your friend sees");
                 var press = joinScreen(v, digits, typed, &focus, err);
 
                 if (in.ok) press = focus;

@@ -19,6 +19,7 @@ const note_life: f32 = 1.9;
 
 var notes: [note_cap]Note = @splat(.{});
 var flash_age: f32 = 9;
+pub var gauge_bottom: f32 = 0;
 var flash_tier: Tier = .off;
 var fill_age: f32 = 9;
 var knock_age: f32 = 9;
@@ -107,6 +108,19 @@ fn streaks(g: Game, v: theme.View) void {
         const k = 1 - flash_age / 0.22;
 
         rl.DrawRectangleRec(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, rgb(255, 214, 255, 0.3 * k * k));
+    }
+
+    const tint = nitro.shockPulse() * 0.42 + (if (s.tier == .shock and !s.wrecked()) @as(f32, 0.14) else 0);
+
+    if (tint > 0.01) {
+        const side = v.w * 0.2;
+        const top = v.h * 0.16;
+        const edge = rgb(236, 52, 214, tint);
+        const clear = rgb(236, 52, 214, 0);
+
+        rl.DrawRectangleGradientH(0, 0, @intFromFloat(side), @intFromFloat(v.h), edge, clear);
+        rl.DrawRectangleGradientH(@intFromFloat(v.w - side), 0, @intFromFloat(side + 1), @intFromFloat(v.h), clear, edge);
+        rl.DrawRectangleGradientV(0, 0, @intFromFloat(v.w), @intFromFloat(top), rgb(236, 52, 214, tint * 0.7), clear);
     }
 
     if (s.tier == .off or s.wrecked()) return;
@@ -243,7 +257,7 @@ pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle) void {
     const car = g.vehicles[race.player_slot];
     const s = car.rush;
     const fill = std.math.clamp(car.nitro, 0, 1);
-    const full = fill >= rush.full and s.tier == .off;
+    const full = fill >= rush.shock_need and s.tier == .off;
     const lit = s.perfectReady(car.nitro);
     const active = s.tier != .off;
     const pulse = 0.5 + 0.5 * @sin(clock * 9);
@@ -261,6 +275,8 @@ pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle) void {
     const h = left.height;
     const x = @round(if (fits) std.math.clamp(v.cx() - w / 2, lo, hi - w) else v.cx() - w / 2);
     const y = @round(if (fits) left.y else @max(left.y + left.height, right.y + right.height) + v.sp(10));
+
+    gauge_bottom = y + h;
     const tone: Tier = if (active) s.tier else if (full) .shock else .yellow;
     const pad = v.sp(16);
     const tx = x + pad;

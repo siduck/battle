@@ -65,6 +65,12 @@ var char_path: [:0]const u8 = "";
 var tried: [shared.weapons.count]bool = @splat(false);
 var settled: f32 = 0;
 
+pub fn prefetch() void {
+    if (char_path.len == 0) char_path = assets.file(&char_buf, "characters/soldier.glb");
+
+    if (app.kept_rig == null) soldier.prefetchAnims(char_path);
+}
+
 pub fn preload() void {
     if (char_path.len == 0) char_path = assets.file(&char_buf, "characters/soldier.glb");
 
@@ -129,16 +135,16 @@ fn loadNext() bool {
     return false;
 }
 
+var quiet: f32 = 0;
+var pumped_at: f32 = 0;
+
 fn pump(dt: f32) void {
     settled += dt;
+    quiet = if (theme.pointer.down or theme.pointer.pressed) 0 else quiet + dt;
 
-    if (settled < 0.6) return;
+    if (settled < 3 or quiet < 2 or settled - pumped_at < 0.25) return;
 
-    const start = rl.GetTime();
-
-    while (loadNext()) {
-        if (rl.GetTime() - start > 0.004) break;
-    }
+    if (loadNext()) pumped_at = settled;
 }
 
 pub fn control(dt: f32, active: bool, nudge: f32) void {
@@ -178,7 +184,7 @@ pub fn control(dt: f32, active: bool, nudge: f32) void {
     }
 }
 
-fn load(r: *gfx.Renderer) void {
+pub fn load(r: *gfx.Renderer) void {
     if (loaded) return;
 
     loaded = true;

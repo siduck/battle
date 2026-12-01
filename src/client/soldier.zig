@@ -146,7 +146,18 @@ pub const Rig = struct {
 
         if (rig.model.meshCount == 0) return rig;
 
-        rig.anims = rl.LoadModelAnimations(path.ptr, &count);
+        assets.pace();
+
+        if (prefetch) |t| {
+            t.join();
+            prefetch = null;
+            rig.anims = prefetched;
+            count = prefetched_count;
+        } else {
+            rig.anims = rl.LoadModelAnimations(path.ptr, &count);
+        }
+
+        assets.pace();
 
         if (rig.anims == null or count == 0) return rig;
 
@@ -333,6 +344,27 @@ fn oldWanted() bool {
     return __system_property_get("debug.df.oldchar", &prop) > 0 and prop[0] == '1';
 }
 
+var prefetch: ?std.Thread = null;
+var prefetched: [*c]rl.ModelAnimation = null;
+var prefetched_count: c_int = 0;
+var prefetch_done = std.atomic.Value(bool).init(false);
+
+pub fn prefetchAnims(path: [:0]const u8) void {
+    if (prefetch != null) return;
+
+    prefetch_done.store(false, .release);
+    prefetch = std.Thread.spawn(.{}, bakeAnims, .{path}) catch null;
+}
+
+pub fn animsReady() bool {
+    return prefetch == null or prefetch_done.load(.acquire);
+}
+
+fn bakeAnims(path: [:0]const u8) void {
+    prefetched = rl.LoadModelAnimations(path.ptr, &prefetched_count);
+    prefetch_done.store(true, .release);
+}
+
 fn loadLook(dir: []const u8, name: []const u8) Look {
     var look: Look = .{};
 
@@ -344,6 +376,8 @@ fn loadLook(dir: []const u8, name: []const u8) Look {
             std.fmt.bufPrintSentinel(&buf, "{s}/{s}.lod{d}.glb", .{ dir, name, k }, 0)) catch return look;
 
         if (!assets.exists(path)) return look;
+
+        assets.pace();
 
         const model = rl.LoadModel(path.ptr);
 

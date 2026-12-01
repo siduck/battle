@@ -38,6 +38,7 @@ var height_view: f32 = 0;
 var kick: f32 = 0;
 var jolt: f32 = 0;
 var slow_left: f32 = 0;
+var punch_view: f32 = 0;
 
 const slow_time: f32 = 0.9;
 
@@ -62,6 +63,7 @@ pub fn start(g: *Game) void {
     kick = 0;
     jolt = 0;
     slow_left = 0;
+    punch_view = 0;
     stress_on = readStress();
     logging = std.c.getenv("DF_RUSHLOG") != null;
     nitrofx.reset();
@@ -330,13 +332,15 @@ pub fn update(g: *Game, dt: f32) void {
     const tier: rush.Tier = if (s.wrecked()) .off else s.tier;
     const settled: f32 = switch (tier) {
         .off => 1,
-        .yellow => 0.87,
-        .blue => 0.84,
-        .orange => 0.82,
-        .shock => 0.77,
+        .yellow => 1.04,
+        .blue => 1.06,
+        .orange => 1.08,
+        .shock => 1.1,
     };
-    const dip: f32 = if (tier == .shock) 0.8 else 0.84;
-    const back = if (tier != .off and s.since < 0.18) dip else settled;
+
+    punch_view = if (tier == .shock) punch(s.since) else @max(0, punch_view - dt * 2);
+
+    const back = settled + punch_view * 0.22;
     const flying = s.air != .none and !v.grounded;
     const air: f32 = if (flying) -0.16 else 0;
     const height = v.pos.y;
@@ -349,13 +353,13 @@ pub fn update(g: *Game, dt: f32) void {
     air_view += ((if (flying) @as(f32, 1) else 0) - air_view) * @min(1, dt * (if (flying) @as(f32, 3) else 6));
     const wide: f32 = switch (tier) {
         .off => 0,
-        .yellow => -8,
-        .blue => -6,
-        .orange => -4,
-        .shock => 0,
+        .yellow => -10,
+        .blue => -8,
+        .orange => -4.6,
+        .shock => -8.5,
     };
 
-    pull_view += (back * (1 + air) - pull_view) * @min(1, dt * (if (back < pull_view) @as(f32, 14) else @as(f32, 5)));
+    pull_view += (back * (1 + air) - pull_view) * @min(1, dt * (if (back < pull_view) @as(f32, 3) else @as(f32, 9)));
 
     const lift: f32 = switch (tier) {
         .off => 0,
@@ -375,7 +379,18 @@ pub fn update(g: *Game, dt: f32) void {
 }
 
 pub fn fov() f32 {
-    return fov_view + @sin(kick * std.math.pi) * 9;
+    return fov_view + punch_view * 10.4 + @sin(kick * std.math.pi) * (if (punch_view > 0) @as(f32, 0) else 4);
+}
+
+pub fn punch(since: f32) f32 {
+    const rise = std.math.clamp(since / 0.12, 0, 1);
+    const fall = std.math.clamp((since - 0.6) / 1.0, 0, 1);
+
+    return rise * rise * (3 - 2 * rise) * (1 - fall * fall * (3 - 2 * fall));
+}
+
+pub fn shockPulse() f32 {
+    return punch_view;
 }
 
 pub fn pull() f32 {

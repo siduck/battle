@@ -4,6 +4,7 @@ const map = @import("map.zig");
 const terrain = @import("terrain.zig");
 const registry = @import("maps/registry.zig");
 const grid = @import("grid.zig");
+const jumppads = @import("jumppads.zig");
 
 const Vec3 = math.Vec3;
 
@@ -20,9 +21,9 @@ const sprint_speed: f32 = 8;
 const ground_accel: f32 = 120;
 const air_accel: f32 = 70;
 const air_drag: f32 = 0.35;
-const gravity: f32 = 22;
+pub const gravity: f32 = 22;
 const jump_speed: f32 = 8.2;
-const max_fall: f32 = 45;
+pub const max_fall: f32 = 45;
 const snap_distance: f32 = step_height;
 const coyote_time: f32 = 0.1;
 const skin: f32 = 0.002;
@@ -43,6 +44,8 @@ pub const Player = struct {
     vel: Vec3 = .{},
     grounded: bool = false,
     coyote: f32 = 0,
+    boost: bool = false,
+    launched: bool = false,
 
     pub fn spawn(at: Vec3) Player {
         return .{ .pos = at };
@@ -188,7 +191,12 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
     const accel = if (p.grounded) ground_accel else air_accel;
     const was_grounded = p.grounded;
 
-    if (p.grounded or p.vel.flatLength() <= speed) {
+    p.launched = false;
+
+    if (p.boost and !p.grounded) {
+        p.vel.x += wish.x * jumppads.steer * dt;
+        p.vel.z += wish.z * jumppads.steer * dt;
+    } else if (p.grounded or p.vel.flatLength() <= speed) {
         p.vel.x = math.approach(p.vel.x, target.x, accel * dt);
         p.vel.z = math.approach(p.vel.z, target.z, accel * dt);
     } else {
@@ -254,6 +262,21 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
     }
 
     if (p.grounded) p.coyote = coyote_time else if (!jumping) p.coyote = @max(0, p.coyote - dt);
+
+    if (p.grounded) {
+        p.boost = false;
+        padLaunch(p);
+    }
+}
+
+fn padLaunch(p: *Player) void {
+    const i = jumppads.under(p.pos) orelse return;
+
+    p.vel = jumppads.list()[i].velocity(p.pos);
+    p.grounded = false;
+    p.coyote = 0;
+    p.boost = true;
+    p.launched = true;
 }
 
 pub fn launch(p: *Player, impulse: Vec3) void {

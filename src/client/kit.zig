@@ -17,6 +17,10 @@ pub const faint = rgba(105, 108, 114, 255);
 pub const yellow = rgba(250, 191, 34, 255);
 pub const dusk = rgba(10, 12, 16, 255);
 
+pub const Type = theme.Type;
+
+pub const Control = enum { sm, md, lg };
+
 pub const State = enum { normal, selected, disabled };
 
 pub const Button = struct {
@@ -24,8 +28,9 @@ pub const Button = struct {
     primary: bool = false,
     icon: ?theme.Icon = null,
     left: bool = false,
-    size: f32 = 0,
+    text: Type = .label,
     radius: f32 = 0,
+    ghost: bool = false,
 };
 
 pub const Axis = enum { across, down };
@@ -39,12 +44,139 @@ pub const Stat = struct {
     color: rl.Color = cream,
 };
 
+pub fn size(v: View, t: Type) f32 {
+    return theme.typeSize(v, t);
+}
+
+pub fn face(t: Type) rl.Font {
+    return theme.typeFont(t);
+}
+
+pub fn cap(v: View, t: Type) f32 {
+    return theme.typeCap(v, t);
+}
+
+pub fn lead(v: View, t: Type) f32 {
+    return theme.typeLead(v, t);
+}
+
+pub fn pairGap(v: View, upper: Type) f32 {
+    return theme.gapBelow(v, size(v, upper));
+}
+
+pub fn pairHeight(v: View, upper: Type, lower: Type) f32 {
+    return cap(v, upper) + pairGap(v, upper) + cap(v, lower);
+}
+
+pub fn write(t: Type, str: [:0]const u8, x: f32, cy: f32, room: f32, color: rl.Color, a: f32) void {
+    const v = theme.view();
+
+    theme.writeInk(face(t), str, x, cy, theme.fitInk(face(t), str, size(v, t), room), fade(color, a));
+}
+
+pub fn writeRight(t: Type, str: [:0]const u8, right: f32, cy: f32, room: f32, color: rl.Color, a: f32) void {
+    const v = theme.view();
+
+    theme.writeInkRight(face(t), str, right, cy, theme.fitInk(face(t), str, size(v, t), room), fade(color, a));
+}
+
+pub fn writeCenter(t: Type, str: [:0]const u8, cx: f32, cy: f32, room: f32, color: rl.Color, a: f32) void {
+    const v = theme.view();
+
+    theme.centerInk(face(t), str, cx, cy, theme.fitInk(face(t), str, size(v, t), room), fade(color, a));
+}
+
+pub fn width(t: Type, str: [:0]const u8) f32 {
+    return theme.inkWidth(face(t), str, size(theme.view(), t));
+}
+
+pub const Pair = struct {
+    upper: f32,
+    lower: f32,
+    height: f32,
+};
+
+pub fn pairAt(v: View, cy: f32, upper: Type, lower: Type) Pair {
+    const a = cap(v, upper);
+    const b = cap(v, lower);
+    const between = pairGap(v, upper);
+    const top = @round(cy - (a + between + b) / 2);
+
+    return .{ .upper = top + a / 2, .lower = top + a + between + b / 2, .height = a + between + b };
+}
+
+pub fn heading(x: f32, cy: f32, room: f32, upper: Type, title: [:0]const u8, lower: Type, note: [:0]const u8, a: f32) void {
+    const v = theme.view();
+
+    if (note.len == 0) return write(upper, title, x, cy, room, cream, a);
+
+    const at = pairAt(v, cy, upper, lower);
+
+    write(upper, title, x, at.upper, room, cream, a);
+    write(lower, note, x, at.lower, room, muted, a);
+}
+
+pub fn headingCenter(cx: f32, cy: f32, room: f32, upper: Type, title: [:0]const u8, lower: Type, note: [:0]const u8, a: f32) void {
+    const v = theme.view();
+
+    if (note.len == 0) return writeCenter(upper, title, cx, cy, room, cream, a);
+
+    const at = pairAt(v, cy, upper, lower);
+
+    writeCenter(upper, title, cx, at.upper, room, cream, a);
+    writeCenter(lower, note, cx, at.lower, room, muted, a);
+}
+
+pub fn hair(v: View) f32 {
+    return v.sp(4);
+}
+
+pub fn tight(v: View) f32 {
+    return v.sp(8);
+}
+
 pub fn gap(v: View) f32 {
     return v.sp(12);
 }
 
+pub fn group(v: View) f32 {
+    return v.sp(16);
+}
+
 pub fn pad(v: View) f32 {
     return v.sp(if (v.cramped()) 16 else 24);
+}
+
+pub fn section(v: View) f32 {
+    return v.sp(if (v.cramped()) 24 else 32);
+}
+
+pub fn control(v: View, c: Control) f32 {
+    return @round(v.fs(switch (c) {
+        .sm => 38,
+        .md => 46,
+        .lg => 52,
+    }));
+}
+
+pub fn reach(v: View) f32 {
+    return if (v.touch) @round(9.2 * v.mm) else 0;
+}
+
+pub fn hit(r: rl.Rectangle) rl.Rectangle {
+    const least = reach(theme.view());
+    const dx = @max(0, (least - r.width) / 2);
+    const dy = @max(0, (least - r.height) / 2);
+
+    return .{ .x = r.x - dx, .y = r.y - dy, .width = r.width + dx * 2, .height = r.height + dy * 2 };
+}
+
+pub fn pitch(v: View, visible: f32, between: f32) f32 {
+    return @max(visible + between, reach(v));
+}
+
+pub fn rowPad(v: View) f32 {
+    return group(v);
 }
 
 pub fn radius(v: View) f32 {
@@ -52,19 +184,23 @@ pub fn radius(v: View) f32 {
 }
 
 pub fn dialogRadius(v: View) f32 {
-    return @round(13.4 * v.u);
+    return @round(14 * v.u);
+}
+
+pub fn border(v: View) f32 {
+    return @max(1, @round(v.u));
 }
 
 pub fn iconSize(v: View) f32 {
     return v.sp(24);
 }
 
-pub fn titleIcon(v: View, size: f32) f32 {
-    return @round(theme.capHeight(theme.heavy, size) * 24 / 20 + v.u);
+pub fn titleIcon(v: View, px: f32) f32 {
+    return @round(theme.capHeight(theme.heavy, px) * 24 / 20 + v.u);
 }
 
 pub fn stroke(v: View) f32 {
-    return @max(2, @round(v.unit * 0.6));
+    return @max(2, @round(1.5 * v.u));
 }
 
 pub fn fill(r: rl.Rectangle, color: rl.Color, a: f32) void {
@@ -93,25 +229,38 @@ pub fn rounded(r: rl.Rectangle, round: f32, color: rl.Color, a: f32) void {
     theme.round(r, round, fade(color, a));
 }
 
-pub fn ringed(r: rl.Rectangle, round: f32, edge: rl.Color, face: rl.Color, a: f32) void {
+pub fn pill(r: rl.Rectangle, color: rl.Color, a: f32) void {
+    rounded(r, @floor(@min(r.width, r.height) / 2), color, a);
+}
+
+pub fn ringed(r: rl.Rectangle, round: f32, edge: rl.Color, inner: rl.Color, a: f32) void {
     const thick = stroke(theme.view());
 
     rounded(r, round, edge, a);
-    rounded(theme.grow(r, -thick), round - thick, face, a);
+    rounded(theme.grow(r, -thick), round - thick, inner, a);
 }
 
-pub fn ring(r: rl.Rectangle, edge: rl.Color, face: rl.Color, a: f32) void {
-    ringed(r, radius(theme.view()), edge, face, a);
+pub fn ring(r: rl.Rectangle, edge: rl.Color, inner: rl.Color, a: f32) void {
+    ringed(r, radius(theme.view()), edge, inner, a);
 }
 
-pub fn ringedThin(r: rl.Rectangle, edge: rl.Color, face: rl.Color, a: f32) void {
-    const round = radius(theme.view());
+pub fn ringedThin(r: rl.Rectangle, edge: rl.Color, inner: rl.Color, a: f32) void {
+    const v = theme.view();
+    const round = radius(v);
+    const thick = border(v);
 
     rounded(r, round, edge, a);
-    rounded(theme.grow(r, -1), round - 1, face, a);
+    rounded(theme.grow(r, -thick), round - thick, inner, a);
 }
 
-pub fn edged(r: rl.Rectangle, round: f32, edge: f32, accent: rl.Color, face: rl.Color, a: f32) void {
+pub fn bordered(r: rl.Rectangle, round: f32, inner: rl.Color, a: f32) void {
+    const thick = border(theme.view());
+
+    rounded(r, round, line, a);
+    rounded(theme.grow(r, -thick), round - thick, inner, a);
+}
+
+pub fn edged(r: rl.Rectangle, round: f32, edge: f32, accent: rl.Color, inner: rl.Color, a: f32) void {
     const s = theme.snap(r);
     const cut: c_int = @intFromFloat(s.x + edge);
     const x: c_int = @intFromFloat(s.x);
@@ -122,7 +271,7 @@ pub fn edged(r: rl.Rectangle, round: f32, edge: f32, accent: rl.Color, face: rl.
     rounded(s, round, accent, a);
     rl.EndScissorMode();
     rl.BeginScissorMode(cut, y, @intFromFloat(s.x + s.width - s.x - edge), h);
-    rounded(s, round, face, a);
+    rounded(s, round, inner, a);
     rl.EndScissorMode();
 }
 
@@ -165,15 +314,20 @@ pub fn hovering(r: rl.Rectangle) bool {
 pub fn button(key: u32, r: rl.Rectangle, label: [:0]const u8, o: Button, a: f32) bool {
     const v = theme.view();
     const live = o.state != .disabled;
-    const click = live and theme.press(key, r);
-    const hover = live and hovering(r);
-
+    const click = live and theme.press(key, hit(r));
+    const hover = live and hovering(hit(r));
     const round = if (o.radius > 0) o.radius else radius(v);
 
     if (o.primary and live) {
-        const face = if (hover) theme.mix(red, cream, 0.1) else red;
+        const tint = if (hover) theme.mix(red, cream, 0.1) else red;
 
-        if (o.state == .selected) ringed(r, round, yellow, face, a) else rounded(r, round, face, a);
+        if (o.state == .selected) ringed(r, round, yellow, tint, a) else rounded(r, round, tint, a);
+    } else if (o.ghost) {
+        if (o.state == .selected) {
+            ringed(r, round, yellow, raised, a);
+        } else if (hover) {
+            rounded(r, round, slab, a);
+        }
     } else {
         rowRounded(r, o.state, round, a);
 
@@ -181,8 +335,7 @@ pub fn button(key: u32, r: rl.Rectangle, label: [:0]const u8, o: Button, a: f32)
     }
 
     const mid = r.y + r.height / 2;
-    const color = fade(ink(o.state), a);
-    const want = if (o.size > 0) o.size else @round(@min(v.fs(26), r.height * 0.42));
+    const color = fade(if (o.ghost and !hover and o.state == .normal) muted else ink(o.state), a);
     const art: f32 = if (o.icon != null) @round(@min(iconSize(v), r.height * 0.6)) else 0;
 
     if (label.len == 0) {
@@ -192,15 +345,15 @@ pub fn button(key: u32, r: rl.Rectangle, label: [:0]const u8, o: Button, a: f32)
     }
 
     const mark = if (o.icon) |i| theme.iconInk(i, art).width else 0;
-    const between: f32 = if (o.icon != null) gap(v) else 0;
-    const side = @min(pad(v), @round(r.width * 0.08));
-    const size = theme.fitInk(theme.heavy, label, want, r.width - side * 2 - mark - between);
-    const total = mark + between + theme.inkWidth(theme.heavy, label, size);
-    const x = @round(if (o.left) r.x + pad(v) else r.x + (r.width - total) / 2);
+    const between: f32 = if (o.icon != null) tight(v) else 0;
+    const side = @min(group(v), @round(r.width * 0.08));
+    const px = theme.fitInk(face(o.text), label, size(v, o.text), r.width - side * 2 - mark - between);
+    const total = mark + between + theme.inkWidth(face(o.text), label, px);
+    const x = @round(if (o.left) r.x + side else r.x + (r.width - total) / 2);
 
     if (o.icon) |i| theme.icon(i, x + mark / 2, mid, art, color);
 
-    theme.writeInk(theme.heavy, label, x + mark + between, mid, size, color);
+    theme.writeInk(face(o.text), label, x + mark + between, mid, px, color);
 
     return click;
 }
@@ -225,28 +378,40 @@ pub fn dialog(r: rl.Rectangle, a: f32) void {
     rounded(r, dialogRadius(theme.view()), navy, a);
 }
 
+pub fn dialogHeadHeight(v: View, note: [:0]const u8) f32 {
+    return if (note.len == 0) cap(v, .section) else pairHeight(v, .section, .body);
+}
+
+pub fn dialogHead(x: f32, y: f32, room: f32, title: [:0]const u8, note: [:0]const u8, a: f32) void {
+    const v = theme.view();
+
+    heading(x, y + dialogHeadHeight(v, note) / 2, room, .section, title, .body, note, a);
+}
+
 pub fn back(v: View, e: theme.Reveal) bool {
     const side = theme.headerHeight(v);
 
-    return button(theme.tag("back", 0), e.move(.{ .x = v.left, .y = v.top, .width = side, .height = side }), "", .{ .icon = .back }, e.a);
+    const box = control(v, .sm);
+
+    return button(theme.tag("back", 0), e.move(.{ .x = v.left, .y = @round(v.top + (side - box) / 2), .width = box, .height = box }), "", .{ .icon = .back }, e.a);
 }
 
 pub fn header(title: [:0]const u8, sub: [:0]const u8) bool {
     const v = theme.view();
     const e = theme.reveal(0);
-    const hit = back(v, e);
+    const clicked = back(v, e);
 
-    theme.headerTitle(v, v.left + theme.headerHeight(v) + gap(v), title, sub, e);
+    theme.headerTitle(v, v.left + control(v, .sm) + group(v), title, sub, e);
 
-    return hit;
+    return clicked;
 }
 
 pub fn bodyTop(v: View) f32 {
-    return v.top + theme.headerHeight(v) + gap(v);
+    return v.top + theme.headerHeight(v) + pad(v);
 }
 
 pub fn bodyBottom(v: View) f32 {
-    return if (v.keyed()) v.bottom - hintBarHeight(v) - gap(v) else v.bottom;
+    return if (v.keyed()) v.bottom - hintBarHeight(v) - pad(v) else v.bottom;
 }
 
 pub fn footer(v: View, keys: []const Hint, pad_keys: []const Hint) void {
@@ -260,12 +425,36 @@ pub fn footer(v: View, keys: []const Hint, pad_keys: []const Hint) void {
 
 pub fn notice(r: rl.Rectangle, text: [:0]const u8, a: f32) void {
     const v = theme.view();
-    const edge = v.sp(8);
+    const edge = v.sp(4);
     const x = r.x + edge + pad(v);
-    const size = theme.fitInk(theme.body, text, v.fs(26), r.x + r.width - pad(v) - x);
 
     edged(r, radius(v), edge, red, slab, a);
-    theme.writeInk(theme.body, text, x, r.y + r.height / 2, size, fade(cream, a));
+    write(.body, text, x, r.y + r.height / 2, r.x + r.width - pad(v) - x, cream, a);
+}
+
+pub fn empty(r: rl.Rectangle, icon: ?theme.Icon, title: [:0]const u8, note: [:0]const u8, a: f32) void {
+    const v = theme.view();
+    const art: f32 = if (icon != null) v.sp(32) else 0;
+    const above: f32 = if (icon != null) art + group(v) else 0;
+    const text_h = if (note.len > 0) pairHeight(v, .label, .body) else cap(v, .label);
+    const top = @round(r.y + (r.height - above - text_h) / 2);
+    const cx = r.x + r.width / 2;
+
+    if (icon) |i| theme.icon(i, cx, top + art / 2, art, fade(faint, a));
+
+    headingCenter(cx, top + above + text_h / 2, r.width - pad(v) * 2, .label, title, .body, note, a);
+}
+
+pub fn loader(r: rl.Rectangle, label: [:0]const u8, a: f32) void {
+    const v = theme.view();
+    const art = v.sp(40);
+    const text_h: f32 = if (label.len > 0) cap(v, .body) + group(v) else 0;
+    const top = @round(r.y + (r.height - art - text_h) / 2);
+    const cx = r.x + r.width / 2;
+
+    theme.spinner(cx, top + art / 2, art / 2, fade(line, a), fade(cream, a));
+
+    if (label.len > 0) writeCenter(.body, label, cx, top + art + group(v) + cap(v, .body) / 2, r.width, muted, a);
 }
 
 pub const Cell = struct {
@@ -277,9 +466,9 @@ pub const Cell = struct {
 
 fn cellWidth(u: f32, c: Cell) f32 {
     const dot: f32 = if (c.dot != null) 16 * u else 0;
-    const size = @round(14 * u);
+    const px = @round(14 * u);
 
-    return dot + @round(@max(theme.measure(theme.heavy, c.text, size), theme.measure(theme.heavy, c.min, size)));
+    return dot + @round(@max(theme.measure(theme.heavy, c.text, px), theme.measure(theme.heavy, c.min, px)));
 }
 
 pub fn infoWidth(u: f32, cells: []const Cell) f32 {
@@ -330,15 +519,17 @@ pub fn tabRect(strip: rl.Rectangle, i: usize, count: usize, axis: Axis) rl.Recta
 }
 
 pub fn divider(strip: rl.Rectangle, axis: Axis, a: f32) void {
-    const v = theme.view();
-    const thick = stroke(v);
-    const round = radius(v);
+    const thick = border(theme.view());
 
     if (axis == .across) {
-        rounded(.{ .x = strip.x + round, .y = strip.y + strip.height - thick, .width = strip.width - round * 2, .height = thick }, thick / 2, line, a);
+        fill(.{ .x = strip.x, .y = strip.y + strip.height - thick, .width = strip.width, .height = thick }, line, a);
     } else {
-        rounded(.{ .x = strip.x + strip.width - thick, .y = strip.y, .width = thick, .height = strip.height }, thick / 2, line, a);
+        fill(.{ .x = strip.x + strip.width - thick, .y = strip.y, .width = thick, .height = strip.height }, line, a);
     }
+}
+
+pub fn rule(x: f32, y: f32, w: f32, a: f32) void {
+    fill(.{ .x = x, .y = y, .width = w, .height = border(theme.view()) }, line, a);
 }
 
 pub fn halo(r: rl.Rectangle, back_color: rl.Color, a: f32) void {
@@ -363,19 +554,17 @@ pub fn tabs(key: u32, strip: rl.Rectangle, names: []const [:0]const u8, active: 
 
 pub fn roundTabs(key: u32, strip: rl.Rectangle, names: []const [:0]const u8, active: usize, axis: Axis, round: f32, a: f32) ?usize {
     const v = theme.view();
-    const mark = stroke(v) * 2;
     var picked: ?usize = null;
     var longest: f32 = 0;
-    const base = @round(@min(v.fs(24), tabRect(strip, 0, names.len, axis).height * 0.4));
-    var size = base;
+    const base = size(v, .label);
+    var px = base;
+    const inset = if (axis == .down) pad(v) else group(v);
 
     for (names) |name| longest = @max(longest, theme.inkWidth(theme.heavy, name, base));
 
-    const room = tabRect(strip, 0, names.len, axis).width - pad(v) * 2;
+    const room = tabRect(strip, 0, names.len, axis).width - inset * 2;
 
-    if (longest > room) size = base * room / longest;
-
-    if (names.len > 1) divider(strip, axis, a);
+    if (longest > room) px = base * room / longest;
 
     for (names, 0..) |name, i| {
         const r = tabRect(strip, i, names.len, axis);
@@ -384,66 +573,170 @@ pub fn roundTabs(key: u32, strip: rl.Rectangle, names: []const [:0]const u8, act
 
         if (theme.press(key +% @as(u32, @intCast(i)), r)) picked = i;
 
-        var face = r;
+        var tab = r;
 
-        if (axis == .down) face.width -= gap(v);
+        if (axis == .down and i + 1 < names.len) tab.height -= hair(v);
+        if (axis == .across and i + 1 < names.len) tab.width -= hair(v);
 
         if (on) {
-            const reach = mark + round * 2;
-            const accent: rl.Rectangle = if (axis == .across)
-                .{ .x = face.x, .y = face.y + face.height - reach, .width = face.width, .height = reach }
-            else
-                .{ .x = face.x, .y = face.y, .width = reach, .height = face.height };
-            const body: rl.Rectangle = if (axis == .across)
-                .{ .x = face.x, .y = face.y, .width = face.width, .height = face.height - mark }
-            else
-                .{ .x = face.x + mark, .y = face.y, .width = face.width - mark, .height = face.height };
-
-            rounded(accent, round, yellow, a);
-            rounded(body, round, raised, a);
+            rounded(tab, round, raised, a);
         } else if (hover) {
-            rounded(face, round, slab, a);
+            rounded(tab, round, slab, a);
         }
 
         const color = fade(if (on or hover) cream else muted, a);
-        const mid = r.y + r.height / 2;
+        const mid = tab.y + tab.height / 2;
 
         if (axis == .across) {
-            theme.centerInk(theme.heavy, name, r.x + r.width / 2, mid, size, color);
+            theme.centerInk(theme.heavy, name, tab.x + tab.width / 2, mid, px, color);
         } else {
-            theme.writeInk(theme.heavy, name, r.x + pad(v) + mark, mid, size, color);
+            theme.writeInk(theme.heavy, name, tab.x + inset, mid, px, color);
         }
     }
 
     return picked;
 }
 
+pub fn switchWidth(v: View) f32 {
+    return v.sp(56);
+}
+
+pub fn toggle(right: f32, cy: f32, knob: f32, a: f32) void {
+    const v = theme.view();
+    const w = switchWidth(v);
+    const h = v.sp(32);
+    const edge = v.sp(4);
+    const side = h - edge * 2;
+    const x = right - w;
+    const y = @round(cy - h / 2);
+
+    pill(.{ .x = x, .y = y, .width = w, .height = h }, theme.mix(line, cream, knob), a);
+    pill(.{ .x = @round(x + edge + (w - side - edge * 2) * knob), .y = y + edge, .width = side, .height = side }, theme.mix(cream, navy, knob), a);
+}
+
+pub fn slider(track: rl.Rectangle, f: f32, active: bool, a: f32) void {
+    const v = theme.view();
+    const knob = v.sp(if (active) 28 else 24);
+    const cy = track.y + track.height / 2;
+    const at = @round(track.x + track.width * std.math.clamp(f, 0, 1));
+
+    pill(track, line, a);
+    pill(.{ .x = track.x, .y = track.y, .width = at - track.x, .height = track.height }, muted, a);
+    pill(.{ .x = at - knob / 2, .y = @round(cy - knob / 2), .width = knob, .height = knob }, cream, a);
+}
+
+pub fn sliderTrackHeight(v: View) f32 {
+    return v.sp(8);
+}
+
+pub fn stepper(c: rl.Rectangle, cy: f32, name: [:0]const u8, swatch: ?rl.Color, index: usize, count: usize, wraps: bool, a: f32) void {
+    const v = theme.view();
+    const box = @min(control(v, .sm), c.height - rowPad(v) * 2);
+    const sw: f32 = if (swatch != null) v.sp(20) + tight(v) else 0;
+    const room = c.width - box * 2 - sw - tight(v) * 2;
+    const px = theme.fitInk(theme.heavy, name, size(v, .label), room);
+    const name_cap = theme.capHeight(theme.heavy, px);
+    const nw = @round(theme.inkWidth(theme.heavy, name, px));
+    const mid = c.x + c.width / 2;
+    const pip_w = v.sp(12);
+    const pip_h = v.sp(4);
+    const block = name_cap + tight(v) + pip_h;
+    const top = @round(cy - block / 2);
+    const name_cy = top + name_cap / 2;
+
+    for ([_]f32{ c.x, c.x + c.width - box }, 0..) |x, side| {
+        const live = wraps or (if (side == 0) index > 0 else index + 1 < count);
+        const r: rl.Rectangle = .{ .x = x, .y = @round(cy - box / 2), .width = box, .height = box };
+        const shown = (if (live) @as(f32, 1) else 0.35) * a;
+
+        rounded(r, radius(v), line, shown);
+        theme.icon(if (side == 0) .back else .chevron, r.x + box / 2, r.y + box / 2, @round(@min(iconSize(v), box * 0.5)), fade(cream, shown));
+    }
+
+    const nx = @round(mid - (nw + sw) / 2);
+
+    if (swatch) |col| {
+        const r: rl.Rectangle = .{ .x = nx, .y = @round(name_cy - v.sp(20) / 2), .width = v.sp(20), .height = v.sp(20) };
+
+        pill(r, navy, a);
+        pill(theme.grow(r, -border(v) * 2), col, a);
+    }
+
+    theme.writeInk(theme.heavy, name, nx + sw, name_cy, px, fade(cream, a));
+
+    const step = pip_w + hair(v);
+    const pips = @as(f32, @floatFromInt(count)) * step - hair(v);
+
+    for (0..count) |k| {
+        const px_at = @round(mid - pips / 2 + @as(f32, @floatFromInt(k)) * step);
+
+        pill(.{ .x = px_at, .y = top + name_cap + tight(v), .width = pip_w, .height = pip_h }, if (k == index) cream else line, a);
+    }
+}
+
+pub fn settingRow(r: rl.Rectangle, label: [:0]const u8, note: ?[:0]const u8, room: f32, glow: f32, a: f32) void {
+    const v = theme.view();
+    const x = r.x + rowPad(v);
+    const cy = r.y + r.height / 2;
+
+    glowRow(r, radius(v), glow, a);
+
+    heading(x, cy, room, .label, label, .body, note orelse "", a);
+}
+
+pub fn settingHeight(v: View, any_note: bool) f32 {
+    return @round(v.fs(if (any_note) 64 else 58));
+}
+
 fn keyHeight(v: View) f32 {
-    return v.sp(28);
+    return v.sp(32);
 }
 
 fn keyWidth(v: View, key: [:0]const u8, scale: f32) f32 {
-    return @max(keyHeight(v), @round(theme.inkWidth(theme.heavy, key, v.fs(16)) + v.sp(16)) * scale);
+    return @max(keyHeight(v), @round((theme.inkWidth(theme.heavy, key, size(v, .caption)) + v.sp(16)) * scale));
 }
 
 fn hintsRun(v: View, items: []const Hint, scale: f32) f32 {
     var total: f32 = 0;
 
     for (items, 0..) |h, i| {
-        total += keyWidth(v, h.key, scale) + @round((v.sp(8) + theme.inkWidth(theme.body, h.label, v.fs(20))) * scale);
+        total += keyWidth(v, h.key, scale) + @round((tight(v) + theme.inkWidth(theme.body, h.label, size(v, .body))) * scale);
 
-        if (i + 1 < items.len) total += @round(v.sp(24) * scale);
+        if (i + 1 < items.len) total += @round(pad(v) * scale);
     }
 
     return total;
 }
 
+pub fn keycapWidth(v: View, key: [:0]const u8) f32 {
+    return keyWidth(v, key, 1);
+}
+
+pub fn keycapHeight(v: View) f32 {
+    return keyHeight(v);
+}
+
+pub fn keycap(x: f32, cy: f32, key: [:0]const u8, a: f32) f32 {
+    const v = theme.view();
+    const kw = keyWidth(v, key, 1);
+    const h = keyHeight(v);
+
+    rounded(.{ .x = x, .y = @round(cy - h / 2), .width = kw, .height = h }, radius(v) - hair(v), raised, a);
+    theme.centerInk(theme.heavy, key, x + kw / 2, cy, size(v, .caption), fade(cream, a));
+
+    return kw;
+}
+
+fn hintInset(v: View) f32 {
+    return tight(v);
+}
+
 pub fn hintBarHeight(v: View) f32 {
-    return keyHeight(v) + v.sp(8) * 2;
+    return keyHeight(v) + hintInset(v) * 2;
 }
 
 pub fn hintBarWidth(v: View, items: []const Hint) f32 {
-    return hintsRun(v, items, 1) + v.sp(8) + gap(v);
+    return hintsRun(v, items, 1) + hintInset(v) + group(v);
 }
 
 pub fn hintBar(r: rl.Rectangle, items: []const Hint, a: f32) void {
@@ -455,8 +748,10 @@ pub fn roundHintBar(r: rl.Rectangle, items: []const Hint, round: f32, a: f32) vo
     const h = @min(keyHeight(v), r.height);
     const inset = @round((r.height - h) / 2);
     const natural = hintsRun(v, items, 1);
-    const scale = @min(1, (r.width - inset - gap(v)) / @max(1, natural));
+    const scale = @min(1, (r.width - inset - group(v)) / @max(1, natural));
     const mid = r.y + inset + h / 2;
+    const key_px = size(v, .caption) * scale;
+    const label_px = size(v, .body) * scale;
     var x = @round(r.x + inset);
 
     rounded(r, round, slab, a);
@@ -464,11 +759,11 @@ pub fn roundHintBar(r: rl.Rectangle, items: []const Hint, round: f32, a: f32) vo
     for (items) |item| {
         const kw = keyWidth(v, item.key, scale);
 
-        rounded(.{ .x = x, .y = r.y + inset, .width = kw, .height = h }, @round(round * 0.75), raised, a);
-        theme.centerInk(theme.heavy, item.key, x + kw / 2, mid, v.fs(16) * scale, fade(cream, a));
-        x += kw + @round(v.sp(8) * scale);
-        theme.writeInk(theme.body, item.label, x, mid, v.fs(20) * scale, fade(cream, a));
-        x += @round((theme.inkWidth(theme.body, item.label, v.fs(20)) + v.sp(24)) * scale);
+        rounded(.{ .x = x, .y = r.y + inset, .width = kw, .height = h }, @max(2, round - inset), raised, a);
+        theme.centerInk(theme.heavy, item.key, x + kw / 2, mid, key_px, fade(cream, a));
+        x += kw + @round(tight(v) * scale);
+        theme.writeInk(theme.body, item.label, x, mid, label_px, fade(muted, a));
+        x += @round((theme.inkWidth(theme.body, item.label, size(v, .body)) + pad(v)) * scale);
     }
 }
 
@@ -477,39 +772,31 @@ fn slot(art: f32) f32 {
 }
 
 pub fn statHeight(v: View) f32 {
-    const value = theme.capHeight(theme.heavy, v.fs(40));
-    const label = theme.capHeight(theme.body, v.fs(22));
-
-    return pad(v) * 2 + slot(v.sp(32)) + gap(v) + value + gap(v) + label;
+    return pad(v) * 2 + slot(v.sp(32)) + group(v) + pairHeight(v, .title, .body);
 }
 
 pub fn stat(r: rl.Rectangle, s: Stat, a: f32) void {
     const v = theme.view();
     const cx = r.x + r.width / 2;
-    const room = r.width - gap(v) * 2;
+    const room = r.width - group(v) * 2;
     const art: f32 = if (s.icon != null) @round(@min(v.sp(32), r.height * 0.26)) else 0;
     const mark: f32 = if (s.icon != null) slot(art) else 0;
-    const above: f32 = if (s.icon != null) mark + gap(v) else 0;
-    const value_size = theme.fitInk(theme.heavy, s.value, @round(@min(v.fs(40), r.height * 0.4)), room);
-    const label_size = theme.fitInk(theme.body, s.label, @round(@min(v.fs(22), r.height * 0.26)), room);
-    const value_cap = theme.capHeight(theme.heavy, value_size);
-    const label_cap = theme.capHeight(theme.body, label_size);
-    const top = @round(r.y + (r.height - above - value_cap - gap(v) - label_cap) / 2);
-    const value_top = top + above;
+    const above: f32 = if (s.icon != null) mark + group(v) else 0;
+    const value: Type = if (r.height - above - pairHeight(v, .title, .body) < pad(v) * 2) .section else .title;
+    const text_h = pairHeight(v, value, .body);
+    const top = @round(r.y + (r.height - above - text_h) / 2);
 
     panel(r, a);
 
     if (s.icon) |i| theme.icon(i, cx, top + mark / 2, art, fade(s.color, a));
 
-    theme.centerInk(theme.heavy, s.value, cx, value_top + value_cap / 2, value_size, fade(cream, a));
-    theme.centerInk(theme.body, s.label, cx, value_top + value_cap + gap(v) + label_cap / 2, label_size, fade(muted, a));
+    headingCenter(cx, top + above + text_h / 2, room, value, s.value, .body, s.label, a);
 }
 
 pub fn statRow(r: rl.Rectangle, s: Stat, a: f32) void {
     const v = theme.view();
     const inset = pad(v);
     const mid = r.y + r.height / 2;
-    const size = @round(@min(v.fs(24), r.height * 0.5));
     var x = r.x + inset;
 
     panel(r, a);
@@ -523,9 +810,16 @@ pub fn statRow(r: rl.Rectangle, s: Stat, a: f32) void {
     }
 
     const right = r.x + r.width - inset;
-    const value_size = theme.fitInk(theme.heavy, s.value, size, (right - x) * 0.6);
-    const value_w = theme.inkWidth(theme.heavy, s.value, value_size);
+    const value_w = @min(width(.label, s.value), (right - x) * 0.6);
 
-    theme.writeInk(theme.body, s.label, x, mid, theme.fitInk(theme.body, s.label, size, right - x - value_w - gap(v)), fade(muted, a));
-    theme.writeInkRight(theme.heavy, s.value, right, mid, value_size, fade(cream, a));
+    writeRight(.label, s.value, right, mid, (right - x) * 0.6, cream, a);
+    write(.body, s.label, x, mid, right - x - value_w - gap(v), muted, a);
+}
+
+pub fn columnLabel(str: [:0]const u8, x: f32, cy: f32, a: f32) void {
+    theme.writeInk(face(.caption), str, x, cy, size(theme.view(), .caption), fade(muted, a));
+}
+
+pub fn columnLabelRight(str: [:0]const u8, right: f32, cy: f32, a: f32) void {
+    theme.writeInkRight(face(.caption), str, right, cy, size(theme.view(), .caption), fade(muted, a));
 }

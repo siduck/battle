@@ -157,6 +157,7 @@ pub fn load(tag: []const u8) void {
         return;
     };
     loaded = true;
+    assets.pace();
     trackside.load(tag);
 }
 
@@ -185,7 +186,10 @@ fn parse(tag: []const u8) !void {
 
     textures = try gpa.alloc(rl.Texture2D, texture_count);
 
-    for (textures, 0..) |*t, k| t.* = loadTexture(tag, k);
+    for (textures, 0..) |*t, k| {
+        assets.pace();
+        t.* = loadTexture(tag, k);
+    }
 
     chunks = try gpa.alloc(Chunk, chunk_count);
 
@@ -195,8 +199,12 @@ fn parse(tag: []const u8) !void {
     keys = try gpa.alloc(f32, chunk_count);
 
     if (version == 4) {
-        for (chunks) |*c| try packedChunk(c, data, &at, texture_count);
+        for (chunks) |*c| {
+            assets.pace();
+            try packedChunk(c, data, &at, texture_count);
+        }
     } else for (chunks) |*c| {
+        assets.pace();
         c.center = .{ .x = try readF(data, &at), .y = try readF(data, &at), .z = try readF(data, &at) };
         c.radius = try readF(data, &at);
 

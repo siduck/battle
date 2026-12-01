@@ -150,3 +150,8 @@ pub const bars: []const Stroke = &.{
 pub const down: []const Stroke = &.{
     &.{ .{ 6, 9 }, .{ 12, 15 }, .{ 18, 9 } },
 };
+
+pub const close: []const Stroke = &.{
+    &.{ .{ 18, 6 }, .{ 6, 18 } },
+    &.{ .{ 6, 6 }, .{ 18, 18 } },
+};

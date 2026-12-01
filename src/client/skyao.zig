@@ -3,6 +3,7 @@ const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
+const assets = @import("assets.zig");
 const models = @import("models.zig");
 const mips = @import("mips.zig");
 const mesh = @import("mesh.zig");
@@ -113,6 +114,7 @@ pub fn bake(r: *gfx.Renderer, strength: f32, ctx: anytype, comptime drawStatics:
         drawStatics(r, ctx);
         r.endShadow();
         accumulate(r, rt, material, locs, extent, dir);
+        assets.pace();
     }
 
     r.sun_dir = sun;

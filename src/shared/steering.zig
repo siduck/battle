@@ -1,7 +1,7 @@
 const std = @import("std");
 const math = @import("math.zig");
 
-pub const Device = enum { keys, pad, touch };
+pub const Device = enum { keys, pad, touch, pads };
 
 const Feel = struct {
     curve: f32,
@@ -17,6 +17,7 @@ pub fn feel(d: Device) Feel {
         .keys => .{ .curve = 1, .slow = 7, .fast = 3.4, .back = 8, .reverse = 12, .assist = 0.75 },
         .pad => .{ .curve = 1.2, .slow = 14, .fast = 10, .back = 14, .reverse = 18, .assist = 0.5 },
         .touch => .{ .curve = 1.35, .slow = 10, .fast = 6, .back = 11, .reverse = 14, .assist = 0.9 },
+        .pads => .{ .curve = 1, .slow = 6.5, .fast = 3.6, .back = 12, .reverse = 16, .assist = 0.9 },
     };
 }
 
@@ -53,4 +54,21 @@ test "a keyboard tap eases in and returns quickly" {
     for (0..9) |_| _ = p.shape(0, .keys, 33, dt);
 
     try std.testing.expectEqual(@as(f32, 0), p.value);
+}
+
+test "a short pad tap is a small correction and a hold reaches full lock" {
+    var p: Pilot = .{};
+    const dt: f32 = 1.0 / 60.0;
+
+    for (0..5) |_| _ = p.shape(1, .pads, 33, dt);
+
+    try std.testing.expect(p.value > 0.2 and p.value < 0.35);
+
+    for (0..10) |_| _ = p.shape(0, .pads, 33, dt);
+
+    try std.testing.expectEqual(@as(f32, 0), p.value);
+
+    for (0..18) |_| _ = p.shape(1, .pads, 33, dt);
+
+    try std.testing.expectEqual(@as(f32, 1), p.value);
 }

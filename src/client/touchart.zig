@@ -1,7 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 
-pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint, gas, pedal, horn, camera, flip, seat, hit_left, hit_right, kick, grab, block, target, knife };
+pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint, gas, pedal, horn, camera, flip, seat, hit_left, hit_right, kick, grab, block, target, knife, handbrake };
 
 const Shape = union(enum) {
     disc: i32,
@@ -476,6 +476,14 @@ fn glyph(kind: Icon, p: P) f32 {
             for ([_]f32{ -0.22, 0, 0.22 }) |row| ribs = @min(ribs, box(p, 0, row, 0.6, 0.05, 0.03));
 
             return @max(plate, -ribs);
+        },
+        .handbrake => {
+            const lever = line(p, .{ -0.5, 0.56 }, .{ 0.36, -0.5 }, 0.2);
+            const grip = line(p, .{ 0.24, -0.36 }, .{ 0.52, -0.7 }, 0.34);
+            const pivot = hoop(p, -0.5, 0.56, 0.2, 0.14);
+            const base = line(p, .{ -0.8, 0.82 }, .{ 0.6, 0.82 }, 0.16);
+
+            return @min(@min(lever, grip), @min(pivot, base));
         },
         .horn => {
             const tube = box(p, -0.5, 0, 0.36, 0.1, 0.04);
