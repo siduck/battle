@@ -14,6 +14,7 @@ const leaderboard = @import("leaderboard.zig");
 const haptics = @import("haptics.zig");
 const hud = @import("hud.zig");
 const kit = @import("kit.zig");
+const creds = @import("creds.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -116,6 +117,7 @@ var first_ask: f64 = 0;
 var my_name: [net.name_len]u8 = @splat(0);
 var pass: [login.pass_max]u8 = @splat(0);
 var pass_len: usize = 0;
+var tried: creds.Login = .{};
 var phase: Phase = .hello;
 var keys: std.crypto.dh.X25519.KeyPair = undefined;
 var sealed: [login.sealed_len]u8 = undefined;
@@ -300,6 +302,41 @@ pub fn passwordText() []const u8 {
     return pass[0..pass_len];
 }
 
+pub fn restoreLogin() void {
+    var saved = creds.load() orelse return;
+
+    defer saved.wipe();
+
+    my_name = saved.name;
+    named = true;
+    settings.player_name = @splat(0);
+
+    @memcpy(settings.player_name[0..net.name_len], &saved.name);
+    setPassword(saved.password());
+}
+
+fn current(l: *const creds.Login) bool {
+    var held = creds.Login.of(my_name, passwordText());
+
+    defer held.wipe();
+
+    return held.same(l);
+}
+
+pub fn confirmLogin(l: *const creds.Login) void {
+    if (current(l)) creds.save(l);
+}
+
+pub fn denyLogin(l: *const creds.Login) void {
+    if (creds.forget(l) and current(l)) setPassword("");
+}
+
+pub fn logout() void {
+    creds.drop();
+    setPassword("");
+    tried.wipe();
+}
+
 fn sendAsk() void {
     var w: net.Writer = .{};
 
@@ -341,6 +378,7 @@ fn onChallenge(r: *net.Reader) void {
     @memcpy(req.pass[0..pass_len], pass[0..pass_len]);
 
     sealed = login.seal(session, nonce, my_name, req);
+    tried = creds.Login.of(my_name, req.password());
     req.wipe();
     session.wipe();
     std.crypto.secureZero(u8, &keys.secret_key);
@@ -563,6 +601,7 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
     slot = s;
     map = m;
     status = .joined;
+    confirmLogin(&tried);
     last_recv = now();
     lost = false;
     resetMatch();
@@ -576,6 +615,12 @@ fn onReject(r: *net.Reader) void {
     if (status == .waiting and (n == nonce or n == 0)) {
         status = .rejected;
         reason = why;
+
+        if (phase == .login and n == nonce) switch (why) {
+            .bad_login => denyLogin(&tried),
+            .no_room, .full, .bad_map => confirmLogin(&tried),
+            else => {},
+        };
 
         return;
     }

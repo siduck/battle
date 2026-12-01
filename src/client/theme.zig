@@ -78,7 +78,7 @@ const atlas_h = 512;
 const icon_cap = 320;
 const art_slots = 128;
 
-pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down, close };
+pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down, close, eye, eye_off };
 
 pub var body: rl.Font = undefined;
 pub var bold: rl.Font = undefined;

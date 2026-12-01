@@ -3,6 +3,7 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const net = @import("net.zig");
 const settings = @import("settings.zig");
+const creds = @import("creds.zig");
 
 const wire = shared.net;
 const login = shared.login;
@@ -28,6 +29,7 @@ var sealed: [login.sealed_len]u8 = undefined;
 var asked_at: f64 = 0;
 var first_ask: f64 = 0;
 var got_at: f64 = -1e9;
+var tried: creds.Login = .{};
 
 pub fn signedIn() bool {
     return login.validPassword(net.passwordText()) and login.validName(net.nameText());
@@ -69,6 +71,16 @@ pub fn retry() void {
 
     state = .idle;
     fetch();
+}
+
+pub fn forget() void {
+    std.crypto.secureZero(u8, &keys.secret_key);
+    tried.wipe();
+
+    state = .idle;
+    reason = null;
+    card = .{};
+    got_at = -1e9;
 }
 
 fn fail(why: ?wire.Reason) void {
@@ -136,6 +148,7 @@ pub fn claim(kind: wire.Kind, packet: wire.Reader) bool {
             @memcpy(req.pass[0..pass.len], pass);
 
             sealed = login.seal(session, nonce, name, req);
+            tried = creds.Login.of(name, pass);
             req.wipe();
             session.wipe();
             std.crypto.secureZero(u8, &keys.secret_key);
@@ -152,6 +165,8 @@ pub fn claim(kind: wire.Kind, packet: wire.Reader) bool {
 
             fail(why);
 
+            if (why == .bad_login and phase == .login and n == nonce) net.denyLogin(&tried);
+
             return true;
         },
         .profile => {
@@ -167,6 +182,7 @@ pub fn claim(kind: wire.Kind, packet: wire.Reader) bool {
             settings.remember(wire.nameSlice(&card.name), shared.profile.progress(card.totals.xp()).level);
             state = .ready;
             got_at = rl.GetTime();
+            net.confirmLogin(&tried);
 
             return true;
         },

@@ -1106,8 +1106,10 @@ fn fallenStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
 
     const travel = v.forward().scale(v.speed * dt).add(v.right().scale(v.side * dt));
     const next = Vec3{ .x = v.pos.x + travel.x, .y = v.pos.y, .z = v.pos.z + travel.z };
+    const rail_to = terrain.rail(next.x, next.z);
+    const into_rail = rail_to < 0.4 and rail_to < terrain.rail(v.pos.x, v.pos.z);
 
-    if (!hull(pieces, v.*, next, if (v.speed < 0) -1 else 1)) {
+    if (!into_rail and !hull(pieces, v.*, next, if (v.speed < 0) -1 else 1)) {
         v.pos.x = next.x;
         v.pos.z = next.z;
     } else {

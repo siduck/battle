@@ -40,6 +40,8 @@ const State = struct {
     reloading: bool = false,
     nades: bool = true,
     speed: f32 = 0,
+    surge: bool = false,
+    perfect: bool = false,
     sniper: sniper.Gun = .{},
     slot: u8 = 0,
 
@@ -145,6 +147,11 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
         state.bike = g.vehicles[shared.race.player_slot].twoWheeled();
         state.gun = state.bike and brawl.fighter(shared.race.player_slot).tool.gun();
         state.speed = g.vehicles[shared.race.player_slot].speed;
+
+        const car = g.vehicles[shared.race.player_slot];
+
+        state.surge = car.nitro >= shared.rush.shock_need and car.rush.tier == .off;
+        state.perfect = car.rush.perfectReady(car.nitro);
     } else if (air.current() != null) {
         state.mode = .jet;
     } else if (driving.current(g) != null) {
@@ -1382,12 +1389,50 @@ fn point(x: f32, y: f32) rl.Vector2 {
     return .{ .x = x, .y = y };
 }
 
+const surge_time: f32 = 0.18;
+const surge_hue = ui.rgba(255, 64, 214, 255);
+const perfect_hue = ui.rgba(46, 160, 255, 255);
+const glow_steps = 6;
+
+var surge: f32 = 0;
+var surge_color: rl.Color = surge_hue;
+
+fn halo(c: Circle, level: f32) void {
+    const wanted = state.surge or state.perfect;
+    const step = rl.GetFrameTime() / surge_time;
+
+    if (wanted) surge_color = if (state.perfect) perfect_hue else surge_hue;
+
+    surge = std.math.clamp(surge + (if (wanted) step else -step), 0, 1);
+
+    if (surge <= 0.01) return;
+
+    const beat = 0.5 + 0.5 * @sin(@as(f32, @floatCast(rl.GetTime())) * 6.5);
+    const a = surge * level * (0.72 + 0.28 * beat);
+
+    art.disc(c.x, c.y, c.r, 1, ui.fade(surge_color, 0.2 * a));
+
+    for (0..glow_steps) |i| {
+        const far = @as(f32, @floatFromInt(i)) / glow_steps;
+
+        art.ring(c.x, c.y, c.r * (1.07 + 0.38 * far), c.r * 0.08, 1, ui.fade(surge_color, 0.5 * (1 - far) * (1 - far) * a));
+    }
+
+    art.ring(c.x, c.y, c.r * 0.93, c.r * 0.16, 1, ui.fade(surge_color, 0.3 * a));
+    art.ring(c.x, c.y, c.r * 1.02, c.r * 0.12, 1, ui.fade(surge_color, a));
+    art.ring(c.x, c.y, c.r * 0.985, c.r * 0.04, 1, ui.fade(ui.white, 0.85 * a));
+}
+
 fn whole(look: Look, u: f32, press: f32) void {
     if (look.pad) return padFace(look, u);
 
     const grow = swell(look.level);
+    const nitro = state.mode == .race and look.icon == .boost and look.word == null;
 
     plate(look.spot, idleOf(look, u), look.on, sunk(press) * grow, look.level);
+
+    if (nitro) halo(look.spot, look.level);
+
     face(look, u, look.on, sunk(press), grow, look.level);
 }
 

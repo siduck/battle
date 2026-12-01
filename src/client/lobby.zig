@@ -111,6 +111,7 @@ const NameEntry = struct {
     pass: [pass_cap]u8 = @splat(0),
     pass_len: usize = 0,
     field: u8 = 0,
+    reveal: bool = false,
     upper: bool = true,
     focus: usize = 0,
     age: f32 = 0,
@@ -132,6 +133,7 @@ const NameEntry = struct {
         @memcpy(e.pass[0..e.pass_len], p[0..e.pass_len]);
         e.focus = done_key;
         e.age = 0;
+        e.reveal = false;
         e.select(if (e.len >= 2 and e.pass_len == 0) 1 else 0);
     }
 
@@ -709,12 +711,14 @@ fn nameRow(r: rl.Rectangle, a: f32) bool {
     return click;
 }
 
-fn drawField(f: rl.Rectangle, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8) void {
+fn drawField(f: rl.Rectangle, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8, trail: f32) void {
     const v = theme.view();
     const size = kit.size(v, .section);
     const mid = f.y + f.height / 2;
     const tx = f.x + kit.pad(v);
     const cap = kit.cap(v, .section);
+    const right = f.x + f.width - kit.pad(v) - trail;
+    const room = right - tx - (if (focused) kit.width(.caption, cap_text) + kit.group(v) else 0);
 
     kit.row(f, if (focused) .selected else .normal, a);
 
@@ -723,24 +727,27 @@ fn drawField(f: rl.Rectangle, a: f32, focused: bool, hint: [:0]const u8, text: [
     if (secret) {
         const d = v.up(size * 0.34);
         const step = d + kit.tight(v);
-        const shown = @min(text.len, 14);
+        const fits: usize = @intFromFloat(@max(0, room / step));
+        const shown = @min(text.len, @min(14, fits));
 
         for (0..shown) |i| theme.dot(tx + @as(f32, @floatFromInt(i)) * step + d / 2, mid, d / 2, theme.fade(kit.cream, a));
 
         if (shown > 0) end = tx + @as(f32, @floatFromInt(shown)) * step - kit.tight(v);
     } else if (text.len > 0) {
-        theme.writeInk(theme.heavy, text, tx, mid, size, theme.fade(kit.cream, a));
-        end = tx + @round(theme.inkWidth(theme.heavy, text, size));
+        const fitted = theme.fitInk(theme.heavy, text, size, room - kit.tight(v));
+
+        theme.writeInk(theme.heavy, text, tx, mid, fitted, theme.fade(kit.cream, a));
+        end = tx + @round(theme.inkWidth(theme.heavy, text, fitted));
     }
 
     const caret_w = kit.hair(v);
     const caret_h = v.up(cap * 1.4);
 
-    if (text.len == 0) kit.write(.body, hint, if (focused) tx + caret_w + kit.tight(v) else tx, mid, f.width - kit.pad(v) * 2, kit.muted, a);
+    if (text.len == 0) kit.write(.body, hint, if (focused) tx + caret_w + kit.tight(v) else tx, mid, right - tx - kit.tight(v), kit.muted, a);
 
     if (focused and @mod(rl.GetTime(), 1.0) < 0.55) kit.rounded(.{ .x = if (text.len == 0) tx else end + kit.hair(v), .y = @round(mid - caret_h / 2), .width = caret_w, .height = caret_h }, caret_w / 2, kit.cream, a);
 
-    if (focused) kit.writeRight(.caption, cap_text, f.x + f.width - kit.pad(v), mid, f.width * 0.3, kit.muted, a);
+    if (focused) kit.writeRight(.caption, cap_text, right, mid, f.width * 0.3, kit.muted, a);
 }
 
 var pass_draw: [40]u8 = undefined;
@@ -797,14 +804,25 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
     const name_count = std.fmt.bufPrintSentinel(&count_draw, "{d} / {d}", .{ entry.len, entry.text.len }, 0) catch "";
     const pass_count = std.fmt.bufPrintSentinel(&pass_draw_count, "{d}+", .{shared.login.pass_min}, 0) catch "";
 
-    if (theme.pointer.pressed and theme.settled()) {
-        if (theme.pointer.over(name_box) and entry.field != 0) entry.select(0);
+    const eye_size = kit.iconSize(v);
+    const eye_x = pass_box.x + pass_box.width - kit.pad(v) - eye_size / 2;
+    const eye_y = pass_box.y + pass_box.height / 2;
+    const eye_side = @max(kit.reach(v), eye_size + kit.group(v));
+    const eye_hit: rl.Rectangle = .{ .x = eye_x - eye_side / 2, .y = @min(eye_y - eye_side / 2, top - eye_side), .width = eye_side, .height = eye_side };
 
-        if (theme.pointer.over(pass_box) and entry.field != 1) entry.select(1);
+    if (theme.pointer.pressed and theme.settled()) {
+        if (theme.pointer.over(eye_hit)) {
+            entry.reveal = !entry.reveal;
+        } else if (theme.pointer.over(name_box) and entry.field != 0) {
+            entry.select(0);
+        } else if (theme.pointer.over(pass_box) and entry.field != 1) {
+            entry.select(1);
+        }
     }
 
-    drawField(name_box, e.a, entry.field == 0, "Name", shown, false, name_count);
-    drawField(pass_box, e.a, entry.field == 1, "Password", hidden, true, pass_count);
+    drawField(name_box, e.a, entry.field == 0, "Name", shown, false, name_count, 0);
+    drawField(pass_box, e.a, entry.field == 1, "Password", hidden, !entry.reveal, pass_count, eye_size + kit.gap(v));
+    theme.icon(if (entry.reveal) .eye_off else .eye, eye_x, eye_y, eye_size, theme.fade(if (kit.hovering(eye_hit)) kit.cream else kit.muted, e.a));
 
     for (keyboard, 0..) |k, i| {
         const in = theme.reveal(1.4 + @as(f32, @floatFromInt(k.row)) * 0.5 + @as(f32, @floatFromInt(k.col)) * 0.06);
@@ -847,7 +865,9 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
         }
     }
 
-    kit.footer(v, &.{ .{ .key = "Enter", .label = "Done" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "Y", .label = "Shift" }, .{ .key = "Start", .label = "Done" }, .{ .key = "B", .label = "Back" } });
+    const peek: [:0]const u8 = if (entry.reveal) "Hide password" else "Show password";
+
+    kit.footer(v, &.{ .{ .key = "Enter", .label = "Done" }, .{ .key = "F2", .label = peek }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "Y", .label = "Shift" }, .{ .key = "RB", .label = peek }, .{ .key = "Start", .label = "Done" }, .{ .key = "B", .label = "Back" } });
 
     return press;
 }
@@ -1474,6 +1494,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                     if (rl.IsKeyPressed(rl.KEY_TAB)) entry.select(1 - entry.field);
 
+                    if (rl.IsKeyPressed(rl.KEY_F2) or (if (padId()) |id| rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1) else false)) entry.reveal = !entry.reveal;
+
                     if (in.enter and entry.field == 0 and entry.nameOk() and !entry.ready()) entry.select(1);
 
                     var finish = (in.enter or in.start) and entry.ready();
@@ -1590,11 +1612,23 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         audio.ui(.toast);
                         next = .name;
                         name_return = .profile;
+                        err = profileview.loginError();
                         entry.load();
                     },
                     .retry => {
                         audio.ui(.toast);
                         profile.retry();
+                    },
+                    .logout => {
+                        audio.ui(.toast);
+                        net.logout();
+                        profile.forget();
+                        profileview.select(.overview);
+
+                        entry = .{};
+                        err = null;
+
+                        std.crypto.secureZero(u8, &pass_draw);
                     },
                     .none => {},
                 }

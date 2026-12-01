@@ -1208,6 +1208,8 @@ pub fn main() void {
 
     if (assets.mobile) settings.load();
 
+    @import("net.zig").restoreLogin();
+
     menu.touch_enabled = touch_mod.active();
     gfx.shadow_res = if (assets.mobile) @min(1024, settings.shadowRes()) else settings.shadowRes();
     applyLive();

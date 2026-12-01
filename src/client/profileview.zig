@@ -16,7 +16,7 @@ const wire = shared.net;
 const View = theme.View;
 const tones = theme.tones;
 
-pub const Action = enum { none, back, login, retry };
+pub const Action = enum { none, back, login, retry, logout };
 
 pub const Tab = enum { overview, character, guns };
 
@@ -44,6 +44,7 @@ pub var scroll: f32 = 0;
 var drag_from: ?f32 = null;
 var drag_start: f32 = 0;
 var follow = false;
+var leaving = false;
 
 pub fn open() void {
     select(.overview);
@@ -63,6 +64,7 @@ fn reasonText(r: ?wire.Reason) [:0]const u8 {
     return switch (why) {
         .bad_login => "Wrong password for that name",
         .locked => "Too many tries, wait a few minutes",
+        .no_login => "Sign in again",
         .bad_name => "Name needs 2 to 12 letters or digits",
         .bad_pass => "Password needs at least 6 characters",
         .bad_version => "Server runs a different game version",
@@ -79,7 +81,13 @@ fn needsLogin() bool {
     return profile.state == .failed and (why == .bad_login or why == .bad_name or why == .bad_pass or why == .no_login);
 }
 
+pub fn loginError() ?[:0]const u8 {
+    return if (profile.reason == .bad_login) reasonText(.bad_login) else null;
+}
+
 pub fn primary() Action {
+    if (leaving) return .logout;
+
     if (needsLogin()) return .login;
 
     if (profile.state == .failed) return .retry;
@@ -140,6 +148,7 @@ pub fn select(which: Tab) void {
     cur_row = 0;
     cur_col = chosenIn(0);
     follow = true;
+    leaving = false;
 }
 
 pub fn draw(v: View, nav: Nav) Action {
@@ -159,6 +168,10 @@ pub fn draw(v: View, nav: Nav) Action {
         if (keys.dx != 0) tab = @fromBackingInt(@intCast(@mod(@as(i32, @backingInt(tab)) + keys.dx, @as(i32, tab_names.len))));
 
         entering = (tab == .character and (keys.ok or keys.dy > 0)) or (tab == .guns and keys.ok);
+
+        if (keys.dx != 0 or keys.dy < 0) leaving = false;
+
+        if (keys.dy > 0 and tab == .overview and profile.signedIn()) leaving = true;
     } else if (keys.back) {
         in_content = false;
         keys = .{};
@@ -181,10 +194,17 @@ pub fn draw(v: View, nav: Nav) Action {
 
             if (showing) {
                 card(v, area);
-                hintRow(v, &.{ .{ .key = "Left / Right", .label = "Tabs" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Tabs" }, .{ .key = "B", .label = "Back" } });
+
+                if (leaving) {
+                    hintRow(v, &.{ .{ .key = "Enter", .label = "Log out" }, .{ .key = "Up", .label = "Cancel" } }, &.{ .{ .key = "A", .label = "Log out" }, .{ .key = "D-pad up", .label = "Cancel" } });
+                } else {
+                    hintRow(v, &.{ .{ .key = "Left / Right", .label = "Tabs" }, .{ .key = "Down", .label = "Log out" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Tabs, down to log out" }, .{ .key = "B", .label = "Back" } });
+                }
             } else if (message(v, area)) |a| {
                 out = a;
             }
+
+            if (profile.signedIn() and kit.button(theme.tag("logout", 0), logoutRect(v), "Log out", .{ .icon = .exit, .state = if (leaving and v.keyed()) .selected else .normal }, theme.reveal(2).a)) out = .logout;
         },
         .character => {
             if (in_content) steer(keys);
@@ -467,12 +487,28 @@ fn badgeButton(v: View, r: rl.Rectangle, i: usize, a: f32) void {
     kit.write(.body, theatres[i], x, at.lower, room, ink, 0.8 * a);
 }
 
+fn sideWidth(v: View) f32 {
+    const b = body(v);
+
+    return v.down(@min(b.width * 0.3, b.height * 0.75));
+}
+
+fn logoutRect(v: View) rl.Rectangle {
+    const b = body(v);
+    const w = sideWidth(v);
+    const bw = v.down(@min(w, v.sp(240)));
+    const h = kit.control(v, .md);
+
+    return .{ .x = b.x + @round((w - bw) / 2), .y = b.y + b.height - h, .width = bw, .height = h };
+}
+
 fn overview(v: View) rl.Rectangle {
     const b = body(v);
     const gap = kit.gap(v);
-    const w = v.down(@min(b.width * 0.3, b.height * 0.75));
-    const fit = @min(b.height - v.sp(32), w * 1.42);
-    const room_top = @round(b.y + (b.height - fit) / 2);
+    const w = sideWidth(v);
+    const tall = if (profile.signedIn()) b.height - kit.control(v, .md) - kit.section(v) else b.height;
+    const fit = @min(tall - v.sp(32), w * 1.42);
+    const room_top = @round(b.y + (tall - fit) / 2);
 
     const spare = b.width - w - gap;
     var third = @floor((spare - gap * 2) / 3);
@@ -484,7 +520,7 @@ fn overview(v: View) rl.Rectangle {
     menustage.x_frac = (b.x + w / 2) / v.w;
     menustage.top_px = room_top;
     menustage.bottom_px = v.h - room_top - fit;
-    menustage.area = .{ .x = b.x, .y = b.y, .width = w, .height = b.height };
+    menustage.area = .{ .x = b.x, .y = b.y, .width = w, .height = tall };
 
     return .{ .x = b.x + b.width - wide, .y = b.y, .width = wide, .height = b.height };
 }
@@ -498,7 +534,7 @@ fn message(v: View, area: rl.Rectangle) ?Action {
     const login = needsLogin();
     const failed = profile.state == .failed;
     const title: [:0]const u8 = if (login) "Log in to see stats" else if (failed and profile.reason == null) "Server not reachable" else if (failed) "Could not load stats" else "Loading stats";
-    const note: [:0]const u8 = if (!profile.signedIn()) "Kills, levels and playtime live on your account" else if (failed) reasonText(profile.reason) else "Talking to the server";
+    const note: [:0]const u8 = loginError() orelse if (!profile.signedIn()) "Kills, levels and playtime live on your account" else if (failed) reasonText(profile.reason) else "Talking to the server";
     const bh = kit.control(v, .md);
     const art = v.sp(64);
     const text_h = kit.pairHeight(v, .section, .body);
@@ -526,7 +562,7 @@ fn message(v: View, area: rl.Rectangle) ?Action {
         const label: [:0]const u8 = if (login) "Log in" else "Retry";
         const back: rl.Rectangle = .{ .x = left + half + gap, .y = by, .width = half, .height = bh };
 
-        if (kit.button(theme.tag("profile", 0), .{ .x = left, .y = by, .width = half, .height = bh }, label, .{ .primary = true, .state = if (v.keyed()) .selected else .normal }, e.a)) out = if (login) .login else .retry;
+        if (kit.button(theme.tag("profile", 0), .{ .x = left, .y = by, .width = half, .height = bh }, label, .{ .primary = true, .state = if (v.keyed() and !leaving) .selected else .normal }, e.a)) out = if (login) .login else .retry;
 
         if (kit.button(theme.tag("profile", 1), back, "Back", .{}, e.a)) out = .back;
 

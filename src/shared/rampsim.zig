@@ -369,3 +369,101 @@ test "nitro races keep every vehicle on the road" {
         }
     }
 }
+
+const Wild = struct { runs: usize = 0, lost: usize = 0, worst: f32 = 0 };
+
+fn corridor(pos: Vec3, hint: *usize) f32 {
+    const t = &route.track;
+    var p = t.project(pos, hint.*, 12);
+
+    if (p.gap > 144) p = t.locate(pos);
+
+    hint.* = p.index;
+
+    const s = t.at(p.index);
+
+    return @max(-p.lateral - s.left, p.lateral - s.width_right);
+}
+
+fn wild(kind: u8, tier: @import("rush.zig").Tier, pattern: usize, d0: f32, report: *Wild) void {
+    const t = &route.track;
+    var hint: usize = t.indexAt(d0);
+    var start = t.point(d0, 0);
+
+    start.y = terrain.height(start.x, start.z);
+
+    var cars: [1]vehicle.Vehicle = .{vehicle.spawn(kind, start, t.yawAt(hint))};
+    const car = &cars[0];
+
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(car, world.pieces);
+    car.speed = 20;
+
+    var state = race.State.init(.{ .laps = 9 });
+
+    state.phase = .running;
+    state.racers[0].reset_pos = start;
+    state.racers[0].reset_yaw = t.yawAt(hint);
+    state.racers[0].hint = @intCast(hint);
+
+    var time: f32 = 0;
+    var off: f32 = 0;
+    var sunk: f32 = 0;
+    var air: f32 = 0;
+
+    report.runs += 1;
+
+    while (time < 9) : (time += dt) {
+        const phase = @mod(time + @as(f32, @floatFromInt(pattern)) * 0.37, 2.2);
+        const side: f32 = switch (pattern % 3) {
+            0 => -1,
+            1 => 1,
+            else => if (@mod(time, 2.4) < 1.2) @as(f32, -1) else 1,
+        };
+        const input: vehicle.Input = .{ .throttle = 1, .steer = if (phase < 1.4) side else 0, .brake = pattern >= 3 and phase > 0.3 and phase < 0.9 };
+
+        if (tier != .off and !car.rush.wrecked()) {
+            car.rush.tier = tier;
+            car.nitro = 1;
+        }
+
+        vehicle.step(car, input, world.pieces, dt);
+        state.step(&cars, dt);
+
+        const out = corridor(car.pos, &hint);
+
+        off = if (out > race.astray_margin and car.grounded) off + dt else 0;
+        sunk = if (terrain.height(car.pos.x, car.pos.z) - car.pos.y > 0.5) sunk + dt else 0;
+        air = if (car.grounded) 0 else air + dt;
+        report.worst = @max(report.worst, out);
+
+        if (off > 1.5 or sunk > 1.5 or air > 5) {
+            report.lost += 1;
+            std.debug.print("  lost {s} {s} pattern {d} from {d:.0}: off {d:.1} sunk {d:.1} air {d:.1} at {d:.0}\n", .{ if (vehicle.specs[kind].class == .bike) "bike" else "car", @tagName(tier), pattern, d0, off, sunk, air, t.at(hint).distance });
+
+            return;
+        }
+    }
+}
+
+test "hard steering at every speed never leaves a vehicle off the track" {
+    const rush = @import("rush.zig");
+
+    load(.t6);
+
+    var report: Wild = .{};
+    var d: f32 = 0;
+
+    while (d < route.track.length) : (d += 50) {
+        for ([_]u8{ race.carKind(0), bikeKind() }) |kind| {
+            for ([_]rush.Tier{ .off, .yellow, .blue, .orange, .shock }) |tier| {
+                for (0..6) |pattern| wild(kind, tier, pattern, d, &report);
+            }
+        }
+    }
+
+    std.debug.print("wild driving: runs {d}, lost {d}, furthest {d:.1} m past the edge\n", .{ report.runs, report.lost, report.worst });
+
+    try std.testing.expectEqual(@as(usize, 0), report.lost);
+}
