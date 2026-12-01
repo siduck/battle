@@ -170,6 +170,7 @@ pub const Input = struct {
     brake: bool = false,
     boost: bool = false,
     trick: bool = false,
+    shock: bool = false,
     assist: f32 = 0,
 };
 

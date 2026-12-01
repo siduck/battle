@@ -26,6 +26,7 @@ const driving = @import("driving.zig");
 const air = @import("air.zig");
 const feel = @import("feel.zig");
 const reload = @import("reload.zig");
+const sniper = @import("sniper.zig");
 const brawlpose = @import("brawlpose.zig");
 const settings = @import("settings.zig");
 const vmhands = @import("vmhands.zig");
@@ -187,6 +188,7 @@ fn gunPose(g: Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose) ?Pose
     var off = feel.gun(g.feel, g.bob);
 
     if (rp) |p| off = off.add(p.gun);
+    if (g.sinceShot()) |since| off = off.add(reload.recoil(since));
 
     return moved(rest, v, off, local(rest, gripOf(art, spec)));
 }
@@ -394,24 +396,27 @@ fn reloadPose(g: Game, art: gunart.Art) ?reload.Pose {
     const a = g.arsenal;
     const spec = a.spec();
 
-    if (force_reload) |t| return reload.sample(reload.kind(spec, art.mag != null), t, false, spec.mag);
+    const long = spec.class == .sniper;
+
+    if (force_reload) |t| return if (long) reload.tilted(t) else reload.sample(reload.kind(spec, art.mag != null), t, false, spec.mag);
 
     if (g.feel.reloadPhase(a.reloading)) |t| {
+        if (long) return reload.tilted(t);
+
         const missing = spec.mag -| a.current().mag;
 
         return reload.sample(reload.kind(spec, art.mag != null), t, g.feel.reload_empty, missing);
     }
 
-    if (reload.boltAction(spec) and a.cooldown > 0 and a.reloading <= 0) {
-        var p = reload.sample(.bolt, 1 - a.cooldown / spec.interval, false, 0);
+    if (!reload.boltAction(spec) or weapons.singleShot(spec) or a.reloading > 0) return null;
 
-        p.gun = feel.Offset.mix(.{}, p.gun, 1 - g.ads);
-        p.hand *= 1 - g.ads;
+    const since = g.sinceShot() orelse return null;
+    var p = reload.sample(.bolt, sniper.boltPhase(since) orelse return null, false, 0);
 
-        return p;
-    }
+    p.gun = feel.Offset.mix(.{}, p.gun, 1 - g.ads);
+    p.hand *= 1 - g.ads;
 
-    return null;
+    return p;
 }
 
 fn restPose(g: Game, v: View, top: ?f32) Pose {
@@ -1492,7 +1497,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     if (g.racing and on(64) and !clean_shot and r.phase != .shadow) leanGun(r, models, arts, g, v);
 
-    if (driving.driving() or air.flying() or clean_shot or !on(64)) return;
+    if (driving.driving() or air.flying() or clean_shot or !on(64) or g.scopeCover() >= 1) return;
 
     gfx.vm_hip = 1 - g.ads;
     r.clearDepth();
@@ -1518,7 +1523,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.viewmodelProjection();
 
     const rp = reloadPose(g, held_art);
-    const shown = if (g.fullScope()) null else gunPose(g, v, sight_top, held_art, rp);
+    const shown = gunPose(g, v, sight_top, held_art, rp);
 
     if (shown) |pose| {
         const a = g.arsenal;

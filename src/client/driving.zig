@@ -296,6 +296,15 @@ pub fn tick(g: *Game, c: Controls) void {
     }
 }
 
+pub fn racePush(c: Controls, going: bool) f32 {
+    const back = std.math.clamp(-c.forward, 0, 1);
+    const brake = @max(if (c.brake_pedal > 0.05) c.brake_pedal else 0, if (back > 0.75) back else 0);
+
+    if (brake > 0) return -brake;
+
+    return if (going) 1 else std.math.clamp(c.forward + c.gas - c.brake_pedal, -1, 1);
+}
+
 pub var bot_time: f32 = 0;
 pub var race_auto = false;
 
@@ -308,8 +317,8 @@ fn raceTick(g: *Game, c: Controls) void {
         if (!v.alive()) continue;
 
         if (drives(i) and !race_auto) {
-            const analog = c.gas - c.brake_pedal;
-            const push = std.math.clamp(c.forward + analog, -1, 1);
+            const push = racePush(c, g.race.racing(i) and g.race.canDrive(i));
+
             if (c.right != 0) steer_device = c.steer_from;
 
             const locked = brawl.steerLocked(i);
@@ -348,7 +357,7 @@ fn raceTick(g: *Game, c: Controls) void {
         const v = g.vehicles[i];
 
         boost_view = v.boosting;
-        roll_want = if (v.twoWheeled()) 0 else std.math.clamp(v.rush.roll * 0.14, -0.3, 0.3) + std.math.clamp(v.yaw_rate * v.speed * 0.0025, -0.05, 0.05);
+        roll_want = v.rush.horizon() + if (v.twoWheeled()) 0 else std.math.clamp(v.yaw_rate * v.speed * 0.0025, -0.05, 0.05);
         speed_fov = math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 6 + nitro.fov();
         cam_shake = @max(cam_shake * @exp(-dt * 7), @max(v.impact * 0.6, nitro.shake(v)));
         g.player.pos = seatPoint(v, 1, place).sub(.{ .y = 0.9 });

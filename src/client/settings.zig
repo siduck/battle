@@ -59,6 +59,7 @@ pub var gyro_sens: f32 = 1;
 pub var gyro_invert = false;
 
 pub var minimap = true;
+pub var room_bots: u8 = 0;
 pub var hints_seen: u8 = 0;
 
 pub const race_laps = [_]u8{ 1, 3, 5 };
@@ -71,6 +72,8 @@ pub var known_level: u16 = 0;
 pub var character: u8 = 0;
 pub const character_count = 10;
 pub var colors: [character_count]u16 = @splat(0);
+pub var portrait: u8 = 0;
+pub const portrait_count = 25;
 
 pub fn outfit() u16 {
     return colors[@min(character, character_count - 1)];
@@ -187,6 +190,7 @@ pub fn reset() void {
     gyro_sens = 1;
     gyro_invert = false;
     minimap = true;
+    room_bots = 0;
     applyPreset(if (assets.mobile) .medium else .high);
 }
 
@@ -241,7 +245,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [58 + character_count]Field {
+fn fields() [60 + character_count]Field {
     return .{
         .{ .name = "master", .ptr = .{ .f = &master } },
         .{ .name = "sfx", .ptr = .{ .f = &sfx } },
@@ -287,6 +291,7 @@ fn fields() [58 + character_count]Field {
         .{ .name = "gyro_sens", .ptr = .{ .f = &gyro_sens } },
         .{ .name = "gyro_invert", .ptr = .{ .b = &gyro_invert } },
         .{ .name = "minimap", .ptr = .{ .b = &minimap } },
+        .{ .name = "room_bots", .ptr = .{ .u = &room_bots } },
         .{ .name = "hints_seen", .ptr = .{ .u = &hints_seen } },
         .{ .name = "best_lap_car", .ptr = .{ .f = &best_lap[0] } },
         .{ .name = "best_lap_bike", .ptr = .{ .f = &best_lap[1] } },
@@ -301,6 +306,7 @@ fn fields() [58 + character_count]Field {
         .{ .name = "known_level", .ptr = .{ .w = &known_level } },
         .{ .name = "tuning", .ptr = .{ .u = &tuning } },
         .{ .name = "character", .ptr = .{ .u = &character } },
+        .{ .name = "portrait", .ptr = .{ .u = &portrait } },
         .{ .name = "colors_swat", .ptr = .{ .w = &colors[0] } },
         .{ .name = "colors_volt", .ptr = .{ .w = &colors[1] } },
         .{ .name = "colors_shade", .ptr = .{ .w = &colors[2] } },
@@ -382,6 +388,7 @@ pub fn load() void {
     crosshair_color = @min(crosshair_color, crosshair_colors.len - 1);
     crosshair_size = std.math.clamp(crosshair_size, 0.6, 1.6);
     character = @min(character, character_count - 1);
+    portrait = @min(portrait, portrait_count - 1);
 
     for (&colors) |*c| c.* &= 0xFFF;
 }

@@ -118,7 +118,6 @@ const DoubleTap = struct {
 var throttle_tap: DoubleTap = .{};
 
 const Pad = struct {
-    trigger_tap: DoubleTap = .{},
     back_held: f32 = 0,
     id: ?c_int = null,
     fire_held: bool = false,
@@ -252,7 +251,8 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool) Fra
     const squeezed = p.lt_gate.update(lt, if (analog_aim) 0.08 else point);
     const gas = padshape.bend(rt, settings.rt_curve);
     const brake = padshape.bend(lt, settings.lt_curve);
-    const fire = if (in_car) p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1) else pulled;
+    const racing = race.active and driving.driver();
+    const fire = if (in_car and !racing) p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1) else pulled;
     const aim = if (in_car) p.down(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1) else squeezed;
     const fire_pressed = fire and !p.fire_held;
     const aim_started = aim and !p.aim_held;
@@ -315,8 +315,6 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool) Fra
     const driver = driving.driver();
 
     if (brawl.riding_bike and in_car) {
-        p.trigger_tap.update(pulled);
-
         const back = p.down(rl.GAMEPAD_BUTTON_MIDDLE_LEFT);
         const before = p.back_held;
         const tapped = !back and before > 0 and before < 0.5;
@@ -324,23 +322,23 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool) Fra
         p.back_held = if (back) p.back_held + dt else 0;
 
         const strike = .{ p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT), p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) };
-        const shoot = p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1);
 
         return .{
             .controls = .{
                 .forward = -move.y,
                 .right = move.x,
-                .jump = p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN),
+                .jump = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
                 .gas = gas,
                 .brake_pedal = brake,
-                .boost = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.trigger_tap.boosting,
+                .boost = p.down(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1),
+                .shock = p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN),
                 .strike = strike,
                 .strike_down = .{ p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT), p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_UP) },
                 .trick = race.active and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT),
                 .kick = p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT),
                 .block = p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1),
-                .shoot = shoot,
-                .shoot_pressed = p.pressed(rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1),
+                .shoot = fire,
+                .shoot_pressed = fire_pressed,
                 .next_target = p.pressed(rl.GAMEPAD_BUTTON_RIGHT_THUMB),
                 .select = slot,
                 .reset = before < 0.6 and p.back_held >= 0.6,
@@ -353,7 +351,7 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool) Fra
     }
 
     const knife_button = !driver and ((!in_car and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) or (!zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_UP)));
-    const jump = p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
+    const jump = p.down(if (racing) rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT else rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
 
     return .{
         .controls = .{
@@ -377,7 +375,8 @@ fn readPad(p: *Pad, dt: f32, knife_active: bool, zooming: bool, melee: bool) Fra
             .quick_swap = p.pressed(rl.GAMEPAD_BUTTON_LEFT_TRIGGER_1) or (knife_button and knife_active),
             .zoom_step = zoom_step,
             .steady = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
-            .boost = in_car and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)),
+            .boost = in_car and (p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB) or p.down(if (racing) rl.GAMEPAD_BUTTON_RIGHT_TRIGGER_1 else rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)),
+            .shock = racing and p.pressed(rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN),
             .throw_gun = !driver and !zooming and p.pressed(rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN),
             .sprint = p.down(rl.GAMEPAD_BUTTON_LEFT_THUMB),
             .enter = enter,
@@ -418,6 +417,7 @@ fn merge(a: Controls, b: Controls) Controls {
         .enter = a.enter or b.enter,
         .kick = a.kick or b.kick,
         .trick = a.trick or b.trick,
+        .shock = a.shock or b.shock,
         .reset = a.reset or b.reset,
         .horn = a.horn or b.horn,
         .camera = a.camera or b.camera,
@@ -1037,6 +1037,14 @@ fn rideCamera(game: *Game, base: rl.Camera3D, spec: []const u8) rl.Camera3D {
     cam.up = .{ .x = 0, .y = 1, .z = 0 };
 
     return cam;
+}
+
+fn scopeBox(width: c_int, height: c_int) void {
+    const aspect = @as(f32, @floatFromInt(rl.GetScreenHeight())) / @as(f32, @floatFromInt(rl.GetScreenWidth()));
+    const wide = @min(width, @as(c_int, @intFromFloat(@ceil(@as(f32, @floatFromInt(width)) * aspect))) + 4);
+
+    rlgl.rlEnableScissorTest();
+    rlgl.rlScissor(@divTrunc(width - wide, 2), 0, wide, height);
 }
 
 fn sceneTarget() ?rl.RenderTexture2D {
@@ -1861,6 +1869,8 @@ fn session(ui_dir: []const u8) bool {
 
         const showing_results = game.racing and game.race.phase == .results;
 
+        menu_mod.race_pause = game.racing;
+
         if (showing_results != race_results_open) {
             race_results_open = showing_results;
 
@@ -2134,6 +2144,7 @@ fn session(ui_dir: []const u8) bool {
         renderer.fx.samples = if (settings.msaa and std.c.getenv("DF_NOMSAA") == null) 4 else 0;
 
         const target = if (renderer.post) null else sceneTarget();
+        const boxed = playing and !render.clean_shot and !net.dialogUp() and !bench.screen and render.skip & (128 | 262144) == 0 and hud.scopeFilled(&game);
 
         if (target) |rt| {
             const scene_start = rl.GetTime();
@@ -2141,8 +2152,10 @@ fn session(ui_dir: []const u8) bool {
             gputime.mark(0);
             rl.BeginTextureMode(rt);
             renderer.begin(cam, game.time);
+            if (boxed) scopeBox(rt.texture.width, rt.texture.height);
             render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, sim_dt);
             renderer.end();
+            rlgl.rlDisableScissorTest();
             dropDepth(false);
             rl.EndTextureMode();
             gputime.mark(1);
@@ -2165,21 +2178,25 @@ fn session(ui_dir: []const u8) bool {
             if (shared.terrain.current == .prism) prism_glow.composite();
         } else {
             renderer.begin(cam, game.time);
+            if (boxed) scopeBox(rl.GetRenderWidth(), rl.GetRenderHeight());
             render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, sim_dt);
             renderer.end();
+            rlgl.rlDisableScissorTest();
         }
         touch_mod.shown = touch_mod.active() and !(pad.id != null and pad.active);
         hud.asking = confirm.what != null;
 
         if (!render.clean_shot) {
-            if (render.skip & 128 == 0) tags.draw(&game, cam, frame_dt);
+            const uncovered = playing and !net.dialogUp() and !bench.screen;
 
-            if (!game.racing) render.overlay(game, now, cam, font);
-            if (!showing_results) hud.vehicleStatus(game, font, pad.active and pad.id != null);
-            air.hud(game, font, cam);
-            if (render.skip & (128 | 262144) == 0) hud.draw(game, font, &icons, playing, pad.active and pad.id != null);
-            net.draw(game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active));
-            hints.draw(&game, pad.active and pad.id != null);
+            if (render.skip & 128 == 0 and uncovered) tags.draw(&game, cam, frame_dt);
+
+            if (!game.racing and uncovered) render.overlay(game, now, cam, font);
+            if (!showing_results and uncovered) hud.vehicleStatus(game, font, pad.active and pad.id != null);
+            if (uncovered) air.hud(game, font, cam);
+            if (render.skip & (128 | 262144) == 0 and !bench.screen) hud.draw(game, font, &icons, playing, pad.active and pad.id != null);
+            net.draw(game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active), !playing or bench.screen);
+            if (uncovered and net.board_dialog == null and !hud.scopeFilled(&game)) hints.draw(&game, pad.active and pad.id != null);
 
             if (showing_results) {
                 switch (hud.raceResults(game, font, pad.active and pad.id != null)) {
@@ -2194,7 +2211,7 @@ fn session(ui_dir: []const u8) bool {
             }
         }
 
-        if (render.skip & (128 | 131072) == 0 and touch_mod.active() and playing and !showing_results and !net.dialogUp() and !(pad.id != null and pad.active)) touch.draw(font, @floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()));
+        if (render.skip & (128 | 131072) == 0 and touch_mod.active() and playing and !showing_results and !net.dialogUp() and net.board_dialog == null and !(pad.id != null and pad.active)) touch.draw(font, @floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()));
 
         if (!playing and !hud.asking) menu.drawGear(pad.active and pad.id != null);
 
@@ -2203,9 +2220,9 @@ fn session(ui_dir: []const u8) bool {
         if (!playing and !hud.asking) {
             if (game.racing) {
                 if (!showing_results and !menu.open) {
-                    menu_mod.pauseButton(0, menu_mod.pauseSlot(0), .refresh, "Restart", if (pad.active and pad.id != null) "LB" else "L", menu.t);
-                    menu_mod.pauseButton(4, menu_mod.raceExtraRect(0), .target, if (driving.camera == .chase) "Hood view" else "Chase view", "C", menu.t);
-                    menu_mod.pauseButton(5, menu_mod.raceExtraRect(1), .signal, "Horn", "H", menu.t);
+                    menu_mod.pauseButton(0, .refresh, "RESTART", if (pad.active and pad.id != null) "LB" else "L", menu.t);
+                    menu_mod.pauseButton(4, .target, if (driving.camera == .chase) "HOOD VIEW" else "CHASE VIEW", "C", menu.t);
+                    menu_mod.pauseButton(5, .signal, "HORN", "H", menu.t);
                 }
             } else {
                 loadout.drawButton(pad.active and pad.id != null, menu.t);

@@ -9,28 +9,28 @@ const net = @import("net.zig");
 const menustage = @import("menustage.zig");
 const settings = @import("settings.zig");
 const kit = @import("kit.zig");
+const portrait = @import("portrait.zig");
 
 const Point = slant.Point;
 const Paint = slant.Paint;
 const View = theme.View;
-const rgba = @import("ui.zig").rgba;
 
 pub const Choice = enum { play, online, settings, profile, leaderboard, exit, loadout };
 
 const android = builtin.abi.isAndroid();
 
-const ink = rgba(23, 28, 37, 255);
-const cream = rgba(246, 236, 220, 255);
-const red = rgba(234, 75, 60, 255);
-const ember = rgba(196, 53, 45, 255);
-const wine = rgba(118, 24, 26, 255);
-const gold = rgba(250, 191, 33, 255);
-const steel = rgba(126, 128, 134, 255);
-const track = rgba(82, 83, 87, 255);
-const face_top = rgba(54, 61, 74, 186);
-const face_low = rgba(34, 40, 52, 198);
-const edge_top = rgba(204, 198, 188, 232);
-const edge_low = rgba(158, 154, 148, 220);
+const ink = kit.navy;
+const cream = kit.cream;
+const red = kit.red;
+const ember = theme.mix(kit.red, kit.navy, 0.2);
+const wine = theme.mix(kit.red, kit.navy, 0.55);
+const gold = kit.yellow;
+const steel = kit.faint;
+const track = kit.line;
+const face_top = theme.fade(kit.raised, 0.87);
+const face_low = theme.fade(kit.slab, 0.9);
+const edge_top = theme.fade(theme.mix(kit.cream, kit.navy, 0.16), 0.91);
+const edge_low = theme.fade(theme.mix(kit.cream, kit.navy, 0.36), 0.86);
 
 const design_w: f32 = 1534;
 const design_h: f32 = 1022;
@@ -151,7 +151,7 @@ fn shade(l: Layout) void {
     slant.soft(&.{ .{ .x = edge_a - soft, .y = 0 }, .{ .x = edge_a + soft * 0.6, .y = 0 }, .{ .x = edge_b + soft * 0.6, .y = far }, .{ .x = edge_b - soft, .y = far } }, &.{ clear, thick, thick, clear });
     slant.soft(&.{ .{ .x = edge_a + soft * 0.6, .y = 0 }, .{ .x = l.w, .y = 0 }, .{ .x = l.w, .y = far }, .{ .x = edge_b + soft * 0.6, .y = far } }, &.{ thick, deep, deep, thick });
 
-    const sheen = faded(rgba(120, 138, 170, 255), 0.07);
+    const sheen = faded(kit.cream, 0.04);
 
     slant.soft(&.{ .{ .x = edge_a - soft * 0.2, .y = 0 }, .{ .x = edge_a + soft * 0.5, .y = 0 }, .{ .x = edge_a + soft * 0.5 - far * 0.53, .y = far }, .{ .x = edge_a - soft * 0.2 - far * 0.53, .y = far } }, &.{ sheen, sheen, faded(sheen, 0), faded(sheen, 0) });
 
@@ -173,8 +173,8 @@ fn stripe(l: Layout, a: f32) void {
     const far = l.left(258);
     const near_end = y + near * 399.0 / 244.0;
     const far_end = y + far * 421.0 / 258.0;
-    const glow_a = faded(rgba(112, 40, 34, 255), 0.1 * a);
-    const glow_b = faded(rgba(112, 40, 34, 255), 0.55 * a);
+    const glow_a = faded(wine, 0.1 * a);
+    const glow_b = faded(wine, 0.55 * a);
 
     slant.soft(&.{ .{ .x = 0, .y = y }, .{ .x = near, .y = y }, .{ .x = 0, .y = near_end } }, &.{ glow_a, glow_a, glow_b });
     quad(.{ .x = near, .y = y }, .{ .x = far, .y = y }, .{ .x = 0, .y = far_end }, .{ .x = 0, .y = near_end }, Paint.down(y, far_end, faded(red, a), faded(ember, a)));
@@ -249,21 +249,6 @@ fn who() Who {
     return .{ .name = name, .note = note };
 }
 
-fn badge(l: Layout, at: Point, rank: u32, a: f32) void {
-    const rx = 33 * l.u;
-    const ry = 37 * l.u;
-    const hex = slant.rounded(&.{ .{ .x = at.x, .y = at.y - ry }, .{ .x = at.x + rx, .y = at.y - ry / 2 }, .{ .x = at.x + rx, .y = at.y + ry / 2 }, .{ .x = at.x, .y = at.y + ry }, .{ .x = at.x - rx, .y = at.y + ry / 2 }, .{ .x = at.x - rx, .y = at.y - ry / 2 } }, 6 * l.u);
-
-    slant.fill(hex, Paint.solid(faded(ink, a)));
-    slant.stroke(hex, 4.5 * l.u, Paint.solid(faded(gold, a)));
-
-    var buf: [16]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&buf, "{d}", .{rank}, 0) catch "";
-    const size = theme.fit(theme.bold, text, sized(theme.bold, 27 * l.u), 46 * l.u);
-
-    centred(theme.bold, text, at.x, at.y, size, faded(gold, a));
-}
-
 fn iconSlot(l: Layout, p: *Picker, which: Choice, glyph: theme.Icon, x: f32, a: f32) void {
     const side = if (android) @max(92 * l.u, l.finger) else 84 * l.u;
     const r: rl.Rectangle = .{ .x = x - side / 2, .y = 0, .width = side, .height = @max(l.top(109), l.finger) };
@@ -281,10 +266,74 @@ fn iconSlot(l: Layout, p: *Picker, which: Choice, glyph: theme.Icon, x: f32, a: 
     theme.icon(glyph, x, l.top(61), @round(icon_d * l.u * (1 - 0.08 * feel.sunk)), faded(cream, a));
 }
 
+fn picture(l: Layout, r: rl.Rectangle, a: f32) void {
+    rl.DrawRectangleRec(r, faded(kit.slab, a));
+    portrait.draw(settings.portrait, r, a);
+    rl.DrawRectangleLinesEx(theme.grow(r, @max(1, @round(2 * l.u))), @max(1, @round(2 * l.u)), faded(kit.line, a));
+}
+
+fn account(l: Layout, p: *Picker, a: f32) void {
+    const hit: rl.Rectangle = .{ .x = l.left(262), .y = 0, .width = l.left(692) - l.left(262), .height = @max(l.top(109), l.finger) };
+    const feel = theme.touched(theme.tag("homechip", 0), hit, false);
+    const over = theme.pointer.over(hit) and !l.touch;
+
+    if (feel.click) p.chosen = .profile;
+
+    const lit = @max(feel.sunk, if (over) @as(f32, 1) else 0);
+
+    if (lit > 0.01) slant.fill(slant.slab(.{ .x = l.left(262), .y = l.top(6), .width = 428 * l.u, .height = 97 * l.u }, 22 * l.u, 8 * l.u), Paint.solid(faded(cream, 0.07 * a * lit)));
+
+    const side = @round(95 * l.u);
+    const spot: rl.Rectangle = .{ .x = @round(l.left(270)), .y = @round(l.top(7)), .width = side, .height = side };
+
+    picture(l, theme.grow(spot, -@round(feel.sunk * 3 * l.u)), a);
+
+    const w = who();
+    const x = l.left(390);
+    const end = l.left(678);
+    const size = theme.fit(theme.bold, w.name, sized(theme.bold, 27 * l.u), end - x);
+
+    slant.italic(theme.bold, w.name, x, l.top(33), size, shear, faded(cream, a));
+
+    const cy = l.top(74);
+    const from = x - 4 * l.u;
+
+    if (w.frac) |frac| {
+        const slot: rl.Rectangle = .{ .x = from, .y = cy - 7 * l.u, .width = end - from, .height = 14 * l.u };
+        const lean = slot.height * shear * 2;
+
+        slant.fill(slant.slab(slot, lean, 3 * l.u), Paint.solid(faded(track, a)));
+
+        if (frac > 0) slant.fill(slant.slab(.{ .x = slot.x, .y = slot.y, .width = @max(lean * 2, slot.width * frac), .height = slot.height }, lean, 3 * l.u), Paint.solid(faded(gold, a)));
+    } else {
+        slant.italic(theme.bold, w.note, from, cy, theme.fit(theme.bold, w.note, sized(theme.bold, 17 * l.u), end - from), shear, faded(kit.muted, a));
+    }
+}
+
+fn rankMark(l: Layout, p: *Picker) void {
+    const e = theme.reveal(1);
+    const hit: rl.Rectangle = .{ .x = l.left(60), .y = l.top(300), .width = 190 * l.u, .height = @max(200 * l.u, l.finger) };
+    const feel = theme.touched(theme.tag("homerank", 0), hit, false);
+    const over = theme.pointer.over(hit) and !l.touch;
+
+    if (feel.click) p.chosen = .leaderboard;
+
+    const w = who();
+    var buf: [16]u8 = undefined;
+    const rank: [:0]const u8 = if (w.rank == 0) "--" else std.fmt.bufPrintSentinel(&buf, "#{d}", .{w.rank}, 0) catch "--";
+    const x = l.left(77) - e.dy;
+    const label = sized(theme.body, 25 * l.u);
+    const big = theme.fit(theme.bold, rank, sized(theme.bold, 88 * l.u), 150 * l.u);
+
+    slant.italic(theme.body, "RANK", x, l.top(320), label, 0, faded(kit.muted, e.a));
+    slant.italic(theme.bold, rank, x, l.top(400), big, 0, faded(if (over or feel.sunk > 0) gold else cream, e.a));
+    quad(.{ .x = x, .y = l.top(466) }, .{ .x = x + 60 * l.u, .y = l.top(466) }, .{ .x = x + 60 * l.u, .y = l.top(474) }, .{ .x = x, .y = l.top(474) }, Paint.solid(faded(kit.red, e.a)));
+}
+
 fn topBar(l: Layout, p: *Picker) void {
     const e = theme.reveal(0);
     const a = e.a;
-    const bar = faded(rgba(20, 25, 34, 255), 0.93 * a);
+    const bar = faded(kit.navy, 0.93 * a);
     const drop = l.top(109);
     const hair = @max(1, 2 * l.u);
 
@@ -292,40 +341,12 @@ fn topBar(l: Layout, p: *Picker) void {
     quad(.{ .x = l.left(214), .y = drop - hair }, .{ .x = l.left(690), .y = drop - hair }, .{ .x = l.left(690), .y = drop }, .{ .x = l.left(214), .y = drop }, Paint.across(l.left(214), l.left(690), faded(steel, 0.5 * a), faded(steel, 0.16 * a)));
     stripe(l, a);
     emblem(.{ .x = l.left(107), .y = l.top(61) }, 122 * l.u, faded(cream, a));
+    account(l, p, a);
 
-    const move: f32 = if (android) 92 else 0;
+    const gear: f32 = if (android) 1439 else 1347;
 
-    slant.fill(slant.rounded(&.{ .{ .x = l.right(987 + move), .y = -12 * l.u }, .{ .x = l.right(1504), .y = -12 * l.u }, .{ .x = l.right(1470), .y = drop }, .{ .x = l.right(925 + move), .y = drop } }, 8 * l.u), Paint.solid(bar));
-
-    const chip: rl.Rectangle = .{ .x = l.right(972 + move), .y = l.top(8), .width = 300 * l.u, .height = 94 * l.u };
-    const feel = theme.touched(theme.tag("homechip", 0), chip, false);
-    const over = theme.pointer.over(chip) and !l.touch;
-
-    if (feel.click) p.chosen = .profile;
-
-    if (over) slant.fill(slant.slab(chip, 44 * l.u, 8 * l.u), Paint.solid(faded(cream, 0.07 * a)));
-
-    const w = who();
-    const x = l.right(1075 + move);
-    const room = 188 * l.u;
-    const size = theme.fit(theme.bold, w.name, sized(theme.bold, 24 * l.u), room);
-
-    badge(l, .{ .x = l.right(1019 + move), .y = l.top(61) }, w.rank, a);
-    slant.italic(theme.bold, w.name, x, l.top(48), size, shear, faded(cream, a));
-
-    if (w.frac) |frac| {
-        const slot: rl.Rectangle = .{ .x = l.right(1072 + move), .y = l.top(74), .width = 186 * l.u, .height = 15 * l.u };
-        const lean = 7 * l.u;
-
-        slant.fill(slant.slab(slot, lean, 4 * l.u), Paint.solid(faded(track, a)));
-
-        if (frac > 0) slant.fill(slant.slab(.{ .x = slot.x, .y = slot.y, .width = @max(lean * 2, slot.width * frac), .height = slot.height }, lean, 4 * l.u), Paint.solid(faded(gold, a)));
-    } else {
-        slant.italic(theme.bold, w.note, x - 3 * l.u, l.top(81), theme.fit(theme.bold, w.note, sized(theme.bold, 18 * l.u), room), shear, faded(gold, a));
-    }
-
-    quad(.{ .x = l.right(1309 + move), .y = l.top(24) }, .{ .x = l.right(1312 + move), .y = l.top(24) }, .{ .x = l.right(1274 + move), .y = l.top(96) }, .{ .x = l.right(1271 + move), .y = l.top(96) }, Paint.solid(faded(steel, 0.85 * a)));
-    iconSlot(l, p, .settings, .gear, l.right(1347 + move), a);
+    slant.fill(slant.rounded(&.{ .{ .x = l.right(gear - 15), .y = -12 * l.u }, .{ .x = l.right(1504), .y = -12 * l.u }, .{ .x = l.right(1470), .y = drop }, .{ .x = l.right(gear - 77), .y = drop } }, 8 * l.u), Paint.solid(bar));
+    iconSlot(l, p, .settings, .gear, l.right(gear), a);
 
     if (!android) iconSlot(l, p, .exit, .exit, l.right(1434), a);
 }
@@ -354,7 +375,7 @@ fn lockup(l: Layout) void {
     const top = at.y(l, k, head, 258);
     const base = at.y(l, k, head, 335);
     const banner = slant.rounded(&.{ .{ .x = at.x(l, k, 874) + move, .y = top }, .{ .x = at.x(l, k, 1311) + move, .y = top }, .{ .x = at.x(l, k, 1278) + move, .y = base }, .{ .x = at.x(l, k, 841) + move, .y = base } }, 3 * l.u);
-    const paint = Paint.down(top, base, faded(red, second.a), faded(rgba(214, 62, 49, 255), second.a));
+    const paint = Paint.down(top, base, faded(red, second.a), faded(kit.red, second.a));
 
     slant.fill(banner, paint);
 
@@ -395,8 +416,8 @@ fn darkFace(l: Layout, s: Slab, lit: f32, a: f32) void {
     const path = slant.slab(s.r, s.lean, 20 * l.u);
     const y0 = s.r.y;
     const y1 = y0 + s.r.height;
-    const top = theme.mix(face_top, rgba(150, 52, 48, 232), lit);
-    const low = theme.mix(face_low, rgba(94, 30, 34, 236), lit);
+    const top = theme.mix(face_top, theme.fade(theme.mix(kit.red, kit.navy, 0.36), 0.91), lit);
+    const low = theme.mix(face_low, theme.fade(theme.mix(kit.red, kit.navy, 0.62), 0.93), lit);
 
     slant.fill(path, Paint.down(y0, y1, faded(top, a), faded(low, a)));
 
@@ -404,7 +425,7 @@ fn darkFace(l: Layout, s: Slab, lit: f32, a: f32) void {
     const to = y1 - 7 * l.u;
 
     quad(.{ .x = s.edge(from) - 13 * l.u, .y = from }, .{ .x = s.edge(from) - 10 * l.u, .y = from }, .{ .x = s.edge(to) - 10 * l.u, .y = to }, .{ .x = s.edge(to) - 24 * l.u, .y = to }, Paint.down(from, to, faded(red, 0), faded(red, 0.8 * a * (1 - lit))));
-    slant.stroke(path, (2.6 + 0.8 * lit) * l.u, Paint.down(y0, y1, faded(theme.mix(edge_top, rgba(255, 250, 240, 255), lit), a), faded(theme.mix(edge_low, cream, lit), a)));
+    slant.stroke(path, (2.6 + 0.8 * lit) * l.u, Paint.down(y0, y1, faded(theme.mix(edge_top, kit.cream, lit), a), faded(theme.mix(edge_low, cream, lit), a)));
 }
 
 fn playButton(l: Layout, p: *Picker, r: rl.Rectangle, e: theme.Reveal) void {
@@ -417,8 +438,8 @@ fn playButton(l: Layout, p: *Picker, r: rl.Rectangle, e: theme.Reveal) void {
     const mid = y0 + h / 2;
     const x = slid.x;
     const k = h / 98;
-    const top = theme.mix(rgba(206, 66, 55, 250), red, feel.lit);
-    const low = theme.mix(rgba(170, 48, 44, 250), ember, feel.lit);
+    const top = theme.mix(theme.mix(kit.red, kit.navy, 0.08), red, feel.lit);
+    const low = theme.mix(theme.mix(kit.red, kit.navy, 0.27), ember, feel.lit);
 
     slant.fill(path, Paint.down(y0, y0 + h, faded(top, e.a), faded(low, e.a)));
 
@@ -432,7 +453,7 @@ fn playButton(l: Layout, p: *Picker, r: rl.Rectangle, e: theme.Reveal) void {
         quad(.{ .x = sx, .y = mid - half }, .{ .x = sx + 13 * l.u, .y = mid - half }, .{ .x = sx + 13 * l.u - run, .y = mid + half }, .{ .x = sx - run, .y = mid + half }, Paint.solid(faded(wine, 0.46 * e.a)));
     }
 
-    const shine: Paint = .{ .from = faded(rgba(255, 146, 126, 255), (0.5 + 0.5 * feel.lit) * e.a), .to = faded(rgba(176, 40, 38, 255), e.a), .a = .{ .x = x, .y = y0 }, .b = .{ .x = x + slid.width * 0.42, .y = y0 + h } };
+    const shine: Paint = .{ .from = faded(theme.mix(kit.red, kit.cream, 0.4), (0.5 + 0.5 * feel.lit) * e.a), .to = faded(ember, e.a), .a = .{ .x = x, .y = y0 }, .b = .{ .x = x + slid.width * 0.42, .y = y0 + h } };
 
     slant.stroke(path, 2.4 * l.u, shine);
 
@@ -515,7 +536,7 @@ fn corner(l: Layout) void {
     const a = theme.reveal(2).a;
     const rise = l.h - 290 * l.u;
 
-    slant.fill(slant.Path.from(&.{ .{ .x = l.w, .y = rise }, .{ .x = l.w, .y = l.h }, .{ .x = l.w - 148 * l.u, .y = l.h } }), Paint.down(rise, l.h, faded(red, a), faded(rgba(112, 44, 46, 255), a)));
+    slant.fill(slant.Path.from(&.{ .{ .x = l.w, .y = rise }, .{ .x = l.w, .y = l.h }, .{ .x = l.w - 148 * l.u, .y = l.h } }), Paint.down(rise, l.h, faded(red, a), faded(wine, a)));
 
     for ([_]f32{ 1318, 1346, 1374 }) |x| {
         quad(.{ .x = l.right(x), .y = l.low(941) }, .{ .x = l.right(x + 16), .y = l.low(941) }, .{ .x = l.right(x - 3), .y = l.low(970) }, .{ .x = l.right(x - 19), .y = l.low(970) }, Paint.solid(faded(cream, a)));
@@ -571,6 +592,7 @@ pub fn draw(v: View, sel: *usize) ?Choice {
     shade(l);
     corner(l);
     topBar(l, &p);
+    rankMark(l, &p);
     lockup(l);
     column(l, &p);
     weaponTag(l, &p);

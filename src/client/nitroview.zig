@@ -3,6 +3,7 @@ const nitro = @import("nitro.zig");
 const rl = @import("raylib");
 const shared = @import("shared");
 const theme = @import("theme.zig");
+const kit = @import("kit.zig");
 const game_mod = @import("game.zig");
 
 const Game = game_mod.Game;
@@ -286,7 +287,7 @@ pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle) void {
     const end = tx + tw * fill;
     const px = @max(1, @round(v.sp(1.2)));
 
-    theme.round(.{ .x = x, .y = y, .width = w, .height = h }, v.sp(12), theme.fade(theme.night, 0.66));
+    theme.round(.{ .x = x, .y = y, .width = w, .height = h }, v.sp(12), theme.fade(kit.navy, 0.66));
 
     if (active or full) {
         const strength: f32 = if (s.tier == .shock or full) 0.5 + 0.28 * pulse else 0.46;
@@ -294,13 +295,13 @@ pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle) void {
         halo(tx - th, ty - th * 1.5, @max(th * 3, end - tx + th * 2), th * 4, hue(tone, strength));
     }
 
-    bar(tx, ty, tw, th, rgb(3, 8, 16, 0.72));
+    bar(tx, ty, tw, th, theme.fade(kit.dusk, 0.72));
     bar(tx, ty + th, tw, px, rgb(255, 255, 255, 0.1));
 
     const body = if (lit) rgb(46, 176, 245, 1) else if (active or full) hue(tone, 1) else rgb(214, 166, 74, 1);
 
     if (fill > 0.002) {
-        rl.DrawRectangleGradientH(@intFromFloat(tx), @intFromFloat(ty), @intFromFloat(@round(end - tx)), @intFromFloat(th), theme.mix(body, theme.night, 0.42), body);
+        rl.DrawRectangleGradientH(@intFromFloat(tx), @intFromFloat(ty), @intFromFloat(@round(end - tx)), @intFromFloat(th), theme.mix(body, kit.navy, 0.42), body);
         bar(tx, ty, end - tx, px, theme.fade(pale(if (lit) .blue else tone, 1), 0.6));
     }
 
@@ -325,13 +326,13 @@ pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle) void {
     while (tick < 20) : (tick += 1) {
         const at = @round(tx + tw * @as(f32, @floatFromInt(tick)) / 20);
 
-        bar(at, ty, px, th, theme.fade(theme.night, 0.78));
+        bar(at, ty, px, th, theme.fade(kit.navy, 0.78));
     }
 
     for (0..5) |k| {
         const at = @round(tx + (tw - px) * @as(f32, @floatFromInt(k)) / 4);
 
-        bar(at, ty + th + v.sp(3), px, v.sp(3), theme.fade(theme.mist, 0.55));
+        bar(at, ty + th + v.sp(3), px, v.sp(3), theme.fade(kit.muted, 0.55));
     }
 
     if (s.tier == .yellow and s.zone_hi > 0) {
@@ -350,7 +351,7 @@ pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle) void {
 
     if (active and fill > 0.01) bar(end - px, ty - v.sp(3), px * 2, th + v.sp(6), rgb(255, 255, 255, 0.95));
 
-    bar(tx + tw, ty - v.sp(4), px * 1.5, th + v.sp(8), if (full or s.tier == .shock) pale(.shock, 1) else theme.fade(theme.mist, 0.8));
+    bar(tx + tw, ty - v.sp(4), px * 1.5, th + v.sp(8), if (full or s.tier == .shock) pale(.shock, 1) else theme.fade(kit.muted, 0.8));
 
     if (full or s.tier == .shock) {
         flicker(tx, @max(end, tx + v.sp(30)), ty + th / 2, th * 0.85, px, pale(.shock, 0.8));
@@ -361,7 +362,7 @@ pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle) void {
     if (fill_age < 0.4) bar(tx, ty, end - tx, th, rgb(170, 232, 255, 0.8 * (1 - fill_age / 0.4)));
     if (tap_age < 0.16) bar(x + v.sp(12), y + h - px * 2, w - v.sp(24), px * 2, theme.fade(pale(tone, 1), 1 - tap_age / 0.16));
     if (denied_age < 0.35) {
-        const red = rgb(244, 80, 66, 1 - denied_age / 0.35);
+        const red = theme.fade(kit.red, 1 - denied_age / 0.35);
 
         bar(tx, ty - px * 2, tw, px, red);
         bar(tx, ty + th + px, tw, px, red);
@@ -378,11 +379,11 @@ pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle) void {
         .shock => "SHOCKWAVE",
     };
     const label: [:0]const u8 = if (full) "SHOCKWAVE" else "NITRO";
-    const ink = if (lit) rgb(150, 232, 255, 0.7 + 0.3 * pulse) else if (full) pale(.shock, 0.72 + 0.28 * pulse) else if (active) pale(s.tier, 1) else theme.cream;
+    const ink = if (lit) rgb(150, 232, 255, 0.7 + 0.3 * pulse) else if (full) pale(.shock, 0.72 + 0.28 * pulse) else if (active) pale(s.tier, 1) else kit.cream;
     const mid = y + h * 0.31;
     const beat: f32 = if (active and s.since < 0.2) 1 + (1 - s.since / 0.2) * 0.22 else 1;
 
-    theme.write(theme.body, label, tx, mid, v.fs(17), theme.fade(theme.mist, 0.95));
+    theme.write(theme.body, label, tx, mid, v.fs(17), theme.fade(kit.muted, 0.95));
     theme.writeRight(theme.heavy, text, tx + tw, mid, v.fs(20) * beat, ink);
 }
 
@@ -403,11 +404,11 @@ fn calls(v: theme.View) void {
         };
         const accent = switch (n.kind) {
             .knockdown => hue(.shock, 1),
-            .wrecked => theme.brick,
-            .near => theme.sun,
+            .wrecked => kit.red,
+            .near => kit.yellow,
             .air => hue(.blue, 1),
             .roll => hue(.orange, 1),
-            .spin => theme.sun,
+            .spin => kit.yellow,
         };
         const in = std.math.clamp(n.age / 0.14, 0, 1);
         const out = std.math.clamp((note_life - n.age) / 0.3, 0, 1);
@@ -417,9 +418,9 @@ fn calls(v: theme.View) void {
         const x = v.right - wide + (1 - in * (2 - in)) * v.sp(90);
         const y = @round(v.h * 0.3 + row * (height + v.sp(8)));
 
-        theme.round(.{ .x = x, .y = y, .width = wide, .height = height }, v.sp(10), theme.fade(theme.night, 0.66 * out * in));
+        theme.round(.{ .x = x, .y = y, .width = wide, .height = height }, v.sp(10), theme.fade(kit.navy, 0.66 * out * in));
         bar(x + wide - v.sp(7), y + v.sp(8), v.sp(3), height - v.sp(16), theme.fade(accent, out * in));
-        theme.writeRight(theme.heavy, text, x + wide - v.sp(18), y + height / 2, size, theme.fade(theme.cream, out * in));
+        theme.writeRight(theme.heavy, text, x + wide - v.sp(18), y + height / 2, size, theme.fade(kit.cream, out * in));
 
         if (n.age < 0.25) halo(x - v.sp(6), y - v.sp(6), wide + v.sp(12), height + v.sp(12), theme.fade(accent, 0.55 * (1 - n.age / 0.25)));
 
@@ -437,7 +438,7 @@ fn calls(v: theme.View) void {
         halo(v.cx() - half, y + v.sp(44), half * 2, v.sp(12), hue(.shock, a));
         bar(v.cx() - half * 0.7, y + v.sp(50), half * 1.4, v.sp(2), theme.fade(pale(.shock, 1), a));
         theme.center(theme.heavy, "KNOCKDOWN", v.cx() + v.sp(3), y + v.sp(26), v.fs(46) * grow, theme.fade(hue(.shock, 1), a));
-        theme.center(theme.heavy, "KNOCKDOWN", v.cx(), y + v.sp(23), v.fs(46) * grow, theme.fade(theme.cream, a));
+        theme.center(theme.heavy, "KNOCKDOWN", v.cx(), y + v.sp(23), v.fs(46) * grow, theme.fade(kit.cream, a));
     }
 }
 

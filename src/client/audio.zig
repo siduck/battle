@@ -7,6 +7,7 @@ const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const reload = @import("reload.zig");
+const sniper = @import("sniper.zig");
 const gunmag = @import("gunmag.zig");
 const fight_state = @import("brawl.zig");
 const haptics = @import("haptics.zig");
@@ -768,10 +769,10 @@ fn reloadSounds(g: *const Game) void {
         mem.reload_t = -1;
     }
 
-    if (reload.boltAction(spec) and a.reloading <= 0 and a.cooldown > 0) {
+    if (reload.boltAction(spec) and !weapons.singleShot(spec) and a.reloading <= 0 and a.cooldown > 0) {
         if (mem.bolt_t < 0 or a.cooldown > mem.bolt_cooldown + 0.001) mem.bolt_t = 0;
 
-        const t = math01(1 - a.cooldown / spec.interval);
+        const t = sniper.boltAt(spec.interval - a.cooldown);
 
         playCues(held.weapon, .bolt, false, 0, mem.bolt_t, t, 1);
         mem.bolt_t = t;

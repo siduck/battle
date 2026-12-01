@@ -3,6 +3,8 @@ const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
+const sniper = @import("sniper.zig");
+const touch_mod = @import("touch.zig");
 
 const Vec3 = shared.math.Vec3;
 const Game = game_mod.Game;
@@ -29,6 +31,9 @@ var swaps: [8]u32 = undefined;
 var swap_count: usize = 0;
 var loads: [8]u32 = undefined;
 var load_count: usize = 0;
+var taps: [8]Span = undefined;
+var tap_count: usize = 0;
+var trigger: sniper.Trigger = .{};
 var cam: ?[5]f32 = null;
 var bot: ?[3]f32 = null;
 var base_yaw: f32 = 0;
@@ -77,6 +82,10 @@ fn parsePlan(text: []const u8) void {
             'A' => if (aim_count < aims.len) {
                 aims[aim_count] = span(rest);
                 aim_count += 1;
+            },
+            'T' => if (tap_count < taps.len) {
+                taps[tap_count] = span(rest);
+                tap_count += 1;
             },
             'S' => if (sway_count < sways.len) {
                 sways[sway_count] = span(rest);
@@ -144,6 +153,23 @@ pub fn drive(g: *Game, c: *Controls) void {
 
     if (inside(aims[0..aim_count], f) != null) c.aim = true;
 
+    const gun = touch_mod.sniperGun(g, true);
+    var holding = false;
+
+    for (taps[0..tap_count]) |t| {
+        if (f == t.from) trigger.press(gun, 0);
+        if (f >= t.from and f < t.to) holding = true;
+    }
+
+    const pull = trigger.step(gun, holding, step);
+
+    if (pull.aim) c.aim = true;
+
+    if (pull.fire) {
+        c.fire_down = true;
+        c.fire_pressed = true;
+    }
+
     if (inside(runs[0..run_count], f) != null) {
         c.forward = 1;
         c.sprint = true;
@@ -161,6 +187,22 @@ pub fn drive(g: *Game, c: *Controls) void {
 }
 
 fn pinBot(g: *Game) void {
+    if (std.c.getenv("DF_RECKEEP")) |t| {
+        const dist = floats(1, std.mem.sliceTo(t, 0))[0];
+        const at = g.player.pos.add(shared.math.flatDir(g.yaw).scale(dist));
+
+        for (&g.bots.items) |*d| {
+            if (!d.active) continue;
+
+            d.body.pos = .{ .x = at.x, .y = shared.terrain.height(at.x, at.z), .z = at.z };
+            d.body.vel = .{};
+            d.prev = d.body.pos;
+            d.hp = d.max_hp;
+        }
+
+        return;
+    }
+
     var kept = false;
 
     for (&g.bots.items) |*d| {

@@ -27,7 +27,7 @@ If you are unsure whether something is safe inside a task, leave it on the main 
 | `propart.pickCells` | prop kind | cells, frustum, PVS | `chosen[kind]`, the kind's occluder list |
 | `occlude.flush` | band of rows in the occlusion buffer | occluders pushed this frame | the depth rows of that band |
 | `propart.pickInstances` | prop kind | spheres, occlusion buffer, baked visibility | the kind's pick list and level counts |
-| `soldier.draw` | visible soldier | animation clips, the soldier's track | `poses[n]` (bone matrices for that soldier) |
+| `soldier.draw` | visible soldier | animation clips, the soldier's gait | `poses[n]` (joints and bone matrices for that soldier) |
 | `Game.simulate` (`stepBot`) | bot | world pieces through `shared.grid` | that bot's `prev` and `body` |
 | `Game.updateBots` (`lookBot`) | bot | world pieces, the player position | `bot_clear[i]` (line of sight) |
 

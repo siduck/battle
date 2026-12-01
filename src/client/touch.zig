@@ -9,6 +9,7 @@ const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
 const theme = @import("theme.zig");
+const kit = @import("kit.zig");
 const net = @import("net.zig");
 const brawl = @import("brawl.zig");
 const brawlview = @import("brawlview.zig");
@@ -178,11 +179,17 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
 
     state.auto = state.mode == .race or (settings.touch_auto_gas and state.mode == .car);
     state.slot = g.arsenal.active;
-    state.sniper = .{
-        .equipped = state.mode == .foot and spec.class == .sniper,
-        .blocked = g.dead > 0 or net.over() or g.arsenal.reloading > 0 or state.empty,
+    state.sniper = sniperGun(g, state.mode == .foot);
+}
+
+pub fn sniperGun(g: *const game_mod.Game, on_foot: bool) sniper.Gun {
+    const held = g.arsenal.current();
+    const spec = held.spec();
+
+    return .{
+        .equipped = on_foot and spec.class == .sniper,
+        .blocked = g.dead > 0 or net.over() or g.arsenal.reloading > 0 or (spec.mag > 0 and held.mag == 0),
         .key = @as(u16, g.arsenal.active) << 8 | held.weapon,
-        .ads = g.ads,
         .wait = @max(g.arsenal.cooldown, g.arsenal.switching),
     };
 }
@@ -1278,8 +1285,8 @@ pub const Touch = struct {
             const above = center.y - l.base - (btn_gap + btn_d / 2) * u;
             const lit: f32 = if (t.arming or t.locked) 1 else 0;
 
-            art.disc(center.x, above, btn_d / 2 * u, 1, mix(ui.fade(shade, 0.5 * op), ui.fade(ui.accent, 0.9 * @max(op, 0.5)), lit));
-            art.icon(.sprint, center.x, above, icon_mm * u, 1, mix(ui.fade(ui.white, 0.96 * @max(op, 0.5)), ui.fade(shade, 0.95), lit));
+            art.disc(center.x, above, btn_d / 2 * u, 1, mix(ui.fade(shade, 0.5 * op), ui.fade(kit.yellow, 0.9 * @max(op, 0.5)), lit));
+            art.icon(.sprint, center.x, above, icon_mm * u, 1, mix(ui.fade(kit.cream, 0.96 * @max(op, 0.5)), ui.fade(shade, 0.95), lit));
         }
 
         for (buttons) |b| {
@@ -1313,9 +1320,9 @@ fn joystick(l: Layout, center: rl.Vector2, knob: rl.Vector2, rest: bool) void {
     const y = center.y + dy * k;
 
     art.disc(center.x, center.y, base, 1, ui.fade(shade, (if (rest) @as(f32, 0.5) else 0.56) * op));
-    art.ring(center.x, center.y, base, 0.28 * u, 1, ui.fade(ui.white, (if (rest) @as(f32, 0.32) else 0.5) * op));
-    art.disc(x, y, dot, 1, ui.fade(ui.white, (if (rest) @as(f32, 0.18) else 0.32) * op));
-    art.ring(x, y, dot, icon_mm * u / 12, 1, ui.fade(ui.white, (if (rest) @as(f32, 0.7) else 0.96) * @max(op, 0.5)));
+    art.ring(center.x, center.y, base, 0.28 * u, 1, ui.fade(kit.cream, (if (rest) @as(f32, 0.32) else 0.5) * op));
+    art.disc(x, y, dot, 1, ui.fade(kit.cream, (if (rest) @as(f32, 0.18) else 0.32) * op));
+    art.ring(x, y, dot, icon_mm * u / 12, 1, ui.fade(kit.cream, (if (rest) @as(f32, 0.7) else 0.96) * @max(op, 0.5)));
 }
 
 fn pedal(b: Button) bool {
@@ -1333,7 +1340,7 @@ fn steers(b: Button) bool {
     };
 }
 
-const shade = ui.rgba(10, 13, 20, 255);
+const shade = kit.navy;
 
 fn mix(a: rl.Color, b: rl.Color, k: f32) rl.Color {
     const Part = struct {
@@ -1370,15 +1377,15 @@ fn padFace(look: Look, u: f32) void {
     const dir: f32 = if (look.flip) -1 else 1;
     const k = 2.2 * u;
 
-    art.disc(c.x, c.y, c.r, 1, mix(ui.fade(shade, 0.16 * op * a), ui.fade(ui.white, 0.16 * @max(op, 0.5) * a), lit));
-    art.ring(c.x, c.y, c.r, 0.22 * u, 1, ui.fade(ui.white, (0.14 + 0.4 * lit) * @max(op, 0.5) * a));
+    art.disc(c.x, c.y, c.r, 1, mix(ui.fade(shade, 0.16 * op * a), ui.fade(kit.cream, 0.16 * @max(op, 0.5) * a), lit));
+    art.ring(c.x, c.y, c.r, 0.22 * u, 1, ui.fade(kit.cream, (0.14 + 0.4 * lit) * @max(op, 0.5) * a));
 
     for ([_]f32{ -0.9, 0.9 }) |shift| {
         const x = c.x + shift * k * dir;
         const tip = point(x + dir * k, c.y);
         const top = point(x - dir * k * 0.2, c.y - k * 1.2);
         const low = point(x - dir * k * 0.2, c.y + k * 1.2);
-        const ink = ui.fade(ui.white, (0.3 + 0.6 * lit) * @max(op, 0.5) * a);
+        const ink = ui.fade(kit.cream, (0.3 + 0.6 * lit) * @max(op, 0.5) * a);
 
         rl.DrawLineEx(top, tip, 0.45 * u, ink);
         rl.DrawLineEx(tip, low, 0.45 * u, ink);
@@ -1449,7 +1456,7 @@ fn plate(c: Circle, idle: f32, on: f32, scale: f32, level: f32) void {
     const op = settings.touch_opacity * c.alpha;
     const solid = @max(op, 0.5 * c.alpha);
 
-    art.disc(c.x, c.y, c.r, scale, mix(ui.fade(shade, idle * op * level), ui.fade(ui.white, 0.9 * solid * level), on));
+    art.disc(c.x, c.y, c.r, scale, mix(ui.fade(shade, idle * op * level), ui.fade(kit.cream, 0.9 * solid * level), on));
 }
 
 fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
@@ -1459,18 +1466,18 @@ fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
     if (look.word) |word| {
         const size = theme.fit(theme.heavy, word, 2.9 * u, icon_mm * 0.95 * u) * grow;
 
-        theme.center(theme.heavy, word, c.x, c.y, size, mix(ui.fade(ui.white, 0.96 * solid * level), ui.fade(shade, 0.95 * level), on));
+        theme.center(theme.heavy, word, c.x, c.y, size, mix(ui.fade(kit.cream, 0.96 * solid * level), ui.fade(shade, 0.95 * level), on));
 
         return;
     }
 
-    const ink = if (look.warn) ui.accent else ui.white;
+    const ink = if (look.warn) kit.yellow else kit.cream;
 
     const size = if (c.r >= main_radius_mm * u) c.r * 1.12 else icon_mm * u;
 
     art.icon(look.icon, c.x, c.y, size, sink * grow, ui.fade(ink, 0.96 * solid * (1 - on) * level));
 
-    if (on > 0) art.pressedIcon(look.icon, c.x, c.y, size, sink * grow, ui.fade(ui.white, 0.95 * on * level));
+    if (on > 0) art.pressedIcon(look.icon, c.x, c.y, size, sink * grow, ui.fade(kit.cream, 0.95 * on * level));
 }
 
 fn glyphFor(b: Button) art.Icon {

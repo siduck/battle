@@ -8,6 +8,7 @@ const render = @import("render.zig");
 const settings = @import("settings.zig");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
+const chrome = @import("frame.zig");
 const pads = @import("pads.zig");
 const game_mod = @import("game.zig");
 
@@ -637,14 +638,16 @@ pub fn overlay() void {
 
     const label = std.fmt.bufPrintSentinel(&buf, "BENCHMARK {d}/{d}  {s}{s}", .{ at, total, list[@min(state.next, list.len - 1)].name, if (crowded()) "  FULL MATCH" else "" }, 0) catch "BENCHMARK";
     const size = v.fs(24);
-    const w = @round(theme.measure(theme.heavy, label, size)) + v.sp(48);
+    const w = @round(theme.measure(theme.bold, label, size)) + v.sp(48);
     const h = v.sp(48);
     const y = v.top + v.sp(52);
 
-    kit.fill(.{ .x = v.cx() - w / 2, .y = y, .width = w, .height = h }, kit.navy, 0.9);
-    theme.center(theme.heavy, label, v.cx(), y + h / 2, size, kit.cream);
+    chrome.framed(.{ .x = v.cx() - w / 2, .y = y, .width = w, .height = h }, h * 0.2, @max(1.5, h / 28), kit.cream, theme.fade(kit.navy, 0.94));
+    theme.center(theme.bold, label, v.cx(), y + h / 2, size, kit.cream);
 
-    const click = kit.button(theme.tag("benchcancel", 0), r, "CANCEL", .{ .primary = true }, 1);
+    const click = theme.press(theme.tag("benchcancel", 0), kit.hit(r));
+
+    chrome.slim(r, r.height / 56, "CANCEL", .{ .primary = true, .hover = kit.hovering(kit.hit(r)) }, 1);
 
     if (click or rl.IsKeyPressed(rl.KEY_BACK) or rl.IsKeyPressed(rl.KEY_ESCAPE)) cancel();
 }
@@ -669,9 +672,11 @@ pub fn results() void {
     const body: rl.Rectangle = .{ .x = panel.x + pad, .y = body_top, .width = panel.width - pad * 2, .height = close_y - v.sp(24) - body_top };
     const columns = [_][:0]const u8{ "Map", "FPS", "1% low", "Worst", "CPU", "GPU", "16 bots", "Sim", "Tris", "Draws", "MB", "Load" };
 
-    kit.shade(1);
-    kit.dialog(panel, 1);
-    theme.write(theme.heavy, "BENCHMARK RESULTS", panel.x + pad, title_cy, title_size, kit.cream);
+    const s = chrome.scale();
+
+    chrome.dim(1);
+    chrome.dialog(panel, s, 1);
+    _ = chrome.title(panel.x + pad, title_cy, s, "BENCHMARK RESULTS", 1);
 
     var info_buf: [200]u8 = undefined;
     var prop: [92]u8 = @splat(0);
@@ -685,7 +690,7 @@ pub fn results() void {
     for (columns, 0..) |c, i| {
         const x = body.x + (if (i == 0) v.sp(16) else first + @as(f32, @floatFromInt(i - 1)) * cell);
 
-        theme.write(theme.heavy, c, x, label_cy, label_size, kit.muted);
+        theme.write(theme.bold, c, x, label_cy, label_size, kit.muted);
     }
 
     var rows: u32 = 0;
@@ -752,12 +757,15 @@ pub fn results() void {
 
     const bw = v.sp(232);
     const close: rl.Rectangle = .{ .x = panel.x + panel.width - pad - bw, .y = close_y, .width = bw, .height = close_h };
-    const click = kit.button(theme.tag("benchclose", 0), close, "CLOSE", .{ .primary = true, .radius = kit.soft(v) }, 1);
+    const button: rl.Rectangle = .{ .x = close.x - 90 * s, .y = close.y + (close.height - 56 * s) / 2, .width = close.width, .height = 56 * s };
+    const click = theme.press(theme.tag("benchclose", 0), kit.hit(button));
+
+    chrome.slim(button, s, "CLOSE", .{ .primary = true, .hover = kit.hovering(kit.hit(button)) }, 1);
 
     var file_buf: [360]u8 = undefined;
     const saved = std.fmt.bufPrintSentinel(&file_buf, "Saved to {s}", .{std.mem.sliceTo(&json_path, 0)}, 0) catch "";
 
-    theme.write(theme.body, saved, panel.x + pad, close.y + close.height / 2, theme.fit(theme.body, saved, v.fs(22), close.x - panel.x - pad * 2), kit.muted);
+    theme.write(theme.body, saved, panel.x + pad + 90 * s, close.y + close.height / 2, theme.fit(theme.body, saved, v.fs(22), button.x - panel.x - pad * 2 - 90 * s), kit.muted);
 
     shown += 1;
 
@@ -776,8 +784,8 @@ fn drawRow(body: rl.Rectangle, y: f32, first: f32, cell: f32, name: [:0]const u8
     const face = v.sp(40);
     const mid = y + face / 2;
 
-    kit.fill(.{ .x = body.x, .y = y, .width = body.width, .height = face }, if (total) kit.line else kit.slab, 1);
-    theme.write(theme.heavy, name, body.x + v.sp(16), mid, theme.fit(theme.heavy, name, v.fs(22), first - v.sp(24)), kit.cream);
+    chrome.cut(.{ .x = body.x, .y = y, .width = body.width, .height = face }, face * 0.2, if (total) kit.line else theme.mix(kit.navy, kit.cream, 0.045));
+    theme.write(theme.bold, name, body.x + v.sp(16), mid, theme.fit(theme.bold, name, v.fs(24), first - v.sp(24)), kit.cream);
 
     const values = [_]f32{ run.fps, run.low, run.worst, run.cpu, run.gpu, full.fps, full.sim, run.tris / 1000, run.draws, mem, load };
 

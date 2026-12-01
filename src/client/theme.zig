@@ -1,6 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib");
 const ui = @import("ui.zig");
+const kit = @import("kit.zig");
 const assets = @import("assets.zig");
 const touch = @import("touch.zig");
 const pads = @import("pads.zig");
@@ -11,30 +12,21 @@ const lucide = @import("lucide.zig");
 const rgba = ui.rgba;
 const v2 = ui.v2;
 
-pub const navy = rgba(25, 42, 68, 255);
-pub const night = rgba(13, 24, 42, 255);
-const abyss = rgba(8, 34, 66, 255);
-pub const slate = rgba(46, 66, 96, 255);
-pub const cream = rgba(255, 244, 220, 255);
-pub const sand = rgba(240, 220, 182, 255);
-pub const dune = rgba(206, 172, 122, 255);
-pub const soft = rgba(98, 100, 116, 255);
-pub const coral = rgba(238, 92, 56, 255);
-pub const rust = rgba(164, 50, 32, 255);
-pub const sun = rgba(255, 194, 60, 255);
+pub const navy = kit.navy;
+pub const night = kit.navy;
+const abyss = kit.dusk;
+pub const slate = kit.raised;
+pub const cream = kit.cream;
+pub const coral = kit.red;
+pub const rust = rgba(146, 30, 38, 255);
+pub const sun = kit.yellow;
 pub const amber = rgba(198, 126, 22, 255);
 pub const teal = rgba(24, 146, 146, 255);
 pub const deep = rgba(13, 90, 100, 255);
-pub const leaf = rgba(86, 160, 82, 255);
-pub const moss = rgba(48, 104, 56, 255);
-pub const brick = rgba(206, 64, 52, 255);
-pub const clay = rgba(138, 36, 34, 255);
+pub const brick = kit.red;
 pub const silver = rgba(196, 204, 214, 255);
 pub const bronze = rgba(204, 132, 74, 255);
-pub const surface = night;
-pub const raised = slate;
-pub const lifted = rgba(62, 86, 122, 255);
-pub const mist = rgba(150, 166, 190, 255);
+pub const mist = kit.muted;
 
 pub const Tone = struct {
     face: rl.Color,
@@ -48,8 +40,8 @@ pub const tones = struct {
     pub const teal_tone: Tone = .{ .face = teal, .edge = deep, .ink = cream, .ring = sun };
     pub const cream_tone: Tone = .{ .face = slate, .edge = night, .ink = cream, .ring = sun };
     pub const sun_tone: Tone = .{ .face = sun, .edge = amber, .ink = navy, .ring = cream };
-    pub const sand_tone: Tone = .{ .face = rgba(36, 54, 82, 255), .edge = night, .ink = cream, .ring = sun };
-    pub const dim_tone: Tone = .{ .face = rgba(32, 48, 74, 255), .edge = night, .ink = rgba(98, 114, 140, 255), .ring = sun };
+    pub const sand_tone: Tone = .{ .face = kit.slab, .edge = night, .ink = cream, .ring = sun };
+    pub const dim_tone: Tone = .{ .face = kit.slab, .edge = night, .ink = kit.faint, .ring = sun };
     pub const navy_tone: Tone = .{ .face = slate, .edge = night, .ink = cream, .ring = sun };
 };
 
@@ -78,7 +70,7 @@ const atlas_h = 512;
 const icon_cap = 320;
 const art_slots = 128;
 
-pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down, close, eye, eye_off };
+pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down, close, eye, eye_off, gamepad, gamepad_solid, joystick, monitor, volume, volume_solid, pointer, rotate, mouse, locate, swap, palette, expand, camera, gauge, map, bulb, scan, magnet, zoom, vibrate, activity, dashed, spline, dotted, curve, zap, sparkles, shadow, scaling, telescope, wand, grid, maximize, timer, waves, click, blend, car, ruler, tilt, axis, flip, pencil };
 
 pub var body: rl.Font = undefined;
 pub var bold: rl.Font = undefined;
@@ -201,7 +193,7 @@ const spans = blk: {
     break :blk out;
 };
 
-fn stroked(pixels: []u8, side: usize, scale: f32, half: f32, a: [2]f32, b: [2]f32) void {
+fn stroked(pixels: []u8, side: usize, scale: f32, half: f32, a: [2]f32, b: [2]f32, cut: bool) void {
     const ax = a[0] * scale + 1;
     const ay = a[1] * scale + 1;
     const dx = (b[0] - a[0]) * scale;
@@ -222,7 +214,9 @@ fn stroked(pixels: []u8, side: usize, scale: f32, half: f32, a: [2]f32, b: [2]f3
             const cover = std.math.clamp(half + 0.5 - std.math.hypot(px - dx * t, py - dy * t), 0, 1);
             const at = (y * side + x) * 4 + 3;
 
-            pixels[at] = @max(pixels[at], @as(u8, @intFromFloat(cover * 255)));
+            const shade: u8 = @intFromFloat(cover * 255);
+
+            pixels[at] = if (cut) @min(pixels[at], 255 - shade) else @max(pixels[at], shade);
         }
     }
 }
@@ -252,17 +246,30 @@ fn raster(which: Icon, px: u32, weight: f32, x: u32, y: u32) void {
     const strokes = paths(which);
 
     for (strokes) |line| {
-        for (line[1..], line[0 .. line.len - 1]) |a, b| stroked(pixels, side, scale, weight / 2, a, b);
+        for (line[1..], line[0 .. line.len - 1]) |a, b| stroked(pixels, side, scale, weight / 2, a, b, false);
     }
 
-    if (which == .hexagon) {
+    const filled: []const lucide.Stroke = switch (which) {
+        .hexagon => strokes,
+        .gamepad_solid => strokes[strokes.len - 1 ..],
+        .volume_solid => strokes[0..1],
+        else => &.{},
+    };
+
+    if (filled.len > 0) {
         for (0..side) |py| {
             for (0..side) |ix| {
                 const gx = (@as(f32, @floatFromInt(ix)) - 0.5) / scale;
                 const gy = (@as(f32, @floatFromInt(py)) - 0.5) / scale;
 
-                if (inside(strokes, gx, gy)) pixels[(py * side + ix) * 4 + 3] = 255;
+                if (inside(filled, gx, gy)) pixels[(py * side + ix) * 4 + 3] = 255;
             }
+        }
+    }
+
+    if (which == .gamepad_solid) {
+        for (strokes[0 .. strokes.len - 1]) |line| {
+            for (line[1..], line[0 .. line.len - 1]) |a, b| stroked(pixels, side, scale, weight * 0.42, a, b, true);
         }
     }
 
@@ -526,6 +533,7 @@ const Callbacks = extern struct {
 };
 
 var previous_focus: ?Focus = null;
+pub var returns: std.atomic.Value(u32) = .init(0);
 
 pub fn keepImmersive() void {
     if (!assets.mobile) return;
@@ -541,7 +549,10 @@ pub fn keepImmersive() void {
 fn onFocus(activity: *Activity, focused: c_int) callconv(.c) void {
     if (previous_focus) |next| next(activity, focused);
 
-    if (focused != 0) hideSystemBars(activity);
+    if (focused == 0) return;
+
+    hideSystemBars(activity);
+    _ = returns.fetchAdd(1, .release);
 }
 
 fn hideSystemBars(activity: *Activity) void {
@@ -862,12 +873,16 @@ pub fn panel(r: rl.Rectangle, radius: f32, face: rl.Color, a: f32) void {
 }
 
 pub fn icon(which: Icon, cx: f32, cy: f32, size: f32, color: rl.Color) void {
+    iconWeighted(which, cx, cy, size, strokeWidth(@round(size)), color);
+}
+
+pub fn iconWeighted(which: Icon, cx: f32, cy: f32, size: f32, thick: f32, color: rl.Color) void {
     const want = @round(size);
 
     if (want < 1 or color.a == 0) return;
 
     const side = std.math.clamp(want, 8, icon_cap);
-    const weight = strokeWidth(want) * side / want;
+    const weight = thick * side / want;
     const art = baked(which, @intFromFloat(side), @intFromFloat(@round(weight * 8)));
 
     const ink = iconInk(which, want);
@@ -967,8 +982,8 @@ pub fn typeSize(v: View, t: Type) f32 {
 
 pub fn typeFont(t: Type) rl.Font {
     return switch (t) {
-        .title, .section, .label => heavy,
-        .body, .caption => body,
+        .label => heavy,
+        .title, .section, .body, .caption => body,
     };
 }
 
@@ -1285,7 +1300,7 @@ pub fn headerTitle(v: View, x: f32, title: [:0]const u8, sub: [:0]const u8, e: R
         const at = lines(mid, titleSize(v), subSize(v));
 
         writeInk(heavy, title, x, at.title, titleSize(v), fade(cream, e.a));
-        writeInk(body, sub, x, at.sub, subSize(v), fade(rgba(168, 164, 160, 255), e.a));
+        writeInk(body, sub, x, at.sub, subSize(v), fade(kit.muted, e.a));
     }
 }
 

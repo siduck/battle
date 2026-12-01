@@ -1,5 +1,8 @@
 const std = @import("std");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
+const art = @import("settingsart.zig");
+const frame = @import("frame.zig");
 const theme = @import("theme.zig");
 const settings = @import("settings.zig");
 const bench = @import("bench.zig");
@@ -9,7 +12,6 @@ const kit = @import("kit.zig");
 const gyro = @import("gyro.zig");
 
 const v2 = @import("ui.zig").v2;
-const rgba = @import("ui.zig").rgba;
 
 const Fmt = enum { percent, times, degrees, zone, curve };
 
@@ -40,6 +42,7 @@ const Kind = union(enum) {
 
 const Item = struct {
     label: [:0]const u8,
+    icon: theme.Icon,
     kind: Kind,
     note: ?[:0]const u8 = null,
     custom: bool = false,
@@ -47,94 +50,96 @@ const Item = struct {
 };
 
 const gameplay = [_]Item{
-    .{ .label = "Mouse sensitivity", .kind = .{ .slider = .{ .ptr = &settings.mouse_sens, .min = 0.2, .max = 3, .step = 0.05, .fmt = .times } } },
-    .{ .label = "Aim sensitivity", .kind = .{ .slider = .{ .ptr = &settings.ads_sens, .min = 0.3, .max = 1.5, .step = 0.05, .fmt = .times } }, .note = "While aiming down sights" },
-    .{ .label = "Invert look", .kind = .{ .toggle = &settings.invert_y } },
-    .{ .label = "Field of view", .kind = .{ .slider = .{ .ptr = &settings.fov, .min = 70, .max = 110, .step = 1, .fmt = .degrees } } },
-    .{ .label = "Crosshair", .kind = .{ .choice = .{ .ptr = &settings.crosshair_style, .names = &settings.crosshair_styles } } },
-    .{ .label = "Crosshair colour", .kind = .{ .choice = .{ .ptr = &settings.crosshair_color, .names = &settings.crosshair_names, .swatch = true } } },
-    .{ .label = "Crosshair size", .kind = .{ .slider = .{ .ptr = &settings.crosshair_size, .min = 0.6, .max = 1.6, .step = 0.05, .fmt = .times } } },
-    .{ .label = "Head bob", .kind = .{ .toggle = &settings.head_bob }, .note = "Camera sways while walking" },
-    .{ .label = "Show FPS", .kind = .{ .toggle = &settings.show_fps } },
-    .{ .label = "Minimap", .kind = .{ .toggle = &settings.minimap } },
-    .{ .label = "Show hints again", .kind = .hints },
+    .{ .label = "Mouse sensitivity", .icon = .mouse, .kind = .{ .slider = .{ .ptr = &settings.mouse_sens, .min = 0.2, .max = 3, .step = 0.05, .fmt = .times } } },
+    .{ .label = "Aim sensitivity", .icon = .locate, .kind = .{ .slider = .{ .ptr = &settings.ads_sens, .min = 0.3, .max = 1.5, .step = 0.05, .fmt = .times } }, .note = "While aiming down sights" },
+    .{ .label = "Invert look", .icon = .swap, .kind = .{ .toggle = &settings.invert_y } },
+    .{ .label = "Field of view", .icon = .eye, .kind = .{ .slider = .{ .ptr = &settings.fov, .min = 70, .max = 110, .step = 1, .fmt = .degrees } } },
+    .{ .label = "Crosshair", .icon = .locate, .kind = .{ .choice = .{ .ptr = &settings.crosshair_style, .names = &settings.crosshair_styles } } },
+    .{ .label = "Crosshair colour", .icon = .palette, .kind = .{ .choice = .{ .ptr = &settings.crosshair_color, .names = &settings.crosshair_names, .swatch = true } } },
+    .{ .label = "Crosshair size", .icon = .expand, .kind = .{ .slider = .{ .ptr = &settings.crosshair_size, .min = 0.6, .max = 1.6, .step = 0.05, .fmt = .times } } },
+    .{ .label = "Head bob", .icon = .camera, .kind = .{ .toggle = &settings.head_bob }, .note = "Camera sways while walking" },
+    .{ .label = "Show FPS", .icon = .gauge, .kind = .{ .toggle = &settings.show_fps } },
+    .{ .label = "Minimap", .icon = .map, .kind = .{ .toggle = &settings.minimap } },
+    .{ .label = "Show hints again", .icon = .bulb, .kind = .hints },
 };
 
 const controller = [_]Item{
-    .{ .label = "Look sensitivity", .kind = .{ .slider = .{ .ptr = &settings.stick_sens, .min = 0.3, .max = 2.5, .step = 0.05, .fmt = .times } } },
-    .{ .label = "Aim assist", .kind = .{ .slider = .{ .ptr = &settings.aim_assist, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
-    .{ .label = "Progressive aim", .kind = .{ .toggle = &settings.progressive_aim }, .note = "Half a trigger pull, half the zoom" },
-    .{ .label = "Vibration", .kind = .{ .toggle = &settings.vibration } },
-    .{ .label = "Vibration strength", .kind = .{ .slider = .{ .ptr = &settings.vibration_strength, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } }, .preview = true },
+    .{ .label = "Look sensitivity", .icon = .scan, .kind = .{ .slider = .{ .ptr = &settings.stick_sens, .min = 0.3, .max = 2.5, .step = 0.05, .fmt = .times } } },
+    .{ .label = "Aim assist", .icon = .magnet, .kind = .{ .slider = .{ .ptr = &settings.aim_assist, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Progressive aim", .icon = .zoom, .kind = .{ .toggle = &settings.progressive_aim }, .note = "Half a trigger pull, half the zoom" },
+    .{ .label = "Vibration", .icon = .vibrate, .kind = .{ .toggle = &settings.vibration } },
+    .{ .label = "Vibration strength", .icon = .activity, .kind = .{ .slider = .{ .ptr = &settings.vibration_strength, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } }, .preview = true },
 };
 
-fn zoneRow(label: [:0]const u8, ptr: *f32, max: f32) Item {
-    return .{ .label = label, .kind = .{ .slider = .{ .ptr = ptr, .min = -0.01, .max = max, .step = 0.01, .fmt = .zone } } };
+fn zoneRow(label: [:0]const u8, icon: theme.Icon, ptr: *f32, max: f32) Item {
+    return .{ .label = label, .icon = icon, .kind = .{ .slider = .{ .ptr = ptr, .min = -0.01, .max = max, .step = 0.01, .fmt = .zone } } };
 }
 
-fn curveRow(label: [:0]const u8, ptr: *f32) Item {
-    return .{ .label = label, .kind = .{ .slider = .{ .ptr = ptr, .min = 1, .max = 3, .step = 0.1, .fmt = .curve } } };
+fn curveRow(label: [:0]const u8, icon: theme.Icon, ptr: *f32) Item {
+    return .{ .label = label, .icon = icon, .kind = .{ .slider = .{ .ptr = ptr, .min = 1, .max = 3, .step = 0.1, .fmt = .curve } } };
 }
 
 const sticks = [_]Item{
-    zoneRow("Left stick deadzone", &settings.move_deadzone, 0.3),
-    curveRow("Left stick curve", &settings.left_curve),
-    zoneRow("Right stick deadzone", &settings.deadzone, 0.3),
-    curveRow("Right stick curve", &settings.right_curve),
-    zoneRow("LT deadzone", &settings.lt_deadzone, 0.3),
-    curveRow("LT curve", &settings.lt_curve),
-    zoneRow("RT deadzone", &settings.rt_deadzone, 0.3),
-    curveRow("RT curve", &settings.rt_curve),
-    zoneRow("Trigger fire point", &settings.fire_point, 0.9),
+    zoneRow("Left stick deadzone", .dotted, &settings.move_deadzone, 0.3),
+    curveRow("Left stick curve", .spline, &settings.left_curve),
+    zoneRow("Right stick deadzone", .dotted, &settings.deadzone, 0.3),
+    curveRow("Right stick curve", .spline, &settings.right_curve),
+    zoneRow("LT deadzone", .dashed, &settings.lt_deadzone, 0.3),
+    curveRow("LT curve", .curve, &settings.lt_curve),
+    zoneRow("RT deadzone", .dashed, &settings.rt_deadzone, 0.3),
+    curveRow("RT curve", .curve, &settings.rt_curve),
+    zoneRow("Trigger fire point", .zap, &settings.fire_point, 0.9),
 };
 
 const graphics_desktop = [_]Item{
-    .{ .label = "Quality", .kind = .preset },
-    .{ .label = "Shadows", .kind = .{ .choice = .{ .ptr = &settings.shadows, .names = &settings.shadow_names } }, .note = "Medium / High apply after restart", .custom = true },
-    .{ .label = "Render scale", .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
-    .{ .label = "View distance", .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
-    .{ .label = "Effects", .kind = .{ .choice = .{ .ptr = &settings.effects, .names = &settings.effects_names } }, .note = "Lighting, ambient occlusion, glow", .custom = true },
-    .{ .label = "Anti-aliasing", .kind = .{ .toggle = &settings.msaa }, .note = "Applies after restart" },
-    .{ .label = "VSync", .kind = .{ .toggle = &settings.vsync } },
-    .{ .label = "Fullscreen", .kind = .{ .toggle = &settings.fullscreen } },
-    .{ .label = "Benchmark", .kind = .bench, .note = "All 12 maps, about 8 minutes" },
+    .{ .label = "Quality", .icon = .sparkles, .kind = .preset },
+    .{ .label = "Shadows", .icon = .shadow, .kind = .{ .choice = .{ .ptr = &settings.shadows, .names = &settings.shadow_names } }, .note = "Medium / High apply after restart", .custom = true },
+    .{ .label = "Render scale", .icon = .scaling, .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
+    .{ .label = "View distance", .icon = .telescope, .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
+    .{ .label = "Effects", .icon = .wand, .kind = .{ .choice = .{ .ptr = &settings.effects, .names = &settings.effects_names } }, .note = "Lighting, ambient occlusion, glow", .custom = true },
+    .{ .label = "Anti-aliasing", .icon = .grid, .kind = .{ .toggle = &settings.msaa }, .note = "Applies after restart" },
+    .{ .label = "VSync", .icon = .refresh, .kind = .{ .toggle = &settings.vsync } },
+    .{ .label = "Fullscreen", .icon = .maximize, .kind = .{ .toggle = &settings.fullscreen } },
+    .{ .label = "Benchmark", .icon = .timer, .kind = .bench, .note = "All 12 maps, about 8 minutes" },
 };
 
 const graphics_mobile = [_]Item{
-    .{ .label = "Quality", .kind = .preset },
-    .{ .label = "Shadows", .kind = .{ .choice = .{ .ptr = &settings.shadows, .names = &settings.shadow_names } }, .note = "Medium / High apply after restart", .custom = true },
-    .{ .label = "Render scale", .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
-    .{ .label = "View distance", .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
-    .{ .label = "Benchmark", .kind = .bench, .note = "All 12 maps, about 8 minutes" },
+    .{ .label = "Quality", .icon = .sparkles, .kind = .preset },
+    .{ .label = "Shadows", .icon = .shadow, .kind = .{ .choice = .{ .ptr = &settings.shadows, .names = &settings.shadow_names } }, .note = "Medium / High apply after restart", .custom = true },
+    .{ .label = "Render scale", .icon = .scaling, .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
+    .{ .label = "View distance", .icon = .telescope, .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
+    .{ .label = "Benchmark", .icon = .timer, .kind = .bench, .note = "All 12 maps, about 8 minutes" },
 };
 
 const audio = [_]Item{
-    .{ .label = "Master volume", .kind = .{ .slider = .{ .ptr = &settings.master, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
-    .{ .label = "Effects", .kind = .{ .slider = .{ .ptr = &settings.sfx, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
-    .{ .label = "Interface", .kind = .{ .slider = .{ .ptr = &settings.ui, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Master volume", .icon = .volume, .kind = .{ .slider = .{ .ptr = &settings.master, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Effects", .icon = .waves, .kind = .{ .slider = .{ .ptr = &settings.sfx, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Interface", .icon = .click, .kind = .{ .slider = .{ .ptr = &settings.ui, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
 };
 
 const touch = [_]Item{
-    .{ .label = "Button size", .kind = .{ .slider = .{ .ptr = &settings.touch_size, .min = 0.7, .max = 1.4, .step = 0.05, .fmt = .times } } },
-    .{ .label = "Button opacity", .kind = .{ .slider = .{ .ptr = &settings.touch_opacity, .min = 0.3, .max = 1, .step = 0.05, .fmt = .percent } } },
-    .{ .label = "Look sensitivity", .kind = .{ .slider = .{ .ptr = &settings.touch_look, .min = 0.3, .max = 2.5, .step = 0.05, .fmt = .times } } },
-    .{ .label = "Aim sensitivity", .kind = .{ .slider = .{ .ptr = &settings.touch_ads, .min = 0.3, .max = 1.5, .step = 0.05, .fmt = .times } }, .note = "While aiming down sights" },
-    .{ .label = "Aim assist", .kind = .{ .slider = .{ .ptr = &settings.touch_assist, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
-    .{ .label = "Auto accelerate", .kind = .{ .toggle = &settings.touch_auto_gas }, .note = "Driving outside races; races always accelerate" },
-    .{ .label = "Race steering stick", .kind = .{ .toggle = &settings.race_stick }, .note = "Off: steer with the corner pads" },
-    .{ .label = "Edit touch layout", .kind = .edit_touch, .note = "Move, resize and fade each control" },
-    .{ .label = "Reset touch layout", .kind = .reset_touch },
+    .{ .label = "Button size", .icon = .scaling, .kind = .{ .slider = .{ .ptr = &settings.touch_size, .min = 0.7, .max = 1.4, .step = 0.05, .fmt = .times } } },
+    .{ .label = "Button opacity", .icon = .blend, .kind = .{ .slider = .{ .ptr = &settings.touch_opacity, .min = 0.3, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Look sensitivity", .icon = .scan, .kind = .{ .slider = .{ .ptr = &settings.touch_look, .min = 0.3, .max = 2.5, .step = 0.05, .fmt = .times } } },
+    .{ .label = "Aim sensitivity", .icon = .locate, .kind = .{ .slider = .{ .ptr = &settings.touch_ads, .min = 0.3, .max = 1.5, .step = 0.05, .fmt = .times } }, .note = "While aiming down sights" },
+    .{ .label = "Aim assist", .icon = .magnet, .kind = .{ .slider = .{ .ptr = &settings.touch_assist, .min = 0, .max = 1, .step = 0.05, .fmt = .percent } } },
+    .{ .label = "Auto accelerate", .icon = .car, .kind = .{ .toggle = &settings.touch_auto_gas }, .note = "Driving outside races; races always accelerate" },
+    .{ .label = "Race steering stick", .icon = .joystick, .kind = .{ .toggle = &settings.race_stick }, .note = "Off: steer with the corner pads" },
+    .{ .label = "Edit touch layout", .icon = .ruler, .kind = .edit_touch, .note = "Move, resize and fade each control" },
+    .{ .label = "Reset touch layout", .icon = .rotate, .kind = .reset_touch },
 };
 
 const touch_gyro = touch ++ [_]Item{
-    .{ .label = "Gyro aim", .kind = .{ .choice = .{ .ptr = &settings.gyro_mode, .names = &gyro.modes } } },
-    .{ .label = "Gyro sensitivity", .kind = .{ .slider = .{ .ptr = &settings.gyro_sens, .min = 0.3, .max = 3, .step = 0.05, .fmt = .times } } },
-    .{ .label = "Invert gyro", .kind = .{ .toggle = &settings.gyro_invert }, .note = "Up and down" },
+    .{ .label = "Gyro aim", .icon = .tilt, .kind = .{ .choice = .{ .ptr = &settings.gyro_mode, .names = &gyro.modes } } },
+    .{ .label = "Gyro sensitivity", .icon = .axis, .kind = .{ .slider = .{ .ptr = &settings.gyro_sens, .min = 0.3, .max = 3, .step = 0.05, .fmt = .times } } },
+    .{ .label = "Invert gyro", .icon = .flip, .kind = .{ .toggle = &settings.gyro_invert }, .note = "Up and down" },
 };
 
 const Tab = struct {
     name: [:0]const u8,
+    icon: theme.Icon,
     items: []const Item,
+    buttons: bool = false,
 };
 
 const max_rows = 10;
@@ -307,23 +312,23 @@ pub const Menu = struct {
         if (!down) m.drag = null;
 
         if (click) {
-            for (0..tabs.len) |i| {
-                if (rl.CheckCollisionPointRec(mp, kit.tabRect(l.tabs, i, tabs.len, .across))) {
+            for (l.tabs[0..tabs.len], 0..) |r, i| {
+                if (rl.CheckCollisionPointRec(mp, kit.hit(r))) {
                     m.setTab(i);
 
                     return;
                 }
             }
 
-            if (rl.CheckCollisionPointRec(mp, kit.hit(l.reset))) {
-                settings.reset();
-                m.flash = 1;
+            if (rl.CheckCollisionPointRec(mp, kit.hit(l.back))) {
+                m.close();
 
                 return;
             }
 
-            if (rl.CheckCollisionPointRec(mp, kit.hit(l.back))) {
-                m.close();
+            if (rl.CheckCollisionPointRec(mp, kit.hit(l.reset))) {
+                settings.reset();
+                m.flash = 1;
 
                 return;
             }
@@ -369,7 +374,7 @@ pub const Menu = struct {
     pub fn drawGear(m: *const Menu, pad: bool) void {
         if (m.t > 0.99) return;
 
-        pauseButton(1, gearRect(), .gear, "Settings", if (pad) "Y" else "TAB", m.t);
+        pauseButton(1, .gear, "SETTINGS", if (pad) "Y" else "TAB", m.t);
     }
 
     pub fn draw(m: *const Menu, pad: bool) void {
@@ -377,102 +382,121 @@ pub const Menu = struct {
 
         const v = theme.view();
         const tabs = tabsFor(m.touch_enabled);
-        const items = tabs[m.tab].items;
+        const tab = tabs[m.tab];
         const l = layout(tabs, m.tab);
         const e = ease(m.t);
-        const lift = (1 - e) * 24 * v.u;
-        const title = shift(l.title, lift);
-        const art = kit.titleIcon(v, kit.size(v, .section));
-        const mark = theme.iconInk(.gear, art).width;
-        const mid = title.y + title.height / 2;
-        var names: [max_tabs][:0]const u8 = undefined;
 
-        for (tabs, 0..) |tab, i| names[i] = tab.name;
+        kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, kit.dusk, 0.66 * e);
 
-        kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, shade, 0.66 * e);
-        kit.dialog(shift(l.card, lift), e);
-        theme.icon(.gear, title.x + mark / 2, mid, art, theme.fade(kit.cream, e));
-        kit.write(.section, "Settings", title.x + mark + kit.gap(v), mid, title.width, kit.cream, e);
-        drawTabs(l, names[0..tabs.len], m.tab, lift, e);
+        rlgl.rlPushMatrix();
+        defer rlgl.rlPopMatrix();
 
-        for (items[0..@min(items.len, max_rows)], 0..) |it, i| m.drawRow(l, it, i, lift, e);
+        rlgl.rlTranslatef(0, (1 - e) * 24 * l.s, 0);
+        frame.card(l.card, l.s, e);
+        art.header(l.card, l.s, "SETTINGS", e);
+        m.drawHead(l, tabs, e);
 
-        if (theme.pad_live and hasPreview(tabs[m.tab])) layoutPreview(l, @min(items.len, l.per), lift, e);
+        for (tab.items[0..@min(tab.items.len, max_rows)], 0..) |it, i| m.drawRow(l, it, i, e);
 
-        footer(m, l, lift, e, pad);
+        if (theme.pad_live and tab.buttons) buttonLayout(l, e);
+
+        footer(l, e, pad);
     }
 
-    fn drawRow(m: *const Menu, l: Layout, it: Item, i: usize, dy: f32, e: f32) void {
-        const v = theme.view();
-        const row = shift(rowRect(l, i), dy);
-        const cy = row.y + row.height / 2;
-        const c = shift(controlRect(l, i), dy);
-        const room = c.x - row.x - kit.rowPad(v) - kit.group(v);
+    fn drawHead(m: *const Menu, l: Layout, tabs: []const Tab, e: f32) void {
+        const s = l.s;
+        const done: [:0]const u8 = if (m.flash > 0) "DONE" else "RESET ALL";
 
-        kit.settingRow(row, it.label, it.note, room, m.glow[i], e);
+        frame.iconButton(l.back, s, .close, kit.hovering(kit.hit(l.back)), e);
+
+        for (tabs, l.tabs[0..tabs.len], 0..) |tab, r, i| {
+            frame.tab(r, s, tab.name, .{ .icon = tab.icon, .on = i == m.tab, .hover = kit.hovering(r), .fit = l.fit }, e);
+        }
+
+        frame.divider(l.reset.x - 22 * s, l.reset.y + l.reset.height / 2, 40 * s, s, e);
+        frame.button(l.reset, s, done, .{ .icon = .rotate, .hover = kit.hovering(kit.hit(l.reset)) }, e);
+        frame.rule(l.card.x + 39 * s, l.card.x + l.card.width - 34 * s, l.card.y + 198 * s, s, e);
+    }
+
+    fn drawRow(m: *const Menu, l: Layout, it: Item, i: usize, e: f32) void {
+        const s = l.s;
+        const row = rowRect(l, i);
+        const right = row.x + row.width;
+        const cy = row.y + row.height / 2;
+        const c = controlRect(l, i);
+        const x = row.x + 102 * s;
+        const room = c.x - x - 12 * s;
+        const cream = theme.fade(kit.cream, e);
+
+        if ((i % l.per) % 2 == 1) frame.stripe(row, s, e);
+
+        if (m.glow[i] > 0.01) frame.selected(.{ .x = row.x, .y = row.y + 2 * s, .width = row.width + 2 * s, .height = row.height - 4 * s }, s, m.glow[i] * e);
+
+        theme.iconWeighted(it.icon, row.x + 49 * s, cy, @round(44 * s), 3.3 * s, cream);
+
+        if (it.note) |note| {
+            frame.text(theme.bold, it.label, x, cy - 14 * s, 20 * s, room, cream);
+            frame.text(theme.body, note, x, cy + 17 * s, 15.3 * s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.35), e));
+        } else {
+            frame.text(theme.bold, it.label, x, cy, 20 * s, room, cream);
+        }
 
         switch (it.kind) {
-            .slider => |s| {
-                const track = shift(sliderTrack(l, i), dy);
-                const f = std.math.clamp((s.ptr.* - s.min) / (s.max - s.min), 0, 1);
+            .slider => |sl| {
+                const f = std.math.clamp((sl.ptr.* - sl.min) / (sl.max - sl.min), 0, 1);
+                const mid = right - 50 * s;
                 var buf: [24]u8 = undefined;
-                const label = switch (s.fmt) {
-                    .percent => std.fmt.bufPrintSentinel(&buf, "{d}%", .{@as(i32, @intFromFloat(@round(s.ptr.* * 100)))}, 0),
-                    .times => std.fmt.bufPrintSentinel(&buf, "{d:.2}x", .{s.ptr.*}, 0),
-                    .zone => if (s.ptr.* < -0.005) std.fmt.bufPrintSentinel(&buf, "Auto", .{}, 0) else std.fmt.bufPrintSentinel(&buf, "{d}%", .{@as(i32, @intFromFloat(@round(@max(0, s.ptr.*) * 100)))}, 0),
-                    .curve => if (s.ptr.* < 1.05) std.fmt.bufPrintSentinel(&buf, "Linear", .{}, 0) else std.fmt.bufPrintSentinel(&buf, "{d:.1}", .{s.ptr.*}, 0),
-                    .degrees => std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(i32, @intFromFloat(@round(s.ptr.*)))}, 0),
+                const label = switch (sl.fmt) {
+                    .percent => std.fmt.bufPrintSentinel(&buf, "{d}%", .{@as(i32, @intFromFloat(@round(sl.ptr.* * 100)))}, 0),
+                    .times => std.fmt.bufPrintSentinel(&buf, "{d:.2}x", .{sl.ptr.*}, 0),
+                    .zone => if (sl.ptr.* < -0.005) std.fmt.bufPrintSentinel(&buf, "Auto", .{}, 0) else std.fmt.bufPrintSentinel(&buf, "{d}%", .{@as(i32, @intFromFloat(@round(@max(0, sl.ptr.*) * 100)))}, 0),
+                    .curve => if (sl.ptr.* < 1.05) std.fmt.bufPrintSentinel(&buf, "Linear", .{}, 0) else std.fmt.bufPrintSentinel(&buf, "{d:.1}", .{sl.ptr.*}, 0),
+                    .degrees => std.fmt.bufPrintSentinel(&buf, "{d}", .{@as(i32, @intFromFloat(@round(sl.ptr.*)))}, 0),
                 } catch "";
-                const vs = kit.size(v, .label);
-                const deg: f32 = if (s.fmt == .degrees) v.sp(12) else 0;
-                const lx = c.x + c.width - theme.inkWidth(theme.heavy, label, vs) - deg;
 
-                kit.slider(track, f, m.drag != null and m.drag.? == i, e);
-                theme.writeInk(theme.heavy, label, lx, cy, vs, theme.fade(kit.cream, e));
+                art.slider(sliderTrack(l, i), f, m.drag != null and m.drag.? == i, s, e);
+                frame.divider(right - 98 * s, cy, 36 * s, s, e);
 
-                if (deg > 0) rl.DrawRing(v2(lx + theme.inkWidth(theme.heavy, label, vs) + v.sp(8) - v.u, @round(cy - theme.capHeight(theme.heavy, vs) / 2 + 3 * v.u)), 2.2 * v.u, 4.4 * v.u, 0, 360, 20, theme.fade(kit.cream, e));
+                if (sl.fmt == .degrees) {
+                    const w = frame.width(theme.bold, label, 19 * s);
+                    const start = mid - (w + 12 * s) / 2;
+
+                    frame.text(theme.bold, label, start, cy, 19 * s, w + s, cream);
+                    rl.DrawRing(v2(start + w + 8 * s, cy - 5.5 * s), 2.2 * s, 4.8 * s, 0, 360, 20, cream);
+                } else {
+                    frame.centred(theme.bold, label, mid, cy, 19 * s, 84 * s, cream);
+                }
             },
-            .toggle => kit.toggle(c.x + c.width, cy, m.knob[i], e),
-            .choice => |ch| kit.stepper(c, cy, ch.names[@min(ch.ptr.*, ch.names.len - 1)], if (ch.swatch) settings.crosshairColor() else null, ch.ptr.*, ch.names.len, true, e),
-            .preset => kit.stepper(c, cy, settings.preset_names[@backingInt(settings.preset)], null, @backingInt(settings.preset), 3, false, e),
-            .reset_touch, .edit_touch, .bench, .hints => {
-                const word: [:0]const u8 = switch (it.kind) {
-                    .bench => "Run",
-                    .edit_touch => "Open",
-                    .hints => if (settings.hints_seen == 0) "Ready" else "Show",
-                    else => "Reset",
-                };
-                const bw = @round(kit.width(.label, word) + kit.group(v) * 2);
-                const bh = @min(kit.control(v, .sm), row.height - kit.rowPad(v));
-                const r: rl.Rectangle = .{ .x = c.x + c.width - bw, .y = @round(cy - bh / 2), .width = bw, .height = bh };
+            .toggle => art.toggle(right - 25 * s, cy, m.knob[i], s, e),
+            .choice, .preset => {
+                const ends = [2]f32{ c.x + 19 * s, c.x + c.width - 19 * s };
+                const preset = it.kind == .preset;
+                const index: usize = if (preset) @backingInt(settings.preset) else it.kind.choice.ptr.*;
+                const count: usize = if (preset) 3 else it.kind.choice.names.len;
+                const name = if (preset) settings.preset_names[index] else it.kind.choice.names[@min(index, count - 1)];
+                const swatch: ?rl.Color = if (!preset and it.kind.choice.swatch) settings.crosshairColor() else null;
 
-                kit.bordered(r, soft(v), kit.raised, e);
-                kit.writeCenter(.label, word, r.x + bw / 2, cy, bw, kit.cream, e);
+                for (ends, 0..) |ax, side| {
+                    const live = !preset or (if (side == 0) index > 0 else index + 1 < count);
+                    const box: rl.Rectangle = .{ .x = ax - 19 * s, .y = cy - 19 * s, .width = 38 * s, .height = 38 * s };
+
+                    frame.arrow(ax, cy, s, side == 1, live and kit.hovering(box), if (live) e else 0.35 * e);
+                }
+
+                art.choice((ends[0] + ends[1]) / 2, cy, ends[1] - ends[0] - 56 * s, name, swatch, index, count, s, e);
             },
+            .reset_touch, .edit_touch, .bench, .hints => frame.button(c, s, actionWord(it.kind), .{ .hover = kit.hovering(row) }, e),
         }
     }
 };
 
-fn drawTabs(l: Layout, names: []const [:0]const u8, active: usize, dy: f32, e: f32) void {
-    const v = theme.view();
-    const strip = shift(l.tabs, dy);
-
-    kit.rounded(strip, kit.radius(v), kit.slab, e);
-
-    for (names, 0..) |name, i| {
-        const slot = kit.tabRect(strip, i, names.len, .across);
-        const on = i == active;
-        const hover = kit.hovering(slot);
-        const face = theme.grow(slot, -kit.hair(v));
-
-        if (on) kit.rounded(face, kit.radius(v) - kit.hair(v), kit.raised, e);
-
-        kit.writeCenter(.label, name, slot.x + slot.width / 2, slot.y + slot.height / 2, slot.width - kit.group(v), if (on or hover) kit.cream else kit.muted, e);
-    }
-}
-
-fn hasPreview(tab: Tab) bool {
-    return std.mem.eql(u8, tab.name, "Controller");
+fn actionWord(kind: Kind) [:0]const u8 {
+    return switch (kind) {
+        .bench => "RUN",
+        .edit_touch => "OPEN",
+        .hints => if (settings.hints_seen == 0) "READY" else "SHOW",
+        else => "RESET",
+    };
 }
 
 const lines = [_][2][:0]const u8{
@@ -486,54 +510,29 @@ const lines = [_][2][:0]const u8{
     .{ "Start", "Pause" },
 };
 
-fn previewCols(width: f32) usize {
-    const v = theme.view();
-
-    return if (width > 900 * v.u) 4 else if (width > 640 * v.u) 3 else 2;
-}
-
-fn previewHeight(width: f32) f32 {
-    const v = theme.view();
-    const cols = previewCols(width);
-    const per_col: f32 = @floatFromInt((lines.len + cols - 1) / cols);
-
-    return kit.pad(v) * 2 + kit.cap(v, .caption) + kit.group(v) + per_col * (kit.hintBarHeight(v) - kit.tight(v) * 2 + kit.gap(v)) - kit.gap(v);
-}
-
-fn layoutPreview(l: Layout, rows: usize, dy: f32, e: f32) void {
-    const v = theme.view();
-    const top = rowRect(l, rows - 1).y + l.row_h + dy;
-    const x = l.rows.x;
-    const wdt = l.rows.width;
-    const cols = previewCols(wdt);
+fn buttonLayout(l: Layout, e: f32) void {
+    const s = l.s;
+    const top = l.rows.y + l.pitch * @as(f32, @floatFromInt(l.per)) + 6 * s;
+    const cols: usize = if (l.rows.width > 900 * s) 4 else 2;
     const per_col = (lines.len + cols - 1) / cols;
-    const inset = kit.pad(v);
-    const key_h = kit.hintBarHeight(v) - kit.tight(v) * 2;
-    const pitch = key_h + kit.gap(v);
-    const cap = kit.cap(v, .caption);
-    const head = cap + kit.group(v);
-    const box_h = @min(l.rows.y + l.rows.height + dy - top, previewHeight(wdt));
+    const key_h = 34 * s;
+    const pitch = 42 * s;
+    const head = 48 * s;
+    const box: rl.Rectangle = .{ .x = l.rows.x, .y = top, .width = l.rows.width, .height = head + pitch * @as(f32, @floatFromInt(per_col)) + 6 * s };
+    const col_w = (box.width - 36 * s) / @as(f32, @floatFromInt(cols));
 
-    if (box_h < inset * 2 + head + key_h) return;
-
-    kit.rounded(.{ .x = x, .y = top, .width = wdt, .height = box_h }, soft(v), kit.slab, e);
-    kit.columnLabel("Button layout", x + inset, top + inset + cap / 2, e);
-
-    const col_w = (wdt - inset * 2) / @as(f32, @floatFromInt(cols));
-    const ks = kit.size(v, .caption);
+    frame.stripe(box, s, e);
+    frame.text(theme.bold, "BUTTON LAYOUT", box.x + 22 * s, top + 24 * s, 15 * s, box.width, theme.fade(kit.muted, e));
 
     for (lines, 0..) |ln, i| {
-        const cx = @round(x + inset + @as(f32, @floatFromInt(i / per_col)) * col_w);
-        const ly = top + inset + head + @as(f32, @floatFromInt(i % per_col)) * pitch;
+        const x = box.x + 22 * s + @as(f32, @floatFromInt(i / per_col)) * col_w;
+        const y = top + head + @as(f32, @floatFromInt(i % per_col)) * pitch;
+        const kw = @max(key_h, frame.width(theme.bold, ln[0], 14 * s) + 20 * s);
+        const mid = y + key_h / 2;
 
-        if (ly + key_h > top + box_h) continue;
-
-        const kw = @max(key_h, @round(theme.inkWidth(theme.heavy, ln[0], ks)) + v.sp(16));
-        const mid = ly + key_h / 2;
-
-        kit.rounded(.{ .x = cx, .y = ly, .width = kw, .height = key_h }, kit.radius(v) - kit.hair(v), kit.raised, e);
-        theme.centerInk(theme.heavy, ln[0], cx + kw / 2, mid, ks, theme.fade(kit.cream, e));
-        kit.write(.body, ln[1], cx + kw + kit.tight(v), mid, col_w - kw - kit.gap(v) * 2, kit.cream, e);
+        frame.cut(.{ .x = x, .y = y, .width = kw, .height = key_h }, 6 * s, theme.fade(kit.line, e));
+        frame.centred(theme.bold, ln[0], x + kw / 2, mid, 14 * s, kw, theme.fade(kit.cream, e));
+        frame.text(theme.body, ln[1], x + kw + 12 * s, mid, 15 * s, col_w - kw - 24 * s, theme.fade(kit.cream, e));
     }
 }
 
@@ -554,20 +553,12 @@ const pad_hints = [_]kit.Hint{
     .{ .key = "B", .label = "Back" },
 };
 
-fn footer(m: *const Menu, l: Layout, dy: f32, e: f32, pad: bool) void {
-    const v = theme.view();
-    const foot = shift(l.foot, dy);
-    const reset = shift(l.reset, dy);
+fn footer(l: Layout, e: f32, pad: bool) void {
+    if (!theme.view().keyed()) return;
 
-    if (v.keyed()) {
-        const items: []const kit.Hint = if (pad) &pad_hints else &key_hints;
-        const right = if (reset.y >= foot.y and reset.x > foot.x) reset.x - kit.gap(v) else foot.x + foot.width;
+    const items: []const kit.Hint = if (pad) &pad_hints else &key_hints;
 
-        kit.hintBar(.{ .x = foot.x, .y = foot.y, .width = @min(right - foot.x, kit.hintBarWidth(v, items)), .height = foot.height }, items, e);
-    }
-
-    _ = kit.button(theme.tag("reset", 0), reset, if (m.flash > 0) "Done" else "Reset all", .{ .ghost = true }, e);
-    _ = kit.button(theme.tag("done", 0), shift(l.back, dy), "", .{ .ghost = true, .icon = .close }, e);
+    frame.hints(l.card.x + l.card.width / 2, l.card.y + l.card.height - 36 * l.s, l.card.width - 250 * l.s, l.s, items, e);
 }
 
 fn repeat(timer: *f32, last: *i32, dir: i32, dt: f32) bool {
@@ -640,21 +631,21 @@ fn adjust(it: Item, dir: i32) void {
 fn tabsFor(touch_enabled: bool) []const Tab {
     const all = struct {
         const desktop = [_]Tab{
-            .{ .name = "Gameplay", .items = &gameplay },
-            .{ .name = "Controller", .items = &controller },
-            .{ .name = "Sticks", .items = &sticks },
-            .{ .name = "Graphics", .items = &graphics_desktop },
-            .{ .name = "Audio", .items = &audio },
+            .{ .name = "GAMEPLAY", .icon = .gamepad_solid, .items = &gameplay },
+            .{ .name = "CONTROLLER", .icon = .gamepad, .items = &controller, .buttons = true },
+            .{ .name = "STICKS", .icon = .joystick, .items = &sticks },
+            .{ .name = "GRAPHICS", .icon = .monitor, .items = &graphics_desktop },
+            .{ .name = "AUDIO", .icon = .volume_solid, .items = &audio },
         };
         const mobile = [_]Tab{
-            .{ .name = "Gameplay", .items = &gameplay },
-            .{ .name = "Controller", .items = &controller },
-            .{ .name = "Sticks", .items = &sticks },
-            .{ .name = "Graphics", .items = &graphics_mobile },
-            .{ .name = "Audio", .items = &audio },
-            .{ .name = "Touch", .items = &touch },
+            desktop[0],
+            desktop[1],
+            desktop[2],
+            .{ .name = "GRAPHICS", .icon = .monitor, .items = &graphics_mobile },
+            desktop[4],
+            .{ .name = "TOUCH", .icon = .pointer, .items = &touch },
         };
-        const tilt = mobile[0..5].* ++ [_]Tab{.{ .name = "Touch", .items = &touch_gyro }};
+        const tilt = mobile[0..5].* ++ [_]Tab{.{ .name = "TOUCH", .icon = .pointer, .items = &touch_gyro }};
     };
 
     if (touch_enabled) return if (gyro.present()) &all.tilt else &all.mobile;
@@ -672,204 +663,222 @@ fn shift(r: rl.Rectangle, dy: f32) rl.Rectangle {
     return .{ .x = r.x, .y = r.y + dy, .width = r.width, .height = r.height };
 }
 
-const shade = rgba(10, 12, 16, 255);
-
-fn soft(v: theme.View) f32 {
-    return kit.radius(v);
-}
-
 const Layout = struct {
+    s: f32,
     card: rl.Rectangle,
-    title: rl.Rectangle,
-    tabs: rl.Rectangle,
-    rows: rl.Rectangle,
-    foot: rl.Rectangle,
+    tabs: [max_tabs]rl.Rectangle,
+    fit: f32,
     reset: rl.Rectangle,
     back: rl.Rectangle,
-    cols: usize,
+    rows: rl.Rectangle,
+    items: []const Item,
     per: usize,
-    row_h: f32,
-    row_vis: f32,
+    pitch: f32,
 };
 
 fn layout(tabs: []const Tab, at: usize) Layout {
     const v = theme.view();
-    const pad = kit.pad(v);
-    const gap = kit.gap(v);
-    const head = kit.control(v, .sm);
-    const tab_h = kit.control(v, .md);
-    const foot_h: f32 = if (v.keyed()) kit.hintBarHeight(v) else 0;
-    const reset_w = @round(kit.width(.label, "Reset all") + kit.group(v) * 2);
-    const reset_h = kit.control(v, .sm);
-    const reset_in_tabs = !v.keyed();
-    const reach = v.sp(8);
-    const vis = kit.settingHeight(v, true);
-    const width = @min(v.width() + reach * 2, @round(1160 * v.u));
-    const card_x = @round(v.cx() - width / 2);
-    const above = pad + head + pad + tab_h + pad;
-    const below = (if (v.keyed()) pad + foot_h else 0) + pad;
-    const room = v.height() + reach * 2 - above - below;
-    const inner_x = card_x + pad;
-    const inner_r = card_x + width - pad;
-    const rows_w = inner_r - inner_x;
-    const count = @min(tabs[at].items.len, max_rows);
-    const step = kit.pitch(v, vis, gap);
-    var deepest: usize = 1;
-    var cols: usize = 1;
+    const inset = theme.safeInsets();
+    const tall = v.h - inset[1] - inset[3];
+    const body = 642;
+    const margin = 40;
+    const foot: f32 = if (v.keyed()) 84 else 66;
+    const s = @min(v.w / 1614, tall / (body + foot + margin));
+    const below = std.math.clamp(tall - (body + margin) * s, foot * s, 174 * s);
+    const left = @max(43 * s, v.left);
+    const right = v.w - @max(43 * s, v.w - v.right);
+    const wide = @min(right - left, 1760 * s);
+    const high = body * s + below;
+    const card: rl.Rectangle = .{ .x = @round((left + right - wide) / 2), .y = @round(inset[1] + (tall - high) * 0.37), .width = @round(wide), .height = @round(high) };
+    const edge = card.x + card.width - 25 * s;
+    const reset_w = 77 * s + frame.width(theme.bold, "RESET ALL", 17 * s);
+    const reset: rl.Rectangle = .{ .x = edge - reset_w, .y = card.y + 123 * s, .width = reset_w, .height = 50 * s };
+    const start = card.x + 30 * s;
+    const strip = reset.x - 52 * s - start;
+    const count: f32 = @floatFromInt(tabs.len);
+    const between = 3 * s;
+    var content: f32 = 0;
+    var words: [max_tabs]f32 = @splat(0);
 
-    for (tabs) |tab| {
-        const n = @min(tab.items.len, max_rows);
-
-        deepest = @max(deepest, if (@as(f32, @floatFromInt(n)) * step > room) (n + 1) / 2 else n);
+    for (tabs, 0..) |tab, i| {
+        words[i] = frame.tabWidth(s, tab.name, true);
+        content += words[i];
     }
 
-    if (@as(f32, @floatFromInt(count)) * step > room) cols = 2;
+    const spare = strip - between * (count - 1);
+    const fit = @min(1, (spare - 44 * s * count) / content);
+    const padding = (spare - content * fit) / count;
+    var rects: [max_tabs]rl.Rectangle = @splat(.{ .x = 0, .y = 0, .width = 0, .height = 0 });
+    var x = start;
 
-    const per = (count + cols - 1) / cols;
-    const row_h = @floor(@min(step, room / @as(f32, @floatFromInt(deepest))));
-    var body = @as(f32, @floatFromInt(deepest)) * row_h;
+    for (0..tabs.len) |i| {
+        const w = words[i] * fit + padding;
 
-    for (tabs) |tab| {
-        if (theme.pad_live and hasPreview(tab)) body = @max(body, @as(f32, @floatFromInt(deepest)) * row_h + gap + previewHeight(rows_w));
+        rects[i] = .{ .x = x, .y = card.y + 120 * s, .width = w, .height = 56 * s };
+        x += w + between;
     }
 
-    body = @min(body, room);
-
-    const height = above + body + below;
-    const top = @round((v.top + v.bottom - height) / 2);
-    const body_y = top + above;
-    const close: rl.Rectangle = .{ .x = inner_r - head, .y = top + pad, .width = head, .height = head };
-    const foot: rl.Rectangle = .{ .x = inner_x, .y = body_y + body + pad, .width = rows_w, .height = foot_h };
-    const tabs_w = if (reset_in_tabs) rows_w - reset_w - gap else rows_w;
-    const strip: rl.Rectangle = .{ .x = inner_x, .y = top + pad + head + pad, .width = tabs_w, .height = tab_h };
-    const reset: rl.Rectangle = if (reset_in_tabs)
-        .{ .x = inner_r - reset_w, .y = @round(strip.y + (tab_h - reset_h) / 2), .width = reset_w, .height = reset_h }
-    else
-        .{ .x = inner_r - reset_w, .y = @round(foot.y + (foot_h - reset_h) / 2), .width = reset_w, .height = reset_h };
+    const items = tabs[at].items[0..@min(tabs[at].items.len, max_rows)];
 
     return .{
-        .card = .{ .x = card_x, .y = top, .width = width, .height = height },
-        .title = .{ .x = inner_x, .y = top + pad, .width = close.x - inner_x - gap, .height = head },
-        .tabs = strip,
-        .rows = .{ .x = inner_x, .y = body_y, .width = rows_w, .height = body },
-        .foot = foot,
+        .s = s,
+        .card = card,
+        .tabs = rects,
+        .fit = fit,
         .reset = reset,
-        .back = close,
-        .cols = cols,
-        .per = per,
-        .row_h = row_h,
-        .row_vis = vis,
+        .back = .{ .x = edge - 50 * s, .y = card.y + 28 * s, .width = 50 * s, .height = 52 * s },
+        .rows = .{ .x = card.x + 36 * s, .y = card.y + 247 * s, .width = card.width - 64 * s, .height = 395 * s },
+        .items = items,
+        .per = (items.len + 1) / 2,
+        .pitch = 79 * s,
     };
 }
 
 fn rowSlot(l: Layout, i: usize) rl.Rectangle {
-    const v = theme.view();
-    const gutter = kit.gap(v);
-    const cols: f32 = @floatFromInt(l.cols);
-    const cw = @floor((l.rows.width - gutter * (cols - 1)) / cols);
+    const gutter = 33 * l.s;
+    const w = (l.rows.width - gutter) / 2;
     const col: f32 = @floatFromInt(i / l.per);
-    const w = if (l.cols > 1 and i / l.per == l.cols - 1) l.rows.width - (cw + gutter) * (cols - 1) else cw;
 
-    return .{ .x = l.rows.x + (cw + gutter) * col, .y = l.rows.y + l.row_h * @as(f32, @floatFromInt(i % l.per)), .width = w, .height = l.row_h };
+    return .{ .x = l.rows.x + (w + gutter) * col, .y = l.rows.y + l.pitch * @as(f32, @floatFromInt(i % l.per)), .width = w, .height = l.pitch };
 }
 
 fn rowRect(l: Layout, i: usize) rl.Rectangle {
     const slot = rowSlot(l, i);
-    const shown = @min(l.row_vis, l.row_h - kit.gap(theme.view()));
+    const shown = 76 * l.s;
 
-    return .{ .x = slot.x, .y = @round(slot.y + (slot.height - shown) / 2), .width = slot.width, .height = shown };
+    return .{ .x = slot.x, .y = slot.y + (slot.height - shown) / 2, .width = slot.width, .height = shown };
 }
 
 fn controlRect(l: Layout, i: usize) rl.Rectangle {
-    const v = theme.view();
+    const s = l.s;
     const row = rowRect(l, i);
-    const least = kit.control(v, .sm) * 2 + kit.width(.label, "Medium") + kit.tight(v) * 4;
-    const cw = @round(@min(row.width * 0.55, @max(least, @min(400 * v.u, row.width * 0.42))));
+    const end = row.x + row.width;
+    const cy = row.y + row.height / 2;
 
-    return .{ .x = row.x + row.width - cw - kit.rowPad(v), .y = row.y, .width = cw, .height = row.height };
+    switch (l.items[i].kind) {
+        .slider => {
+            const x = sliderTrack(l, i).x - 22 * s;
+
+            return .{ .x = x, .y = row.y, .width = end - x, .height = row.height };
+        },
+        .toggle => return .{ .x = end - 102 * s, .y = row.y, .width = 77 * s, .height = row.height },
+        .choice, .preset => {
+            const w = row.width * 0.38 + 38 * s;
+
+            return .{ .x = end - 24 * s - w, .y = row.y, .width = w, .height = row.height };
+        },
+        .reset_touch, .edit_touch, .bench, .hints => {
+            const w = frame.width(theme.bold, actionWord(l.items[i].kind), 15 * s) + 48 * s;
+
+            return .{ .x = end - 25 * s - w, .y = cy - 22 * s, .width = w, .height = 44 * s };
+        },
+    }
 }
 
 fn sliderTrack(l: Layout, i: usize) rl.Rectangle {
-    const v = theme.view();
-    const c = controlRect(l, i);
-    const h = kit.sliderTrackHeight(v);
-    const knob = v.sp(14);
+    const s = l.s;
+    const row = rowRect(l, i);
+    const w = row.width * 0.285;
 
-    return .{ .x = c.x + knob, .y = @round(c.y + (c.height - h) / 2), .width = c.width - knob - v.sp(112), .height = h };
+    return .{ .x = row.x + row.width - 128 * s - w, .y = row.y + row.height / 2 - 4.5 * s, .width = w, .height = 9 * s };
 }
 
+pub var race_pause = false;
+
+const slot_total = 7;
+const resume_slot = 6;
+
 pub const PauseLayout = struct {
-    panel: rl.Rectangle,
-    edge: f32,
-    title: f32,
-    title_size: f32,
-    how: f32,
-    how_size: f32,
-    play: rl.Rectangle,
-    slots: [4]rl.Rectangle,
+    s: f32,
+    card: rl.Rectangle,
+    slots: [slot_total]rl.Rectangle,
+    controls: ?rl.Rectangle,
 };
 
 pub fn pauseLayout() PauseLayout {
     const v = theme.view();
-    const gap = kit.gap(v);
-    const inset = kit.pad(v);
-    const title_size = kit.size(v, .title);
-    const how_size = kit.size(v, .body);
-    const title_cap = kit.cap(v, .title);
-    const between = kit.pairGap(v, .title);
-    const how_cap = kit.cap(v, .body);
-    const head = inset + title_cap + between + how_cap + inset;
-    const after_play = gap;
-    const fixed = head + after_play + gap * 3 + inset;
-    const row = @min(kit.pitch(v, kit.control(v, .md), gap) - gap, v.down((v.height() - fixed) / 5));
-    const first = @min(@max(kit.control(v, .lg), row), v.down(v.height() - fixed - row * 4));
-    const width = v.down(@min(v.sp(420), v.width()));
-    const height = fixed + first + row * 4;
-    const panel: rl.Rectangle = .{ .x = v.left, .y = @round(v.top + (v.height() - height) / 2), .width = width, .height = height };
-    const top = panel.y;
-    const x = v.left + inset;
-    const wide = width - inset * 2;
-    const play: rl.Rectangle = .{ .x = x, .y = top + head, .width = wide, .height = first };
-    var slots: [4]rl.Rectangle = undefined;
+    const s = frame.scale();
+    const tall = 56 * s;
+    const top = 142 * s;
+    const foot = 68 * s;
+    var slots: [slot_total]rl.Rectangle = @splat(.{ .x = 0, .y = 0, .width = 0, .height = 0 });
 
-    for (&slots, 0..) |*slot, i| {
-        slot.* = .{ .x = x, .y = play.y + first + after_play + (row + gap) * @as(f32, @floatFromInt(i)), .width = wide, .height = row };
+    if (v.touch and !theme.pad_live) {
+        const combat = [_][2]?usize{ .{ resume_slot, null }, .{ 0, 1 }, .{ 2, 3 } };
+        const racing = [_][2]?usize{ .{ resume_slot, null }, .{ 0, 1 }, .{ 4, 5 }, .{ 2, 3 } };
+        const grid: []const [2]?usize = if (race_pause) &racing else &combat;
+        const pitch = @max(76 * s, @ceil(kit.reach(v)) + 2);
+        const w = 290 * s;
+        const between = 30 * s;
+        const high = top + pitch * @as(f32, @floatFromInt(grid.len - 1)) + tall + foot;
+        const card = frame.middle(780 * s, high);
+        const cx = card.x + card.width / 2;
+
+        for (grid, 0..) |pair, row| {
+            const y = card.y + top + pitch * @as(f32, @floatFromInt(row));
+            const left = pair[0].?;
+
+            if (pair[1]) |right| {
+                slots[left] = .{ .x = cx - between / 2 - w, .y = y, .width = w, .height = tall };
+                slots[right] = .{ .x = cx + between / 2, .y = y, .width = w, .height = tall };
+            } else {
+                slots[left] = .{ .x = cx - 180 * s, .y = y, .width = 360 * s, .height = tall };
+            }
+        }
+
+        return .{ .s = s, .card = card, .slots = slots, .controls = null };
     }
 
+    const combat = [_]usize{ resume_slot, 0, 1, 2, 3 };
+    const racing = [_]usize{ resume_slot, 0, 4, 5, 1, 2, 3 };
+    const order: []const usize = if (race_pause) &racing else &combat;
+    const between: f32 = (if (race_pause) @as(f32, 10) else 14) * s;
+    const pitch = tall + between;
+    const column = 340 * s;
+    const high = pitch * @as(f32, @floatFromInt(order.len)) - between;
+    const card = frame.middle((if (race_pause) @as(f32, 1440) else 1200) * s, top + high + foot);
+
+    for (order, 0..) |slot, row| {
+        slots[slot] = .{ .x = card.x + 40 * s, .y = card.y + top + pitch * @as(f32, @floatFromInt(row)), .width = column, .height = tall };
+    }
+
+    const from = card.x + 40 * s + column + 40 * s;
+
     return .{
-        .panel = panel,
-        .edge = 0,
-        .title = top + inset + title_cap / 2,
-        .title_size = title_size,
-        .how = top + inset + title_cap + between + how_cap / 2,
-        .how_size = how_size,
-        .play = play,
+        .s = s,
+        .card = card,
         .slots = slots,
+        .controls = .{ .x = from, .y = card.y + top, .width = card.x + card.width - 36 * s - from, .height = high },
     };
 }
 
-pub fn pauseSurface(a: f32) void {
-    kit.dialog(pauseLayout().panel, a);
-}
-
 pub fn pauseSlot(i: usize) rl.Rectangle {
-    return pauseLayout().slots[i];
+    const l = pauseLayout();
+    const r = l.slots[i];
+
+    if (r.width <= 0 or l.controls != null) return r;
+
+    return kit.hit(r);
 }
 
 pub fn raceExtraRect(i: usize) rl.Rectangle {
-    const l = pauseLayout();
-    const s = l.slots[i];
-
-    return .{ .x = l.panel.x + l.panel.width + kit.gap(theme.view()), .y = s.y, .width = @round(s.height * 3.2), .height = s.height };
+    return pauseSlot(4 + i);
 }
 
 pub fn onPauseList(p: rl.Vector2) bool {
-    if (rl.CheckCollisionPointRec(p, raceExtraRect(0)) or rl.CheckCollisionPointRec(p, raceExtraRect(1))) return true;
+    var low: rl.Vector2 = .{ .x = std.math.floatMax(f32), .y = std.math.floatMax(f32) };
+    var high: rl.Vector2 = .{ .x = 0, .y = 0 };
 
-    const slots = pauseLayout().slots;
-    const list: rl.Rectangle = .{ .x = slots[0].x, .y = slots[0].y, .width = slots[0].width, .height = slots[3].y + slots[3].height - slots[0].y };
+    for (0..resume_slot) |i| {
+        const r = pauseSlot(i);
 
-    return rl.CheckCollisionPointRec(p, list);
+        if (r.width <= 0) continue;
+
+        low = .{ .x = @min(low.x, r.x), .y = @min(low.y, r.y) };
+        high = .{ .x = @max(high.x, r.x + r.width), .y = @max(high.y, r.y + r.height) };
+    }
+
+    return p.x >= low.x and p.x < high.x and p.y >= low.y and p.y < high.y;
 }
 
 pub fn homeRect() rl.Rectangle {
@@ -901,35 +910,27 @@ pub fn wantsQuit(pad: ?c_int) bool {
 }
 
 pub fn drawQuit(pad: bool, fade: f32) void {
-    pauseButton(2, homeRect(), .home, "Main menu", if (pad) "RB" else "M", fade);
-    pauseButton(3, quitRect(), .exit, "Exit game", if (pad) "X" else "F10", fade);
+    pauseButton(2, .home, "MAIN MENU", if (pad) "RB" else "M", fade);
+    pauseButton(3, .exit, "EXIT GAME", if (pad) "X" else "F10", fade);
 }
 
 pub fn drawResume() void {
-    pauseFace(theme.tag("resume", 0), pauseLayout().play, .play, "Resume", "", .section, true, 1);
+    pauseFace(resume_slot, .play, "RESUME", if (theme.pad_live) "Start" else "Esc", true, 1);
 }
 
-pub fn pauseButton(slot: usize, r: rl.Rectangle, icon: theme.Icon, label: [:0]const u8, hint: [:0]const u8, fade: f32) void {
-    pauseFace(theme.tag("pause", slot), r, icon, label, hint, .label, false, std.math.clamp(1 - fade, 0, 1));
+pub fn pauseButton(slot: usize, icon: theme.Icon, label: [:0]const u8, hint: [:0]const u8, fade: f32) void {
+    pauseFace(slot, icon, label, hint, false, std.math.clamp(1 - fade, 0, 1));
 }
 
-fn pauseFace(key: u32, r: rl.Rectangle, icon: theme.Icon, label: [:0]const u8, hint: [:0]const u8, text: kit.Type, primary: bool, a: f32) void {
-    const v = theme.view();
+fn pauseFace(slot: usize, icon: theme.Icon, label: [:0]const u8, hint: [:0]const u8, primary: bool, a: f32) void {
+    const l = pauseLayout();
+    const r = l.slots[slot];
 
-    _ = kit.button(key, r, "", .{ .primary = primary }, a);
+    if (r.width <= 0 or a <= 0.001) return;
 
-    const mid = r.y + r.height / 2;
-    const inset = kit.rowPad(v);
-    const column = kit.iconSize(v);
-    const keyed = v.keyed() and hint.len > 0;
-    const side = if (keyed) kit.keycapWidth(v, hint) + kit.group(v) else 0;
-    const x = r.x + inset + column + kit.gap(v);
-    const room = r.x + r.width - inset - side - x;
+    const keyed = theme.view().keyed();
 
-    theme.icon(icon, r.x + inset + column / 2, mid, @round(@min(column, r.height * 0.6)), theme.fade(kit.cream, a));
-    kit.write(text, label, x, mid, room, kit.cream, a);
-
-    if (keyed) _ = kit.keycap(r.x + r.width - inset - kit.keycapWidth(v, hint), mid, hint, a);
+    frame.slim(r, l.s, label, .{ .icon = icon, .key = if (keyed) hint else "", .primary = primary, .hover = kit.hovering(pauseSlot(slot)), .list = true }, a);
 }
 
 pub fn gearRect() rl.Rectangle {
@@ -974,12 +975,15 @@ pub const Confirm = struct {
 
         const l = confirmLayout();
 
-        if (theme.pointer.moved and theme.pointer.over(l.stay)) c.yes = false;
-        if (theme.pointer.moved and theme.pointer.over(l.leave)) c.yes = true;
+        const stay = kit.hit(l.stay);
+        const leave = kit.hit(l.leave);
 
-        if (theme.press(theme.tag("confirm", 0), l.stay)) back = true;
+        if (theme.pointer.moved and theme.pointer.over(stay)) c.yes = false;
+        if (theme.pointer.moved and theme.pointer.over(leave)) c.yes = true;
 
-        if (theme.press(theme.tag("confirm", 1), l.leave)) {
+        if (theme.press(theme.tag("confirm", 0), stay)) back = true;
+
+        if (theme.press(theme.tag("confirm", 1), leave)) {
             c.yes = true;
             go = true;
         }
@@ -997,20 +1001,20 @@ pub const Confirm = struct {
         const what = c.what orelse return;
         const v = theme.view();
         const l = confirmLayout();
+        const s = l.s;
         const e = ease(c.t);
-        const lift = (1 - e) * 24 * v.u;
-        const title: [:0]const u8 = if (what == .quit) "Quit game?" else "Leave match?";
-        const accept: [:0]const u8 = if (what == .quit) "Quit" else "Leave";
+        const lift = (1 - e) * 24 * s;
+        const title: [:0]const u8 = if (what == .quit) "QUIT GAME?" else "LEAVE MATCH?";
+        const accept: [:0]const u8 = if (what == .quit) "QUIT" else "LEAVE";
         const p = shift(l.panel, lift);
-        const x = l.stay.x;
-        const room = l.leave.x + l.leave.width - x;
 
-        kit.shade(e);
-        kit.dialog(p, e);
-        kit.write(.section, title, x, l.title + lift, room, kit.cream, e);
+        frame.dim(e);
+        frame.dialog(p, s, e);
+        _ = frame.title(p.x + 47 * s, p.y + 55 * s, s, title, e);
+        frame.rule(p.x + 39 * s, p.x + p.width - 34 * s, p.y + 96 * s, s, e);
 
-        _ = kit.button(theme.tag("confirm", 0), shift(l.stay, lift), "Cancel", .{ .state = if (c.yes) .normal else .selected }, e);
-        _ = kit.button(theme.tag("confirm", 1), shift(l.leave, lift), accept, .{ .state = if (c.yes) .selected else .normal, .primary = true }, e);
+        frame.slim(shift(l.stay, lift), s, "CANCEL", .{ .icon = .close, .focus = !c.yes, .hover = kit.hovering(kit.hit(l.stay)) }, e);
+        frame.slim(shift(l.leave, lift), s, accept, .{ .icon = .exit, .primary = true, .focus = c.yes, .hover = kit.hovering(kit.hit(l.leave)) }, e);
 
         if (!v.keyed()) return;
 
@@ -1018,42 +1022,31 @@ pub const Confirm = struct {
         const buttons = [_]kit.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Cancel" } };
         const items: []const kit.Hint = if (pad) &buttons else &keys;
 
-        kit.hintBar(shift(l.hints, lift), items, e);
+        frame.hints(p.x + p.width / 2, p.y + p.height - 36 * s, p.width - 250 * s, s, items, e);
     }
 };
 
 const ConfirmLayout = struct {
+    s: f32,
     panel: rl.Rectangle,
-    edge: f32,
-    title: f32,
     stay: rl.Rectangle,
     leave: rl.Rectangle,
-    hints: rl.Rectangle,
 };
 
 fn confirmLayout() ConfirmLayout {
     const v = theme.view();
-    const inset = kit.pad(v);
-    const gap = kit.gap(v);
-    const cap = kit.cap(v, .section);
-    const bh = kit.control(v, .md);
-    const bar_h = kit.hintBarHeight(v);
-    const keys_h = if (v.keyed()) bar_h + kit.group(v) else 0;
-    const bw = @floor((v.down(@min(v.sp(480), v.width())) - inset * 2 - gap) / 2);
-    const wide = bw * 2 + gap;
-    const pw = wide + inset * 2;
-    const ph = inset * 3 + cap + bh + keys_h;
-    const px = @round(v.cx() - pw / 2);
-    const py = @round(v.top + (v.height() - ph) / 2);
-    const x = px + inset;
-    const row = py + inset * 2 + cap;
+    const s = frame.scale();
+    const bw = 250 * s;
+    const bh = 56 * s;
+    const between = 30 * s;
+    const panel = frame.middle(700 * s, (if (v.keyed()) @as(f32, 276) else 238) * s);
+    const cx = panel.x + panel.width / 2;
+    const row = panel.y + 130 * s;
 
     return .{
-        .panel = .{ .x = px, .y = py, .width = pw, .height = ph },
-        .edge = 0,
-        .title = py + inset + cap / 2,
-        .stay = .{ .x = x, .y = row, .width = bw, .height = bh },
-        .leave = .{ .x = x + wide - bw, .y = row, .width = bw, .height = bh },
-        .hints = .{ .x = x, .y = row + bh + kit.group(v), .width = wide, .height = bar_h },
+        .s = s,
+        .panel = panel,
+        .stay = .{ .x = cx - between / 2 - bw, .y = row, .width = bw, .height = bh },
+        .leave = .{ .x = cx + between / 2, .y = row, .width = bw, .height = bh },
     };
 }

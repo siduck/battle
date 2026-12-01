@@ -10,6 +10,8 @@ const air = @import("air.zig");
 const bench = @import("bench.zig");
 const touch = @import("touch.zig");
 const art = @import("touchart.zig");
+const frame = @import("frame.zig");
+const slant = @import("slant.zig");
 
 const Game = game_mod.Game;
 
@@ -38,12 +40,12 @@ const pages = std.EnumArray(Set, Page).init(.{
     },
     .car = .{
         .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "X", .action = "Spin" }, .{ .key = "LMB", .action = "Shoot" } },
-        .pad = &.{ .{ .key = "RT", .action = "Gas" }, .{ .key = "LS", .action = "Steer" }, .{ .key = "B", .action = "Nitro" }, .{ .key = "X", .action = "Spin" }, .{ .key = "RB", .action = "Shoot" } },
+        .pad = &.{ .{ .key = "LS", .action = "Steer" }, .{ .key = "RB", .action = "Nitro" }, .{ .key = "A", .action = "Shockwave" }, .{ .key = "X", .action = "Spin" }, .{ .key = "RT", .action = "Shoot" } },
         .taps = &.{ .{ .press = .stick, .action = "Steer" }, tap(.gas, .gas, "Gas"), tap(.boost, .boost, "Nitro"), .{ .press = .{ .word = "360" }, .action = "Spin" }, tap(.fire, .fire, "Shoot") },
     },
     .bike = .{
         .keys = &.{ .{ .key = "WASD", .action = "Drive" }, .{ .key = "Shift", .action = "Nitro" }, .{ .key = "LMB RMB", .action = "Attack" }, .{ .key = "E", .action = "Kick" }, .{ .key = "Q", .action = "Grab" } },
-        .pad = &.{ .{ .key = "RT", .action = "Gas" }, .{ .key = "L3", .action = "Nitro" }, .{ .key = "X Y", .action = "Attack" }, .{ .key = "B", .action = "Kick" }, .{ .key = "RB", .action = "Grab" } },
+        .pad = &.{ .{ .key = "RB", .action = "Nitro" }, .{ .key = "A", .action = "Shockwave" }, .{ .key = "X Y", .action = "Attack" }, .{ .key = "B", .action = "Kick" }, .{ .key = "RT", .action = "Grab" } },
         .taps = &.{ .{ .press = .stick, .action = "Steer" }, tap(.gas, .gas, "Gas"), tap(.boost, .boost, "Nitro"), tap(.fire, .hit_left, "Hit left"), tap(.right, .hit_right, "Hit right"), tap(.kick, .kick, "Kick") },
     },
 });
@@ -159,8 +161,12 @@ fn chipWidth(v: theme.View, press: Press) f32 {
     };
 }
 
-fn keyRadius(v: theme.View) f32 {
-    return kit.radius(v) - kit.hair(v);
+fn notch(h: f32) f32 {
+    return @round(h * 0.18);
+}
+
+fn word(font: rl.Font, str: [:0]const u8, x: f32, cy: f32, px: f32, color: rl.Color) void {
+    theme.writeInk(font, str, x, cy, px, color);
 }
 
 fn chip(v: theme.View, press: Press, r: rl.Rectangle, k: f32, a: f32) void {
@@ -169,7 +175,7 @@ fn chip(v: theme.View, press: Press, r: rl.Rectangle, k: f32, a: f32) void {
     const ink = theme.fade(kit.cream, a);
     const key_px = kit.size(v, .caption) * k;
 
-    kit.rounded(r, keyRadius(v), kit.raised, a);
+    frame.cut(r, notch(r.height), theme.fade(kit.line, a));
 
     switch (press) {
         .stick => {
@@ -177,8 +183,8 @@ fn chip(v: theme.View, press: Press, r: rl.Rectangle, k: f32, a: f32) void {
             rl.DrawCircleV(.{ .x = cx, .y = cy }, r.height * 0.11, ink);
         },
         .button => |b| art.icon(b.icon, cx, cy, @round(r.height * 0.74), 1, ink),
-        .drag => theme.centerInk(theme.heavy, "Swipe", cx, cy, key_px, ink),
-        .word => |w| theme.centerInk(theme.heavy, w, cx, cy, key_px, ink),
+        .drag => theme.centerInk(theme.bold, "Swipe", cx, cy, key_px, ink),
+        .word => |w| theme.centerInk(theme.bold, w, cx, cy, key_px, ink),
     }
 }
 
@@ -197,8 +203,10 @@ pub fn draw(g: *const Game, pad: bool) void {
     const inside = kit.tight(v);
     const after = kit.tight(v);
     const between = kit.pad(v);
-    const label: [:0]const u8 = if (touching) "Tap to close" else "Got it";
-    var natural = inside * 2 + keyWidth(v, done) + after + theme.inkWidth(theme.body, label, text);
+    const label: [:0]const u8 = if (touching) "TAP TO CLOSE" else "GOT IT";
+    const label_w = frame.slantedWidth(theme.bold, label, theme.capHeight(theme.bold, text));
+    const edge = inside * 2;
+    var natural = edge * 2 + inside * 2 + keyWidth(v, done) + after + label_w + inside * 2;
 
     if (touching) {
         for (page.taps) |t| {
@@ -218,13 +226,18 @@ pub fn draw(g: *const Game, pad: bool) void {
     const r: rl.Rectangle = .{ .x = @round(v.cx() - wide / 2), .y = top, .width = wide, .height = high };
     const mid = r.y + high / 2;
     const a = shared.math.clamp01(@min(age - delay, delay + life - age) * 4);
-    var x = r.x + inside;
+    const s = high / 60;
+    var x = r.x + @round(edge * k);
 
     rect = r;
 
     if (touching) art.prepare(l.unit);
 
-    kit.rounded(r, kit.radius(v), kit.navy, 0.9 * a);
+    frame.framed(r, 11 * s, @max(1.5, 2 * s), theme.fade(kit.cream, a), theme.fade(kit.navy, 0.94 * a));
+
+    for ([_]f32{ 34, 20 }) |in| frame.slash(r.x + r.width - in * s, r.y + s, 8 * s, 7 * s, -6 * s, theme.fade(kit.red, a));
+
+    for ([_]f32{ 12, 24 }) |from| frame.slash(r.x + from * s, r.y + r.height - 8 * s, 8 * s, 7 * s, 6 * s, theme.fade(kit.red, a));
 
     if (touching) {
         for (page.taps) |t| {
@@ -234,24 +247,27 @@ pub fn draw(g: *const Game, pad: bool) void {
 
             chip(v, t.press, .{ .x = x, .y = r.y + inside, .width = cw, .height = key_h }, k, a);
             x += cw + @round(after * k);
-            theme.writeInk(theme.body, t.action, x, mid, text * k, theme.fade(kit.cream, a));
+            word(theme.body, t.action, x, mid, text * k, theme.fade(kit.cream, a));
             x += @round((theme.inkWidth(theme.body, t.action, text) + between) * k);
         }
     } else {
         for (if (pad) page.pad else page.keys) |row| {
             const kw = @round(keyWidth(v, row.key) * k);
 
-            kit.rounded(.{ .x = x, .y = r.y + inside, .width = kw, .height = key_h }, keyRadius(v), kit.raised, a);
-            theme.centerInk(theme.heavy, row.key, x + kw / 2, mid, key_px * k, theme.fade(kit.cream, a));
+            frame.cut(.{ .x = x, .y = r.y + inside, .width = kw, .height = key_h }, notch(key_h), theme.fade(kit.line, a));
+            theme.centerInk(theme.bold, row.key, x + kw / 2, mid, key_px * k, theme.fade(kit.cream, a));
             x += kw + @round(after * k);
-            theme.writeInk(theme.body, row.action, x, mid, text * k, theme.fade(kit.cream, a));
+            word(theme.body, row.action, x, mid, text * k, theme.fade(kit.cream, a));
             x += @round((theme.inkWidth(theme.body, row.action, text) + between) * k);
         }
     }
 
     const dw = @round(keyWidth(v, done) * k);
+    const button: rl.Rectangle = .{ .x = x, .y = r.y + inside, .width = r.x + r.width - @round(edge * k) - x, .height = key_h };
+    const at = button.x + @round(inside * 1.5 * k);
 
-    kit.rounded(.{ .x = x, .y = r.y + inside, .width = dw, .height = key_h }, keyRadius(v), kit.red, a);
-    theme.centerInk(theme.heavy, done, x + dw / 2, mid, key_px * k, theme.fade(kit.cream, a));
-    theme.writeInk(theme.body, label, x + dw + @round(after * k), mid, text * k, theme.fade(kit.muted, a));
+    slant.fill(frame.chamfer(frame.leaning(button, key_h * 0.28), @splat(notch(key_h))), .solid(theme.fade(kit.red, a)));
+    frame.cut(.{ .x = at, .y = button.y + @round(4 * k), .width = dw, .height = key_h - @round(8 * k) }, notch(key_h), theme.fade(theme.mix(kit.red, kit.navy, 0.5), a));
+    theme.centerInk(theme.bold, done, at + dw / 2, mid, key_px * k, theme.fade(kit.cream, a));
+    frame.slanted(theme.bold, label, at + dw + @round(after * k), mid, theme.capHeight(theme.bold, text * k), label_w * k + 1, theme.fade(kit.cream, a));
 }

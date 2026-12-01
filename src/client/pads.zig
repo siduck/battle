@@ -174,7 +174,7 @@ fn scan() void {
     if (attached != before) rl.TraceLog(rl.LOG_INFO, "pads: connected %d name %s", @as(c_int, @intFromBool(attached orelse false)), @as([*:0]const u8, @ptrCast(&attached_name)));
 }
 
-const Env = *const *const [240]?*const anyopaque;
+pub const Env = *const *const [240]?*const anyopaque;
 
 const Activity = extern struct {
     callbacks: ?*anyopaque,
@@ -193,11 +193,11 @@ const App = extern struct {
 extern fn GetAndroidApp() ?*anyopaque;
 extern fn __system_property_get(name: [*:0]const u8, value: [*]u8) c_int;
 
-fn jni(env: Env, index: usize, comptime T: type) T {
+pub fn jni(env: Env, index: usize, comptime T: type) T {
     return @ptrCast(@alignCast(env.*[index].?));
 }
 
-fn failed(env: Env) bool {
+pub fn failed(env: Env) bool {
     if (jni(env, 228, *const fn (Env) callconv(.c) u8)(env) == 0) return false;
 
     jni(env, 17, *const fn (Env) callconv(.c) void)(env);
@@ -242,6 +242,13 @@ pub fn threadEnv() ?Env {
     return raw;
 }
 
+pub fn activityObject() ?*anyopaque {
+    const app: *App = @ptrCast(@alignCast(GetAndroidApp() orelse return null));
+    const activity = app.activity orelse return null;
+
+    return activity.clazz;
+}
+
 fn devices() ?bool {
     if (!assets.mobile) return null;
 
@@ -254,7 +261,7 @@ fn devices() ?bool {
     return gamepad(env);
 }
 
-const Arg = extern union { i: i32, j: i64, l: ?*anyopaque };
+pub const Arg = extern union { i: i32, j: i64, l: ?*anyopaque };
 
 const Find = *const fn (Env, [*:0]const u8) callconv(.c) ?*anyopaque;
 const GetId = *const fn (Env, ?*anyopaque, [*:0]const u8, [*:0]const u8) callconv(.c) ?*anyopaque;
@@ -308,7 +315,7 @@ fn method(env: Env, object: ?*anyopaque, method_name: [*:0]const u8, signature: 
     return id;
 }
 
-fn ask(env: Env, object: ?*anyopaque, method_name: [*:0]const u8, signature: [*:0]const u8, args: ?[*]const Arg) ?*anyopaque {
+pub fn ask(env: Env, object: ?*anyopaque, method_name: [*:0]const u8, signature: [*:0]const u8, args: ?[*]const Arg) ?*anyopaque {
     const id = method(env, object, method_name, signature) orelse return null;
     const out = jni(env, 36, CallObject)(env, object, id, args);
 
@@ -326,7 +333,7 @@ fn yes(env: Env, object: ?*anyopaque, method_name: [*:0]const u8) bool {
     return out != 0;
 }
 
-fn tell(env: Env, object: ?*anyopaque, method_name: [*:0]const u8, signature: [*:0]const u8, args: ?[*]const Arg) void {
+pub fn tell(env: Env, object: ?*anyopaque, method_name: [*:0]const u8, signature: [*:0]const u8, args: ?[*]const Arg) void {
     const id = method(env, object, method_name, signature) orelse return;
 
     jni(env, 63, CallVoid)(env, object, id, args);

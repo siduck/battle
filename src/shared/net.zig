@@ -623,6 +623,8 @@ pub const default_minutes: u8 = round_lengths[0];
 pub const results_s: f32 = 15;
 pub const bot_respawn_s: f32 = 4;
 pub const bot_fill: u8 = 6;
+pub const offline_bots: u8 = max_slots - 1;
+pub const max_room_bots: u8 = max_slots - 1;
 pub const foe_pick_s: f32 = 0.6;
 
 pub fn foeScore(dist: f32, current: bool, revenge: bool, jitter: f32) f32 {

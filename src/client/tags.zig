@@ -2,6 +2,7 @@ const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
 const theme = @import("theme.zig");
+const kit = @import("kit.zig");
 const assets = @import("assets.zig");
 const mips = @import("mips.zig");
 const net = @import("net.zig");
@@ -276,7 +277,7 @@ fn paint(b: game_mod.Bot, slot: usize, at: rl.Vector2, t: Tag, blocked: ?touch.L
     }
 
     const a = t.alpha;
-    const shade = theme.fade(theme.night, a * 0.75);
+    const shade = theme.fade(kit.navy, a * 0.75);
     const frame: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = side, .height = side };
     const inner = theme.grow(frame, -line);
     const sheet = portraits();
@@ -299,12 +300,12 @@ fn paint(b: game_mod.Bot, slot: usize, at: rl.Vector2, t: Tag, blocked: ?touch.L
     const middle = r.y + cap / 2;
 
     theme.write(theme.heavy, name, left + line, middle + line, size, shade);
-    theme.write(theme.heavy, name, left, middle, size, theme.fade(theme.cream, a));
+    theme.write(theme.heavy, name, left, middle, size, theme.fade(kit.cream, a));
 
     const track: rl.Rectangle = .{ .x = left + line, .y = r.y + side - bar_h - line, .width = column - line * 2, .height = bar_h };
     const frac = std.math.clamp(b.hp / @max(1, b.max_hp), 0, 1);
 
-    theme.round(theme.grow(track, line), bar_h / 2 + line, theme.fade(theme.night, a * 0.9));
+    theme.round(theme.grow(track, line), bar_h / 2 + line, theme.fade(kit.navy, a * 0.9));
     theme.round(track, bar_h / 2, theme.fade(empty, a * 0.85));
 
     if (frac > 0) theme.round(.{ .x = track.x, .y = track.y, .width = @max(bar_h, @round(track.width * frac)), .height = track.height }, bar_h / 2, theme.fade(hostile, a));

@@ -25,6 +25,7 @@ pub var field: rush.Field = .{};
 var cursor: u32 = 0;
 var boost_was = false;
 var trick_latch = false;
+var shock_latch = false;
 var strike_swallowed = false;
 const rival_reach: f32 = 6.5;
 var queued: u8 = 0;
@@ -56,6 +57,7 @@ pub fn start(g: *Game) void {
     queued = 0;
     sent = false;
     trick_latch = false;
+    shock_latch = false;
     pull_view = 1;
     lift_view = 0;
     fov_view = 0;
@@ -104,6 +106,8 @@ pub fn collect(c: Controls) void {
     boost_was = c.boost;
 
     if (c.trick) trick_latch = true;
+
+    if (c.shock) shock_latch = true;
 }
 
 pub fn playerInput(g: *Game, input: *vehicle.Input) void {
@@ -111,8 +115,10 @@ pub fn playerInput(g: *Game, input: *vehicle.Input) void {
         queued = 0;
         sent = false;
         trick_latch = false;
+        shock_latch = false;
         input.boost = false;
         input.trick = false;
+        input.shock = false;
 
         return;
     }
@@ -123,7 +129,9 @@ pub fn playerInput(g: *Game, input: *vehicle.Input) void {
 
     input.boost = sent;
     input.trick = trick_latch;
+    input.shock = shock_latch;
     trick_latch = false;
+    shock_latch = false;
 
     script(g, input);
 }

@@ -29,12 +29,14 @@ pub var turning = false;
 pub var drag_yaw: f32 = 0;
 pub var scenic = false;
 pub var spot: ?homeview.Stand = null;
+pub var behind: ?*const fn () void = null;
 pub var x_frac: f32 = 0.56;
 pub var top_px: f32 = 0;
 pub var bottom_px: f32 = 0;
 pub var arsenal: game_mod.Arsenal = .{};
 
 var floor: ?rl.Mesh = null;
+var lamps: ?rl.Mesh = null;
 var loaded = false;
 var time: f32 = 0;
 var turn: f32 = 0;
@@ -45,7 +47,8 @@ pub var area: rl.Rectangle = .{ .x = 0, .y = 0, .width = 0, .height = 0 };
 
 const tall: f32 = 2.1;
 const dist: f32 = 60.5;
-const lift: f32 = 4;
+const lift: f32 = 11;
+const lamp_turns = [_]f32{ -0.66, 0.66 };
 const fog_density: f32 = 0.077;
 const stand: f32 = 0.06;
 const model_height: f32 = 1.86;
@@ -201,10 +204,22 @@ pub fn load(r: *gfx.Renderer) void {
     var b: mesh.Builder = .{};
 
     b.style = .{ .color = .{ kit_ui.slab.r, kit_ui.slab.g, kit_ui.slab.b } };
-    b.cylinder(.{ .y = -0.1 }, .{ .y = stand - 0.02 }, 0.72, 48, true);
+    b.cylinder(.{ .y = -0.1 }, .{ .y = stand - 0.02 }, 0.64, 48, true);
     b.style = .{ .color = .{ kit_ui.line.r, kit_ui.line.g, kit_ui.line.b } };
-    b.cylinder(.{ .y = -0.1 }, .{ .y = stand }, 0.62, 48, true);
+    b.cylinder(.{ .y = -0.1 }, .{ .y = stand }, 0.55, 48, true);
     floor = b.finish();
+
+    var glow: mesh.Builder = .{};
+
+    glow.style = .{ .color = .{ kit_ui.red.r, kit_ui.red.g, kit_ui.red.b }, .glow = 230 };
+
+    for (lamp_turns) |turned| {
+        const side = Basis.yawed(turned);
+
+        glow.box(side.z.scale(0.642).add(.{ .y = -0.025 }), side, .{ .x = 0.115, .y = 0.012, .z = 0.006 });
+    }
+
+    lamps = glow.finish();
 }
 
 fn spin(p: Vec3, angle: f32) rl.Vector3 {
@@ -223,6 +238,7 @@ const View = struct {
     feet: f32,
     facing: f32,
     focus: f32,
+    azimuth: f32 = 0,
 };
 
 fn studio(r: *const gfx.Renderer, w: f32, h: f32) View {
@@ -242,8 +258,9 @@ fn studio(r: *const gfx.Renderer, w: f32, h: f32) View {
             .projection = rl.CAMERA_PERSPECTIVE,
         },
         .feet = stand,
-        .facing = azimuth + std.math.atan2(shift, dist) + 0.8,
+        .facing = azimuth + std.math.atan2(shift, dist) + 0.45,
         .focus = x_frac,
+        .azimuth = azimuth,
     };
 }
 
@@ -415,18 +432,24 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
         r.fog_color = tone(studio_color);
     }
 
+    if (!outside) {
+        rl.ClearBackground(studio_color);
+
+        if (behind) |paint| paint();
+
+        rlgl.rlDrawRenderBatchActive();
+    }
+
     r.haze = 0;
-    r.keep_color = outside;
+    r.keep_color = true;
     r.begin(view.camera, clock);
-
-    if (!outside) rl.ClearBackground(studio_color);
-
     r.ambientBoost(1);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
 
     if (!outside) if (floor) |f| r.draw(f, mesh.transform(.{}, Basis.world, 1), false);
+    if (!outside) if (lamps) |f| r.draw(f, mesh.transform(.{}, Basis.yawed(view.azimuth), 1), false);
 
-    operator(r, rig, kit, arts, view.feet, yaw, aim, if (outside) held else null);
+    operator(r, rig, kit, arts, view.feet, yaw, aim, held);
 
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.end();

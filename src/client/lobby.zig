@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const rl = @import("raylib");
 const shared = @import("shared");
 const net = @import("net.zig");
+const netblock = @import("netblock.zig");
 const mapselect = @import("mapselect.zig");
 const garage = @import("garage.zig");
 const game_mod = @import("game.zig");
@@ -25,6 +26,9 @@ const race = @import("race.zig");
 const rumble = @import("rumble.zig");
 const kit = @import("kit.zig");
 const records = @import("records.zig");
+const frame = @import("frame.zig");
+const slant = @import("slant.zig");
+const sart = @import("settingsart.zig");
 const hud = @import("hud.zig");
 
 const Map = shared.terrain.Map;
@@ -346,30 +350,64 @@ fn reasonText(r: shared.net.Reason) [:0]const u8 {
     };
 }
 
-fn centred(top: f32, bottom: f32, height: f32) f32 {
-    return top + theme.view().down(@max(0, (bottom - top - height) / 2));
-}
-
 fn bars(count: usize, cx: f32, cy: f32, s: f32, a: f32) void {
-    const bw = @round(s * 0.18);
-    const between = @round(s * 0.12);
+    const bw = @round(s * 0.17);
+    const between = @round(s * 0.13);
     const left = @round(cx - (bw * 3 + between * 2) / 2);
-    const foot = @round(cy + s * 0.4);
+    const foot = @round(cy + s * 0.42);
 
     for (0..3) |i| {
         const fi: f32 = @floatFromInt(i);
-        const bh = @round(s * (0.36 + fi * 0.22));
+        const bh = @round(s * (0.4 + fi * 0.22));
 
-        kit.rounded(.{ .x = left + fi * (bw + between), .y = foot - bh, .width = bw, .height = bh }, @round(bw * 0.3), if (i < count) kit.cream else kit.faint, if (i < count) a else 0.45 * a);
+        frame.cut(.{ .x = left + fi * (bw + between), .y = foot - bh, .width = bw, .height = bh }, bw * 0.28, theme.fade(if (i < count) kit.cream else theme.mix(kit.navy, kit.muted, 0.45), a));
     }
 }
 
 fn art(which: Art, cx: f32, cy: f32, s: f32, a: f32) void {
     switch (which) {
-        .icon => |i| theme.icon(i, cx, cy, s, theme.fade(kit.cream, a)),
+        .icon => |i| theme.iconWeighted(i, cx, cy, @round(s), s * 0.07, theme.fade(kit.cream, a)),
         .bars => |count| bars(count, cx, cy, s, a),
-        .digits => |text| kit.writeCenter(.title, text, cx, cy, s * 3, kit.cream, a),
+        .digits => |text| {
+            const size = s * 0.68 / theme.capRatio(theme.body);
+
+            slant.italic(theme.body, text, cx - theme.measure(theme.body, text, size) / 2, cy, size, 0.2, theme.fade(kit.cream, a));
+        },
     }
+}
+
+fn pageScale(v: View) f32 {
+    return @min(v.w / 1600, v.h / 820);
+}
+
+fn pageHead(v: View, title: [:0]const u8, sub: [:0]const u8) bool {
+    const c = frame.chrome();
+    const e = theme.reveal(0);
+
+    kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, kit.dusk, 1);
+    frame.page(c, 1);
+
+    const click = frame.back(c, e);
+
+    frame.heading(c, c.titleX(), title, sub, c.card.x + c.card.width - c.titleX() - 40 * c.s, e);
+
+    return click;
+}
+
+fn pageHints(v: View) void {
+    if (!v.keyed()) return;
+
+    const items: []const theme.Hint = if (theme.pad_live) &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } } else &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } };
+
+    frame.footer(frame.chrome(), items, theme.reveal(4).a);
+}
+
+fn leanCard(r: rl.Rectangle, s: f32, lean: f32, chosen: bool, a: f32) void {
+    const path = frame.chamfer(frame.leaning(r, lean), @splat(12 * s));
+    const inner = if (chosen) theme.mix(kit.navy, kit.red, 0.14) else theme.mix(kit.navy, kit.cream, 0.045);
+
+    slant.fill(path, .solid(theme.fade(inner, a)));
+    frame.outline(path, (if (chosen) @as(f32, 3.5) else 1.5) * s, theme.fade(if (chosen) kit.red else kit.line, a));
 }
 
 const Row = struct {
@@ -377,22 +415,26 @@ const Row = struct {
     y: f32,
     width: f32,
     height: f32,
+    s: f32,
 };
 
 fn cardRow(v: View, count: usize, reserve: f32) Row {
-    const gap = kit.gap(v);
+    const s = pageScale(v) * @as(f32, if (v.touch) 1.18 else 1);
+    const page = frame.chrome().card;
+    const k = pageScale(v);
     const n: f32 = @floatFromInt(count);
-    const cw = v.down(@min(v.sp(if (count == 2) 400 else 360), (v.width() - gap * (n - 1)) / n));
-    const width = cw * n + gap * (n - 1);
-    const top = kit.bodyTop(v);
-    const space = kit.bodyBottom(v) - top;
-    const height = v.down(@min(v.sp(320), space - reserve));
+    const gap = 34 * s;
+    const width = @round(@as(f32, if (count == 2) 430 else 360) * s * n + gap * (n - 1));
+    const top = page.y + 150 * k;
+    const space = page.y + page.height - @as(f32, if (v.keyed()) 82 else 44) * k - top;
+    const height = @round(@min(420 * s, space - reserve));
 
-    return .{ .x = @round(v.cx() - width / 2), .y = centred(top, top + space, height + reserve), .width = width, .height = height };
+    return .{ .x = @round(page.x + (page.width - width) / 2), .y = @round(top + @max(0, space - height - reserve) / 2), .width = width, .height = height, .s = s };
 }
 
-fn cards(v: View, options: []const Option, sel: *usize, row: Row) bool {
-    const gap = kit.gap(v);
+fn cards(options: []const Option, sel: *usize, row: Row) bool {
+    const s = row.s;
+    const gap = 34 * s;
     const n: f32 = @floatFromInt(options.len);
     const cw = (row.width - gap * (n - 1)) / n;
     var chosen = false;
@@ -402,10 +444,10 @@ fn cards(v: View, options: []const Option, sel: *usize, row: Row) bool {
         const r = e.move(.{ .x = row.x + (cw + gap) * @as(f32, @floatFromInt(i)), .y = row.y, .width = cw, .height = row.height });
         const key = theme.tag("card", i + options.len * 8);
         const cx = r.x + r.width / 2;
-        const room = r.width - kit.pad(v) * 2;
-        const text_h = kit.pairHeight(v, .section, .body);
-        const art_s = @round(@min(r.height * 0.3, v.sp(64)));
-        const top = @round(r.y + (r.height - art_s - kit.pad(v) - text_h) / 2);
+        const lean = 34 * s;
+        const room = r.width - lean - 36 * s;
+        const art_s = @round(@min(r.height * 0.28, 108 * s));
+        const top = @round(r.y + (r.height - art_s - 112 * s) / 2);
 
         if (theme.pointer.moved and theme.pointer.over(r)) sel.* = i;
 
@@ -414,16 +456,13 @@ fn cards(v: View, options: []const Option, sel: *usize, row: Row) bool {
             chosen = true;
         }
 
-        kit.row(r, if (i == sel.*) .selected else .normal, e.a);
+        leanCard(r, s, lean, i == sel.*, e.a);
         art(o.art, cx, top + art_s / 2, art_s, e.a);
-        kit.headingCenter(cx, top + art_s + kit.pad(v) + text_h / 2, room, .section, o.name, .body, o.note, e.a);
+        frame.centred(theme.body, o.name, cx, top + art_s + 54 * s, 30 * s, room, theme.fade(kit.cream, e.a));
+        frame.centred(theme.body, o.note, cx, top + art_s + 102 * s, 19 * s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), e.a));
     }
 
     return chosen;
-}
-
-fn plain(key: u32, r: rl.Rectangle, primary: bool, focused: bool, e: theme.Reveal, title: [:0]const u8, text: kit.Type) bool {
-    return kit.button(key, e.move(r), title, .{ .state = if (focused) .selected else .normal, .primary = primary, .text = text }, e.a);
 }
 
 const SetupResult = enum { none, back, start };
@@ -479,6 +518,221 @@ fn switchRide(ride: *usize, class: Class) void {
 const car_cols = 5;
 const grid_rows = (@as(usize, @max(rosterCount(.car), rosterCount(.bike))) + car_cols - 1) / car_cols;
 
+const Setup = struct {
+    s: f32,
+    card: rl.Rectangle,
+    tabs: rl.Rectangle,
+    thumb: rl.Rectangle,
+    grid: rl.Rectangle,
+    stage: rl.Rectangle,
+    laps: rl.Rectangle,
+    bots: rl.Rectangle,
+    start: rl.Rectangle,
+
+    fn box(l: Setup, x: f32, y: f32, w: f32, h: f32) rl.Rectangle {
+        return .{ .x = @round(l.card.x + x * l.s), .y = @round(l.card.y + y * l.s), .width = @round(w * l.s), .height = @round(h * l.s) };
+    }
+};
+
+fn setupLayout(v: View) Setup {
+    const c = frame.chrome();
+    const page = c.card;
+    const keyed = v.keyed();
+    const s = @min(page.width / 736, page.height / @as(f32, if (keyed) 498 else 468));
+    const w = page.width / s;
+    const h = page.height / s;
+    var l: Setup = undefined;
+
+    l.s = s;
+    l.card = page;
+
+    const action_h: f32 = if (keyed) 42 else 48;
+    const action_y = if (keyed) h - 91 else h - 52 * c.s / s - action_h;
+    const head_y = (c.headerMiddle() + 8 * c.s - page.y) / s;
+    const inner = w - 36 - 14;
+    const stage_w = @round(inner * 0.361);
+    const grid_w = inner - stage_w;
+    const stage_x = w - 16 - stage_w;
+    const option_w = (grid_w - 16) / 2;
+    const grid_h = action_y - (if (keyed) @as(f32, 25) else 18) - 87;
+
+    l.thumb = l.box(w - 100, head_y - 21.5, 78, 43);
+    l.tabs = l.box(w - 340, head_y - 20, 225, 40);
+    l.grid = l.box(20, 87, grid_w, grid_h);
+    l.stage = l.box(stage_x, 87, stage_w, grid_h);
+    l.laps = l.box(20, action_y, option_w, action_h);
+    l.bots = l.box(36 + option_w, action_y, option_w, action_h);
+    l.start = l.box(stage_x, action_y, stage_w, action_h);
+
+    return l;
+}
+
+fn racePlate(r: rl.Rectangle, s: f32, inner: rl.Color, a: f32) void {
+    frame.framed(r, 5 * s, s, theme.fade(theme.mix(kit.navy, kit.line, 0.75), a), theme.fade(inner, a));
+}
+
+fn racePicked(r: rl.Rectangle, s: f32, thick: f32, a: f32) void {
+    frame.framed(r, 5 * s, thick * s, theme.fade(kit.yellow, a), theme.fade(theme.mix(kit.slab, kit.yellow, 0.07), a));
+}
+
+fn raceFace(r: rl.Rectangle, s: f32, focused: bool, a: f32) void {
+    if (focused) return racePicked(r, s, 2, a);
+
+    racePlate(r, s, if (kit.hovering(r)) kit.raised else kit.slab, a);
+}
+
+fn raceBike(cx: f32, cy: f32, w: f32, color: rl.Color) void {
+    const k = w / 24;
+    const x = cx - 12 * k;
+    const y = cy - 12 * k;
+    const thick = 2.1 * k;
+    const lines = [_][4]f32{
+        .{ 19.2, 15.5, 15.2, 7 },
+        .{ 13.6, 7, 17, 7 },
+        .{ 4.8, 15.5, 10, 13 },
+    };
+
+    for ([_]f32{ 4.8, 19.2 }) |wheel| rl.DrawRing(.{ .x = x + wheel * k, .y = y + 15.5 * k }, 2.6 * k, 4.6 * k, 0, 360, 24, color);
+
+    frame.shape(&.{ frame.at(x + 3.5 * k, y + 8.6 * k), frame.at(x + 8 * k, y + 10 * k), frame.at(x + 11 * k, y + 8.6 * k), frame.at(x + 15.4 * k, y + 8.8 * k), frame.at(x + 16.4 * k, y + 11.6 * k), frame.at(x + 13.6 * k, y + 15.8 * k), frame.at(x + 9.4 * k, y + 15.8 * k), frame.at(x + 7.6 * k, y + 12 * k) }, color);
+
+    for (lines) |p| rl.DrawLineEx(.{ .x = x + p[0] * k, .y = y + p[1] * k }, .{ .x = x + p[2] * k, .y = y + p[3] * k }, thick, color);
+}
+
+fn raceTabs(l: Setup, active: usize, focused: bool, a: f32) ?usize {
+    const s = l.s;
+    const names = [_][:0]const u8{ "Cars", "Bikes" };
+    var chosen: ?usize = null;
+
+    racePlate(l.tabs, s, kit.slab, a);
+
+    for (names, 0..) |name, i| {
+        const r = kit.tabRect(l.tabs, i, names.len, .across);
+        const on = i == active;
+        const color = theme.fade(if (on or kit.hovering(r)) kit.cream else kit.muted, a);
+
+        if (theme.press(theme.tag("raceclass", i), kit.hit(r))) chosen = i;
+
+        if (on) {
+            racePicked(r, s, if (focused) 2.6 else 1.4, a);
+            kit.fill(.{ .x = r.x + 6 * s, .y = r.y + r.height - 3 * s, .width = r.width - 12 * s, .height = 3 * s }, kit.yellow, a);
+        }
+
+        const icon_w = 22 * s;
+        const between = 8 * s;
+        const word = frame.width(theme.bold, name, 11.5 * s);
+        const x = r.x + (r.width - icon_w - between - word) / 2;
+        const cy = r.y + r.height / 2;
+
+        if (i == 0) theme.icon(.car, x + icon_w / 2, cy, @round(icon_w), color) else raceBike(x + icon_w / 2, cy - s, icon_w, color);
+
+        frame.text(theme.bold, name, x + icon_w + between, cy, 11.5 * s, word + s, color);
+    }
+
+    return chosen;
+}
+
+fn raceStepper(key: u32, r: rl.Rectangle, s: f32, label: [:0]const u8, value: [:0]const u8, focused: bool, a: f32) i32 {
+    const cut = @round(r.width * 0.3);
+    const less: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = cut, .height = r.height };
+    const more: rl.Rectangle = .{ .x = r.x + cut, .y = r.y, .width = r.width - cut, .height = r.height };
+    const reach = kit.hit(r);
+    const down = theme.press(key, .{ .x = less.x, .y = reach.y, .width = less.width, .height = reach.height });
+    const up = theme.press(key +% 8, .{ .x = more.x, .y = reach.y, .width = more.width, .height = reach.height });
+    const cy = r.y + r.height / 2;
+    const cream = theme.fade(kit.cream, a);
+
+    raceFace(r, s, focused, a);
+    theme.iconWeighted(.back, r.x + 22 * s, cy, @round(22 * s), 2.4 * s, theme.fade(if (kit.hovering(less)) kit.yellow else kit.cream, a));
+    theme.iconWeighted(.chevron, r.x + r.width - 22 * s, cy, @round(22 * s), 2.4 * s, theme.fade(if (kit.hovering(.{ .x = r.x + r.width - cut, .y = r.y, .width = cut, .height = r.height })) kit.yellow else kit.cream, a));
+
+    const cap = 12 * s;
+    const between = 13 * s;
+    const first = frame.width(theme.bold, label, cap);
+    const second = frame.width(theme.bold, value, cap);
+    const x = r.x + (r.width - first - between - second) / 2;
+
+    frame.text(theme.bold, label, x, cy, cap, first + s, cream);
+    frame.text(theme.bold, value, x + first + between, cy, cap, second + s, cream);
+
+    return if (up) 1 else if (down) -1 else 0;
+}
+
+fn raceStart(l: Setup, focused: bool, e: theme.Reveal) bool {
+    const r = e.move(l.start);
+    const click = theme.press(theme.tag("racestart", 0), kit.hit(r));
+    const s = 0.66 * l.s;
+
+    frame.button(r, s, "Start race", .{ .icon = .play, .edge = if (focused) kit.yellow else kit.red, .face = kit.red, .cap = 21, .hover = kit.hovering(r) }, e.a);
+
+    if (focused) frame.outline(frame.chamfer(frame.box(r), @splat(8 * s)), 2.6 * l.s, theme.fade(kit.yellow, e.a));
+
+    return click;
+}
+
+fn raceName(name: [:0]const u8, cx: f32, cy: f32, room: f32, s: f32, color: rl.Color) void {
+    const cap = 10.5 * s;
+    const gap = std.mem.lastIndexOfScalar(u8, name, ' ');
+
+    if (gap == null or frame.width(theme.body, name, cap) <= room) return frame.centred(theme.body, name, cx, cy, cap, room, color);
+
+    var buf: [32]u8 = undefined;
+    var tail: [32]u8 = undefined;
+    const first = std.fmt.bufPrintSentinel(&buf, "{s}", .{name[0..gap.?]}, 0) catch name;
+    const second = std.fmt.bufPrintSentinel(&tail, "{s}", .{name[gap.? + 1 ..]}, 0) catch "";
+
+    frame.centred(theme.body, first, cx, cy - 8 * s, cap, room, color);
+    frame.centred(theme.body, second, cx, cy + 8 * s, cap, room, color);
+}
+
+fn raceCard(r: rl.Rectangle, s: f32, kind: usize, chosen: bool, focused: bool, a: f32) void {
+    if (chosen) racePicked(r, s, if (focused) 2.4 else 1.3, a) else racePlate(r, s, if (kit.hovering(r)) kit.raised else kit.slab, a);
+
+    const shot_h = @round(r.height * 0.56);
+
+    garage.picture(kind, .{ .x = r.x + 2 * s, .y = @round(r.y + r.height * 0.11), .width = r.width - 4 * s, .height = shot_h }, a);
+    raceName(shared.vehicle.specs[kind].name, r.x + r.width / 2, r.y + r.height * 0.78, r.width - 8 * s, s, theme.fade(kit.cream, a));
+}
+
+fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32) void {
+    const s = l.s;
+    const r = l.stage;
+    const e = theme.reveal(1);
+    const a = e.a;
+    const right = r.x + r.width;
+    const bottom = r.y + r.height;
+    const sheen = theme.fade(kit.cream, 0.03 * a);
+
+    frame.framed(r, 9 * s, s, theme.fade(theme.mix(kit.navy, kit.line, 0.75), a), theme.fade(theme.mix(kit.navy, kit.cream, 0.05), a));
+    frame.shape(&.{ frame.at(r.x + s, r.y + 10 * s), frame.at(r.x + 10 * s, r.y + s), frame.at(r.x + 62 * s, r.y + s), frame.at(r.x + s, r.y + 62 * s) }, sheen);
+    frame.shape(&.{ frame.at(right - s, bottom - 62 * s), frame.at(right - s, bottom - 10 * s), frame.at(right - 10 * s, bottom - s), frame.at(right - 62 * s, bottom - s) }, sheen);
+    garage.preview(ride, .{ .x = r.x + 2 * s, .y = r.y + 26 * s, .width = r.width - 4 * s, .height = r.height - 64 * s }, rl.GetFrameTime(), turn, theme.reveal(1.5).a);
+
+    const hot = theme.fade(kit.red, a);
+
+    frame.slash(right - 35 * s, r.y + 8 * s, 13 * s, 18 * s, -21 * s, hot);
+    frame.slash(right - 15 * s, r.y + 8 * s, 13 * s, 18 * s, -20 * s, hot);
+    frame.text(theme.body, shared.vehicle.specs[ride].name, r.x + 20 * s, bottom - 24 * s, 16 * s, r.width - 40 * s, theme.fade(kit.cream, a));
+
+    if (!records.kept(race_map)) return;
+
+    var lap_time: [32]u8 = undefined;
+    var run_time: [32]u8 = undefined;
+    var run_label: [32]u8 = undefined;
+    const rows = [_][2][:0]const u8{
+        .{ "Best lap", hud.raceTime(&lap_time, records.lap(@intCast(ride))) },
+        .{ std.fmt.bufPrintSentinel(&run_label, "Best {d} lap race", .{laps}, 0) catch "", hud.raceTime(&run_time, records.time(@intCast(ride), laps)) },
+    };
+    const label_w = @max(frame.width(theme.body, rows[0][0], 8.5 * s), frame.width(theme.body, rows[1][0], 8.5 * s));
+
+    for (rows, 0..) |row, i| {
+        const cy = r.y + (17 + 15 * @as(f32, @floatFromInt(i))) * s;
+
+        frame.text(theme.body, row[0], r.x + 14 * s, cy, 8.5 * s, label_w + s, theme.fade(kit.muted, a));
+        frame.text(theme.bold, row[1], r.x + 22 * s + label_w, cy, 8.5 * s, r.width - label_w - 90 * s, theme.fade(kit.cream, a));
+    }
+}
+
 fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, difficulty: *usize) SetupResult {
     const lap_values = [_]u8{ 1, 3, 5 };
     const difficulty_names = [_][:0]const u8{ "Easy", "Normal", "Hard" };
@@ -531,70 +785,47 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     }
 
     const route: [:0]const u8 = if (race_map == .racing) "Highway development route" else if (shared.maps.get(race_map)) |d| d.name else "";
-    const back = kit.header("Race setup", route);
+    const l = setupLayout(v);
+    const s = l.s;
+    const head = theme.reveal(0);
+    const screen = theme.screenView();
 
-    if (back or in.back) return .back;
+    const c = frame.chrome();
 
-    routePreview(v, race_map);
+    kit.fill(.{ .x = 0, .y = 0, .width = screen.w, .height = screen.h }, kit.dusk, 1);
+    frame.page(c, 1);
 
-    const class_names = [_][:0]const u8{ "Cars", "Bikes" };
+    if (frame.back(c, head) or in.back) return .back;
+
+    frame.heading(c, c.titleX(), "RACE SETUP", route, l.tabs.x - c.titleX() - 12 * s, head);
+    routePreview(l, race_map);
+
     const classes = [_]Class{ .car, .bike };
-    const head_h = theme.headerHeight(v);
-    const tab_w = v.sp(176);
-    const strip: rl.Rectangle = .{ .x = v.right - head_h * 2 - kit.gap(v) - tab_w * 2, .y = v.top, .width = tab_w * 2, .height = head_h };
     const active: usize = if (shared.vehicle.specs[ride.*].class == .car) 0 else 1;
 
-    if (focus.* == 4) kit.halo(strip, kit.navy, theme.reveal(0.5).a);
-
-    kit.panel(strip, theme.reveal(0.5).a);
-
-    if (kit.tabs(theme.tag("raceclass", 0), strip, &class_names, active, .across, theme.reveal(0.5).a)) |i| {
+    if (raceTabs(l, active, focus.* == 4, theme.reveal(0.5).a)) |i| {
         switchRide(ride, classes[i]);
         focus.* = 0;
     }
 
-    const gap = kit.gap(v);
-    const width = v.down(@min(v.sp(1536), v.width()));
-    const x = @round(v.cx() - width / 2);
-    const top = kit.bodyTop(v);
-    const action_h = kit.control(v, .lg);
-    const row_h = @floor((kit.bodyBottom(v) - top - action_h - gap * grid_rows) / grid_rows);
-    const area_h = row_h * grid_rows + gap * (grid_rows - 1);
-    const rough = @floor((width * 0.58 - gap * (car_cols - 1)) / car_cols);
-    const card_w = rough - @mod(rough * car_cols + gap * (car_cols - 2), 2);
-    const grid_w = card_w * car_cols + gap * (car_cols - 1);
     const class = shared.vehicle.specs[ride.*].class;
-    const count = rosterCount(class);
+    const col_gap = @round(8 * s);
+    const row_gap = @round(11 * s);
+    const card_w = (l.grid.width - col_gap * (car_cols - 1)) / car_cols;
+    const card_h = (l.grid.height - row_gap * (grid_rows - 1)) / grid_rows;
 
     garage.frame();
 
-    for (0..count) |i| {
+    for (0..rosterCount(class)) |i| {
         const row = i / car_cols;
-        const r: rl.Rectangle = .{
-            .x = x + (card_w + gap) * @as(f32, @floatFromInt(i % car_cols)),
-            .y = top + (row_h + gap) * @as(f32, @floatFromInt(row)),
-            .width = card_w,
-            .height = row_h,
-        };
+        const x = @round(l.grid.x + (card_w + col_gap) * @as(f32, @floatFromInt(i % car_cols)));
+        const y = @round(l.grid.y + (card_h + row_gap) * @as(f32, @floatFromInt(row)));
         const kind = rosterKind(class, i);
-        const spec = shared.vehicle.specs[kind];
-        const chosen = kind == ride.*;
         const e = theme.reveal(0.5 + @as(f32, @floatFromInt(row + i % car_cols)) * 0.3);
-        const f = e.move(r);
+        const f = e.move(.{ .x = x, .y = y, .width = @round(card_w), .height = @round(card_h) });
         const click = theme.press(theme.tag("racecar", kind), f);
 
-        if (chosen and focus.* == 0) kit.row(f, .selected, e.a) else kit.card(f, if (chosen) kit.raised else if (kit.hovering(f)) kit.line else kit.slab, e.a);
-
-        if (chosen and focus.* != 0) kit.under(f, kit.stroke(v) * 2, kit.red, e.a);
-
-        const name_size = theme.fitInk(theme.heavy, spec.name, kit.size(v, .label), card_w - gap * 2);
-        const name_cap = kit.cap(v, .label);
-        const shot_w = f.width - gap * 2;
-        const shot_h = @round(@min(shot_w * 0.75, f.height - name_cap - gap * 3));
-        const block_y = @round(f.y + (f.height - shot_h - gap - name_cap) / 2);
-
-        garage.picture(kind, .{ .x = f.x + gap, .y = block_y, .width = shot_w, .height = shot_h }, e.a);
-        theme.centerInk(theme.heavy, spec.name, f.x + f.width / 2, block_y + shot_h + gap + name_cap / 2, name_size, theme.fade(if (chosen) kit.cream else kit.muted, e.a));
+        raceCard(f, s, kind, kind == ride.*, focus.* == 0, e.a);
 
         if (click) {
             ride.* = kind;
@@ -602,11 +833,6 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
         }
     }
 
-    const picked = shared.vehicle.specs[ride.*];
-    const stage: rl.Rectangle = .{ .x = x + grid_w + gap, .y = top, .width = width - grid_w - gap, .height = area_h };
-    const small_cap = kit.cap(v, .label);
-    const info_h = kit.pad(v) * 2 + small_cap + kit.lead(v, .body);
-    const view_box: rl.Rectangle = .{ .x = stage.x + gap, .y = stage.y + gap, .width = stage.width - gap * 2, .height = stage.height - info_h - gap };
     var turn: f32 = 0;
 
     if (pad) |id| {
@@ -615,61 +841,32 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
         if (@abs(axis) > 0.2) turn = axis;
     }
 
-    kit.panel(stage, theme.reveal(1).a);
-    garage.preview(ride.*, view_box, rl.GetFrameTime(), turn, theme.reveal(1.5).a);
+    raceStage(l, ride.*, lap_values[laps.*], turn);
 
-    const info_y = view_box.y + view_box.height;
-    const left_x = stage.x + kit.pad(v);
-    const inner = stage.width - kit.pad(v) * 2;
-    const name_mid = @round(info_y + info_h / 2);
+    var lap_buf: [8]u8 = undefined;
+    const lap_text = std.fmt.bufPrintSentinel(&lap_buf, "{d}", .{lap_values[laps.*]}, 0) catch "";
+    const le = theme.reveal(2.5);
+    const lap_step = raceStepper(theme.tag("raceopt", 0), le.move(l.laps), s, "Laps", lap_text, focus.* == 1, le.a);
+    const de = theme.reveal(3);
+    const diff_step = raceStepper(theme.tag("raceopt", 1), de.move(l.bots), s, "Bots", difficulty_names[difficulty.*], focus.* == 2, de.a);
+    const go = raceStart(l, focus.* == 3, theme.reveal(3.5));
 
-    var taken: f32 = 0;
-
-    if (records.kept(race_map)) {
-        const count_laps = lap_values[laps.*];
-        var lap_time: [32]u8 = undefined;
-        var run_time: [32]u8 = undefined;
-        var run_label: [32]u8 = undefined;
-        const rows = [_][2][:0]const u8{
-            .{ "Best lap", hud.raceTime(&lap_time, records.lap(@intCast(ride.*))) },
-            .{ std.fmt.bufPrintSentinel(&run_label, "Best {d} lap race", .{count_laps}, 0) catch "", hud.raceTime(&run_time, records.time(@intCast(ride.*), count_laps)) },
-        };
-        const value_w = kit.width(.label, "00:00.000");
-
-        for (rows, 0..) |row, i| {
-            const mid = info_y + kit.pad(v) + small_cap / 2 + kit.lead(v, .body) * @as(f32, @floatFromInt(i));
-            const right = left_x + inner;
-
-            kit.writeRight(.label, row[1], right, mid, value_w * 1.2, kit.cream, 1);
-            kit.writeRight(.body, row[0], right - value_w - kit.group(v), mid, inner, kit.muted, 1);
-            taken = @max(taken, value_w + kit.group(v) + kit.section(v) + kit.width(.body, row[0]));
-        }
-    }
-
-    kit.write(.section, picked.name, left_x, name_mid, inner - taken, kit.cream, 1);
-
-    const action_y = top + area_h + gap;
-    const option_w = (grid_w - gap) / 2;
-    var lap_buf: [48]u8 = undefined;
-    var diff_buf: [64]u8 = undefined;
-    const lap_text = std.fmt.bufPrintSentinel(&lap_buf, "Laps  {d}", .{lap_values[laps.*]}, 0) catch "";
-    const diff_text = std.fmt.bufPrintSentinel(&diff_buf, "Bots  {s}", .{difficulty_names[difficulty.*]}, 0) catch "";
-    const lap_hit = plain(theme.tag("raceopt", 0), .{ .x = x, .y = action_y, .width = option_w, .height = action_h }, false, focus.* == 1, theme.reveal(2.5), lap_text, .label);
-    const diff_hit = plain(theme.tag("raceopt", 1), .{ .x = x + option_w + gap, .y = action_y, .width = option_w, .height = action_h }, false, focus.* == 2, theme.reveal(3), diff_text, .label);
-    const start_x = x + (option_w + gap) * 2;
-    const go = plain(theme.tag("racestart", 0), .{ .x = start_x, .y = action_y, .width = x + width - start_x, .height = action_h }, true, focus.* == 3, theme.reveal(3.5), "Start race", .section);
-
-    if (lap_hit) {
-        laps.* = (laps.* + 1) % lap_values.len;
+    if (lap_step != 0) {
+        laps.* = @intCast(@mod(@as(i32, @intCast(laps.*)) + lap_step, @as(i32, lap_values.len)));
         focus.* = 1;
     }
 
-    if (diff_hit) {
-        difficulty.* = (difficulty.* + 1) % difficulty_names.len;
+    if (diff_step != 0) {
+        difficulty.* = @intCast(@mod(@as(i32, @intCast(difficulty.*)) + diff_step, @as(i32, difficulty_names.len)));
         focus.* = 2;
     }
 
-    kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Q E", .label = "Cars or bikes" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "LB RB", .label = "Cars or bikes" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+    if (v.keyed()) {
+        const keys = [_]theme.Hint{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Q E", .label = "Cars or bikes" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } };
+        const buttons = [_]theme.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "LB RB", .label = "Cars or bikes" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } };
+
+        frame.footer(c, if (theme.pad_live) &buttons else &keys, theme.reveal(4).a);
+    }
 
     if (start or go) {
         race.config.player_car = @intCast(ride.*);
@@ -682,72 +879,134 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     return .none;
 }
 
-fn routePreview(v: View, map: Map) void {
-    const h = theme.headerHeight(v);
-    const r: rl.Rectangle = .{ .x = v.right - h * 2, .y = v.top, .width = h * 2, .height = h };
-
+fn routePreview(l: Setup, map: Map) void {
     if (mapselect.thumb(map) == null) return;
 
-    mapselect.picture(map, r, kit.radius(v), kit.navy, rl.WHITE, theme.reveal(1).a);
+    mapselect.picture(map, l.thumb, @round(6 * l.s), kit.navy, theme.reveal(1).a);
 }
 
 var who_buf: [64]u8 = undefined;
 
-fn nameRow(r: rl.Rectangle, a: f32) bool {
-    const v = theme.view();
+fn nameRow(r: rl.Rectangle, s: f32, a: f32) bool {
     const click = theme.press(theme.tag("who", 0), r);
-    const inset = kit.tight(v);
-    const playing_as = std.fmt.bufPrintSentinel(&who_buf, "Playing as {s}", .{net.nameText()}, 0) catch "";
-    const bw = v.up(kit.width(.label, "Change")) + kit.pad(v) * 2;
+    const inset = 12 * s;
+    const name = std.fmt.bufPrintSentinel(&who_buf, "{s}", .{net.nameText()}, 0) catch "";
+    const bw = frame.width(theme.bold, "Change", 17 * s) + 56 * s;
     const button: rl.Rectangle = .{ .x = r.x + r.width - inset - bw, .y = r.y + inset, .width = bw, .height = r.height - inset * 2 };
-    const x = r.x + kit.pad(v);
+    const x = r.x + 26 * s;
+    const after = x + frame.width(theme.body, "Playing as", 17 * s) + 10 * s;
     const mid = r.y + r.height / 2;
 
-    kit.panel(r, a);
-    kit.write(.label, playing_as, x, mid, button.x - x - kit.pad(v), kit.cream, a);
-    kit.card(button, if (kit.hovering(r)) kit.line else kit.raised, a);
-    kit.writeCenter(.label, "Change", button.x + bw / 2, mid, bw, kit.cream, a);
+    frame.framed(r, 10 * s, 1.5 * s, theme.fade(kit.line, a), theme.fade(theme.mix(kit.navy, kit.cream, 0.045), a));
+    frame.text(theme.body, "Playing as", x, mid, 17 * s, r.width, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), a));
+    frame.text(theme.body, name, after, mid, 20 * s, button.x - after - 16 * s, theme.fade(kit.cream, a));
+    frame.button(button, s, "Change", .{ .edge = theme.mix(kit.line, kit.cream, 0.35), .hover = kit.hovering(r) }, a);
 
     return click;
 }
 
-fn drawField(f: rl.Rectangle, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8, trail: f32) void {
-    const v = theme.view();
-    const size = kit.size(v, .section);
-    const mid = f.y + f.height / 2;
-    const tx = f.x + kit.pad(v);
-    const cap = kit.cap(v, .section);
-    const right = f.x + f.width - kit.pad(v) - trail;
-    const room = right - tx - (if (focused) kit.width(.caption, cap_text) + kit.group(v) else 0);
+fn botsRow(r: rl.Rectangle, s: f32, focused: bool, drag: *bool, count: u8, a: f32) u8 {
+    const x = r.x + 26 * s;
+    const right = r.x + r.width - 26 * s;
+    const mid = r.y + r.height / 2;
+    const value_w = frame.width(theme.bold, "Off", 20 * s) + 24 * s;
+    const track_w = @round(r.width * 0.55);
+    const h = @round(8 * s);
+    const track: rl.Rectangle = .{ .x = right - value_w - track_w, .y = @round(mid - h / 2), .width = track_w, .height = h };
+    const reach: rl.Rectangle = .{ .x = track.x - 24 * s, .y = r.y, .width = track.width + 48 * s, .height = r.height };
+    const most: f32 = @floatFromInt(net_shared.max_room_bots);
+    var next = count;
 
-    kit.row(f, if (focused) .selected else .normal, a);
+    if (theme.pointer.pressed and theme.pointer.over(reach)) drag.* = true;
+
+    if (!theme.pointer.down) drag.* = false;
+
+    if (drag.*) {
+        const f = std.math.clamp((theme.pointer.at.x - track.x) / track.width, 0, 1);
+
+        next = @intFromFloat(@round(f * most));
+    }
+
+    const inner = if (focused) theme.mix(kit.navy, kit.red, 0.14) else theme.mix(kit.navy, kit.cream, if (kit.hovering(r)) 0.08 else 0.045);
+
+    frame.framed(r, 10 * s, (if (focused) @as(f32, 3.5) else 1.5) * s, theme.fade(if (focused) kit.red else kit.line, a), theme.fade(inner, a));
+
+    var buf: [8]u8 = undefined;
+    const text: [:0]const u8 = if (next == 0) "Off" else std.fmt.bufPrintSentinel(&buf, "{d}", .{next}, 0) catch "";
+
+    frame.text(theme.bold, "Bots", x, mid, 20 * s, reach.x - x, theme.fade(kit.cream, a));
+    sart.slider(track, @as(f32, @floatFromInt(next)) / most, drag.*, s, a);
+    frame.text(theme.bold, text, right - frame.width(theme.bold, text, 20 * s), mid, 20 * s, value_w, theme.fade(kit.cream, a));
+
+    return next;
+}
+
+fn typeHints(v: View, keys: []const theme.Hint, pad_keys: []const theme.Hint) void {
+    if (!v.keyed()) return;
+
+    frame.footer(frame.chrome(), if (theme.pad_live) pad_keys else keys, theme.reveal(4).a);
+}
+
+const KeyLook = struct {
+    primary: bool = false,
+    focused: bool = false,
+    off: bool = false,
+    lit: bool = false,
+    hover: bool = false,
+};
+
+fn keyFace(r: rl.Rectangle, s: f32, label: [:0]const u8, cap: f32, o: KeyLook, a: f32) void {
+    const dark = theme.mix(kit.navy, kit.cream, if (o.hover) 0.17 else if (o.focused) 0.13 else 0.07);
+    const hot = if (o.off) theme.mix(kit.navy, kit.red, 0.4) else theme.mix(kit.red, kit.cream, if (o.hover) 0.12 else 0);
+    const inner = if (o.lit) kit.cream else if (o.primary) hot else dark;
+    const ink = if (o.lit) kit.navy else if (o.off) theme.mix(kit.red, kit.cream, 0.5) else kit.cream;
+    const path = frame.chamfer(frame.box(r), @splat(9 * s));
+
+    slant.fill(path, .solid(theme.fade(inner, a)));
+
+    if (o.focused) frame.outline(path, 3 * s, theme.fade(kit.cream, a));
+
+    frame.centred(theme.bold, label, r.x + r.width / 2, r.y + r.height / 2, cap, r.width - 10 * s, theme.fade(ink, a));
+}
+
+fn drawField(f: rl.Rectangle, s: f32, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8, trail: f32) void {
+    const mid = f.y + f.height / 2;
+    const tx = f.x + 24 * s;
+    const right = f.x + f.width - 22 * s - trail;
+    const count_w = if (focused) frame.width(theme.body, cap_text, 14 * s) else 0;
+    const room = right - tx - (if (focused) count_w + 18 * s else 0);
+    const quiet = theme.mix(kit.cream, kit.muted, 0.75);
+
+    frame.framed(f, 11 * s, (if (focused) @as(f32, 3) else 1.5) * s, theme.fade(if (focused) kit.cream else kit.line, a), theme.fade(theme.mix(kit.navy, kit.cream, 0.045), a));
 
     var end = tx;
 
     if (secret) {
-        const d = v.up(size * 0.34);
-        const step = d + kit.tight(v);
-        const fits: usize = @intFromFloat(@max(0, room / step));
+        const d = 11 * s;
+        const step = d + 7 * s;
+        const fits: usize = @intFromFloat(@max(0, (room - 8 * s) / step));
         const shown = @min(text.len, @min(14, fits));
 
         for (0..shown) |i| theme.dot(tx + @as(f32, @floatFromInt(i)) * step + d / 2, mid, d / 2, theme.fade(kit.cream, a));
 
-        if (shown > 0) end = tx + @as(f32, @floatFromInt(shown)) * step - kit.tight(v);
+        if (shown > 0) end = tx + @as(f32, @floatFromInt(shown)) * step - 7 * s;
     } else if (text.len > 0) {
-        const fitted = theme.fitInk(theme.heavy, text, size, room - kit.tight(v));
-
-        theme.writeInk(theme.heavy, text, tx, mid, fitted, theme.fade(kit.cream, a));
-        end = tx + @round(theme.inkWidth(theme.heavy, text, fitted));
+        frame.text(theme.bold, text, tx, mid, 20 * s, room - 8 * s, theme.fade(kit.cream, a));
+        end = tx + @min(room - 8 * s, frame.width(theme.bold, text, 20 * s));
     }
 
-    const caret_w = kit.hair(v);
-    const caret_h = v.up(cap * 1.4);
+    const caret_w = @max(2, @round(3 * s));
+    const caret_h = @round(30 * s);
 
-    if (text.len == 0) kit.write(.body, hint, if (focused) tx + caret_w + kit.tight(v) else tx, mid, right - tx - kit.tight(v), kit.muted, a);
+    if (text.len == 0) {
+        const from = if (focused) tx + caret_w + 7 * s else tx;
 
-    if (focused and @mod(rl.GetTime(), 1.0) < 0.55) kit.rounded(.{ .x = if (text.len == 0) tx else end + kit.hair(v), .y = @round(mid - caret_h / 2), .width = caret_w, .height = caret_h }, caret_w / 2, kit.cream, a);
+        frame.text(theme.body, hint, from, mid, 18 * s, right - from - count_w - 10 * s, theme.fade(quiet, a));
+    }
 
-    if (focused) kit.writeRight(.caption, cap_text, right, mid, f.width * 0.3, kit.muted, a);
+    if (focused and @mod(rl.GetTime(), 1.0) < 0.55) kit.fill(.{ .x = if (text.len == 0) tx else end + 5 * s, .y = mid - caret_h / 2, .width = caret_w, .height = caret_h }, kit.cream, a);
+
+    if (focused) frame.text(theme.body, cap_text, right - count_w, mid, 14 * s, count_w + s, theme.fade(quiet, a));
 }
 
 var pass_draw: [40]u8 = undefined;
@@ -756,47 +1015,46 @@ var pass_draw_count: [8]u8 = undefined;
 
 fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usize {
     const compact = v.cramped();
-    const gap = kit.gap(v);
-    const head = theme.headerHeight(v);
-    const field_h = if (compact) head else kit.control(v, .lg);
+    const s = pageScale(v);
+    const c = frame.chrome();
+    const page = c.card;
+    const gap = @round(11 * s);
     const rows: f32 = key_rows.len + 1;
-    const keys_top = if (compact) v.top + head + gap else kit.bodyTop(v) + field_h + gap;
-    const fit_h = (kit.bodyBottom(v) - keys_top - gap * (rows - 1)) / rows;
-    const kh = v.down(@min(@max(kit.control(v, .lg), kit.reach(v)), fit_h));
-    const spare = kit.bodyBottom(v) - keys_top - kh * rows - gap * (rows - 1);
-    const lift = if (compact) 0 else v.down(spare / 2);
+    const left = page.x + 34 * s;
+    const inner = page.width - 68 * s;
+    const field_h = @round(if (compact) 62 * s else 72 * s);
+    const head_h: f32 = if (!compact) 138 else if (err != null) 130 else 106;
+    const below = @round(page.y + head_h * s);
+    const keys_top = if (compact) below else below + field_h + 24 * s;
+    const bottom = page.y + page.height - if (v.keyed()) 76 * s else 56 * c.s;
+    const fit_h = (bottom - keys_top - gap * (rows - 1)) / rows;
+    const kh = @floor(@min(@max(78 * s, kit.reach(v)), fit_h));
+    const spare = bottom - keys_top - kh * rows - gap * (rows - 1);
+    const lift = if (compact) 0 else @floor(spare / 2);
     const top = keys_top + lift;
-    const widest = (v.width() - gap * (key_cols - 1)) / key_cols;
-    const kw = if (compact) widest else v.down(@min(kh * 1.5, widest));
+    const widest = @floor((inner - gap * (key_cols - 1)) / key_cols);
+    const kw = if (compact) widest else @min(@round(kh * 1.35), widest);
     const span = kw * key_cols + gap * (key_cols - 1);
-    const kx = if (compact) v.left else @round(v.cx() - span / 2);
-    const title_x = v.left + head + kit.group(v);
+    const kx = @round(left + (inner - span) / 2);
     const note: [:0]const u8 = err orelse (if (compact) "" else "A new name creates your account");
     const intro = theme.reveal(0);
     var press: ?usize = null;
 
-    back.* = kit.back(v, intro);
+    back.* = pageHead(v, "ACCOUNT", "");
 
-    const note_size = if (compact) theme.fitInk(theme.body, note, kit.size(v, .body), v.width() * 0.3) else kit.size(v, .body);
-    const words = @max(kit.width(.title, "Account"), if (note.len > 0) theme.inkWidth(theme.body, note, note_size) else 0);
-    const title_mid = v.top + head / 2 + intro.dy;
+    const field_x = if (compact) @round(frame.title(c.titleX(), c.middle(), c.s, "ACCOUNT", 0) + 14 * c.s) else kx;
+    const note_x = if (compact) field_x + 4 * s else c.titleX();
+    const tint = if (err != null) theme.mix(kit.red, kit.cream, 0.35) else theme.mix(kit.cream, kit.muted, 0.5);
 
-    if (note.len == 0) {
-        kit.write(.title, "Account", title_x, title_mid, words, kit.cream, intro.a);
-    } else {
-        const at = kit.pairAt(v, title_mid, .title, .body);
-        const tint = if (err != null) theme.mix(kit.red, kit.cream, 0.35) else kit.muted;
+    if (note.len > 0 and compact) frame.text(theme.body, note, note_x, page.y + 113 * s, 16 * s, left + inner - note_x, theme.fade(tint, intro.a));
 
-        kit.write(.title, "Account", title_x, at.upper, words, kit.cream, intro.a);
-        theme.writeInk(theme.body, note, title_x, at.lower, note_size, theme.fade(tint, intro.a));
-    }
+    if (note.len > 0 and !compact) frame.subline(c, note, note_x, left + inner - note_x, tint, intro);
 
-    const field_x = if (compact) title_x + v.up(words) + gap else kx;
-    const field_w = if (compact) v.right - field_x else span;
-    const field: rl.Rectangle = .{ .x = field_x, .y = if (compact) v.top else kit.bodyTop(v) + lift, .width = field_w, .height = field_h };
+    const field_w = if (compact) page.x + page.width - 140 * c.s - field_x else span;
+    const field: rl.Rectangle = .{ .x = field_x, .y = if (compact) @round(c.middle() - field_h / 2) else below + lift, .width = field_w, .height = field_h };
     const e = theme.reveal(1);
     const f = e.move(field);
-    const name_w = v.down((f.width - gap) * 0.5);
+    const name_w = @floor((f.width - gap) * 0.5);
     const name_box: rl.Rectangle = .{ .x = f.x, .y = f.y, .width = name_w, .height = f.height };
     const pass_box: rl.Rectangle = .{ .x = f.x + name_w + gap, .y = f.y, .width = f.width - name_w - gap, .height = f.height };
     const shown = std.fmt.bufPrintSentinel(&name_draw, "{s}", .{entry.text[0..entry.len]}, 0) catch "";
@@ -804,10 +1062,10 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
     const name_count = std.fmt.bufPrintSentinel(&count_draw, "{d} / {d}", .{ entry.len, entry.text.len }, 0) catch "";
     const pass_count = std.fmt.bufPrintSentinel(&pass_draw_count, "{d}+", .{shared.login.pass_min}, 0) catch "";
 
-    const eye_size = kit.iconSize(v);
-    const eye_x = pass_box.x + pass_box.width - kit.pad(v) - eye_size / 2;
+    const eye_size = @round(32 * s);
+    const eye_x = pass_box.x + pass_box.width - 22 * s - eye_size / 2;
     const eye_y = pass_box.y + pass_box.height / 2;
-    const eye_side = @max(kit.reach(v), eye_size + kit.group(v));
+    const eye_side = @max(kit.reach(v), eye_size + 18 * s);
     const eye_hit: rl.Rectangle = .{ .x = eye_x - eye_side / 2, .y = @min(eye_y - eye_side / 2, top - eye_side), .width = eye_side, .height = eye_side };
 
     if (theme.pointer.pressed and theme.settled()) {
@@ -820,9 +1078,9 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
         }
     }
 
-    drawField(name_box, e.a, entry.field == 0, "Name", shown, false, name_count, 0);
-    drawField(pass_box, e.a, entry.field == 1, "Password", hidden, !entry.reveal, pass_count, eye_size + kit.gap(v));
-    theme.icon(if (entry.reveal) .eye_off else .eye, eye_x, eye_y, eye_size, theme.fade(if (kit.hovering(eye_hit)) kit.cream else kit.muted, e.a));
+    drawField(name_box, s, e.a, entry.field == 0, "Name", shown, false, name_count, 0);
+    drawField(pass_box, s, e.a, entry.field == 1, "Password", hidden, !entry.reveal, pass_count, eye_size + 16 * s);
+    theme.iconWeighted(if (entry.reveal) .eye_off else .eye, eye_x, eye_y, eye_size, 2.8 * s, theme.fade(if (kit.hovering(eye_hit)) kit.cream else kit.muted, e.a));
 
     for (keyboard, 0..) |k, i| {
         const in = theme.reveal(1.4 + @as(f32, @floatFromInt(k.row)) * 0.5 + @as(f32, @floatFromInt(k.col)) * 0.06);
@@ -833,7 +1091,9 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
             .height = kh,
         };
 
-        if (theme.pointer.over(r)) {
+        const touch_box = theme.grow(r, gap / 2);
+
+        if (theme.pointer.over(touch_box)) {
             if (entry.age > 0.3 and theme.pointer.moved) entry.focus = i;
 
             if (theme.pointer.pressed and theme.settled()) {
@@ -848,78 +1108,80 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
 
             break :blk one[0..1 :0];
         };
-        const focused = i == entry.focus and v.keyed();
         const is_done = k.action == .done;
-        const state: kit.State = if (is_done and !entry.ready()) .disabled else if (focused) .selected else .normal;
-        const text: kit.Type = if (k.action != .char) .label else .section;
+        const off = is_done and !entry.ready();
+        const cap = kh * @as(f32, if (k.action == .char) 0.3 else 0.25);
 
-        if (is_done and focused and state == .disabled) kit.halo(in.move(r), kit.navy, in.a);
-
-        _ = kit.button(theme.tag("key", i), in.move(r), label, .{ .state = state, .primary = is_done, .text = text }, in.a);
-
-        if (k.action == .shift and entry.upper) {
-            const lit = theme.grow(in.move(r), -kit.stroke(v));
-
-            kit.rounded(lit, kit.radius(v) - kit.stroke(v), kit.cream, in.a);
-            theme.centerInk(theme.heavy, label, lit.x + lit.width / 2, lit.y + lit.height / 2, kit.size(v, text), theme.fade(kit.navy, in.a));
-        }
+        keyFace(in.move(r), s, label, cap, .{ .primary = is_done, .focused = i == entry.focus and v.keyed(), .off = off, .lit = k.action == .shift and entry.upper, .hover = !off and kit.hovering(touch_box) }, in.a);
     }
 
     const peek: [:0]const u8 = if (entry.reveal) "Hide password" else "Show password";
 
-    kit.footer(v, &.{ .{ .key = "Enter", .label = "Done" }, .{ .key = "F2", .label = peek }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "Y", .label = "Shift" }, .{ .key = "RB", .label = peek }, .{ .key = "Start", .label = "Done" }, .{ .key = "B", .label = "Back" } });
+    typeHints(v, &.{ .{ .key = "Enter", .label = "Done" }, .{ .key = "F2", .label = peek }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "Y", .label = "Shift" }, .{ .key = "RB", .label = peek }, .{ .key = "Start", .label = "Done" }, .{ .key = "B", .label = "Back" } });
 
     return press;
 }
 
-fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]const u8) ?usize {
-    const gap = kit.gap(v);
-    const top = kit.bodyTop(v);
-    const space = kit.bodyBottom(v) - top;
-    const kh = v.down(@min(@max(kit.control(v, .lg), kit.reach(v)), (space - gap * 3) / 4));
-    const kw = v.down(kh * 1.5);
+fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]const u8, back: *bool) ?usize {
+    const beside = v.cramped();
+    const s = pageScale(v);
+    const page = frame.chrome().card;
+    const gap = @round(13 * s);
+    const mid_x = page.x + page.width / 2;
+    const top = @round(page.y + (if (beside) @as(f32, 112) else 134) * s);
+    const space = page.y + page.height - @as(f32, if (v.keyed()) 76 else 52) * s - top;
+    const label_h = @round(42 * s);
+    const under = @round(54 * s);
+    const square = @round(96 * s);
+    const room = if (beside) space else space - label_h - square - under;
+    const kh = @floor(@min(@max(78 * s, kit.reach(v)), (room - gap * 3) / 4));
+    const kw = @round(kh * 1.45);
     const grid_w = kw * 3 + gap * 2;
     const grid_h = kh * 4 + gap * 3;
-    const bw = v.down(@min(v.sp(120), v.width() * 0.1));
-    const bh = v.down(@min(bw * 1.25, grid_h * 0.5));
+    const bw = if (beside) @round(112 * s) else square;
+    const bh = if (beside) @round(@min(bw * 1.2, grid_h * 0.5)) else square;
     const code_w = bw * 3 + gap * 2;
-    const between = v.down(@min(v.sp(128), v.width() - grid_w - code_w));
-    const bx = @round(v.cx() - (code_w + between + grid_w) / 2);
-    const kx = bx + code_w + between;
-    const ky = centred(top, top + space, grid_h);
-    const by = ky + v.down((grid_h - bh) / 2);
-    const label_cap = kit.cap(v, .caption);
+    const between = @round(@min(150 * s, page.width - grid_w - code_w - 80 * s));
+    const lead = @floor(@max(0, space - (if (beside) grid_h else label_h + bh + under + grid_h)) / 2);
+    const bx = @round(mid_x - (if (beside) code_w + between + grid_w else code_w) / 2);
+    const kx = if (beside) bx + code_w + between else @round(mid_x - grid_w / 2);
+    const ky = if (beside) top + lead else top + lead + label_h + bh + under;
+    const by = if (beside) ky + @floor((grid_h - bh) / 2) else top + lead + label_h;
+    const quiet = theme.mix(kit.cream, kit.muted, 0.5);
     var press: ?usize = null;
+
+    back.* = pageHead(v, "JOIN ROOM", "Type the 3 digit code your friend sees");
 
     const e = theme.reveal(1);
 
-    kit.columnLabel("Room code", bx, by - kit.group(v) - label_cap / 2 + e.dy, e.a);
+    frame.centred(theme.body, "Room code", bx + code_w / 2, by - 26 * s + e.dy, 17 * s, code_w, theme.fade(quiet, e.a));
 
     for (0..3) |i| {
         const in = theme.reveal(1.4 + @as(f32, @floatFromInt(i)) * 0.5);
         const r = in.move(.{ .x = bx + (bw + gap) * @as(f32, @floatFromInt(i)), .y = by, .width = bw, .height = bh });
+        const on = i == typed;
 
-        kit.row(r, if (i == typed) .selected else .normal, in.a);
+        frame.framed(r, 11 * s, (if (on) @as(f32, 3.5) else 1.5) * s, theme.fade(if (on) kit.red else kit.line, in.a), theme.fade(theme.mix(kit.navy, kit.cream, 0.045), in.a));
 
         if (i < typed) {
             var one = [2:0]u8{ '0' + digits[i], 0 };
 
-            kit.writeCenter(.title, one[0..1 :0], r.x + bw / 2, r.y + bh / 2, bw, kit.cream, in.a);
+            frame.centred(theme.body, one[0..1 :0], r.x + bw / 2, r.y + bh / 2, 40 * s, bw, theme.fade(kit.cream, in.a));
         }
     }
 
-    if (err) |msg| kit.notice(.{ .x = bx, .y = by + bh + kit.group(v), .width = code_w, .height = kit.control(v, .md) }, msg, theme.reveal(0).a);
+    if (err) |msg| frame.centred(theme.body, msg, bx + code_w / 2, by + bh + 27 * s, 17 * s, if (beside) code_w + between else page.width * 0.7, theme.fade(theme.mix(kit.red, kit.cream, 0.35), theme.reveal(0).a));
 
     for (keypad, 0..) |label, i| {
         const col: f32 = @floatFromInt(i % 3);
         const row: f32 = @floatFromInt(i / 3);
         const in = theme.reveal(1.6 + row * 0.6 + col * 0.15);
         const r: rl.Rectangle = .{ .x = kx + (kw + gap) * col, .y = ky + (kh + gap) * row, .width = kw, .height = kh };
-        const focused = i == focus.* and v.keyed();
         const join = i == 11;
-        const state: kit.State = if (join and typed < 3) .disabled else if (focused) .selected else .normal;
+        const off = join and typed < 3;
+        const touch_box = theme.grow(r, gap / 2);
 
-        if (theme.pointer.over(r)) {
+        if (theme.pointer.over(touch_box)) {
             if (theme.pointer.moved) focus.* = i;
 
             if (theme.pointer.pressed and theme.settled()) {
@@ -928,67 +1190,99 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
             }
         }
 
-        if (focused and state == .disabled) kit.halo(in.move(r), kit.navy, in.a);
+        const cap = kh * @as(f32, if (label.len > 1) 0.27 else 0.31);
 
-        _ = kit.button(theme.tag("pad", i), in.move(r), label, .{ .state = state, .primary = join, .text = if (label.len > 1) .label else .section }, in.a);
+        keyFace(in.move(r), s, label, cap, .{ .primary = join, .focused = i == focus.* and v.keyed(), .off = off, .hover = !off and kit.hovering(touch_box) }, in.a);
     }
 
-    kit.footer(v, &.{ .{ .key = "0-9", .label = "Type" }, .{ .key = "Bksp", .label = "Delete" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "B", .label = "Back" } });
+    typeHints(v, &.{ .{ .key = "0-9", .label = "Type" }, .{ .key = "Bksp", .label = "Delete" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = "Type" }, .{ .key = "X", .label = "Delete" }, .{ .key = "B", .label = "Back" } });
 
     return press;
 }
 
-const Connect = enum { none, retry, cancel };
+const Connect = enum { none, retry, settings, cancel };
+
+fn slantWidth(font: rl.Font, str: [:0]const u8, cap: f32) f32 {
+    return frame.width(font, str, cap) * 1.08 + cap * 0.2;
+}
+
+fn slantText(font: rl.Font, str: [:0]const u8, x: f32, cy: f32, cap: f32, room: f32, color: rl.Color) void {
+    const fitted = cap * @min(1, room / slantWidth(font, str, cap));
+
+    slant.wide(font, str, x, cy, fitted / theme.capRatio(font), 1.08, 0.2, color);
+}
+
+fn slantButton(key: u32, r: rl.Rectangle, s: f32, label: [:0]const u8, primary: bool, icon: ?theme.Icon, a: f32) bool {
+    const hover = kit.hovering(kit.hit(r));
+    const path = frame.chamfer(frame.leaning(r, 22 * s), @splat(7 * s));
+    const base = if (primary) kit.red else theme.mix(kit.navy, kit.cream, 0.07);
+    const color = theme.fade(kit.cream, a);
+    const cap = 23 * s;
+    const cy = r.y + r.height / 2;
+    const mark: f32 = if (icon != null) 48 * s else 0;
+    const room = r.width - mark - 60 * s;
+    const x = r.x + (r.width - mark - @min(slantWidth(theme.bold, label, cap), room)) / 2;
+
+    slant.fill(path, .solid(theme.fade(theme.mix(base, kit.cream, if (hover) 0.12 else 0), a)));
+
+    if (!primary) frame.outline(path, 2 * s, theme.fade(theme.mix(kit.navy, kit.cream, 0.55), a));
+
+    if (icon) |i| theme.iconWeighted(i, x + 15 * s, cy, @round(36 * s), 3.8 * s, color);
+
+    slantText(theme.bold, label, x + mark, cy, cap, room, color);
+
+    return theme.press(key, kit.hit(r));
+}
+
+fn cutOff() bool {
+    return net.status == .timeout and netblock.blocked;
+}
 
 fn connecting(v: View, joining: bool) Connect {
     const e = theme.reveal(0);
     const failed = net.status == .timeout or net.status == .rejected;
-    const label: [:0]const u8 = if (net.status == .timeout) "SERVER NOT REACHABLE" else if (net.status == .rejected) "COULD NOT JOIN" else if (joining) "JOINING ROOM" else "CREATING ROOM";
-    const note: [:0]const u8 = if (net.status == .rejected) reasonText(net.reason) else if (net.status == .timeout) "Check the connection and try again" else "Talking to the server";
-    const inset = kit.pad(v);
-    const gap = kit.gap(v);
-    const half = @floor((v.down(@min(v.sp(640), v.width())) - inset * 2 - gap) / 2);
-    const pw = half * 2 + gap + inset * 2;
-    const art_s = v.sp(48);
-    const title_size = theme.fitInk(theme.heavy, label, v.fs(40), pw - inset * 2);
-    const note_size = v.fs(26);
-    const tcap = theme.capHeight(theme.heavy, title_size);
-    const ncap = theme.capHeight(theme.body, note_size);
-    const bh = v.up(v.tap(72));
-    const bar_h = kit.hintBarHeight(v);
-    const keys_h = if (v.keyed()) bar_h + gap else 0;
-    const ph = inset + art_s + inset + tcap + theme.pairGap(v) + ncap + inset + bh + keys_h + inset;
-    const r = e.move(.{ .x = @round(v.cx() - pw / 2), .y = @round(v.top + (v.height() - ph) / 2), .width = pw, .height = ph });
-    const art_cy = r.y + inset + art_s / 2;
-    const title_cy = r.y + inset * 2 + art_s + tcap / 2;
-    const note_cy = title_cy + tcap / 2 + theme.pairGap(v) + ncap / 2;
-    const by = r.y + ph - inset - keys_h - bh;
-    const x = r.x + inset;
-    const wide = pw - inset * 2;
-    const keys: []const kit.Hint = if (failed) &.{ .{ .key = "ENTER", .label = "Retry" }, .{ .key = "ESC", .label = "Back" } } else &.{.{ .key = "ESC", .label = "Cancel" }};
-    const buttons: []const kit.Hint = if (failed) &.{ .{ .key = "A", .label = "Retry" }, .{ .key = "B", .label = "Back" } } else &.{.{ .key = "B", .label = "Cancel" }};
+    const blocked = cutOff();
+    const label: [:0]const u8 = if (blocked) "INTERNET IS BLOCKED" else if (net.status == .timeout) "SERVER NOT REACHABLE" else if (net.status == .rejected) "COULD NOT JOIN" else if (joining) "JOINING ROOM" else "CREATING ROOM";
+    const note: [:0]const u8 = if (blocked) netblock.note else if (net.status == .rejected) reasonText(net.reason) else if (net.status == .timeout) "Check the connection and try again" else "Talking to the server";
+    const s = pageScale(v);
+    const c = frame.chrome();
+    const page = c.card;
+    const cx = page.x + page.width / 2;
+    const mid = page.y + page.height / 2 + e.dy;
+    const room = page.width - 120 * s;
+    const bh = 76 * s;
+    const by = mid + 72 * s;
     var out: Connect = .none;
 
-    kit.shade(1);
-    kit.dialog(r, e.a);
+    kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, kit.dusk, 1);
+    frame.page(c, 1);
+
+    if (frame.back(c, e)) out = .cancel;
 
     if (failed) {
-        theme.icon(.signal, v.cx(), art_cy, art_s, theme.fade(kit.red, e.a));
+        theme.iconWeighted(.signal, cx, mid - 160 * s, @round(100 * s), 8.5 * s, theme.fade(kit.red, e.a));
     } else {
-        theme.spinner(v.cx(), art_cy, art_s / 2, theme.fade(kit.line, e.a), theme.fade(kit.cream, e.a));
+        mapselect.spinner(cx, mid - 160 * s, 50 * s, e.a);
     }
 
-    theme.centerInk(theme.heavy, label, v.cx(), title_cy, title_size, theme.fade(kit.cream, e.a));
-    theme.centerInk(theme.body, note, v.cx(), note_cy, note_size, theme.fade(kit.muted, e.a));
+    slantText(theme.body, label, cx - @min(slantWidth(theme.body, label, 46 * s), room) / 2, mid - 48 * s, 46 * s, room, theme.fade(kit.cream, e.a));
+    frame.centred(theme.body, note, cx, mid + 14 * s, 19 * s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), e.a));
 
     if (failed) {
-        if (kit.button(theme.tag("connect", 0), .{ .x = x, .y = by, .width = half, .height = bh }, "RETRY", .{ .state = .selected, .primary = true }, e.a)) out = .retry;
-        if (kit.button(theme.tag("connect", 1), .{ .x = x + wide - half, .y = by, .width = half, .height = bh }, "BACK", .{}, e.a)) out = .cancel;
-    } else {
-        if (kit.button(theme.tag("connect", 2), .{ .x = x, .y = by, .width = wide, .height = bh }, "CANCEL", .{}, e.a)) out = .cancel;
-    }
+        const bw = 310 * s;
+        const between = 20 * s;
 
-    if (v.keyed()) kit.hintBar(.{ .x = x, .y = by + bh + gap, .width = wide, .height = bar_h }, if (theme.pad_live) buttons else keys, e.a);
+        if (slantButton(theme.tag("connect", 0), .{ .x = cx - bw - between / 2, .y = by, .width = bw, .height = bh }, s, if (blocked) "OPEN SETTINGS" else "RETRY", true, if (blocked) null else .rotate, e.a)) out = if (blocked) .settings else .retry;
+        if (slantButton(theme.tag("connect", 1), .{ .x = cx + between / 2, .y = by, .width = bw, .height = bh }, s, "BACK", false, null, e.a)) out = .cancel;
+
+        const main: [:0]const u8 = if (blocked) netblock.action else "Retry";
+
+        typeHints(v, &.{ .{ .key = "Enter", .label = main }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = main }, .{ .key = "B", .label = "Back" } });
+    } else {
+        if (slantButton(theme.tag("connect", 2), .{ .x = cx - 270 * s, .y = by, .width = 540 * s, .height = bh }, s, "CANCEL", false, null, e.a)) out = .cancel;
+
+        typeHints(v, &.{.{ .key = "Esc", .label = "Cancel" }}, &.{.{ .key = "B", .label = "Cancel" }});
+    }
 
     return out;
 }
@@ -1009,80 +1303,80 @@ fn roomClock(buf: []u8) [:0]const u8 {
 
 fn codeScreen(v: View, joining: bool) Code {
     var out: Code = .none;
-
-    if (kit.header(if (joining) "Room found" else "Room ready", if (joining) "The match is already running, jump in" else "Share this code with your friends")) out = .close;
-
-    const head = theme.headerHeight(v);
-    const back: rl.Rectangle = .{ .x = v.left, .y = v.top, .width = head, .height = head };
-    const gap = kit.gap(v);
-    const inset = kit.pad(v);
-    const bh = kit.control(v, .lg);
-    const top = kit.bodyTop(v);
-    const space = kit.bodyBottom(v) - top;
-    const left_w = @floor((v.down(@min(v.sp(1120), v.width())) - gap) / 2);
-    const pw = left_w * 2 + gap;
-    const ph = v.down(@min(v.sp(472), space));
-    const y = centred(top, top + space, ph);
+    const s = pageScale(v);
+    const page = frame.chrome().card;
+    const close = pageHead(v, if (joining) "ROOM FOUND" else "ROOM READY", if (joining) "The match is already running, jump in" else "Share this code with your friends");
     const e = theme.reveal(1);
-    const r = e.move(.{ .x = @round(v.cx() - pw / 2), .y = y, .width = pw, .height = ph });
-    const map_r: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = left_w, .height = ph };
-    const right = r.x + left_w + gap;
-    const rw = pw - left_w - gap;
-    const code_r: rl.Rectangle = .{ .x = right, .y = r.y, .width = rw, .height = ph - bh - gap };
-    const name_cap = kit.cap(v, .section);
-    const shot: rl.Rectangle = .{ .x = map_r.x, .y = map_r.y, .width = left_w, .height = @round(ph - inset * 2 - name_cap) };
+    const gap = 34 * s;
+    const left_w = @round(@min(760 * s, (page.width - 120 * s - gap) * 0.61));
+    const rw = @round(@min(480 * s, page.width - 120 * s - gap - left_w));
+    const ph = @round(left_w * 0.5 + 86 * s);
+    const x = @round(page.x + (page.width - left_w - gap - rw) / 2);
+    const lowest: f32 = if (v.keyed()) 72 else 30;
+    const y = @round(page.y + 150 * s + @max(0, page.height - (150 + lowest) * s - ph) / 2);
+    const map_r = e.move(.{ .x = x, .y = y, .width = left_w, .height = ph });
+    const right = x + left_w + gap;
+    const code_h = @round(ph - 172 * s);
+    const code_r = e.move(.{ .x = right, .y = y, .width = rw, .height = code_h });
+    const shot: rl.Rectangle = .{ .x = map_r.x, .y = map_r.y, .width = left_w, .height = @round(left_w * 0.5) };
+    const face = theme.mix(kit.navy, kit.cream, 0.05);
+    const by = 12 * s;
 
-    kit.panel(map_r, e.a);
-    kit.panel(code_r, e.a);
+    const edge = theme.fade(theme.mix(kit.navy, kit.line, 0.95), e.a);
+
+    frame.cut(map_r, by, theme.fade(face, e.a));
 
     if (net.map < std.enums.values(Map).len) {
         const m: Map = @fromBackingInt(@intCast(net.map));
 
-        mapselect.picture(m, shot, 0, kit.slab, rl.WHITE, e.a);
-        theme.notchTop(shot, kit.radius(v), theme.fade(kit.navy, e.a));
+        mapselect.photo(m, shot, .{ by, by, 0, 0 }, false, e.a);
 
-        if (shared.maps.get(m)) |d| kit.write(.section, d.name, map_r.x + inset, shot.y + shot.height + inset + name_cap / 2, left_w - inset * 2, kit.cream, e.a);
+        if (shared.maps.get(m)) |d| slantText(theme.body, d.name, map_r.x + 26 * s, shot.y + shot.height + 43 * s, 26 * s, left_w - 52 * s, theme.fade(kit.cream, e.a));
     }
 
+    frame.outline(frame.chamfer(frame.box(map_r), @splat(by)), 1.5 * s, edge);
+    frame.framed(code_r, by, 1.5 * s, edge, theme.fade(face, e.a));
+
     const mid = right + rw / 2;
-    const label_cap = kit.cap(v, .caption);
-    const info_cap = kit.cap(v, .body);
-    const tw = v.down(@min(v.sp(120), (rw - inset * 2 - gap * 2) / 3));
-    const th = v.down(@min(tw * 1.25, code_r.height - inset * 2 - kit.group(v) * 2 - label_cap - info_cap));
-    const block_top = @round(code_r.y + (code_r.height - label_cap - kit.group(v) * 2 - th - info_cap) / 2);
-    const tx = @round(mid - (tw * 3 + gap * 2) / 2);
-    const ty = block_top + label_cap + kit.group(v);
+    const between = 14 * s;
+    const tw = @round((rw - 48 * s - between * 2) / 3);
+    const th = @round(code_h - 110 * s);
     var buf: [8]u8 = undefined;
     const room = std.fmt.bufPrintSentinel(&buf, "{d:0>3}", .{net.code}, 0) catch "---";
 
-    theme.centerInk(kit.face(.caption), "Room code", mid, block_top + label_cap / 2, kit.size(v, .caption), theme.fade(kit.muted, e.a));
+    frame.centred(theme.body, "Room code", mid, code_r.y + 46 * s, 19 * s, rw, theme.fade(kit.cream, e.a));
 
     for (0..3) |i| {
         const in = theme.reveal(2 + @as(f32, @floatFromInt(i)));
-        const tile = in.move(.{ .x = tx + (tw + gap) * @as(f32, @floatFromInt(i)), .y = ty, .width = tw, .height = th });
+        const cell = in.move(.{ .x = right + 24 * s + (tw + between) * @as(f32, @floatFromInt(i)), .y = y + 86 * s, .width = tw, .height = th });
         var one = [2:0]u8{ room[@min(i, room.len - 1)], 0 };
 
-        kit.card(tile, kit.raised, in.a);
-        kit.writeCenter(.title, one[0..1 :0], tile.x + tw / 2, tile.y + th / 2, tw, kit.cream, in.a);
+        frame.cut(cell, 9 * s, theme.fade(theme.mix(kit.navy, kit.cream, 0.1), in.a));
+        frame.centred(theme.bold, one[0..1 :0], cell.x + tw / 2, cell.y + th / 2, 58 * s, tw, theme.fade(kit.cream, in.a));
     }
 
     var info_buf: [48]u8 = undefined;
     const info = roomClock(&info_buf);
     const info_in = theme.reveal(2.5);
     const urgent = net.clockKnown() and net.clock.phase == .live and net.timeLeft() <= 30;
+    const bh = 84 * s;
 
-    kit.writeCenter(.body, info, mid, ty + th + kit.group(v) + info_cap / 2 + info_in.dy, rw - inset * 2, if (urgent) kit.red else kit.muted, info_in.a);
+    frame.centred(theme.body, info, mid, y + (code_h + ph - bh) / 2 + info_in.dy, 19 * s, rw, theme.fade(if (urgent) kit.red else theme.mix(kit.cream, kit.muted, 0.5), info_in.a));
 
     const start = theme.reveal(3);
 
-    _ = kit.button(theme.tag("start", 0), start.move(.{ .x = right, .y = y + ph - bh, .width = rw, .height = bh }), if (joining) "Join match" else "Start match", .{ .state = .selected, .primary = true, .icon = .play, .text = .section }, start.a);
+    _ = slantButton(theme.tag("start", 0), start.move(.{ .x = right, .y = y + ph - bh, .width = rw, .height = bh }), s, if (joining) "JOIN MATCH" else "START MATCH", true, .play, start.a);
+
+    const back = kit.hit(frame.chrome().back);
+
+    if (close) out = .close;
 
     if (!theme.pointer.over(back) and theme.press(theme.tag("anywhere", 0), .{ .x = 0, .y = 0, .width = v.w, .height = v.h })) out = .start;
 
     if (joining) {
-        kit.footer(v, &.{ .{ .key = "Enter", .label = "Join" }, .{ .key = "Esc", .label = "Leave the room" } }, &.{ .{ .key = "A", .label = "Join" }, .{ .key = "B", .label = "Leave the room" } });
+        typeHints(v, &.{ .{ .key = "Enter", .label = "Join" }, .{ .key = "Esc", .label = "Leave the room" } }, &.{ .{ .key = "A", .label = "Join" }, .{ .key = "B", .label = "Leave the room" } });
     } else {
-        kit.footer(v, &.{ .{ .key = "Enter", .label = "Start" }, .{ .key = "Esc", .label = "Close the room" } }, &.{ .{ .key = "A", .label = "Start" }, .{ .key = "B", .label = "Close the room" } });
+        typeHints(v, &.{ .{ .key = "Enter", .label = "Start" }, .{ .key = "Esc", .label = "Close the room" } }, &.{ .{ .key = "A", .label = "Start" }, .{ .key = "B", .label = "Close the room" } });
     }
 
     return out;
@@ -1205,6 +1499,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var race_diff_sel: usize = @backingInt(race.config.difficulty);
     var online_sel: usize = 0;
     var length_sel: usize = 0;
+    var bots_focus = false;
+    var bots_drag = false;
     var digits: [3]u8 = undefined;
     var typed: usize = 0;
     var focus: usize = 0;
@@ -1373,10 +1669,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             .mode => {
                 if (in.dx != 0) mode_sel = @intCast(@mod(@as(i32, @intCast(mode_sel)) + in.dx, @as(i32, @intCast(mode_options.len))));
 
-                const back = kit.header("Choose a mode", "");
-                const click = cards(v, &mode_options, &mode_sel, cardRow(v, mode_options.len, 0));
+                const back = pageHead(v, "CHOOSE A MODE", "");
+                const click = cards(&mode_options, &mode_sel, cardRow(v, mode_options.len, 0));
 
-                kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+                pageHints(v);
 
                 if (in.back or back) {
                     next = .home;
@@ -1406,10 +1702,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             .difficulty => {
                 if (in.dx != 0) diff_sel = @intCast(@mod(@as(i32, @intCast(diff_sel)) + in.dx, @as(i32, difficulty_options.len)));
 
-                const back = kit.header("Difficulty", "Bots get faster, tougher and more accurate");
-                const click = cards(v, &difficulty_options, &diff_sel, cardRow(v, difficulty_options.len, 0));
+                const back = pageHead(v, "DIFFICULTY", "Bots get faster, tougher and more accurate");
+                const click = cards(&difficulty_options, &diff_sel, cardRow(v, difficulty_options.len, 0));
 
-                kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+                pageHints(v);
 
                 if (in.back or back) {
                     next = .mode;
@@ -1422,20 +1718,27 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             .online => {
                 if (in.dx != 0) online_sel = @intCast(@mod(@as(i32, @intCast(online_sel)) + in.dx, @as(i32, online_options.len)));
 
-                const back = kit.header("Online", "One player creates a room, the others join with its code");
-                const gap = kit.gap(v);
-                const chip_h = kit.control(v, .md);
-                const notice_h = if (err != null) kit.control(v, .md) + gap else 0;
+                const back = pageHead(v, "ONLINE", "One player creates a room, the others join with its code");
+                const s = pageScale(v);
+                const gap = 26 * s;
+                const chip_h = @round(@max(76 * s, kit.reach(v)));
+                const notice_h = if (err != null) 56 * s + gap else 0;
                 const row = cardRow(v, online_options.len, notice_h + gap + chip_h);
-                const click = cards(v, &online_options, &online_sel, row);
+                const click = cards(&online_options, &online_sel, row);
                 const ce = theme.reveal(2);
                 const chip_r: rl.Rectangle = .{ .x = row.x, .y = row.y + row.height + notice_h + gap, .width = row.width, .height = chip_h };
 
-                if (err) |msg| kit.notice(.{ .x = row.x, .y = row.y + row.height + gap, .width = row.width, .height = notice_h - gap }, msg, theme.reveal(0).a);
+                if (err) |msg| {
+                    const a = theme.reveal(0).a;
+                    const y = row.y + row.height + gap;
 
-                const change = nameRow(ce.move(chip_r), ce.a);
+                    frame.framed(.{ .x = row.x, .y = y, .width = row.width, .height = notice_h - gap }, 10 * s, 2 * s, theme.fade(kit.red, a), theme.fade(theme.mix(kit.navy, kit.red, 0.14), a));
+                    frame.centred(theme.bold, msg, row.x + row.width / 2, y + (notice_h - gap) / 2, 18 * s, row.width - 40 * s, theme.fade(kit.cream, a));
+                }
 
-                kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+                const change = nameRow(ce.move(chip_r), row.s, ce.a);
+
+                pageHints(v);
 
                 if (in.back or back or change) {
                     next = .name;
@@ -1451,16 +1754,45 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         focus = 0;
                     } else {
                         next = .length;
+                        bots_focus = false;
                     }
                 }
             },
             .length => {
-                if (in.dx != 0) length_sel = @intCast(@mod(@as(i32, @intCast(length_sel)) + in.dx, @as(i32, length_options.len)));
+                if (theme.pointer.moved or theme.pointer.pressed) bots_focus = false;
 
-                const back = kit.header("Match length", "When the clock runs out, a new round starts in the same room");
-                const click = cards(v, &length_options, &length_sel, cardRow(v, length_options.len, 0));
+                if (in.dy != 0) bots_focus = in.dy > 0;
 
-                kit.footer(v, &.{ .{ .key = "Arrows", .label = "Choose" }, .{ .key = "Enter", .label = "Select" }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Back" } });
+                if (!bots_focus and in.dx != 0) length_sel = @intCast(@mod(@as(i32, @intCast(length_sel)) + in.dx, @as(i32, length_options.len)));
+
+                const back = pageHead(v, "MATCH LENGTH", "When the clock runs out, a new round starts in the same room");
+                const s = pageScale(v);
+                const gap = 26 * s;
+                const bots_h = @round(@max(76 * s, kit.reach(v)));
+                const row = cardRow(v, length_options.len, gap + bots_h);
+                var shown: usize = if (bots_focus) length_options.len else length_sel;
+                const click = cards(&length_options, &shown, row);
+                const be = theme.reveal(3);
+
+                if (shown < length_options.len) {
+                    length_sel = shown;
+                    bots_focus = false;
+                }
+
+                const bots_max: i32 = net_shared.max_room_bots;
+                var count: i32 = @min(settings.room_bots, net_shared.max_room_bots);
+
+                if (bots_focus) count = std.math.clamp(count + in.dx, 0, bots_max);
+
+                count = botsRow(be.move(.{ .x = row.x, .y = row.y + row.height + gap, .width = row.width, .height = bots_h }), row.s, bots_focus, &bots_drag, @intCast(count), be.a);
+
+                if (count != settings.room_bots) {
+                    audio.ui(.toast);
+                    settings.room_bots = @intCast(count);
+                    settings.save();
+                }
+
+                pageHints(v);
 
                 if (in.back or back) {
                     next = .online;
@@ -1522,12 +1854,12 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 if (in.dx != 0) focus = focus - focus % 3 + @as(usize, @intCast(@mod(@as(i32, @intCast(focus % 3)) + in.dx, 3)));
                 if (in.dy != 0) focus = @intCast(@mod(@as(i32, @intCast(focus)) + in.dy * 3, 12));
 
-                const back = kit.header("Join room", "Type the 3 digit code your friend sees");
-                var press = joinScreen(v, digits, typed, &focus, err);
+                var leave = false;
+                var press = joinScreen(v, digits, typed, &focus, err, &leave);
 
                 if (in.ok) press = focus;
 
-                if (in.back or back) {
+                if (in.back or leave) {
                     next = .online;
                 } else {
                     var add: ?u8 = in.digit;
@@ -1557,6 +1889,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     if (go) {
                         const room = @as(u16, digits[0]) * 100 + @as(u16, digits[1]) * 10 + digits[2];
 
+                        net.bots = 0;
                         net.join(room);
                         joining = true;
                         next = .connecting;
@@ -1584,7 +1917,9 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     net.status = .idle;
                     next = .join;
                 } else {
-                    if (failed and (in.ok or action == .retry)) {
+                    if (cutOff() and (in.ok or action == .settings)) {
+                        netblock.openSettings();
+                    } else if (failed and (in.ok or action == .retry)) {
                         if (joining) net.join(net.code) else net.create(net.map);
                     }
 
@@ -1619,6 +1954,10 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         audio.ui(.toast);
                         profile.retry();
                     },
+                    .settings => {
+                        audio.ui(.toast);
+                        netblock.openSettings();
+                    },
                     .logout => {
                         audio.ui(.toast);
                         net.logout();
@@ -1634,7 +1973,14 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 }
             },
             .leaderboard => {
-                if (leaderboardview.draw(v, in.dx, in.dy) == .back or in.back) next = .home;
+                const action = leaderboardview.draw(v, in.dx, in.dy);
+
+                if (action == .back or in.back) {
+                    next = .home;
+                } else if (action == .settings or (in.ok and leaderboardview.cutOff())) {
+                    audio.ui(.toast);
+                    netblock.openSettings();
+                }
             },
             .code => {
                 const action = codeScreen(v, joining);
@@ -1702,6 +2048,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
             if (screen != .online and screen != .length) return chosen;
 
+            net.bots = settings.room_bots;
             net.create(@backingInt(chosen));
             joining = false;
             screen = .connecting;
@@ -1744,6 +2091,7 @@ fn auto(spec: []const u8) ?Map {
 
         if (it.next()) |mins| net.length = net_shared.matchMinutes(std.fmt.parseInt(u8, mins, 10) catch net_shared.default_minutes);
 
+        net.bots = settings.room_bots;
         net.create(@backingInt(m));
     } else {
         net.join(std.fmt.parseInt(u16, arg, 10) catch 0);

@@ -173,6 +173,12 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .optimize = .debug,
     }) });
 
+    const botmind_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/botmind.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
     const shared_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/root.zig"),
         .target = b.graph.host,
@@ -190,6 +196,24 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     addSqlite(b, server_mod);
 
     const server_tests = b.addTest(.{ .root_module = server_mod });
+    const sim_shared = b.createModule(.{
+        .root_source_file = b.path("src/shared/root.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+    });
+    const sim_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/tests.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shared", .module = sim_shared }},
+    });
+
+    addSqlite(b, sim_mod);
+
+    const sim_tests = b.addTest(.{ .root_module = sim_mod, .filters = &.{"bot sim"} });
+
+    b.step("botsim", "Run the headless bot match simulation (set DF_BOTSIM to seconds per map)").dependOn(&b.addRunArtifact(sim_tests).step);
     const test_net = b.step("test-net", "Run netcode tests");
 
     test_net.dependOn(&b.addRunArtifact(shared_tests).step);
@@ -197,6 +221,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     test_net.dependOn(&b.addRunArtifact(profile_tests).step);
     test_net.dependOn(&b.addRunArtifact(race_tests).step);
     test_net.dependOn(&b.addRunArtifact(brawl_tests).step);
+    test_net.dependOn(&b.addRunArtifact(botmind_tests).step);
     test_net.dependOn(&b.addRunArtifact(server_tests).step);
 
     const ramp_tests = b.addTest(.{ .root_module = b.createModule(.{
@@ -209,7 +234,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
 
     const test_input = b.step("test-input", "Run gamepad and haptics tests");
 
-    for ([_][]const u8{ "src/client/haptics.zig", "src/client/padshape.zig", "src/client/motors.zig", "src/client/gyro.zig" }) |path| {
+    for ([_][]const u8{ "src/client/haptics.zig", "src/client/padshape.zig", "src/client/motors.zig", "src/client/gyro.zig", "src/client/sniper.zig" }) |path| {
         const tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(path),
             .target = b.graph.host,

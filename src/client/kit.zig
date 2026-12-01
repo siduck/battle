@@ -6,16 +6,16 @@ const rgba = @import("ui.zig").rgba;
 const View = theme.View;
 const fade = theme.fade;
 
-pub const navy = rgba(32, 37, 47, 255);
-pub const slab = rgba(41, 47, 56, 255);
-pub const raised = rgba(54, 61, 72, 255);
-pub const line = rgba(66, 74, 87, 255);
-pub const red = rgba(217, 67, 54, 255);
+pub const navy = rgba(18, 21, 27, 255);
+pub const slab = rgba(27, 31, 39, 255);
+pub const raised = rgba(38, 43, 51, 255);
+pub const line = rgba(53, 59, 69, 255);
+pub const red = rgba(231, 50, 56, 255);
 pub const cream = rgba(247, 233, 212, 255);
 pub const muted = rgba(168, 164, 160, 255);
-pub const faint = rgba(105, 108, 114, 255);
+pub const faint = rgba(108, 108, 110, 255);
 pub const yellow = rgba(250, 191, 34, 255);
-pub const dusk = rgba(10, 12, 16, 255);
+pub const dusk = rgba(9, 11, 15, 255);
 
 pub const Type = theme.Type;
 
@@ -627,65 +627,6 @@ pub fn slider(track: rl.Rectangle, f: f32, active: bool, a: f32) void {
 
 pub fn sliderTrackHeight(v: View) f32 {
     return v.sp(8);
-}
-
-pub fn stepper(c: rl.Rectangle, cy: f32, name: [:0]const u8, swatch: ?rl.Color, index: usize, count: usize, wraps: bool, a: f32) void {
-    const v = theme.view();
-    const box = @min(control(v, .sm), c.height - rowPad(v) * 2);
-    const sw: f32 = if (swatch != null) v.sp(20) + tight(v) else 0;
-    const room = c.width - box * 2 - sw - tight(v) * 2;
-    const px = theme.fitInk(theme.heavy, name, size(v, .label), room);
-    const name_cap = theme.capHeight(theme.heavy, px);
-    const nw = @round(theme.inkWidth(theme.heavy, name, px));
-    const mid = c.x + c.width / 2;
-    const pip_w = v.sp(12);
-    const pip_h = v.sp(4);
-    const block = name_cap + tight(v) + pip_h;
-    const top = @round(cy - block / 2);
-    const name_cy = top + name_cap / 2;
-
-    for ([_]f32{ c.x, c.x + c.width - box }, 0..) |x, side| {
-        const live = wraps or (if (side == 0) index > 0 else index + 1 < count);
-        const r: rl.Rectangle = .{ .x = x, .y = @round(cy - box / 2), .width = box, .height = box };
-        const shown = (if (live) @as(f32, 1) else 0.35) * a;
-
-        rounded(r, radius(v), line, shown);
-        theme.icon(if (side == 0) .back else .chevron, r.x + box / 2, r.y + box / 2, @round(@min(iconSize(v), box * 0.5)), fade(cream, shown));
-    }
-
-    const nx = @round(mid - (nw + sw) / 2);
-
-    if (swatch) |col| {
-        const r: rl.Rectangle = .{ .x = nx, .y = @round(name_cy - v.sp(20) / 2), .width = v.sp(20), .height = v.sp(20) };
-
-        pill(r, navy, a);
-        pill(theme.grow(r, -border(v) * 2), col, a);
-    }
-
-    theme.writeInk(theme.heavy, name, nx + sw, name_cy, px, fade(cream, a));
-
-    const step = pip_w + hair(v);
-    const pips = @as(f32, @floatFromInt(count)) * step - hair(v);
-
-    for (0..count) |k| {
-        const px_at = @round(mid - pips / 2 + @as(f32, @floatFromInt(k)) * step);
-
-        pill(.{ .x = px_at, .y = top + name_cap + tight(v), .width = pip_w, .height = pip_h }, if (k == index) cream else line, a);
-    }
-}
-
-pub fn settingRow(r: rl.Rectangle, label: [:0]const u8, note: ?[:0]const u8, room: f32, glow: f32, a: f32) void {
-    const v = theme.view();
-    const x = r.x + rowPad(v);
-    const cy = r.y + r.height / 2;
-
-    glowRow(r, radius(v), glow, a);
-
-    heading(x, cy, room, .label, label, .body, note orelse "", a);
-}
-
-pub fn settingHeight(v: View, any_note: bool) f32 {
-    return @round(v.fs(if (any_note) 64 else 58));
 }
 
 fn keyHeight(v: View) f32 {

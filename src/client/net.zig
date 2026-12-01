@@ -15,6 +15,8 @@ const haptics = @import("haptics.zig");
 const hud = @import("hud.zig");
 const kit = @import("kit.zig");
 const creds = @import("creds.zig");
+const netblock = @import("netblock.zig");
+const matchboard = @import("matchboard.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -104,6 +106,7 @@ pub var slot: u8 = 0;
 pub var ping_ms: f32 = 0;
 pub var lost = false;
 pub var length: u8 = net.default_minutes;
+pub var bots: u8 = 0;
 pub var clock: net.Clock = .{};
 
 var token: u32 = 0;
@@ -281,7 +284,7 @@ fn sendBytes(data: []const u8) void {
         return;
     }
 
-    _ = c.sendto(fd, data.ptr, data.len, 0, @ptrCast(&server), @sizeOf(Addr));
+    netblock.sent(c.sendto(fd, data.ptr, data.len, 0, @ptrCast(&server), @sizeOf(Addr)));
 }
 
 pub fn loginFailure(why: net.Reason) bool {
@@ -355,6 +358,8 @@ fn sendAsk() void {
             w.u32v(nonce);
 
             for (sealed) |b| w.u8v(b);
+
+            if (ask == .create and bots > 0) w.u8v(bots);
         },
     }
 
@@ -739,8 +744,18 @@ fn onRoster(r: *net.Reader, h: net.Header) void {
     parked_fresh = true;
 }
 
+fn retryBlocked() void {
+    if (status == .timeout) begin(ask);
+
+    if (profile.state == .failed) profile.retry();
+
+    if (leaderboard.state == .failed) leaderboard.fetch(leaderboard.sort, true);
+}
+
 pub fn pump() void {
     if (fd == no_sock) return;
+
+    if (netblock.cameBack()) retryBlocked();
 
     var count: u32 = 0;
 
@@ -1683,40 +1698,68 @@ pub fn scoreboardHeld(pad: ?c_int) bool {
     return false;
 }
 
-pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool) void {
+pub fn matchCells(g: Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell {
+    if (!active and !local) return &.{};
+
+    if (lost) {
+        cells[0] = .{ .text = "Connection lost, reconnecting", .color = kit.red, .dot = kit.red };
+
+        return cells[0..1];
+    }
+
+    const room = print(text[0..24], "ROOM {d:0>3}", .{code});
+    const ping = print(text[24..48], "{d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))});
+    const score = print(text[48..96], "{d} K   {d} D", .{ g.kills, my_deaths });
+    const ending = clock.phase == .results or timeLeft() <= 0;
+    const remaining = if (clock.phase == .results) 0 else timeLeft();
+    const urgent = clock_known and clock.phase == .live and remaining <= 30 and remaining > 0;
+    const blink = urgent and @mod(timeLeft(), 1) > 0.5;
+    const time_text = clockText(text[96..112], remaining);
+
+    cells[0] = .{ .text = time_text, .min = "00:00", .dot = if (urgent) (if (blink) kit.red else kit.line) else kit.muted, .color = if (urgent) kit.red else if (ending) kit.muted else kit.cream };
+
+    if (!active) {
+        cells[1] = .{ .text = score, .color = kit.muted };
+
+        return cells[0..2];
+    }
+
+    cells[1] = .{ .text = room };
+    cells[2] = .{ .text = ping, .dot = pingColor() };
+    cells[3] = .{ .text = score, .color = kit.muted };
+
+    return cells[0..4];
+}
+
+pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) void {
     board_rect = null;
     board_dialog = null;
 
     if (std.c.getenv("DF_LOSTVIEW") != null) drawLost();
 
-    if (!active and !local) return;
+    if ((!active and !local) or paused) return;
 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
-    var buf: [112]u8 = undefined;
     const y = @round(22 * u);
-    const room = print(buf[0..24], "ROOM {d:0>3}", .{code});
-    const ping = print(buf[24..48], "{d} MS", .{@as(u32, @intFromFloat(@round(ping_ms)))});
-    const score = print(buf[48..96], "{d} K   {d} D", .{ g.kills, my_deaths });
-    const ending = clock.phase == .results or timeLeft() <= 0;
-    const remaining = if (clock.phase == .results) 0 else timeLeft();
-    const urgent = clock_known and clock.phase == .live and remaining <= 30 and remaining > 0;
-    const blink = urgent and @mod(timeLeft(), 1) > 0.5;
-    const time_text = clockText(buf[96..112], remaining);
-    const time_cell: kit.Cell = .{ .text = time_text, .min = "00:00", .dot = if (urgent) (if (blink) kit.red else kit.line) else kit.muted, .color = if (urgent) kit.red else if (ending) kit.muted else kit.cream };
-    const online_cells = [_]kit.Cell{ time_cell, .{ .text = room }, .{ .text = ping, .dot = pingColor() }, .{ .text = score, .color = kit.muted } };
-    const local_cells = [_]kit.Cell{ time_cell, .{ .text = score, .color = kit.muted } };
-    const cells: []const kit.Cell = if (active) &online_cells else &local_cells;
-    const total = kit.infoWidth(u, cells);
 
-    kit.infoBar(@round(w / 2 - total / 2), y, u, cells);
+    if (!over() and !lost and !board_open and hud.scopeFilled(&g) and !scoreboardHeld(pad)) return;
 
-    if (touch_ui and !dialogUp()) board_rect = touch.boardButton(w / 2 + total / 2, y + 17 * u, board_open);
+    if (!over() and !lost) {
+        var text: [112]u8 = undefined;
+        var held: [4]kit.Cell = undefined;
+        const cells = matchCells(g, &text, &held);
+        const total = kit.infoWidth(u, cells);
 
-    drawKills(font, u, hud.left_edge orelse if (touch_ui) touch.feedLeft(w, h) else 36 * u);
+        kit.infoBar(@round(w / 2 - total / 2), y, u, cells);
 
-    if (over()) drawResults(pad) else if (scoreboardHeld(pad) or board_open) drawBoard();
+        if (touch_ui and !dialogUp()) board_rect = touch.boardButton(w / 2 + total / 2, y + 17 * u, board_open);
+
+        drawKills(font, u, hud.left_edge orelse if (touch_ui) touch.feedLeft(w, h) else 36 * u);
+    }
+
+    if (over()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
 
     if (lost) drawLost();
 }
@@ -1761,136 +1804,48 @@ fn ranked(order: *[net.max_slots]net.Ent) usize {
     return n;
 }
 
+fn boardRows(order: []const net.Ent, text: *[net.max_slots][24]u8, out: *[net.max_slots]matchboard.Row) []const matchboard.Row {
+    for (order, 0..) |e, i| {
+        out[i] = .{ .name = print(&text[i], "{s}", .{net.nameSlice(&names[e.slot])}), .kills = e.kills, .deaths = e.deaths, .you = e.slot == slot };
+    }
+
+    return out[0..order.len];
+}
+
 fn drawResults(pad: ?c_int) void {
     var order: [net.max_slots]net.Ent = undefined;
     const n = ranked(&order);
 
     if (n == 0) return;
 
-    const v = theme.screenView();
-    const inset = kit.pad(v);
-    const tcap = kit.cap(v, .section);
-    const column_cap = kit.cap(v, .caption);
-    const win_h = kit.control(v, .md);
-    const keys_h: f32 = if (v.keyed()) kit.hintBarHeight(v) + kit.group(v) else 0;
-    const head = tcap + inset + win_h + inset + column_cap + kit.group(v);
-    const count: f32 = @floatFromInt(n);
-    const room = v.height() - inset * 2 - head - keys_h;
-    const between = kit.hair(v);
-    const row_h = @min(kit.control(v, .sm), @floor((room + between) / count) - between);
-    const pw = v.down(@min(v.sp(600), v.width()));
-    const ph = inset * 2 + head + (row_h + between) * count - between + keys_h;
-    const x = @round(v.cx() - pw / 2);
-    const y = @round(v.top + (v.height() - ph) / 2);
-    const left_x = x + inset;
-    const wide = pw - inset * 2;
-    const death_right = left_x + wide - inset;
-    const kill_right = death_right - kit.width(.caption, "Deaths") - kit.section(v);
-    const title_cy = y + inset + tcap / 2;
+    var text: [net.max_slots][24]u8 = undefined;
+    var list: [net.max_slots]matchboard.Row = undefined;
+    var buf: [128]u8 = undefined;
+    var shout: [net.name_len]u8 = undefined;
     const top = order[0];
     const draw_game = n > 1 and order[1].kills == top.kills and order[1].deaths == top.deaths;
-    const win_r: rl.Rectangle = .{ .x = left_x, .y = y + inset * 2 + tcap, .width = wide, .height = win_h };
-    const win_cy = win_r.y + win_h / 2;
-    const art = kit.iconSize(v);
-    const mark = theme.iconInk(.trophy, art).width;
-    var buf: [96]u8 = undefined;
     const next = print(buf[0..32], "Next round {s}", .{clockText(buf[32..48], if (clock.phase == .results) timeLeft() else net.results_s)});
-    const winner = if (draw_game) print(buf[48..96], "Draw", .{}) else if (top.slot == slot) print(buf[48..96], "You win", .{}) else print(buf[48..96], "{s} wins", .{net.nameSlice(&names[top.slot])});
+    const winner = if (draw_game) print(buf[48..96], "DRAW", .{}) else if (top.slot == slot) print(buf[48..96], "YOU WIN", .{}) else print(buf[48..96], "{s} WINS", .{std.ascii.upperString(&shout, net.nameSlice(&names[top.slot]))});
+    const score = print(buf[96..112], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" });
+    var room_buf: [48]u8 = undefined;
+    const room = if (active) print(&room_buf, "ROOM {d:0>3}   {d} MS", .{ code, @as(u32, @intFromFloat(@round(ping_ms))) }) else "";
+    const key: ?[:0]const u8 = if (!theme.screenView().keyed()) null else if (pad != null and theme.pad_live) "Start" else "Esc";
 
-    kit.shade(0.6);
-    kit.dialog(.{ .x = x, .y = y, .width = pw, .height = ph }, 0.97);
-    kit.write(.section, "Round over", left_x, title_cy, wide * 0.6, kit.cream, 1);
-    kit.writeRight(.body, next, left_x + wide, title_cy, wide * 0.4, kit.muted, 1);
-    kit.card(win_r, kit.raised, 1);
-    theme.icon(.trophy, win_r.x + inset + mark / 2, win_cy, art, kit.yellow);
-    kit.write(.label, winner, win_r.x + inset + mark + kit.tight(v), win_cy, wide * 0.6, kit.cream, 1);
-    kit.writeRight(.body, print(buf[0..32], "{d} {s}", .{ top.kills, if (top.kills == 1) "kill" else "kills" }), win_r.x + wide - inset, win_cy, wide * 0.3, kit.muted, 1);
-
-    const rows_y = win_r.y + win_h + inset + column_cap + kit.group(v);
-    const column_cy = rows_y - kit.group(v) - column_cap / 2;
-
-    kit.columnLabel("Player", left_x + inset, column_cy, 1);
-    kit.columnLabelRight("Kills", kill_right, column_cy, 1);
-    kit.columnLabelRight("Deaths", death_right, column_cy, 1);
-
-    for (order[0..n], 0..) |e, i| {
-        const r: rl.Rectangle = .{ .x = left_x, .y = rows_y + (row_h + between) * @as(f32, @floatFromInt(i)), .width = wide, .height = row_h };
-        const mid = r.y + row_h / 2;
-        const name = print(buf[0..24], "{s}", .{net.nameSlice(&names[e.slot])});
-        const nx = r.x + inset + kit.width(.label, "16") + kit.group(v);
-
-        kit.card(r, if (e.slot == slot) kit.raised else kit.slab, 1);
-        kit.write(.label, print(buf[24..32], "{d}", .{i + 1}), r.x + inset, mid, wide, kit.muted, 1);
-        kit.write(.label, name, nx, mid, kill_right - nx - kit.section(v), kit.cream, 1);
-        kit.writeRight(.label, print(buf[32..44], "{d}", .{e.kills}), kill_right, mid, wide, kit.cream, 1);
-        kit.writeRight(.label, print(buf[44..56], "{d}", .{e.deaths}), death_right, mid, wide, kit.muted, 1);
-    }
-
-    if (v.keyed()) {
-        const items: []const kit.Hint = if (pad != null and theme.pad_live) &.{.{ .key = "Start", .label = "Menu" }} else &.{.{ .key = "Esc", .label = "Menu" }};
-        const bar_h = kit.hintBarHeight(v);
-
-        kit.hintBar(.{ .x = left_x, .y = y + ph - inset - bar_h, .width = @min(wide, kit.hintBarWidth(v, items)), .height = bar_h }, items, 1);
-    }
+    matchboard.roundOver(boardRows(order[0..n], &text, &list), .{ .winner = winner, .score = score, .next = next, .room = room, .key = key });
 }
 
-fn drawBoard() void {
+fn drawBoard(under: f32) void {
     var order: [net.max_slots]net.Ent = undefined;
     const n = ranked(&order);
 
     if (n == 0) return;
 
-    const v = theme.screenView();
-    const inset = kit.pad(v);
-    const tcap = kit.cap(v, .section);
-    const head = tcap + inset;
-    const count: f32 = @floatFromInt(@max(1, n));
-    const room = v.height() - inset * 2 - head;
-    const between = kit.hair(v);
-    const row_h = @min(kit.control(v, .sm), @floor((room + between) / count) - between);
-    const pw = v.down(@min(v.sp(560), v.width()));
-    const ph = inset * 2 + head + (row_h + between) * count - between;
-    const x = @round(v.cx() - pw / 2);
-    const y = @round(v.top + (v.height() - ph) / 2);
-    const left = x + inset;
-    const wide = pw - inset * 2;
-    const death_right = left + wide - inset;
-    const kill_right = death_right - kit.width(.caption, "Deaths") - kit.section(v);
-    const title_cy = y + inset + tcap / 2;
-    var buf: [48]u8 = undefined;
+    var text: [net.max_slots][24]u8 = undefined;
+    var list: [net.max_slots]matchboard.Row = undefined;
 
-    board_dialog = .{ .x = x, .y = y, .width = pw, .height = ph };
-    kit.dialog(board_dialog.?, 0.96);
-    kit.write(.section, "Scoreboard", left, title_cy, wide * 0.5, kit.cream, 1);
-    kit.columnLabelRight("Kills", kill_right, title_cy, 1);
-    kit.columnLabelRight("Deaths", death_right, title_cy, 1);
-
-    for (order[0..n], 0..) |e, i| {
-        const r: rl.Rectangle = .{ .x = left, .y = y + inset + head + (row_h + between) * @as(f32, @floatFromInt(i)), .width = wide, .height = row_h };
-        const mid = r.y + row_h / 2;
-        const name = print(buf[0..24], "{s}", .{net.nameSlice(&names[e.slot])});
-        const nx = r.x + inset;
-
-        kit.card(r, if (e.slot == slot) kit.raised else kit.slab, 1);
-        kit.write(.label, name, nx, mid, kill_right - nx - kit.section(v), kit.cream, 1);
-        kit.writeRight(.label, print(buf[24..36], "{d}", .{e.kills}), kill_right, mid, wide, kit.cream, 1);
-        kit.writeRight(.label, print(buf[36..48], "{d}", .{e.deaths}), death_right, mid, wide, kit.muted, 1);
-    }
+    board_dialog = matchboard.board(boardRows(order[0..n], &text, &list), under);
 }
 
 fn drawLost() void {
-    const v = theme.screenView();
-    const title: [:0]const u8 = "Connection lost";
-    const sub: [:0]const u8 = if (status == .rejected and reason == .no_room) "Room closed, opening a new one" else "Reconnecting to the server";
-    const inset = kit.pad(v);
-    const art = v.sp(40);
-    const text_h = kit.pairHeight(v, .section, .body);
-    const pw = v.down(@min(v.sp(560), v.width()));
-    const ph = inset + art + inset + text_h + inset;
-    const r: rl.Rectangle = .{ .x = @round(v.cx() - pw / 2), .y = @round(v.top + (v.height() - ph) / 2), .width = pw, .height = ph };
-
-    kit.shade(1);
-    kit.dialog(r, 1);
-    theme.spinner(v.cx(), r.y + inset + art / 2, art / 2, kit.line, kit.cream);
-    kit.headingCenter(v.cx(), r.y + inset * 2 + art + text_h / 2, pw - inset * 2, .section, title, .body, sub, 1);
+    matchboard.lost(if (status == .rejected and reason == .no_room) "Room closed, opening a new one" else "Reconnecting to the server");
 }

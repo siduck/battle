@@ -1,19 +1,20 @@
 const rl = @import("raylib");
+const kit = @import("kit.zig");
 
 pub fn rgba(r: u8, g: u8, b: u8, a: u8) rl.Color {
     return .{ .r = r, .g = g, .b = b, .a = a };
 }
 
-pub const white = rgba(244, 246, 250, 255);
-pub const ink = rgba(12, 15, 22, 255);
-pub const panel = rgba(14, 17, 26, 178);
-pub const edge = rgba(255, 255, 255, 26);
-pub const dim = rgba(170, 178, 196, 255);
-pub const red = rgba(240, 92, 86, 255);
+pub const white = kit.cream;
+pub const ink = kit.dusk;
+pub const panel = rgba(kit.navy.r, kit.navy.g, kit.navy.b, 190);
+pub const edge = rgba(kit.cream.r, kit.cream.g, kit.cream.b, 28);
+pub const dim = kit.muted;
+pub const red = kit.red;
 pub const green = rgba(110, 206, 138, 255);
 pub const blue = rgba(96, 160, 248, 255);
 pub const orange = rgba(244, 152, 70, 255);
-pub const yellow = rgba(250, 200, 80, 255);
+pub const yellow = kit.yellow;
 pub const purple = rgba(176, 128, 248, 255);
 pub const gray = rgba(186, 192, 208, 255);
 pub const accent = yellow;

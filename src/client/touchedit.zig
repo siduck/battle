@@ -339,15 +339,15 @@ pub fn run() void {
         var clash = false;
 
         rl.BeginDrawing();
-        rl.ClearBackground(ui.rgba(38, 46, 58, 255));
+        rl.ClearBackground(kit.slab);
 
         var gx: f32 = 0;
 
-        while (gx < w) : (gx += 5 * mm) rl.DrawLineV(.{ .x = gx, .y = 0 }, .{ .x = gx, .y = h }, theme.fade(theme.cream, 0.05));
+        while (gx < w) : (gx += 5 * mm) rl.DrawLineV(.{ .x = gx, .y = 0 }, .{ .x = gx, .y = h }, theme.fade(kit.cream, 0.05));
 
         var gy: f32 = h;
 
-        while (gy > 0) : (gy -= 5 * mm) rl.DrawLineV(.{ .x = 0, .y = gy }, .{ .x = w, .y = gy }, theme.fade(theme.cream, 0.05));
+        while (gy > 0) : (gy -= 5 * mm) rl.DrawLineV(.{ .x = 0, .y = gy }, .{ .x = w, .y = gy }, theme.fade(kit.cream, 0.05));
 
         var preview: touch.Touch = .{};
 
@@ -360,10 +360,10 @@ pub fn run() void {
 
             if (overlaps(shown, slot)) {
                 clash = true;
-                rl.DrawRing(.{ .x = c.x, .y = c.y }, c.r + 0.3 * mm, c.r + 0.8 * mm, 0, 360, 48, ui.rgba(240, 92, 86, 255));
+                rl.DrawRing(.{ .x = c.x, .y = c.y }, c.r + 0.3 * mm, c.r + 0.8 * mm, 0, 360, 48, kit.red);
             }
 
-            if (selected == slot) rl.DrawRing(.{ .x = c.x, .y = c.y }, c.r + 1 * mm, c.r + 1.6 * mm, 0, 360, 48, theme.sun);
+            if (selected == slot) rl.DrawRing(.{ .x = c.x, .y = c.y }, c.r + 1 * mm, c.r + 1.6 * mm, 0, 360, 48, kit.yellow);
         }
 
         if (selected) |slot| {
@@ -373,8 +373,8 @@ pub fn run() void {
 
                     const o = circleOf(shown, other) orelse continue;
 
-                    if (@abs(o.x - c.x) < 0.5) rl.DrawLineV(.{ .x = c.x, .y = 0 }, .{ .x = c.x, .y = h }, theme.fade(theme.sun, 0.5));
-                    if (@abs(o.y - c.y) < 0.5) rl.DrawLineV(.{ .x = 0, .y = c.y }, .{ .x = w, .y = c.y }, theme.fade(theme.sun, 0.5));
+                    if (@abs(o.x - c.x) < 0.5) rl.DrawLineV(.{ .x = c.x, .y = 0 }, .{ .x = c.x, .y = h }, theme.fade(kit.yellow, 0.5));
+                    if (@abs(o.y - c.y) < 0.5) rl.DrawLineV(.{ .x = 0, .y = c.y }, .{ .x = w, .y = c.y }, theme.fade(kit.yellow, 0.5));
                 }
             }
 
@@ -394,7 +394,7 @@ pub fn run() void {
 
         const hint: [:0]const u8 = if (clash) "Red rings overlap: move them apart" else if (selected == null) "Tap a control to move it, resize it or fade it" else "Drag to move. It snaps to lines of other controls";
 
-        kit.writeCenter(.body, hint, w / 2, footY(h), w, if (clash) ui.rgba(240, 120, 110, 255) else kit.muted, 1);
+        kit.writeCenter(.body, hint, w / 2, footY(h), w, if (clash) kit.red else kit.muted, 1);
         rl.EndDrawing();
     }
 }

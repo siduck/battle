@@ -3,6 +3,7 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const game_mod = @import("game.zig");
 const theme = @import("theme.zig");
+const kit = @import("kit.zig");
 const render = @import("render.zig");
 const brawl = @import("brawl.zig");
 const touch = @import("touch.zig");
@@ -15,7 +16,7 @@ const rules = shared.brawl;
 const race = shared.race;
 
 fn health(v: theme.View, x: f32, y: f32, w: f32, h: f32, k: f32, color: rl.Color) void {
-    theme.round(.{ .x = x, .y = y, .width = w, .height = h }, h / 2, theme.fade(theme.night, 0.7));
+    theme.round(.{ .x = x, .y = y, .width = w, .height = h }, h / 2, theme.fade(kit.navy, 0.7));
 
     if (k > 0.01) theme.round(.{ .x = x + v.sp(2), .y = y + v.sp(2), .width = @max(h - v.sp(4), (w - v.sp(4)) * k), .height = h - v.sp(4) }, (h - v.sp(4)) / 2, color);
 }
@@ -145,17 +146,17 @@ fn weapon(v: theme.View, bike: bool, x: f32, y: f32, narrow: f32) [2]f32 {
     const count: [:0]const u8 = if (!me.tool.gun()) "" else if (me.reload > 0) "RELOADING" else if (low) std.fmt.bufPrintSentinel(&low_buf, "{s}   {s}", .{ cue, ammo(&buf, me, bike) }, 0) catch "" else ammo(&buf, me, bike);
     const w = @max(narrow, theme.measure(theme.heavy, name, v.fs(24)) + theme.measure(theme.heavy, count, v.fs(24)) + pad * 2 + v.sp(20));
 
-    theme.round(.{ .x = x, .y = y, .width = w, .height = height }, v.sp(12), theme.fade(theme.night, if (brawl.taken > 0) 0.74 + brawl.taken else 0.74));
-    theme.write(theme.heavy, name, x + pad, mid, v.fs(24), theme.cream);
+    theme.round(.{ .x = x, .y = y, .width = w, .height = height }, v.sp(12), theme.fade(kit.navy, if (brawl.taken > 0) 0.74 + brawl.taken else 0.74));
+    theme.write(theme.heavy, name, x + pad, mid, v.fs(24), kit.cream);
 
     if (me.tool.gun()) {
         if (me.reload > 0) {
             const total = rules.gunSpec(me.tool).reload;
 
-            theme.writeRight(theme.heavy, count, x + w - pad, mid, v.fs(22), theme.sun);
-            theme.round(.{ .x = x + pad, .y = y + height - v.sp(7), .width = (w - pad * 2) * shared.math.clamp01(1 - me.reload / total), .height = v.sp(4) }, v.sp(2), theme.sun);
+            theme.writeRight(theme.heavy, count, x + w - pad, mid, v.fs(22), kit.yellow);
+            theme.round(.{ .x = x + pad, .y = y + height - v.sp(7), .width = (w - pad * 2) * shared.math.clamp01(1 - me.reload / total), .height = v.sp(4) }, v.sp(2), kit.yellow);
         } else {
-            theme.writeRight(theme.heavy, count, x + w - pad, mid, v.fs(24), if (me.rounds() == 0) theme.coral else theme.sun);
+            theme.writeRight(theme.heavy, count, x + w - pad, mid, v.fs(24), if (me.rounds() == 0) kit.red else kit.yellow);
         }
     }
 
@@ -164,13 +165,13 @@ fn weapon(v: theme.View, bike: bool, x: f32, y: f32, narrow: f32) [2]f32 {
     if (bike) {
         const k = me.health / rules.max_health;
 
-        theme.write(theme.body, "RIDER", x + pad, bar_y + bar_h / 2, v.fs(16), theme.mist);
-        health(v, x + pad + label, bar_y, w - pad * 2 - label, bar_h, k, if (brawl.taken > 0) theme.cream else tone(k));
+        theme.write(theme.body, "RIDER", x + pad, bar_y + bar_h / 2, v.fs(16), kit.muted);
+        health(v, x + pad + label, bar_y, w - pad * 2 - label, bar_h, k, if (brawl.taken > 0) kit.cream else tone(k));
         bar_y += bar_h + v.sp(7);
     }
 
-    theme.write(theme.body, if (bike) "BIKE" else "CAR", x + pad, bar_y + bar_h / 2, v.fs(16), theme.mist);
-    health(v, x + pad + label, bar_y, w - pad * 2 - label, bar_h, me.hull, if (brawl.taken > 0) theme.cream else tone(me.hull));
+    theme.write(theme.body, if (bike) "BIKE" else "CAR", x + pad, bar_y + bar_h / 2, v.fs(16), kit.muted);
+    health(v, x + pad + label, bar_y, w - pad * 2 - label, bar_h, me.hull, if (brawl.taken > 0) kit.cream else tone(me.hull));
 
     return .{ w, height };
 }
@@ -185,9 +186,9 @@ fn wheels(v: theme.View, car: shared.vehicle.Vehicle, x: f32, y: f32, h: f32) vo
     const bike = car.twoWheeled();
     const width = if (bike) h * 0.7 else h;
 
-    theme.round(.{ .x = x, .y = y, .width = width, .height = h }, v.sp(12), theme.fade(theme.night, 0.74));
+    theme.round(.{ .x = x, .y = y, .width = width, .height = h }, v.sp(12), theme.fade(kit.navy, 0.74));
 
-    if (!bike) theme.round(.{ .x = x + width * 0.37, .y = y + h * 0.2, .width = width * 0.26, .height = h * 0.6 }, v.sp(6), theme.fade(theme.mist, 0.22));
+    if (!bike) theme.round(.{ .x = x + width * 0.37, .y = y + h * 0.2, .width = width * 0.26, .height = h * 0.6 }, v.sp(6), theme.fade(kit.muted, 0.22));
 
     for (0..car.wheelCount()) |w| {
         const left = car.flat[w];
@@ -196,13 +197,13 @@ fn wheels(v: theme.View, car: shared.vehicle.Vehicle, x: f32, y: f32, h: f32) vo
         const r = h * 0.15;
 
         if (left <= 0) {
-            rl.DrawRing(.{ .x = cx, .y = cy }, r * 0.55, r, 0, 360, 20, theme.fade(theme.mist, 0.45));
+            rl.DrawRing(.{ .x = cx, .y = cy }, r * 0.55, r, 0, 360, 20, theme.fade(kit.muted, 0.45));
 
             continue;
         }
 
-        rl.DrawRing(.{ .x = cx, .y = cy }, r * 0.55, r * 1.12, 0, 360, 24, theme.fade(theme.coral, 0.35));
-        rl.DrawRing(.{ .x = cx, .y = cy }, r * 0.55, r * 1.12, -90, -90 + 360 * (1 - left / shared.vehicle.flat_time), 24, theme.coral);
+        rl.DrawRing(.{ .x = cx, .y = cy }, r * 0.55, r * 1.12, 0, 360, 24, theme.fade(kit.red, 0.35));
+        rl.DrawRing(.{ .x = cx, .y = cy }, r * 0.55, r * 1.12, -90, -90 + 360 * (1 - left / shared.vehicle.flat_time), 24, kit.red);
     }
 }
 
@@ -239,17 +240,17 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
         const tool = me.slot(c);
         const empty = if (tool) |t| t.gun() and !me.loaded(t) else true;
 
-        theme.round(r, v.sp(10), theme.fade(theme.night, if (on) 0.92 else 0.58));
+        theme.round(r, v.sp(10), theme.fade(kit.navy, if (on) 0.92 else 0.58));
 
-        if (on) rl.DrawRectangleRoundedLinesEx(r, 0.24, 6, v.sp(3), theme.sun);
+        if (on) rl.DrawRectangleRoundedLinesEx(r, 0.24, 6, v.sp(3), kit.yellow);
 
         if (tool) |t| {
-            if (t.gun()) picture(icons, t, .{ .x = r.x + v.sp(3), .y = r.y + v.sp(4), .width = r.width - v.sp(6), .height = r.height - v.sp(8) }, if (empty) 0.4 else 1) else icon(t, r, theme.fade(if (on) theme.cream else theme.mist, if (empty) 0.35 else if (on) 1 else 0.74));
+            if (t.gun()) picture(icons, t, .{ .x = r.x + v.sp(3), .y = r.y + v.sp(4), .width = r.width - v.sp(6), .height = r.height - v.sp(8) }, if (empty) 0.4 else 1) else icon(t, r, theme.fade(if (on) kit.cream else kit.muted, if (empty) 0.35 else if (on) 1 else 0.74));
         }
 
         const key = std.fmt.bufPrintSentinel(&buf, "{d}", .{@intFromEnum(c) + 1}, 0) catch "";
 
-        if (!v.touch or !touching) theme.writeRight(theme.body, key, r.x + r.width - v.sp(6), r.y + r.height - v.sp(11), v.fs(15), theme.fade(theme.mist, if (on) 0.95 else 0.6));
+        if (!v.touch or !touching) theme.writeRight(theme.body, key, r.x + r.width - v.sp(6), r.y + r.height - v.sp(11), v.fs(15), theme.fade(kit.muted, if (on) 0.95 else 0.6));
 
         const owned: u32 = if (c == .guns) me.guns() else blk: {
             var n: u32 = 0;
@@ -262,9 +263,9 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
         if (c == .guns and owned > 1) {
             const at = std.fmt.bufPrintSentinel(&buf, "{d}/{d}", .{ gunPlace(me, tool.?), owned }, 0) catch "";
 
-            theme.write(theme.body, at, r.x + v.sp(6), r.y + v.sp(11), v.fs(14), theme.fade(theme.mist, 0.9));
+            theme.write(theme.body, at, r.x + v.sp(6), r.y + v.sp(11), v.fs(14), theme.fade(kit.muted, 0.9));
         } else if (owned > 1) {
-            for (0..owned) |n| rl.DrawCircleV(.{ .x = r.x + v.sp(9) + v.sp(9) * @as(f32, @floatFromInt(n)), .y = r.y + v.sp(9) }, v.sp(2.5), theme.fade(theme.mist, 0.8));
+            for (0..owned) |n| rl.DrawCircleV(.{ .x = r.x + v.sp(9) + v.sp(9) * @as(f32, @floatFromInt(n)), .y = r.y + v.sp(9) }, v.sp(2.5), theme.fade(kit.muted, 0.8));
         }
 
         cells[@intFromEnum(c)] = r;
@@ -280,7 +281,7 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
     const at_x = if (touching or !bike) (if (touching) strip.x + strip.width else right) else right;
     const at_y = if (touching) strip.y - v.sp(18) else if (bike) bottom - size * 2 - gap - v.sp(22) else bottom - size - v.sp(22);
 
-    theme.writeRight(theme.heavy, line, at_x, at_y, v.fs(26), if (me.rounds() == 0) theme.coral else theme.cream);
+    theme.writeRight(theme.heavy, line, at_x, at_y, v.fs(26), if (me.rounds() == 0) kit.red else kit.cream);
 }
 
 fn gunPlace(me: rules.Fighter, tool: rules.Tool) u32 {
@@ -307,7 +308,7 @@ fn countdown(g: Game, v: theme.View) void {
     var buf: [24]u8 = undefined;
     const text = std.fmt.bufPrintSentinel(&buf, "BACK IN {d}", .{@as(u32, @intFromFloat(@ceil(left)))}, 0) catch return;
 
-    theme.center(theme.heavy, text, v.cx(), v.h * 0.66, v.fs(44), theme.cream);
+    theme.center(theme.heavy, text, v.cx(), v.h * 0.66, v.fs(44), kit.cream);
 }
 
 fn marker(g: Game, v: theme.View) void {
@@ -361,15 +362,15 @@ fn choke(g: Game, v: theme.View) void {
     const y = std.math.clamp(p.y - h, v.sp(90), v.h - v.sp(160));
     const pulse = 0.8 + 0.2 * @sin(g.time * (8 + press * 14));
 
-    theme.center(theme.heavy, if (held) "CHOKED" else "CHOKE", x + w / 2, y - v.sp(16), v.fs(24), theme.fade(theme.coral, pulse));
-    health(v, x, y, w, h, press, theme.coral);
+    theme.center(theme.heavy, if (held) "CHOKED" else "CHOKE", x + w / 2, y - v.sp(16), v.fs(24), theme.fade(kit.red, pulse));
+    health(v, x, y, w, h, press, kit.red);
 
     if (!held) return;
 
     const tap: [:0]const u8 = if (touch.shown) "TAP ATTACK TO BREAK FREE" else "MASH ATTACK OR F TO BREAK FREE";
 
-    theme.center(theme.heavy, tap, v.cx(), v.h * 0.68, v.fs(30), theme.fade(theme.cream, pulse));
-    health(v, v.cx() - v.sp(170), v.h * 0.68 + v.sp(26), v.sp(340), v.sp(18), shared.math.clamp01(me.escape), theme.sun);
+    theme.center(theme.heavy, tap, v.cx(), v.h * 0.68, v.fs(30), theme.fade(kit.cream, pulse));
+    health(v, v.cx() - v.sp(170), v.h * 0.68 + v.sp(26), v.sp(340), v.sp(18), shared.math.clamp01(me.escape), kit.yellow);
 }
 
 fn reticle(v: theme.View) void {
@@ -423,16 +424,16 @@ fn target(g: Game, v: theme.View) void {
     const start = @round(v.cx() - (name_w + between + tool_w) / 2);
     const k = f.health / rules.max_health;
 
-    theme.round(.{ .x = x, .y = y, .width = w, .height = height }, v.sp(12), theme.fade(theme.night, 0.74));
-    theme.write(theme.heavy, name, start, mid, size, theme.cream);
-    theme.write(theme.heavy, tool, start + name_w + between, mid, size, theme.sun);
+    theme.round(.{ .x = x, .y = y, .width = w, .height = height }, v.sp(12), theme.fade(kit.navy, 0.74));
+    theme.write(theme.heavy, name, start, mid, size, kit.cream);
+    theme.write(theme.heavy, tool, start + name_w + between, mid, size, kit.yellow);
     const first = mid + head / 2 + v.sp(4);
     const label = v.up(theme.measure(theme.body, "RIDER", v.fs(15))) + v.sp(10);
     const second = first + bar_h + v.sp(6);
 
-    theme.write(theme.body, "RIDER", x + v.sp(16), first + bar_h / 2, v.fs(15), theme.mist);
+    theme.write(theme.body, "RIDER", x + v.sp(16), first + bar_h / 2, v.fs(15), kit.muted);
     health(v, x + v.sp(16) + label, first, w - v.sp(32) - label, bar_h, k, if (k > 0.25) theme.coral else theme.sun);
-    theme.write(theme.body, if (g.vehicles[pick].twoWheeled()) "BIKE" else "CAR", x + v.sp(16), second + bar_h / 2, v.fs(15), theme.mist);
+    theme.write(theme.body, if (g.vehicles[pick].twoWheeled()) "BIKE" else "CAR", x + v.sp(16), second + bar_h / 2, v.fs(15), kit.muted);
     health(v, x + v.sp(16) + label, second, w - v.sp(32) - label, bar_h, f.hull, if (f.hull > 0.25) theme.sun else theme.coral);
 }
 
@@ -449,7 +450,7 @@ fn pops(g: Game, v: theme.View) void {
         const at = rl.GetWorldToScreen(.{ .x = p.pos.x, .y = p.pos.y, .z = p.pos.z }, cam);
         const str = std.fmt.bufPrintSentinel(&buf, "{d}", .{p.value}, 0) catch continue;
         const size = v.fs(if (p.player) 30 else 20);
-        const color = if (p.player) theme.sun else theme.cream;
+        const color = if (p.player) kit.yellow else kit.cream;
 
         theme.center(theme.heavy, str, at.x, at.y, size, theme.fade(color, @min(1, p.life * 2)));
     }
@@ -472,6 +473,6 @@ fn banner(v: theme.View) void {
     const h = v.up(size * 1.2) + v.sp(8);
     const y = v.h * 0.3;
 
-    theme.round(.{ .x = @round(v.cx() - w / 2), .y = @round(y - h / 2), .width = w, .height = h }, v.sp(12), theme.fade(theme.night, 0.72 * a));
-    theme.center(theme.heavy, text, v.cx(), y, size, theme.fade(if (me_out) theme.coral else theme.sun, a));
+    theme.round(.{ .x = @round(v.cx() - w / 2), .y = @round(y - h / 2), .width = w, .height = h }, v.sp(12), theme.fade(kit.navy, 0.72 * a));
+    theme.center(theme.heavy, text, v.cx(), y, size, theme.fade(if (me_out) kit.red else kit.yellow, a));
 }

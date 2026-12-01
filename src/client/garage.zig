@@ -213,8 +213,9 @@ fn scene(kind: usize, to: rl.RenderTexture2D, angle: f32, floor: bool, fill: f32
     if (floor) {
         const reach = wide * 0.96;
 
-        rl.DrawCylinder(.{ .x = 0, .y = -0.09, .z = 0 }, reach, reach, 0.04, 64, kit.line);
-        rl.DrawCylinder(.{ .x = 0, .y = -0.05, .z = 0 }, reach * 0.86, reach * 0.86, 0.045, 64, kit.raised);
+        rl.DrawCylinder(.{ .x = 0, .y = -0.11, .z = 0 }, reach, reach, 0.04, 64, theme.mix(kit.line, kit.muted, 0.22));
+        rl.DrawCylinder(.{ .x = 0, .y = -0.08, .z = 0 }, reach * 0.92, reach * 0.92, 0.04, 64, kit.navy);
+        rl.DrawCylinder(.{ .x = 0, .y = -0.05, .z = 0 }, reach * 0.82, reach * 0.82, 0.045, 64, kit.raised);
         rlgl.rlDrawRenderBatchActive();
     }
 
@@ -292,7 +293,7 @@ pub fn preview(kind: usize, r: rl.Rectangle, dt: f32, turn: f32, alpha: f32) voi
         return;
     }
 
-    scene(kind, target.?, yaw, true, 0.88);
+    scene(kind, target.?, yaw, true, 1.08);
 
     const src: rl.Rectangle = .{ .x = 0, .y = 0, .width = @floatFromInt(w), .height = -@as(f32, @floatFromInt(h)) };
 

@@ -16,6 +16,7 @@ pub const Go = struct {
     code: u16,
     map: u8,
     minutes: u8 = net.default_minutes,
+    bots: u8 = 0,
     nonce: u32,
     account: u32,
     name: [net.name_len]u8,
@@ -149,6 +150,7 @@ pub const Gate = struct {
 
         if (!r.ok) return .none;
 
+        const bots = r.u8v();
         const p = g.find(ip, port, nonce, now) orelse return .none;
 
         switch (p.state) {
@@ -170,7 +172,7 @@ pub const Gate = struct {
 
                 if (req.intent != .profile) g.auth.noteLogin(account.id, wall);
 
-                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .minutes = net.matchMinutes(req.minutes), .nonce = nonce, .account = account.id, .name = account.name };
+                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .minutes = net.matchMinutes(req.minutes), .bots = bots, .nonce = nonce, .account = account.id, .name = account.name };
 
                 return .{ .go = p.go };
             },
@@ -238,6 +240,43 @@ const Client = struct {
         return w;
     }
 };
+
+test "the bot choice is an optional trailing byte of the login packet" {
+    wipeTest();
+
+    defer wipeTest();
+
+    var a = try auth.Auth.open(test_path);
+
+    defer a.close();
+
+    var g: Gate = .{ .auth = a };
+
+    for ([_]?u8{ null, 1 }, 0..) |extra, i| {
+        const port: u16 = @intCast(2000 + i);
+        const c: Client = .{ .kp = login.newKeyPair(), .nonce = @as(u32, port) * 7 + 1, .name = net.nameOf("Rex") };
+        var hello_pkt = c.helloPacket();
+        var reply: net.Writer = .{};
+        var hr: net.Reader = .{ .data = hello_pkt.bytes() };
+
+        _ = hr.header().?;
+        _ = g.hello(1, port, &hr, 1, &reply);
+
+        var pkt = c.loginPacket(&reply, "hunter22", .create).?;
+
+        if (extra) |b| pkt.u8v(b);
+
+        var lr: net.Reader = .{ .data = pkt.bytes() };
+
+        _ = lr.header().?;
+
+        var out: net.Writer = .{};
+        const res = g.login_(1, port, &lr, 1, 5000, &out);
+
+        try std.testing.expect(res == .go);
+        try std.testing.expectEqual(extra orelse 0, res.go.bots);
+    }
+}
 
 fn run(g: *Gate, ip: u32, port: u16, name: []const u8, password: []const u8, now: f64) !Result {
     const c: Client = .{ .kp = login.newKeyPair(), .nonce = @as(u32, port) * 7 + 1, .name = net.nameOf(name) };

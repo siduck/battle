@@ -54,6 +54,18 @@ pub const rarity_accent = [_]u8{ 0, 2, 3, 6, 5 };
 pub const rarity_damage = [_]f32{ 1, 1.08, 1.16, 1.25, 1.35 };
 pub const rarity_reload = [_]f32{ 1, 0.95, 0.9, 0.85, 0.8 };
 
+pub fn gunDamage(s: Spec, rarity: Rarity, power: f32) f32 {
+    return s.damage * rarity_damage[@intFromEnum(rarity)] * power;
+}
+
+pub fn bodyHit(s: Spec, base: f32, dist: f32) f32 {
+    if (dist > s.range) return 0;
+
+    const falloff: f32 = if (dist > s.range * 0.5) 0.7 else 1;
+
+    return base * falloff;
+}
+
 fn blade(name: [:0]const u8, damage: f32, interval: f32, range: f32, knockback: f32, length: f32) Spec {
     return .{ .name = name, .class = .melee, .fire = .melee, .damage = damage, .interval = interval, .mag = 0, .reserve = 0, .reload = 0, .spread = 0, .ads_spread = 0, .ads_zoom = 1, .range = range, .recoil = 0, .knockback = knockback, .look = .{ .body = 0.1, .barrel = length - 0.1, .mag = .none } };
 }
@@ -83,7 +95,7 @@ fn dmr(name: [:0]const u8, damage: f32, interval: f32, mag: u16, recoil: f32, lo
 }
 
 fn sniper(name: [:0]const u8, damage: f32, interval: f32, mag: u16, reload: f32, recoil: f32, look: Look) Spec {
-    return .{ .name = name, .class = .sniper, .damage = damage, .interval = interval, .mag = mag, .reserve = mag * 5, .reload = reload, .spread = 0.06, .ads_spread = 0, .ads_zoom = zoomFor(look.optic), .recoil = recoil, .range = 700, .look = look };
+    return .{ .name = name, .class = .sniper, .damage = damage, .interval = interval, .mag = mag, .reserve = mag * 5, .reload = reload, .spread = 0.012, .ads_spread = 0, .ads_zoom = zoomFor(look.optic), .ads_speed = 10, .recoil = recoil, .range = 700, .look = look };
 }
 
 fn shotgun(name: [:0]const u8, pellets: u8, damage: f32, interval: f32, mag: u16, reload: f32, spread: f32, look: Look) Spec {
@@ -169,8 +181,8 @@ const raw_specs = [_]Spec{
         var s = sniper("Farsight", 200, 0.6, 1, 1.8, 0.085, .{ .body = 0.21, .barrel = 0.44, .stock = 0.19, .optic = .scope12, .mag = .none });
 
         s.reserve = 20;
-        s.spread = 0.14;
-        s.ads_speed = 4.5;
+        s.spread = 0.016;
+        s.ads_speed = 8;
 
         break :blk s;
     },

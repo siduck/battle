@@ -52,6 +52,12 @@ const roll_tilt: f32 = 0.2;
 const roll_least: f32 = 0.75;
 const tilt_spin: f32 = 0.58;
 const barrel_gravity: f32 = 0.45;
+const roll_rate: f32 = tau;
+const roll_most: f32 = 2;
+const roll_long: f32 = 2;
+const roll_margin: f32 = 0.15;
+const roll_settle: f32 = 0.5;
+const horizon_lean: f32 = 0.22;
 const bike_track: f32 = 0.6;
 const bot_spin_after: f32 = 10;
 const bike_time: f32 = 1.5;
@@ -104,6 +110,7 @@ pub const State = struct {
     lift: f32 = air_gravity,
     tilt_rate: f32 = 0,
     tilt_last: f32 = 0,
+    steady: f32 = 0,
     hint: u32 = 0,
     blast: bool = false,
     blast_by: u8 = 0,
@@ -124,6 +131,15 @@ pub const State = struct {
 
     pub fn perfectReady(s: State, fill: f32) bool {
         return s.tier == .yellow and s.zone_hi > 0 and fill <= s.zone_hi and fill >= s.zone_lo;
+    }
+
+    pub fn horizon(s: State) f32 {
+        if (s.roll_goal == 0) return 0;
+
+        const progress = std.math.clamp(s.roll / s.roll_goal, 0, 1);
+        const amount = @min(1, @abs(s.roll_goal) / tau);
+
+        return std.math.sign(s.roll_goal) * horizon_lean * amount * @sin(progress * std.math.pi);
     }
 
     pub fn gravityScale(s: State) f32 {
@@ -223,6 +239,8 @@ pub fn control(v: *Vehicle, input: vehicle.Input, dt: f32) void {
     if (tapped and braking) s.denied +%= 1;
     if (tapped and !braking) s.tap(v);
 
+    if (input.shock and !braking and s.tier != .shock and v.nitro >= shock_need) s.activate(v, .shock);
+
     if (braking and (s.tier != .shock or s.since > 1.2)) s.tier = .off;
 
     if (v.speed < -0.5) s.tier = .off;
@@ -276,7 +294,8 @@ pub fn after(v: *Vehicle, dt: f32) void {
         }
 
         if (v.grounded) {
-            s.tilt_rate += ((v.ground_roll - s.tilt_last) / dt - s.tilt_rate) * @min(1, dt * 20);
+            if (s.steady > 0) s.tilt_rate += ((v.ground_roll - s.tilt_last) / dt - s.tilt_rate) * @min(1, dt * 20) else s.tilt_rate = 0;
+
             s.tilt_last = v.ground_roll;
         }
     } else if (!v.grounded) {
@@ -324,7 +343,16 @@ pub fn after(v: *Vehicle, dt: f32) void {
         var rate: f32 = 12;
 
         if (!v.grounded) {
-            rate = @min(@abs(s.roll_goal - s.roll) / @max(s.air_left, 0.05), 16);
+            const left = @abs(s.roll_goal - s.roll);
+            const time = @max(s.air_left, 0.05);
+
+            if (left > std.math.pi and left > roll_rate * 1.25 * time) {
+                s.roll_goal -= std.math.sign(s.roll_goal - s.roll) * @as(f32, tau);
+            }
+
+            const rest = @abs(s.roll_goal - s.roll);
+
+            rate = @min(rest / time, roll_rate * (if (rest > std.math.pi) @as(f32, 1.25) else 2.5));
         } else if (@abs(s.roll_goal - s.roll) > std.math.pi) {
             s.roll_goal -= if (s.roll_goal > s.roll) @as(f32, tau) else -tau;
         }
@@ -341,6 +369,10 @@ pub fn after(v: *Vehicle, dt: f32) void {
         s.bank = 0;
         v.ground_roll = 0;
     }
+
+    const settled = v.grounded and s.air == .none and s.roll == 0 and s.roll_goal == 0;
+
+    s.steady = if (settled) s.steady + dt else 0;
 
     if (s.spin_goal != 0) {
         const left = @abs(s.spin_goal - s.spin);
@@ -443,7 +475,7 @@ fn launch(v: *Vehicle, r: *const ramps.Ramp) void {
 
     const climb = climbRates(v.*, r.*);
     const tilt = deckTilt(v.*, r.*, v.spec().length * 0.3);
-    const tilted = @abs(tilt) > roll_tilt or @abs(v.ground_roll) > roll_tilt or @abs(climb.roll) > 0.4;
+    const tilted = s.steady >= roll_settle and (@abs(tilt) > roll_tilt or @abs(v.ground_roll) > roll_tilt or @abs(climb.roll) > 0.4);
 
     s.air = if (tilted) .barrel else .jump;
     s.hint = if (route.track.count > 0) @intCast(route.track.indexAt(r.distance + r.length)) else 0;
@@ -505,7 +537,7 @@ fn takeoff(v: *Vehicle) void {
     const bank = v.ground_roll;
     const rate = s.tilt_rate;
 
-    if (@abs(bank) < roll_tilt and @abs(rate) < 1.2) return;
+    if (@abs(bank) < roll_tilt or s.steady < roll_settle) return;
 
     const time = predict(v.*);
 
@@ -554,11 +586,13 @@ fn surfaceSlope(r: ramps.Ramp, u: f32) f32 {
 
 pub fn rollGoal(bank: f32, rate: f32, time: f32) f32 {
     const turn = bank + rate * time;
-    const whole = @round(turn / tau);
+    const room = @min(roll_most, @floor(@max(time - roll_margin, 0) * roll_rate / tau));
+    const most = if (time < roll_long) @min(room, 1) else room;
+    const whole = @min(@round(@abs(turn) / tau), most);
 
     if (@abs(turn) < roll_least * tau or whole == 0) return -bank;
 
-    return whole * tau - bank;
+    return std.math.sign(turn) * whole * tau - bank;
 }
 
 pub const EventKind = enum(u8) { boost, wreck, pickup, near, launch, land, spin, stray };
@@ -1118,6 +1152,19 @@ test "a slow second tap outside the marker changes nothing" {
     try std.testing.expectEqual(Tier.yellow, v.rush.tier);
 }
 
+test "the shockwave button fires only with seventy percent of the bar" {
+    var low = testCar(20);
+    var high = testCar(20);
+
+    low.nitro = 0.6;
+    high.nitro = 0.75;
+    control(&low, .{ .throttle = 1, .shock = true }, 1.0 / 60.0);
+    control(&high, .{ .throttle = 1, .shock = true }, 1.0 / 60.0);
+
+    try std.testing.expectEqual(Tier.off, low.rush.tier);
+    try std.testing.expectEqual(Tier.shock, high.rush.tier);
+}
+
 test "braking ends nitro" {
     var v = testCar(20);
 
@@ -1151,8 +1198,34 @@ fn airborne(roll: f32, rise: f32) Vehicle {
     v.grounded = false;
     v.vy = 2;
     v.ground_roll = roll;
+    v.rush.steady = 1;
 
     return v;
+}
+
+test "roll goals stay whole, at most two turns and one per second of air" {
+    for ([_]f32{ -0.5, -0.25, 0.25, 0.5 }) |bank| {
+        for ([_]f32{ -40, -12, -3, 0, 3, 12, 40 }) |rate| {
+            for ([_]f32{ 0.3, 0.8, 1.0, 1.4, 1.9, 2.2, 3, 4 }) |time| {
+                const turns = @abs(rollGoal(bank, rate, time) + bank) / tau;
+                const most: f32 = if (time < 1.15) 0 else if (time < 2.15) 1 else 2;
+
+                try std.testing.expectApproxEqAbs(@round(turns), turns, 0.001);
+                try std.testing.expect(turns <= most);
+            }
+        }
+    }
+}
+
+test "no new roll before the vehicle settles on the ground" {
+    var bounce = airborne(0.5, 6);
+
+    bounce.rush.steady = 0.1;
+    bounce.rush.tilt_rate = 9;
+    after(&bounce, 1.0 / 60.0);
+
+    try std.testing.expectEqual(Air.none, bounce.rush.air);
+    try std.testing.expectEqual(@as(f32, 0), bounce.rush.roll_goal);
 }
 
 test "leaving the ground tilted rolls whole turns and lands wheels down" {
