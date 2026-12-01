@@ -1,12 +1,12 @@
 const std = @import("std");
 const rl = @import("raylib");
 
-pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint, gas, pedal, horn, camera, flip, seat };
+pub const Icon = enum { fire, aim, jump, brake, boost, reload, swap, grenade, enter, exit, pickup, missile, pause, board, sprint, gas, pedal, horn, camera, flip, seat, hit_left, hit_right, kick, grab, block, target, knife };
 
 const Shape = union(enum) {
     disc: i32,
     ring: struct { half: i32, thick: i32 },
-    icon: struct { kind: Icon, size: i32 },
+    icon: struct { kind: Icon, size: i32, pressed: bool = false },
 };
 
 const Entry = struct {
@@ -21,6 +21,12 @@ const wide = 2048;
 const tall = 1024;
 const gap = 2;
 const spill = 3;
+const cell = 192;
+const across = 8;
+const pressed_row = 4;
+const sheet_png = @embedFile("assets/touch/icons.png");
+
+var sheet: rl.Image = std.mem.zeroes(rl.Image);
 
 var texture: rl.Texture2D = std.mem.zeroes(rl.Texture2D);
 var entries: [128]Entry = undefined;
@@ -71,7 +77,7 @@ fn keyOf(shape: Shape) u64 {
     return switch (shape) {
         .disc => |half| (1 << 40) | @as(u64, @intCast(half)),
         .ring => |r| (2 << 40) | (@as(u64, @intCast(r.thick)) << 20) | @as(u64, @intCast(r.half)),
-        .icon => |i| (3 << 40) | (@as(u64, @intFromEnum(i.kind)) << 20) | @as(u64, @intCast(i.size)),
+        .icon => |i| (3 << 40) | (@as(u64, @intFromBool(i.pressed)) << 39) | (@as(u64, @intFromEnum(i.kind)) << 20) | @as(u64, @intCast(i.size)),
     };
 }
 
@@ -112,9 +118,10 @@ fn add(shape: Shape, key: u64) ?Entry {
             const x = @as(f32, @floatFromInt(col)) + 0.5;
             const y = @as(f32, @floatFromInt(row)) + 0.5;
             const at = (row * n + col) * 2;
+            const texel = paint(shape, x, y);
 
-            bytes[at] = 255;
-            bytes[at + 1] = @intFromFloat(@round(coverage(shape, x, y) * 255));
+            bytes[at] = texel[0];
+            bytes[at + 1] = texel[1];
         }
     }
 
@@ -127,6 +134,60 @@ fn add(shape: Shape, key: u64) ?Entry {
     shelf = @max(shelf, w);
 
     return e;
+}
+
+fn paint(shape: Shape, x: f32, y: f32) [2]u8 {
+    const cover: u8 = @intFromFloat(@round(coverage(shape, x, y) * 255));
+
+    switch (shape) {
+        .icon => |i| {
+            if (sheetPixels()) |pixels| return sample(pixels, i.kind, i.pressed, x, y, @floatFromInt(i.size));
+
+            return .{ if (i.pressed) 22 else 255, cover };
+        },
+        else => return .{ 255, cover },
+    }
+}
+
+fn sheetPixels() ?[*]const u8 {
+    if (sheet.data == null) {
+        sheet = rl.LoadImageFromMemory(".png", sheet_png, sheet_png.len);
+        rl.ImageFormat(&sheet, rl.PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA);
+    }
+
+    return @ptrCast(sheet.data orelse return null);
+}
+
+fn sample(pixels: [*]const u8, kind: Icon, pressed: bool, x: f32, y: f32, size: f32) [2]u8 {
+    const index = @as(usize, @intFromEnum(kind)) + @as(usize, if (pressed) pressed_row * across else 0);
+    const stride: usize = across * cell;
+    const origin = (index / across) * cell * stride + (index % across) * cell;
+    const step = cell / size;
+    const left = (x - 0.5) * step;
+    const top = (y - 0.5) * step;
+    const right = @min(cell, left + step);
+    const bottom = @min(cell, top + step);
+    var ink: f32 = 0;
+    var cover: f32 = 0;
+    var row = @floor(@max(0, top));
+
+    while (row < bottom) : (row += 1) {
+        const tall_part = @min(bottom, row + 1) - @max(top, row);
+        var col = @floor(@max(0, left));
+
+        while (col < right) : (col += 1) {
+            const wide_part = @min(right, col + 1) - @max(left, col);
+            const at = (origin + @as(usize, @intFromFloat(row)) * stride + @as(usize, @intFromFloat(col))) * 2;
+            const a = @as(f32, @floatFromInt(pixels[at + 1])) * wide_part * tall_part;
+
+            ink += @as(f32, @floatFromInt(pixels[at])) * a;
+            cover += a;
+        }
+    }
+
+    if (cover <= 0) return .{ 0, 0 };
+
+    return .{ @intFromFloat(@round(ink / cover)), @intFromFloat(@round(std.math.clamp(cover / (step * step), 0, 255))) };
 }
 
 fn coverage(shape: Shape, x: f32, y: f32) f32 {
@@ -179,8 +240,16 @@ pub fn ring(x: f32, y: f32, radius: f32, thick: f32, scale: f32, color: rl.Color
 }
 
 pub fn icon(kind: Icon, x: f32, y: f32, size: f32, scale: f32, color: rl.Color) void {
+    glyphAt(kind, false, x, y, size, scale, color);
+}
+
+pub fn pressedIcon(kind: Icon, x: f32, y: f32, size: f32, scale: f32, color: rl.Color) void {
+    glyphAt(kind, true, x, y, size, scale, color);
+}
+
+fn glyphAt(kind: Icon, pressed: bool, x: f32, y: f32, size: f32, scale: f32, color: rl.Color) void {
     const px: i32 = @intFromFloat(@round(size / 2) * 2);
-    const e = find(.{ .icon = .{ .kind = kind, .size = px } }) orelse return;
+    const e = find(.{ .icon = .{ .kind = kind, .size = px, .pressed = pressed } }) orelse return;
     const w: f32 = @floatFromInt(e.w);
     const s = w * scale;
     const src: rl.Rectangle = .{ .x = @floatFromInt(e.x), .y = @floatFromInt(e.y), .width = w, .height = w };
@@ -288,7 +357,34 @@ fn glyph(kind: Icon, p: P) f32 {
     const y = p[1];
 
     switch (kind) {
-        .fire => return cartridge(turned(p, std.math.pi * 0.25)),
+        .hit_left => return swingGlyph(p),
+        .hit_right => return swingGlyph(.{ -x, y }),
+        .kick => {
+            const shin = line(p, .{ -0.52, -0.62 }, .{ -0.06, 0.12 }, 0.34);
+            const boot = poly(p, &.{ .{ -0.3, 0.02 }, .{ 0.2, -0.04 }, .{ 0.34, 0.26 }, .{ 0.74, 0.34 }, .{ 0.74, 0.62 }, .{ -0.16, 0.56 } });
+            const burst = @min(line(p, .{ 0.62, -0.52 }, .{ 0.78, -0.7 }, 0.12), line(p, .{ 0.68, -0.14 }, .{ 0.9, -0.18 }, 0.12));
+
+            return @min(@min(shin, boot), burst);
+        },
+        .grab => {
+            var d = box(p, 0.02, 0.28, 0.34, 0.3, 0.2);
+
+            for ([_][4]f32{ .{ -0.28, 0.16, -0.46, -0.44 }, .{ -0.08, 0.1, -0.12, -0.66 }, .{ 0.14, 0.1, 0.2, -0.64 }, .{ 0.32, 0.18, 0.5, -0.42 }, .{ -0.28, 0.42, -0.66, 0.14 } }) |f| d = @min(d, line(p, .{ f[0], f[1] }, .{ f[2], f[3] }, 0.17));
+
+            return d;
+        },
+        .block => {
+            const shield = poly(p, &.{ .{ 0, -0.72 }, .{ 0.6, -0.5 }, .{ 0.52, 0.2 }, .{ 0, 0.74 }, .{ -0.52, 0.2 }, .{ -0.6, -0.5 } });
+
+            return @max(shield, -line(p, .{ 0, -0.42 }, .{ 0, 0.36 }, 0.13));
+        },
+        .target => {
+            const a: P = .{ @abs(x), @abs(y) };
+            const ticks = @min(box(a, 0.7, 0, 0.24, 0.09, 0.07), box(a, 0, 0.7, 0.09, 0.24, 0.07));
+
+            return @min(hoop(p, 0, 0, 0.46, 0.16), ticks);
+        },
+        .fire, .knife => return cartridge(turned(p, std.math.pi * 0.25)),
         .aim => {
             const a: P = .{ @abs(x), @abs(y) };
             const ticks = @min(box(a, 0.68, 0, 0.27, 0.075, 0.07), box(a, 0, 0.68, 0.075, 0.27, 0.07));
@@ -413,6 +509,14 @@ fn glyph(kind: Icon, p: P) f32 {
             return @min(@min(back, cushion), @min(head, rail));
         },
     }
+}
+
+fn swingGlyph(p: P) f32 {
+    const club = @min(line(p, .{ 0.62, 0.58 }, .{ -0.06, -0.1 }, 0.18), line(p, .{ -0.02, -0.06 }, .{ -0.4, -0.44 }, 0.36));
+    const arc = path(p, &.{ .{ 0.34, -0.7 }, .{ -0.18, -0.76 }, .{ -0.62, -0.44 }, .{ -0.74, 0.08 } }, 0.12);
+    const head = poly(p, &.{ .{ -0.96, 0.0 }, .{ -0.5, 0.04 }, .{ -0.72, 0.42 } });
+
+    return @min(club, @min(arc, head));
 }
 
 fn circleArrow(p: P) f32 {

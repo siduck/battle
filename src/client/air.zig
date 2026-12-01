@@ -11,6 +11,7 @@ const etc = @import("etc.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const models_mod = @import("models.zig");
+const haptics = @import("haptics.zig");
 
 const math = shared.math;
 const terrain = shared.terrain;
@@ -989,6 +990,8 @@ pub fn damage(g: *Game, i: usize, amount: f32) void {
     a.hp -= amount;
     a.since_hurt = 0;
 
+    if (seat == i) haptics.play(.hurt, 0.3 + amount / 70);
+
     if (a.hp <= 0) destroy(g, i);
 }
 
@@ -1006,7 +1009,10 @@ fn destroy(g: *Game, i: usize) void {
     g.explode(at, 7, 0, 18);
     g.explosions.spawn(.{ .pos = at, .radius = a.spec().radius * 0.8, .life = 2.2, .total = 2.2, .fire = true });
 
-    if (seat == i) exit(g);
+    if (seat == i) {
+        haptics.play(.wreck, 1);
+        exit(g);
+    }
 
     a.pos.y = groundAt(a.pos.x, a.pos.z);
     a.vel = .{};
@@ -1346,10 +1352,12 @@ fn weapons(g: *Game, i: usize, c: Controls, dt: f32) void {
 
     if (c.fire_down and a.gun_cd <= 0) {
         a.gun_cd = s.gun;
+        haptics.play(.aircraft_gun, 1);
         cannon(g, i);
     }
 
     if (c.aim and !last_aim and a.missiles > 0 and locked() and a.missile_cd <= 0) {
+        haptics.play(.rocket, 0.8);
         launchMissile(g, a.*, lock.?);
         a.missiles -= 1;
         a.missile_cd = 0.6;

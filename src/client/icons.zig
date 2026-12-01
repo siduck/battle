@@ -65,10 +65,72 @@ const fs_src =
     \\}
 ;
 
+const car_fs_src =
+    \\#version 330
+    \\in vec2 uv;
+    \\in vec3 nrm;
+    \\in vec4 tint;
+    \\uniform sampler2D texture0;
+    \\uniform sampler2D texture1;
+    \\uniform sampler2D texture2;
+    \\uniform mat4 matNormal;
+    \\uniform vec4 colDiffuse;
+    \\uniform vec3 viewDir;
+    \\uniform vec3 rimColor;
+    \\out vec4 finalColor;
+    \\void main() {
+    \\    vec3 base = texture(texture0, uv).rgb * colDiffuse.rgb * tint.rgb;
+    \\    vec4 mk = texture(texture1, uv);
+    \\    vec3 g = normalize(nrm);
+    \\    vec3 n = normalize(mat3(matNormal) * (texture(texture2, uv).rgb * 2.0 - 1.0));
+    \\    if (dot(g, viewDir) > 0.0) {
+    \\        g = -g;
+    \\        n = -n;
+    \\    }
+    \\    n = normalize(n + g * max(0.25 - dot(n, g), 0.0) * 2.0);
+    \\    float metal = mk.g;
+    \\    float glass = 1.0 - smoothstep(0.025, 0.05, mk.r);
+    \\    float rough = max(mk.r, 0.05);
+    \\    base *= mix(1.0, 0.45, glass);
+    \\    vec3 key = normalize(vec3(0.45, 0.8, 0.4));
+    \\    vec3 fill = normalize(vec3(-0.6, 0.2, -0.5));
+    \\    float k = max(dot(n, key), 0.0);
+    \\    float f = max(dot(n, fill), 0.0);
+    \\    float sky = n.y * 0.5 + 0.5;
+    \\    vec3 v = -viewDir;
+    \\    float ndv = max(dot(n, v), 0.02);
+    \\    vec3 r = reflect(viewDir, n);
+    \\    float gloss = 1.0 - rough;
+    \\    vec3 f0 = mix(vec3(0.04), base, metal);
+    \\    vec3 F = f0 + (max(vec3(gloss * gloss), f0) - f0) * pow(1.0 - ndv, 5.0);
+    \\    float soft = 0.04 + rough * 0.7;
+    \\    vec3 env = mix(vec3(0.08, 0.1, 0.14), mix(vec3(0.55, 0.6, 0.68), vec3(0.85, 0.9, 1.0), sqrt(clamp(r.y, 0.0, 1.0))), smoothstep(-soft, soft * 0.5, r.y));
+    \\    env = mix(env, vec3(0.45, 0.5, 0.58), smoothstep(0.2, 0.8, rough));
+    \\    float spocc = clamp(mk.b * 1.5 - 0.25, 0.0, 1.0) * clamp(1.0 + dot(r, g) * 2.0, 0.0, 1.0);
+    \\    vec3 h = normalize(key + v);
+    \\    float a = rough * rough;
+    \\    float power = min(2.0 / (a * a), 900.0);
+    \\    float spec = pow(max(dot(n, h), 0.0), power) * (power + 8.0) * 0.012 * gloss * k * mk.b;
+    \\    vec3 lift = max(base, vec3(0.06));
+    \\    vec3 col = lift * (0.38 + 0.22 * sky + 0.95 * k + 0.28 * f) * (1.0 - metal * 0.8) * (1.0 - F);
+    \\    col += env * F * spocc * 1.4 + spec + rimColor * pow(1.0 - ndv, 3.0) * 0.5 * (1.0 - glass);
+    \\    col = col / (col + vec3(0.85)) * 1.75;
+    \\    finalColor = vec4(pow(clamp(col, 0.0, 1.0), vec3(0.92)), 1.0);
+    \\}
+;
+
+pub fn loadCarShader() rl.Shader {
+    return if (assets.mobile) rl.LoadShaderFromMemory(comptime esSource(vs_src), comptime esSource(car_fs_src)) else rl.LoadShaderFromMemory(vs_src, car_fs_src);
+}
+
 fn esSource(comptime src: [:0]const u8) [:0]const u8 {
     const head = "#version 330";
 
     return "#version 300 es\nprecision highp float;\nprecision highp sampler2D;" ++ src[head.len..];
+}
+
+pub fn loadShader() rl.Shader {
+    return if (assets.mobile) rl.LoadShaderFromMemory(comptime esSource(vs_src), comptime esSource(fs_src)) else rl.LoadShaderFromMemory(vs_src, fs_src);
 }
 
 pub const Icons = struct {
@@ -81,7 +143,7 @@ pub const Icons = struct {
     models: ?*const models_mod.Models,
 
     pub fn build(arts: *const [weapons.count]gunart.Art, models: ?*const models_mod.Models) Icons {
-        const sh = if (assets.mobile) rl.LoadShaderFromMemory(comptime esSource(vs_src), comptime esSource(fs_src)) else rl.LoadShaderFromMemory(vs_src, fs_src);
+        const sh = loadShader();
         var icons: Icons = .{
             .tex = undefined,
             .live = rl.LoadRenderTexture(live_w, live_h),
@@ -124,7 +186,6 @@ pub const Icons = struct {
         var center = Vec3{};
 
         if (art.box) |box| {
-
             center = .{ .x = (box.min.x + box.max.x) / 2, .y = (box.min.y + box.max.y) / 2, .z = (box.min.z + box.max.z) / 2 };
 
             for (0..8) |c| {

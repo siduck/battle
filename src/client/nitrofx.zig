@@ -1,0 +1,1799 @@
+const std = @import("std");
+const rl = @import("raylib");
+const rlgl = @import("rlgl");
+const shared = @import("shared");
+const gfx = @import("gfx.zig");
+const mesh = @import("mesh.zig");
+const vehicleart = @import("vehicleart.zig");
+const nitro = @import("nitro.zig");
+const pvs = @import("pvs.zig");
+const game_mod = @import("game.zig");
+const driving = @import("driving.zig");
+
+const Game = game_mod.Game;
+const Vec3 = shared.math.Vec3;
+const Basis = mesh.Basis;
+const vehicle = shared.vehicle;
+const rush = shared.rush;
+const ramps = shared.ramps;
+const terrain = shared.terrain;
+const race = shared.race;
+const movement = shared.movement;
+const Tier = rush.Tier;
+
+const Rgb = [3]f32;
+
+pub const View = struct { eye: Vec3, forward: Vec3, right: Vec3, up: Vec3 };
+
+const tile_size = 128;
+const tile_count = 8;
+
+const Tile = enum(u8) { glow, flame, bolt, ring, streak, flare, smoke, ribbon };
+
+var atlas: ?rl.Texture2D = null;
+var noise: ?rl.Texture2D = null;
+
+const Wrap = struct {
+    shader: rl.Shader,
+    material: rl.Material,
+    view: c_int,
+    tone: c_int,
+    wrap: c_int,
+    hot: c_int,
+    scale: c_int,
+    lines: c_int,
+};
+
+var wrap_state: ?Wrap = null;
+
+const wrap_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\in vec3 vertexNormal;
+    \\uniform mat4 mvp;
+    \\uniform mat4 matModel;
+    \\uniform float wrapScale;
+    \\out vec3 lp;
+    \\out vec3 wn;
+    \\out vec3 wp;
+    \\void main() {
+    \\    lp = vertexPosition * wrapScale;
+    \\    wn = mat3(matModel) * vertexNormal;
+    \\    wp = (matModel * vec4(vertexPosition, 1.0)).xyz;
+    \\    gl_Position = mvp * vec4(vertexPosition, 1.0);
+    \\}
+;
+
+const wrap_fs =
+    \\#version 330
+    \\in vec3 lp;
+    \\in vec3 wn;
+    \\in vec3 wp;
+    \\out vec4 finalColor;
+    \\uniform sampler2D texture0;
+    \\uniform vec3 viewPos;
+    \\uniform vec4 tone;
+    \\uniform vec4 wrap;
+    \\uniform vec3 hot;
+    \\uniform float lines;
+    \\void main() {
+    \\    vec3 e = normalize(viewPos - wp);
+    \\    float rim = 1.0 - abs(dot(normalize(wn), e));
+    \\    rim *= rim;
+    \\    float n1 = texture(texture0, vec2(lp.z * 0.23 + wrap.x * 0.9, (lp.y + lp.x * 0.62) * 0.34)).r;
+    \\    float n2 = texture(texture0, vec2(lp.z * 0.19 - wrap.x * 0.6, (lp.x - lp.y * 0.83) * 0.29 + 0.37)).r;
+    \\    float vein = clamp(1.0 - abs(n1 - n2) * 9.0, 0.0, 1.0);
+    \\    vein *= vein;
+    \\    vein *= vein;
+    \\    float live = smoothstep(0.35, 0.75, texture(texture0, vec2(wrap.x * 1.3 + lp.x * 0.07, lp.z * 0.11)).r);
+    \\    float sweep = clamp(1.0 - abs(lp.z - wrap.y) * 1.5, 0.0, 1.0);
+    \\    float scan = step(wrap.y, lp.z) * wrap.w;
+    \\    float cover = clamp((wrap.z * (0.75 + 0.5 * rim) + scan) * tone.a, 0.0, 0.88);
+    \\    float band = abs(fract(lp.z * 0.85 + lp.y * 0.55 + n2 * 0.9 - wrap.x * 2.6) - 0.5);
+    \\    float contour = abs(fract(lp.y * 3.4 + abs(lp.x) * 0.9 + n1 * 0.55 + wrap.x * 0.35) - 0.5);
+    \\    float stripe = smoothstep(0.1, 0.0, band) + smoothstep(0.07, 0.0, contour) * (0.45 + 0.55 * live);
+    \\    vec3 glow = tone.rgb * (vein * (0.25 + live * 1.15) + rim * rim * 1.25 + stripe * lines * 0.9) + hot * (vein * vein * live * 0.75 + sweep + stripe * stripe * lines * 0.55);
+    \\    finalColor = vec4(tone.rgb * cover * (0.62 + rim * 0.5) + glow * tone.a, cover);
+    \\}
+;
+
+const Spark = struct { pos: Vec3 = .{}, vel: Vec3 = .{}, life: f32 = 0, total: f32 = 1, size: f32 = 0.05, color: Rgb = .{ 255, 200, 120 }, fall: f32 = 14, ember: bool = false };
+const Puff = struct { pos: Vec3 = .{}, vel: Vec3 = .{}, life: f32 = 0, total: f32 = 1, size: f32 = 0.5, grow: f32 = 1, shade: Rgb = .{ 120, 112, 104 }, alpha: f32 = 0.6 };
+const Burst = struct { slot: u8 = 0, tier: Tier = .off, age: f32 = 9, seed: f32 = 0 };
+const Blast = struct { pos: Vec3 = .{}, age: f32 = 9, color: Rgb = .{ 255, 220, 180 }, size: f32 = 1 };
+
+const spark_cap = 384;
+const puff_cap = 128;
+const burst_cap = 12;
+const blast_cap = 10;
+
+var sparks: [spark_cap]Spark = @splat(.{});
+var spark_head: usize = 0;
+var puffs: [puff_cap]Puff = @splat(.{});
+var puff_head: usize = 0;
+var bursts: [burst_cap]Burst = @splat(.{});
+var burst_head: usize = 0;
+var blasts: [blast_cap]Blast = @splat(.{});
+var blast_head: usize = 0;
+
+const trail_cap = 42;
+
+const Aura = struct { level: f32 = 0, tier: Tier = .off, color: Rgb = .{ 0, 0, 0 }, hot: Rgb = .{ 0, 0, 0 }, length: f32 = 0, width: f32 = 0, fill: f32 = 0, strength: f32 = 0, lines: f32 = 0 };
+
+var auras: [race.racer_count]Aura = @splat(.{});
+var pipes: [vehicle.count]?Vec3 = @splat(null);
+
+fn shape(t: Tier) Aura {
+    return switch (t) {
+        .off => .{},
+        .yellow => .{ .color = tierColor(t), .hot = hotColor(t), .length = 2.4, .width = 0.5, .fill = 0, .strength = 0, .lines = 0 },
+        .blue => .{ .color = tierColor(t), .hot = hotColor(t), .length = 2.9, .width = 0.54, .fill = 0.26, .strength = 0.68, .lines = 0.25 },
+        .orange => .{ .color = tierColor(t), .hot = hotColor(t), .length = 3.4, .width = 0.64, .fill = 0.02, .strength = 0.48, .lines = 0.15 },
+        .shock => .{ .color = tierColor(t), .hot = hotColor(t), .length = 4.6, .width = 0.62, .fill = 0.3, .strength = 1.0, .lines = 1 },
+    };
+}
+
+fn lean(a: *Aura, t: Tier, dt: f32) void {
+    if (t == .off) {
+        a.level = @max(0, a.level - dt * 4.5);
+
+        if (a.level == 0) a.tier = .off;
+
+        return;
+    }
+
+    const goal = shape(t);
+
+    if (a.tier == .off) a.* = goal;
+
+    a.tier = t;
+    a.level = @min(1, a.level + dt * 9);
+
+    const k = @min(1, dt * 11);
+
+    for (&a.color, goal.color) |*c, want| c.* += (want - c.*) * k;
+    for (&a.hot, goal.hot) |*c, want| c.* += (want - c.*) * k;
+
+    a.length += (goal.length - a.length) * k;
+    a.width += (goal.width - a.width) * k;
+    a.fill += (goal.fill - a.fill) * k;
+    a.strength += (goal.strength - a.strength) * k;
+    a.lines += (goal.lines - a.lines) * k;
+}
+const Mark = struct { pos: [2]Vec3 = .{ .{}, .{} }, age: f32 = 9, tier: Tier = .off, joined: bool = false };
+const Trail = struct { marks: [trail_cap]Mark = @splat(.{}), head: usize = 0, live: bool = false };
+
+var trails: [race.racer_count]Trail = @splat(.{});
+
+const chunk_cap = 10;
+const Chunk = struct { mesh: rl.Mesh, material: rl.Material, centre: Vec3, radius: f32 };
+const Chunks = struct { items: [chunk_cap]Chunk = undefined, count: usize = 0 };
+
+var chunks: [vehicle.count]Chunks = @splat(.{});
+
+const piece_cap = chunk_cap + 4;
+const Piece = struct { part: u8 = 0, pos: Vec3 = .{}, vel: Vec3 = .{}, axis: Vec3 = .{ .y = 1 }, angle: f32 = 0, rate: f32 = 0, basis: Basis = Basis.world, radius: f32 = 0.3, resting: bool = false };
+const Wreck = struct { age: f32 = 9, kind: u8 = 0, count: usize = 0, pieces: [piece_cap]Piece = @splat(.{}), smoke: f32 = 0 };
+
+const wreck_cap = 4;
+const wreck_life: f32 = 3.6;
+const front_wheel: u8 = 100;
+const rear_wheel: u8 = 101;
+
+var wrecks: [wreck_cap]Wreck = @splat(.{});
+var wreck_head: usize = 0;
+
+var ramp_meshes: [ramps.max]?rl.Mesh = @splat(null);
+var ramps_stale = true;
+var bottle_mesh: ?rl.Mesh = null;
+var rng: u32 = 0x2545F491;
+var clock: f32 = 0;
+var spark_clock: f32 = 0;
+
+fn rand() f32 {
+    rng ^= rng << 13;
+    rng ^= rng >> 17;
+    rng ^= rng << 5;
+
+    return @as(f32, @floatFromInt(rng & 0xFFFFFF)) / 16777216.0;
+}
+
+fn spread(k: f32) f32 {
+    return (rand() * 2 - 1) * k;
+}
+
+fn hash(seed: f32, i: f32) f32 {
+    const s = @sin(seed * 12.9898 + i * 78.233) * 43758.5453;
+
+    return s - @floor(s);
+}
+
+fn smooth(a: f32, b: f32, x: f32) f32 {
+    const t = std.math.clamp((x - a) / (b - a), 0, 1);
+
+    return t * t * (3 - 2 * t);
+}
+
+pub fn reset() void {
+    sparks = @splat(.{});
+    puffs = @splat(.{});
+    bursts = @splat(.{});
+    blasts = @splat(.{});
+    trails = @splat(.{});
+    wrecks = @splat(.{});
+    auras = @splat(.{});
+    ramps_stale = true;
+    vehicleart.salvage = &salvage;
+}
+
+fn tierColor(t: Tier) Rgb {
+    return switch (t) {
+        .off => .{ 255, 255, 255 },
+        .yellow => .{ 255, 170, 30 },
+        .blue => .{ 30, 170, 255 },
+        .orange => .{ 255, 66, 8 },
+        .shock => .{ 220, 30, 235 },
+    };
+}
+
+fn hotColor(t: Tier) Rgb {
+    return switch (t) {
+        .off => .{ 255, 255, 255 },
+        .yellow => .{ 255, 238, 170 },
+        .blue => .{ 190, 245, 255 },
+        .orange => .{ 255, 186, 84 },
+        .shock => .{ 255, 180, 255 },
+    };
+}
+
+fn spark(s: Spark) void {
+    sparks[spark_head % spark_cap] = s;
+    spark_head +%= 1;
+}
+
+fn puffAt(p: Puff) void {
+    puffs[puff_head % puff_cap] = p;
+    puff_head +%= 1;
+}
+
+fn blast(pos: Vec3, color: Rgb, size: f32) void {
+    blasts[blast_head % blast_cap] = .{ .pos = pos, .age = 0, .color = color, .size = size };
+    blast_head +%= 1;
+}
+
+fn shower(pos: Vec3, vel: Vec3, count: usize, color: Rgb, speed: f32, life: f32) void {
+    for (0..count) |_| {
+        const d = (Vec3{ .x = spread(1), .y = rand() * 1.1 - 0.1, .z = spread(1) }).normalize();
+
+        spark(.{ .pos = pos, .vel = vel.scale(0.4 + rand() * 0.5).add(d.scale(speed * (0.35 + rand()))), .life = life * (0.4 + rand() * 0.8), .total = life, .size = 0.035 + rand() * 0.05, .color = color });
+    }
+}
+
+pub fn damage(at: Vec3, vel: Vec3, hurt: f32) void {
+    const heavy = hurt > 0.75;
+    const shade: Rgb = if (heavy) .{ 46, 42, 40 } else .{ 168, 164, 160 };
+
+    puffAt(.{ .pos = at.add(.{ .x = spread(0.25), .y = spread(0.15), .z = spread(0.25) }), .vel = vel.scale(0.25).add(.{ .x = spread(0.8), .y = 0.8 + rand(), .z = spread(0.8) }), .life = 0.7 + rand() * 0.4, .total = 1.1, .size = 0.35, .grow = if (heavy) 1.5 else 1.1, .shade = shade, .alpha = if (heavy) 0.6 else 0.4 });
+
+    if (heavy and rand() < 0.45) spark(.{ .pos = at, .vel = vel.scale(0.6).add(.{ .x = spread(1), .y = 0.5 + rand() * 1.5, .z = spread(1) }), .life = 0.2 + rand() * 0.2, .total = 0.4, .size = 0.35 + rand() * 0.25, .color = .{ 255, 130, 40 }, .fall = -2, .ember = true });
+}
+
+pub fn explode(at: Vec3, vel: Vec3, scale: f32) void {
+    blast(at.add(.{ .y = 0.4 }), .{ 255, 200, 130 }, 0.9 * scale);
+    shower(at, vel, @intFromFloat(46 * @min(scale, 1.5)), .{ 255, 190, 90 }, 13 * scale, 0.9);
+
+    for (0..8) |_| {
+        spark(.{ .pos = at.add(.{ .x = spread(0.8), .y = spread(0.4), .z = spread(0.8) }), .vel = vel.scale(0.35).add(.{ .x = spread(4), .y = rand() * 4, .z = spread(4) }), .life = 0.35 + rand() * 0.25, .total = 0.6, .size = (1.1 + rand()) * scale, .color = .{ 255, 130, 40 }, .fall = -2, .ember = true });
+    }
+
+    for (0..14) |_| {
+        puffAt(.{ .pos = at.add(.{ .x = spread(1.2), .y = spread(0.6), .z = spread(1.2) }), .vel = vel.scale(0.2).add(.{ .x = spread(3.5), .y = rand() * 3, .z = spread(3.5) }), .life = 1.1 + rand() * 0.7, .total = 1.8, .size = (0.9 + rand()) * scale, .grow = 2.2 * scale, .shade = .{ 52, 47, 44 }, .alpha = 0.75 });
+    }
+}
+
+pub fn event(g: *const Game, e: rush.Event) void {
+    const car = g.vehicles[e.from];
+
+    switch (e.kind) {
+        .boost => {
+            if (e.tier == .off) return;
+
+            bursts[burst_head % burst_cap] = .{ .slot = e.from, .tier = e.tier, .age = 0, .seed = rand() * 91 };
+            burst_head +%= 1;
+        },
+        .wreck => {
+            explode(e.at, e.vel, 1);
+            blast(e.at, tierColor(if (e.tier == .off) .orange else e.tier), 1.4);
+            shower(e.at, e.vel, 22, hotColor(e.tier), 18, 0.55);
+            shatter(g, e);
+        },
+        .pickup => {
+            shower(e.at, car.forward().scale(car.speed), 18, .{ 90, 220, 255 }, 6, 0.5);
+            blast(e.at, .{ 120, 220, 255 }, 0.7);
+        },
+        .launch => shower(car.pos, car.forward().scale(car.speed), 12, .{ 255, 200, 120 }, 5, 0.4),
+        .land => {
+            const side = car.right();
+
+            for (0..12) |i| {
+                const k: f32 = if (i % 2 == 0) -1 else 1;
+                const at = car.pos.add(side.scale(k * car.spec().width * 0.5)).add(car.forward().scale(spread(car.spec().length * 0.45))).add(.{ .y = 0.2 });
+
+                puffAt(.{ .pos = at, .vel = car.forward().scale(car.speed * 0.45).add(side.scale(k * (1.5 + rand() * 3))).add(.{ .y = rand() * 1.4 }), .life = 0.6 + rand() * 0.4, .total = 1, .size = 0.5, .grow = 2.4, .shade = .{ 178, 166, 148 }, .alpha = 0.5 });
+            }
+
+            shower(car.pos.add(.{ .y = 0.15 }), car.forward().scale(car.speed), 20, .{ 255, 186, 90 }, 5, 0.35);
+        },
+        .near, .spin, .stray => {},
+    }
+}
+
+fn shatter(g: *const Game, e: rush.Event) void {
+    const slot = e.to;
+
+    if (slot >= race.racer_count) return;
+
+    const car = g.vehicles[slot];
+    const kind = car.kind;
+    const hero = vehicleart.heroes[kind];
+    const basis = vehicleart.bodyBasis(car);
+    const origin = car.pos.add(basis.y.scale(-hero.ground));
+    const centre = car.center();
+    var w: *Wreck = &wrecks[wreck_head % wreck_cap];
+
+    wreck_head +%= 1;
+    w.* = .{ .age = 0, .kind = kind };
+
+    const set = &chunks[kind];
+
+    for (set.items[0..set.count], 0..) |c, i| {
+        const at = origin.add(basis.x.scale(c.centre.x * hero.scale)).add(basis.y.scale(c.centre.y * hero.scale)).add(basis.z.scale(c.centre.z * hero.scale));
+        const out = at.sub(centre).normalize();
+        const heavy: f32 = if (i == 2) 1.35 else 1;
+
+        w.pieces[w.count] = .{
+            .part = @intCast(i),
+            .pos = at,
+            .vel = e.vel.add(out.scale(2.5 + rand() * 6)).add(.{ .x = spread(2), .y = (2.5 + rand() * 6) * heavy, .z = spread(2) }),
+            .axis = (Vec3{ .x = spread(1), .y = spread(0.6), .z = spread(1) }).normalize(),
+            .rate = 3 + rand() * 11,
+            .basis = basis,
+            .radius = @max(0.15, c.radius * hero.scale * 0.35),
+        };
+        w.count += 1;
+    }
+
+    const wheels: usize = if (car.twoWheeled()) 2 else 4;
+
+    for (0..wheels) |k| {
+        const front = if (car.twoWheeled()) k == 0 else k < 2;
+        const base = if (front) hero.front else hero.rear;
+        const side: f32 = if (car.twoWheeled() or k % 2 == 0) 1 else -1;
+        const at = origin.add(basis.x.scale(base.x * side)).add(basis.y.scale(base.y)).add(basis.z.scale(base.z));
+        const out = at.sub(centre).normalize();
+
+        w.pieces[w.count] = .{
+            .part = if (front) front_wheel else rear_wheel,
+            .pos = at,
+            .vel = e.vel.scale(0.8).add(out.scale(4 + rand() * 6)).add(.{ .y = 3 + rand() * 5 }),
+            .axis = basis.x,
+            .rate = 12 + rand() * 12,
+            .basis = if (side < 0) vehicleart.rotateBasis(basis, basis.y, std.math.pi) else basis,
+            .radius = car.spec().wheel,
+        };
+        w.count += 1;
+    }
+}
+
+const Region = struct {
+    fn of(x: f32, y: f32, z: f32, bike: bool) usize {
+        const jag = 0.05 * @sin(x * 9 + z * 7) + 0.03 * @sin(y * 13 + x * 5 + z * 3);
+
+        if (bike) {
+            if (z + jag > 0.36) return 0;
+            if (z - jag < -0.36) return 1;
+            if (y + jag > 0.58) return 2;
+
+            return if (x < 0) 3 else 4;
+        }
+
+        if (z + jag > 0.6) return 0;
+        if (z - jag < -0.62) return 1;
+        if (y + jag > 0.72) return 2;
+        if (z + jag > 0.14 and y - jag > 0.34) return 3;
+        if (x < 0) return if (z + jag > -0.12) 4 else 5;
+
+        return if (z + jag > -0.12) 6 else 7;
+    }
+};
+
+pub fn salvage(path: []const u8, model: rl.Model) void {
+    var buf: [96]u8 = undefined;
+
+    for (vehicleart.heroes) |h| {
+        const tail = std.fmt.bufPrint(&buf, "/{s}/body.lod1.glb", .{h.dir}) catch continue;
+
+        if (std.mem.endsWith(u8, path, tail)) {
+            split(h.kind, model);
+
+            return;
+        }
+    }
+}
+
+fn corner(m: rl.Mesh, t: usize, k: usize) usize {
+    return if (m.indices != null) m.indices[t * 3 + k] else t * 3 + k;
+}
+
+fn split(kind: usize, model: rl.Model) void {
+    drop(kind);
+
+    const meshes = model.meshes[0..@intCast(model.meshCount)];
+
+    pipes[kind] = exhaustSpot(kind, meshes);
+
+    var lo = Vec3{ .x = 1e9, .y = 1e9, .z = 1e9 };
+    var hi = Vec3{ .x = -1e9, .y = -1e9, .z = -1e9 };
+
+    for (meshes) |m| {
+        if (m.vertices == null) continue;
+
+        for (0..@intCast(m.vertexCount)) |v| {
+            const p = m.vertices[v * 3 .. v * 3 + 3];
+
+            lo = .{ .x = @min(lo.x, p[0]), .y = @min(lo.y, p[1]), .z = @min(lo.z, p[2]) };
+            hi = .{ .x = @max(hi.x, p[0]), .y = @max(hi.y, p[1]), .z = @max(hi.z, p[2]) };
+        }
+    }
+
+    if (hi.x <= lo.x) return;
+
+    const mid = lo.add(hi).scale(0.5);
+    const half = hi.sub(lo).scale(0.5);
+    const bike = vehicle.specs[vehicleart.heroes[kind].kind].class == .bike;
+    const set = &chunks[kind];
+
+    for (meshes, 0..) |m, mi| {
+        if (m.vertices == null or m.texcoords == null or m.normals == null) continue;
+
+        const tris: usize = @intCast(m.triangleCount);
+        const region = std.heap.page_allocator.alloc(u8, tris) catch return;
+        defer std.heap.page_allocator.free(region);
+
+        var counts: [8]usize = @splat(0);
+
+        for (region, 0..) |*out, t| {
+            var c = Vec3{};
+
+            for (0..3) |k| {
+                const v = corner(m, t, k);
+
+                c = c.add(.{ .x = m.vertices[v * 3], .y = m.vertices[v * 3 + 1], .z = m.vertices[v * 3 + 2] });
+            }
+
+            c = c.scale(1.0 / 3.0);
+
+            const r = Region.of((c.x - mid.x) / @max(half.x, 1e-4), (c.y - lo.y) / @max(half.y * 2, 1e-4), (c.z - mid.z) / @max(half.z, 1e-4), bike);
+
+            out.* = @intCast(r);
+            counts[r] += 1;
+        }
+
+        for (counts, 0..) |n, r| {
+            if (n < 8 or set.count >= chunk_cap) continue;
+
+            const verts: [*]f32 = @ptrCast(@alignCast(rl.MemAlloc(@intCast(n * 18 * @sizeOf(f32))).?));
+            const norms: [*]f32 = @ptrCast(@alignCast(rl.MemAlloc(@intCast(n * 18 * @sizeOf(f32))).?));
+            const uvs: [*]f32 = @ptrCast(@alignCast(rl.MemAlloc(@intCast(n * 12 * @sizeOf(f32))).?));
+            const cols: ?[*]u8 = if (m.colors != null) @ptrCast(rl.MemAlloc(@intCast(n * 24)).?) else null;
+            var at: usize = 0;
+            var centre = Vec3{};
+
+            for (region, 0..) |own, t| {
+                if (own != r) continue;
+
+                for (0..3) |k| {
+                    const v = corner(m, t, k);
+
+                    @memcpy(verts[at * 3 .. at * 3 + 3], m.vertices[v * 3 .. v * 3 + 3]);
+                    @memcpy(norms[at * 3 .. at * 3 + 3], m.normals[v * 3 .. v * 3 + 3]);
+                    @memcpy(uvs[at * 2 .. at * 2 + 2], m.texcoords[v * 2 .. v * 2 + 2]);
+
+                    if (cols) |to| @memcpy(to[at * 4 .. at * 4 + 4], m.colors[v * 4 .. v * 4 + 4]);
+
+                    centre = centre.add(.{ .x = verts[at * 3], .y = verts[at * 3 + 1], .z = verts[at * 3 + 2] });
+                    at += 1;
+                }
+            }
+
+            centre = centre.scale(1 / @as(f32, @floatFromInt(at)));
+
+            var radius: f32 = 0;
+
+            for (0..at) |v| {
+                verts[v * 3] -= centre.x;
+                verts[v * 3 + 1] -= centre.y;
+                verts[v * 3 + 2] -= centre.z;
+                radius = @max(radius, @sqrt(verts[v * 3] * verts[v * 3] + verts[v * 3 + 1] * verts[v * 3 + 1] + verts[v * 3 + 2] * verts[v * 3 + 2]));
+            }
+
+            const outer = at;
+
+            for (0..outer / 3) |t| {
+                for ([_]usize{ 0, 2, 1 }) |k| {
+                    const v = t * 3 + k;
+
+                    for (0..3) |a| {
+                        verts[at * 3 + a] = verts[v * 3 + a] - norms[v * 3 + a] * 0.004 / vehicleart.heroes[kind].scale;
+                        norms[at * 3 + a] = -norms[v * 3 + a];
+                    }
+
+                    @memcpy(uvs[at * 2 .. at * 2 + 2], uvs[v * 2 .. v * 2 + 2]);
+
+                    if (cols) |to| {
+                        for (0..3) |a| to[at * 4 + a] = to[v * 4 + a] / 3;
+
+                        to[at * 4 + 3] = to[v * 4 + 3];
+                    }
+
+                    at += 1;
+                }
+            }
+
+            var piece: rl.Mesh = std.mem.zeroes(rl.Mesh);
+
+            piece.vertexCount = @intCast(at);
+            piece.triangleCount = @intCast(at / 3);
+            piece.vertices = verts;
+            piece.normals = norms;
+            piece.texcoords = uvs;
+            piece.colors = if (cols) |to| to else null;
+            rl.UploadMesh(&piece, false);
+            mesh.dropCpu(oneMesh(&piece, &set.items[set.count].material));
+            set.items[set.count] = .{ .mesh = piece, .material = model.materials[@intCast(model.meshMaterial[mi])], .centre = centre, .radius = radius };
+            set.count += 1;
+        }
+    }
+}
+
+var no_material: [1]c_int = .{0};
+
+fn oneMesh(m: *rl.Mesh, material: *rl.Material) rl.Model {
+    var model: rl.Model = std.mem.zeroes(rl.Model);
+
+    model.meshCount = 1;
+    model.materialCount = 1;
+    model.meshes = m;
+    model.materials = material;
+    model.meshMaterial = &no_material;
+
+    return model;
+}
+
+fn drop(kind: usize) void {
+    const set = &chunks[kind];
+
+    for (set.items[0..set.count]) |c| rl.UnloadMesh(c.mesh);
+
+    set.count = 0;
+}
+
+pub fn release() void {
+    for (0..vehicle.count) |kind| drop(kind);
+
+    wrecks = @splat(.{});
+    vehicleart.salvage = null;
+}
+
+fn exhaustSpot(kind: usize, meshes: []const rl.Mesh) ?Vec3 {
+    const hero = vehicleart.heroes[kind];
+    const s = vehicle.specs[hero.kind];
+    const bike = s.class == .bike;
+    const low: f32 = if (bike) 0.25 else 0.16;
+    const high: f32 = if (bike) 0.62 else 0.42;
+    const inner: f32 = if (bike) 0 else s.width * 0.14;
+    const outer: f32 = if (bike) s.width * 0.45 else s.width * 0.36;
+    var back: f32 = 1e9;
+
+    for (meshes) |m| {
+        if (m.vertices == null) continue;
+
+        for (0..@intCast(m.vertexCount)) |v| {
+            const x = @abs(m.vertices[v * 3] * hero.scale);
+            const y = m.vertices[v * 3 + 1] * hero.scale - hero.ground;
+            const z = m.vertices[v * 3 + 2] * hero.scale;
+
+            if (x < inner or x > outer or y < s.height * low or y > s.height * high) continue;
+
+            back = @min(back, z);
+        }
+    }
+
+    if (back > 0) return null;
+
+    return .{ .x = if (bike) 0.09 else s.width * 0.25, .y = s.height * (if (bike) @as(f32, 0.42) else 0.31), .z = back + 0.14 };
+}
+
+fn nozzle(car: vehicle.Vehicle, pos: Vec3, basis: Basis, side: f32) Vec3 {
+    const s = car.spec();
+
+    if (pipes[car.kind]) |p| return pos.add(basis.x.scale(if (car.twoWheeled()) p.x else side * p.x)).add(basis.y.scale(p.y)).add(basis.z.scale(p.z - 0.04));
+
+    if (car.twoWheeled()) return pos.add(basis.y.scale(0.44)).add(basis.z.scale(-s.length * 0.47));
+
+    return pos.add(basis.x.scale(side * s.width * 0.23)).add(basis.y.scale(@min(0.55, s.height * 0.31))).add(basis.z.scale(-s.length * 0.49));
+}
+
+const Frame = struct { pos: Vec3, basis: Basis };
+
+fn frame(g: *const Game, car: vehicle.Vehicle) Frame {
+    const alpha = g.accumulator / movement.dt;
+    var pos = car.prev.lerp(car.pos, alpha);
+    var basis = vehicleart.bodyBasis(car);
+
+    nitro.pose(car, alpha, &pos, &basis);
+
+    return .{ .pos = pos, .basis = basis };
+}
+
+pub fn update(g: *Game, dt: f32) void {
+    if (dt <= 0) return;
+
+    clock += dt;
+    spark_clock += dt;
+
+    const emit = spark_clock >= 1.0 / 45.0;
+
+    if (emit) spark_clock = 0;
+
+    for (&sparks) |*s| {
+        if (s.life <= 0) continue;
+
+        s.life -= dt;
+        s.vel.y -= s.fall * dt;
+        s.vel = s.vel.scale(@exp(-dt * (if (s.ember) @as(f32, 3) else 0.9)));
+        s.pos = s.pos.add(s.vel.scale(dt));
+
+        if (!s.ember and s.vel.y < 0) {
+            const floor = terrain.height(s.pos.x, s.pos.z) + 0.02;
+
+            if (s.pos.y < floor) {
+                s.pos.y = floor;
+                s.vel.y = -s.vel.y * 0.4;
+            }
+        }
+    }
+
+    for (&puffs) |*p| {
+        if (p.life <= 0) continue;
+
+        p.life -= dt;
+        p.vel = p.vel.scale(@exp(-dt * 2.6));
+        p.vel.y += dt * 0.7;
+        p.pos = p.pos.add(p.vel.scale(dt));
+    }
+
+    for (&bursts) |*b| b.age += dt;
+    for (&blasts) |*b| b.age += dt;
+
+    for (&trails) |*t| {
+        for (&t.marks) |*m| m.age += dt;
+    }
+
+    for (g.vehicles[0..race.racer_count], 0..) |car, i| {
+        const s = car.rush;
+
+        lean(&auras[i], if (s.wrecked()) .off else s.tier, dt);
+
+        if (s.wrecked()) {
+            auras[i] = .{};
+            trails[i].live = false;
+
+            continue;
+        }
+
+        const speed = car.forward().scale(car.speed);
+        const painting = (s.tier == .blue or s.tier == .orange or s.tier == .shock) and car.grounded;
+
+        if (painting) stamp(i, car) else trails[i].live = false;
+
+        if (!emit) continue;
+
+        if (s.tier == .blue and rand() < 0.5) {
+            const f = frame(g, car);
+            const side: f32 = if (rand() < 0.5) -1 else 1;
+
+            spark(.{ .pos = nozzle(car, f.pos, f.basis, side), .vel = speed.scale(0.5).add(f.basis.x.scale(side * rand() * 3)).add(.{ .y = 0.5 + rand() * 2 }), .life = 0.2 + rand() * 0.25, .total = 0.45, .size = 0.028 + rand() * 0.03, .color = .{ 130, 220, 255 } });
+        }
+
+        if (s.tier == .shock and car.grounded) {
+            const f = frame(g, car);
+
+            for (0..2) |_| {
+                const flank: f32 = if (rand() < 0.5) -1 else 1;
+                const at = f.pos.add(f.basis.x.scale(flank * (0.8 + rand() * 1.6))).add(f.basis.z.scale(spread(2.5))).add(.{ .y = 0.1 });
+
+                spark(.{ .pos = at, .vel = speed.scale(0.25 + rand() * 0.3).add(f.basis.x.scale(flank * (2 + rand() * 6))).add(.{ .y = 1 + rand() * 4 }), .life = 0.2 + rand() * 0.35, .total = 0.5, .size = 0.03 + rand() * 0.045, .color = if (rand() < 0.4) .{ 120, 180, 255 } else .{ 255, 130, 245 } });
+            }
+        }
+
+        if (s.tier == .orange or s.tier == .shock) {
+            const f = frame(g, car);
+            const side: f32 = if (rand() < 0.5) -1 else 1;
+            const at = f.pos.add(f.basis.x.scale(side * car.spec().width * 0.42)).add(f.basis.z.scale(-car.spec().length * 0.36)).add(.{ .y = 0.12 });
+
+            spark(.{ .pos = at, .vel = speed.scale(0.55).add(f.basis.x.scale(side * rand() * 4)).add(.{ .y = 0.8 + rand() * 3 }), .life = 0.25 + rand() * 0.3, .total = 0.5, .size = 0.03 + rand() * 0.035, .color = if (s.tier == .shock) .{ 255, 110, 240 } else .{ 255, 170, 60 } });
+        }
+
+        if (s.spinning() and car.grounded) {
+            const f = frame(g, car);
+
+            for (0..2) |_| {
+                const side: f32 = if (rand() < 0.5) -1 else 1;
+                const at = f.pos.add(f.basis.x.scale(side * car.spec().width * 0.45)).add(f.basis.z.scale(spread(car.spec().length * 0.45))).add(.{ .y = 0.25 });
+
+                puffAt(.{ .pos = at, .vel = speed.scale(0.35).add(f.basis.x.scale(side * rand() * 2)), .life = 0.5 + rand() * 0.35, .total = 0.85, .size = 0.45, .grow = 2.6, .shade = .{ 214, 212, 208 }, .alpha = 0.42 });
+            }
+        }
+    }
+
+    for (&wrecks) |*w| {
+        if (w.age >= wreck_life) continue;
+
+        w.age += dt;
+        w.smoke += dt;
+
+        const trail = w.smoke > 0.07 and w.age < 1.8;
+
+        if (trail) w.smoke = 0;
+
+        for (w.pieces[0..w.count], 0..) |*p, i| {
+            if (!p.resting) {
+                p.vel.y -= 19 * dt;
+                p.pos = p.pos.add(p.vel.scale(dt));
+                p.angle += p.rate * dt;
+
+                const floor = terrain.height(p.pos.x, p.pos.z) + p.radius * 0.7;
+
+                if (p.pos.y < floor) {
+                    p.pos.y = floor;
+
+                    if (p.vel.y < -4) {
+                        shower(p.pos, p.vel.scale(0.4), 3, .{ 255, 180, 90 }, 4, 0.3);
+                        p.vel.y = -p.vel.y * 0.34;
+                    } else {
+                        p.vel.y = 0;
+                    }
+
+                    p.vel.x *= 0.72;
+                    p.vel.z *= 0.72;
+                    p.rate *= 0.66;
+
+                    if (p.vel.flatLength() < 0.7 and p.vel.y == 0) p.resting = true;
+                }
+            }
+
+            if (trail and i % 5 == 1) puffAt(.{ .pos = p.pos, .vel = p.vel.scale(0.12), .life = 0.7, .total = 0.7, .size = 0.4, .grow = 1.8, .shade = .{ 60, 55, 52 }, .alpha = 0.5 });
+        }
+    }
+}
+
+fn stamp(i: usize, car: vehicle.Vehicle) void {
+    const t = &trails[i];
+    const fwd = car.forward();
+    const right = car.right();
+    const s = car.spec();
+    const back = car.pos.sub(fwd.scale(s.length * 0.46));
+    const half: f32 = if (car.twoWheeled()) 0.02 else s.width * 0.36;
+    var pos = [2]Vec3{ back.sub(right.scale(half)), back.add(right.scale(half)) };
+
+    for (&pos) |*p| p.y = @max(terrain.height(p.x, p.z), car.pos.y - 0.1) + 0.07;
+
+    const last = &t.marks[(t.head + trail_cap - 1) % trail_cap];
+
+    if (t.live and last.pos[0].sub(pos[0]).flatLength() < @as(f32, if (car.rush.tier == .shock) 1.5 else 0.9)) return;
+
+    t.marks[t.head % trail_cap] = .{ .pos = pos, .age = 0, .tier = car.rush.tier, .joined = t.live };
+    t.head = (t.head + 1) % trail_cap;
+    t.live = true;
+}
+
+fn buildAtlas() rl.Texture2D {
+    const w = tile_size * tile_count;
+    const gpa = std.heap.page_allocator;
+    const pixels = gpa.alloc(rl.Color, w * tile_size) catch unreachable;
+    defer gpa.free(pixels);
+
+    for (0..tile_count) |k| {
+        for (0..tile_size) |y| {
+            for (0..tile_size) |x| {
+                const u = (@as(f32, @floatFromInt(x)) + 0.5) / tile_size * 2 - 1;
+                const t = (@as(f32, @floatFromInt(y)) + 0.5) / tile_size;
+                const v = t * 2 - 1;
+                const r = @sqrt(u * u + v * v);
+                const edge = 1 - smooth(0.8, 1, @max(@abs(u), @abs(v)));
+                const a: f32 = switch (@as(Tile, @enumFromInt(k))) {
+                    .glow => std.math.pow(f32, std.math.clamp(1 - r, 0, 1), 2.1),
+                    .flame => flame: {
+                        const wobble = 0.1 * @sin(t * 17 + u * 3) * t + 0.07 * @sin(t * 31 - u * 7) * t;
+                        const wide = (0.35 + 0.6 * @sin(@min(1.0, t * 2.4) * std.math.pi * 0.5)) * std.math.pow(f32, 1 - t * 0.92, 0.8);
+                        const d = @abs(u - wobble) / @max(wide, 0.05);
+                        const tongue = 0.75 + 0.25 * @sin(t * 23 + @sin(u * 9) * 2.5);
+
+                        break :flame std.math.clamp(1 - d * d, 0, 1) * smooth(0, 0.06, t) * (1 - smooth(0.55, 1, t)) * (1 - t * 0.35 * (1 - tongue));
+                    },
+                    .bolt => bolt: {
+                        const cell = t * 9;
+                        const n = @floor(cell);
+                        const f = cell - n;
+                        const a0 = (hash(3.1, n) - 0.5) * 1.1;
+                        const a1 = (hash(3.1, n + 1) - 0.5) * 1.1;
+                        const fine = (hash(7.7, @floor(t * 31)) - 0.5) * 0.14;
+                        const path = (a0 + (a1 - a0) * f) * @sin(t * std.math.pi) + fine;
+                        const d = u - path;
+
+                        break :bolt std.math.clamp(@exp(-d * d / 0.0022) + @exp(-d * d / 0.03) * 0.42, 0, 1) * @sqrt(@max(0, @sin(t * std.math.pi))) * edge;
+                    },
+                    .ring => std.math.clamp(@exp(-(r - 0.78) * (r - 0.78) / 0.004) + @exp(-(r - 0.7) * (r - 0.7) / 0.05) * 0.3, 0, 1) * (1 - smooth(0.92, 1, r)),
+                    .streak => @exp(-u * u * 8) * std.math.pow(f32, @max(0, @sin(t * std.math.pi)), 0.7) * edge,
+                    .flare => std.math.clamp(std.math.pow(f32, std.math.clamp(1 - r, 0, 1), 3) * 1.4 + (@exp(-u * u / 0.0016) + @exp(-v * v / 0.0016)) * std.math.clamp(1 - r, 0, 1) * 0.8, 0, 1),
+                    .smoke => cloud: {
+                        const ang = std.math.atan2(v, u);
+                        const lump = 0.78 + 0.12 * @sin(ang * 5 + r * 7) + 0.08 * @sin(ang * 9 - r * 11);
+                        const grain = 0.72 + 0.28 * @sin(u * 11 + @sin(v * 9) * 2) * @sin(v * 13 + u * 5);
+
+                        break :cloud std.math.clamp((lump - r) * 2.4, 0, 1) * grain;
+                    },
+                    .ribbon => std.math.clamp(@exp(-u * u * 14) * 0.7 + @exp(-u * u * 3) * 0.42, 0, 1) * (1 - smooth(0.82, 1, @abs(u))),
+                };
+
+                pixels[y * w + k * tile_size + x] = .{ .r = 255, .g = 255, .b = 255, .a = @intFromFloat(std.math.clamp(a, 0, 1) * 255) };
+            }
+        }
+    }
+
+    const image: rl.Image = .{ .data = pixels.ptr, .width = w, .height = tile_size, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    var texture = rl.LoadTextureFromImage(image);
+
+    rl.GenTextureMipmaps(&texture);
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureWrap(texture, rl.TEXTURE_WRAP_CLAMP);
+
+    return texture;
+}
+
+fn lattice(x: u32, y: u32, period: u32, seed: u32) f32 {
+    var h = (x % period) *% 374761393 +% (y % period) *% 668265263 +% seed *% 2246822519;
+
+    h = (h ^ (h >> 13)) *% 1274126177;
+
+    return @as(f32, @floatFromInt((h ^ (h >> 16)) & 0xFFFF)) / 65535.0;
+}
+
+fn valueNoise(x: f32, y: f32, period: u32) f32 {
+    const ix: u32 = @intFromFloat(x);
+    const iy: u32 = @intFromFloat(y);
+    const fx = smooth(0, 1, x - @floor(x));
+    const fy = smooth(0, 1, y - @floor(y));
+    const a = lattice(ix, iy, period, period);
+    const b = lattice(ix + 1, iy, period, period);
+    const c = lattice(ix, iy + 1, period, period);
+    const d = lattice(ix + 1, iy + 1, period, period);
+
+    return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+}
+
+fn buildNoise() rl.Texture2D {
+    const n = 128;
+    var pixels: [n * n]rl.Color = undefined;
+
+    for (0..n) |y| {
+        for (0..n) |x| {
+            const u = @as(f32, @floatFromInt(x)) / n;
+            const v = @as(f32, @floatFromInt(y)) / n;
+            const k = valueNoise(u * 6, v * 6, 6) * 0.6 + valueNoise(u * 13, v * 13, 13) * 0.28 + valueNoise(u * 29, v * 29, 29) * 0.12;
+            const c: u8 = @intFromFloat(std.math.clamp(k, 0, 1) * 255);
+
+            pixels[y * n + x] = .{ .r = c, .g = c, .b = c, .a = 255 };
+        }
+    }
+
+    const image: rl.Image = .{ .data = &pixels, .width = n, .height = n, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    const texture = rl.LoadTextureFromImage(image);
+
+    rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_BILINEAR);
+    rl.SetTextureWrap(texture, rl.TEXTURE_WRAP_REPEAT);
+
+    return texture;
+}
+
+fn wrapper() Wrap {
+    if (wrap_state) |w| return w;
+
+    const shader = gfx.shader(wrap_vs, wrap_fs);
+    var material = rl.LoadMaterialDefault();
+
+    if (noise == null) noise = buildNoise();
+
+    material.shader = shader;
+    material.maps[0].texture = noise.?;
+    wrap_state = .{
+        .shader = shader,
+        .material = material,
+        .view = rl.GetShaderLocation(shader, "viewPos"),
+        .tone = rl.GetShaderLocation(shader, "tone"),
+        .wrap = rl.GetShaderLocation(shader, "wrap"),
+        .hot = rl.GetShaderLocation(shader, "hot"),
+        .scale = rl.GetShaderLocation(shader, "wrapScale"),
+        .lines = rl.GetShaderLocation(shader, "lines"),
+    };
+
+    return wrap_state.?;
+}
+
+const Builder = mesh.Builder;
+
+fn tint(base: Rgb, k: f32) [3]u8 {
+    return .{ @intFromFloat(std.math.clamp(base[0] * k, 0, 255)), @intFromFloat(std.math.clamp(base[1] * k, 0, 255)), @intFromFloat(std.math.clamp(base[2] * k, 0, 255)) };
+}
+
+fn paintQuad(b: *Builder, p: [4]Vec3, c: [4][3]u8, hint: Vec3) void {
+    b.flatBlend(.{ p[0], p[1], p[2] }, .{ c[0], c[1], c[2] }, hint);
+    b.flatBlend(.{ p[0], p[2], p[3] }, .{ c[0], c[2], c[3] }, hint);
+}
+
+fn buildRamp(r: ramps.Ramp) rl.Mesh {
+    const along = 16;
+    const across = 10;
+    var b: Builder = .{};
+    const bright: Rgb = if (r.kind == .jump) .{ 238, 176, 28 } else .{ 214, 34, 118 };
+    const second: Rgb = if (r.kind == .jump) .{ 40, 40, 44 } else .{ 232, 226, 232 };
+    const deck: Rgb = if (r.kind == .jump) .{ 74, 76, 82 } else .{ 82, 52, 82 };
+
+    b.style = .{ .color = .{ 80, 80, 80 }, .layer = 15 };
+
+    for (0..along) |i| {
+        const s0 = r.length * @as(f32, @floatFromInt(i)) / along;
+        const s1 = r.length * @as(f32, @floatFromInt(i + 1)) / along;
+
+        for (0..across) |j| {
+            const left = r.width * (@as(f32, @floatFromInt(j)) / across - 0.5);
+            const right = r.width * (@as(f32, @floatFromInt(j + 1)) / across - 0.5);
+            const rim = j == 0 or j == across - 1;
+            const lip = i >= along - 1;
+            const panel: f32 = if ((i / 2 + j / 3) % 2 == 0) 1 else 0.84;
+            const base = if (rim) (if ((i / 2) % 2 == 0) bright else second) else if (lip) bright else deck;
+            var c: [4][3]u8 = undefined;
+
+            for (&c, [4][2]f32{ .{ s0, left }, .{ s1, left }, .{ s1, right }, .{ s0, right } }) |*out, q| {
+                const wear = 0.86 + 0.2 * hash(q[0] * 1.7, q[1] * 3.1) + 0.12 * (q[0] / r.length);
+
+                out.* = tint(base, wear * (if (rim or lip) 1 else panel));
+            }
+
+            paintQuad(&b, .{ r.point(s0, left).add(.{ .y = 0.035 }), r.point(s1, left).add(.{ .y = 0.035 }), r.point(s1, right).add(.{ .y = 0.035 }), r.point(s0, right).add(.{ .y = 0.035 }) }, c, .{ .y = 1 });
+        }
+
+        for ([_]f32{ -0.5, 0.5 }) |side| {
+            const u = r.width * side;
+            const a = r.point(s0, u).add(.{ .y = 0.035 });
+            const d = r.point(s1, u).add(.{ .y = 0.035 });
+            const low_a = Vec3{ .x = a.x, .y = terrain.height(a.x, a.z) - 0.1, .z = a.z };
+            const low_d = Vec3{ .x = d.x, .y = terrain.height(d.x, d.z) - 0.1, .z = d.z };
+            const upper = tint(bright, 0.5 + 0.3 * (s0 / r.length));
+            const lower = tint(.{ 36, 34, 40 }, 0.9 + 0.2 * hash(s0, side));
+
+            paintQuad(&b, .{ low_a, low_d, d, a }, .{ lower, lower, upper, upper }, r.right.scale(side));
+        }
+    }
+
+    for (0..across) |j| {
+        const left = r.width * (@as(f32, @floatFromInt(j)) / across - 0.5);
+        const right = r.width * (@as(f32, @floatFromInt(j + 1)) / across - 0.5);
+        const a = r.point(r.length, left).add(.{ .y = 0.035 });
+        const d = r.point(r.length, right).add(.{ .y = 0.035 });
+        const low_a = Vec3{ .x = a.x, .y = terrain.height(a.x, a.z) - 0.1, .z = a.z };
+        const low_d = Vec3{ .x = d.x, .y = terrain.height(d.x, d.z) - 0.1, .z = d.z };
+        const upper = tint(.{ 62, 58, 70 }, if (j % 2 == 0) 1 else 0.8);
+        const lower = tint(.{ 28, 26, 32 }, 1);
+
+        paintQuad(&b, .{ low_a, low_d, d, a }, .{ lower, lower, upper, upper }, r.fwd);
+    }
+
+    return b.finish();
+}
+
+fn buildBottle() rl.Mesh {
+    const profile = [_][2]f32{ .{ 0.0, 0.0 }, .{ 0.2, 0.01 }, .{ 0.25, 0.08 }, .{ 0.25, 0.3 }, .{ 0.23, 0.33 }, .{ 0.25, 0.36 }, .{ 0.25, 0.6 }, .{ 0.2, 0.7 }, .{ 0.09, 0.78 }, .{ 0.08, 0.86 }, .{ 0.12, 0.87 }, .{ 0.12, 0.98 }, .{ 0.0, 0.99 } };
+    const segs = 12;
+    var b: Builder = .{};
+
+    b.style = .{ .color = .{ 60, 170, 255 }, .glow = 150 };
+
+    for (0..profile.len - 1) |k| {
+        const cap = k >= 9;
+        const band = k == 3 or k == 4;
+
+        b.style.glow = if (cap) 20 else if (band) 220 else 150;
+
+        for (0..segs) |i| {
+            const a0 = @as(f32, @floatFromInt(i)) / segs * std.math.tau;
+            const a1 = @as(f32, @floatFromInt(i + 1)) / segs * std.math.tau;
+            var p: [4]Vec3 = undefined;
+            var c: [4][3]u8 = undefined;
+
+            for (&p, &c, [4][2]f32{ .{ @floatFromInt(k), a0 }, .{ @floatFromInt(k + 1), a0 }, .{ @floatFromInt(k + 1), a1 }, .{ @floatFromInt(k), a1 } }) |*out, *col, q| {
+                const q0: usize = @intFromFloat(q[0]);
+                const row = profile[q0];
+                const lit = 0.75 + 0.35 * @max(0, @cos(q[1] - 0.7));
+                const base: Rgb = if (cap) .{ 205, 214, 226 } else if (band) .{ 215, 250, 255 } else .{ 24 + 120 * row[1], 105 + 140 * row[1], 250 };
+
+                out.* = .{ .x = @cos(q[1]) * row[0], .y = row[1] - 0.5, .z = @sin(q[1]) * row[0] };
+                col.* = tint(base, lit);
+            }
+
+            paintQuad(&b, p, c, .{ .x = @cos((a0 + a1) * 0.5), .y = if (k < 1) -1 else if (k >= profile.len - 2) 1 else 0.1, .z = @sin((a0 + a1) * 0.5) });
+        }
+    }
+
+    return b.finish();
+}
+
+fn bottleAt(b: rush.Bottle, i: usize) Vec3 {
+    return b.pos.add(.{ .y = 1.0 + 0.09 * @sin(clock * 2.6 + @as(f32, @floatFromInt(i)) * 1.9) });
+}
+
+pub fn solid(r: *gfx.Renderer, art: *const vehicleart.Art, g: *const Game, eye: Vec3) void {
+    if (!nitro.extras) return;
+
+    const shadow = r.phase == .shadow;
+
+    if (ramps_stale and !shadow) {
+        ramps_stale = false;
+
+        for (&ramp_meshes) |*m| {
+            if (m.*) |old| rl.UnloadMesh(old);
+
+            m.* = null;
+        }
+
+        for (ramps.active(), 0..) |ramp, i| ramp_meshes[i] = buildRamp(ramp);
+    }
+
+    r.setSurface(.{ .roughness = 0.55, .metallic = 0.15 });
+
+    for (ramps.active(), 0..) |ramp, i| {
+        const m = ramp_meshes[i] orelse continue;
+        const at = ramp.point(ramp.length * 0.5, 0);
+        const gap = at.sub(eye).length();
+
+        if (gap > (if (shadow) @as(f32, 40) else 260)) continue;
+
+        if (!shadow and gap > 12 and !gfx.sphereVisible(at, ramp.length)) continue;
+
+        r.draw(m, mesh.identity, true);
+    }
+
+    if (!shadow) {
+        if (bottle_mesh == null) bottle_mesh = buildBottle();
+
+        for (nitro.field.bottles[0..nitro.field.bottle_count], 0..) |b, i| {
+            if (b.wait > 0) continue;
+
+            const at = bottleAt(b, i);
+            const gap = at.sub(eye).length();
+
+            if (gap > 130 or (gap > 5 and (!gfx.sphereVisible(at, 0.8) or !pvs.visible(eye, at, 1)))) continue;
+
+            const turn = Basis.yawed(clock * 2.1 + @as(f32, @floatFromInt(i)));
+
+            r.draw(bottle_mesh.?, mesh.transform(at, vehicleart.rotateBasis(turn, turn.z, 0.38), 1.15), false);
+        }
+    }
+
+    if (nitro.skip & 256 == 0) debris(r, art, eye);
+
+    _ = g;
+}
+
+fn debris(r: *gfx.Renderer, art: *const vehicleart.Art, eye: Vec3) void {
+    const shadow = r.phase == .shadow;
+    for (&wrecks) |*w| {
+        if (w.age >= wreck_life) continue;
+
+        const ha = art.models[w.kind] orelse continue;
+        const hero = vehicleart.heroes[w.kind];
+        const shrink = 1 - smooth(wreck_life - 0.5, wreck_life, w.age);
+
+        for (w.pieces[0..w.count]) |p| {
+            const gap = p.pos.sub(eye).length();
+
+            if (gap > (if (shadow) @as(f32, 18) else 70) or (!shadow and gap < 3.2)) continue;
+
+            if (!shadow and gap > 4 and !gfx.sphereVisible(p.pos, 1.6)) continue;
+
+            const basis = vehicleart.rotateBasis(p.basis, p.axis, p.angle);
+            const transform = mesh.transform(p.pos, basis, hero.scale * shrink);
+
+            if (p.part >= front_wheel) {
+                const wheel = if (p.part == front_wheel) ha.wheel else (ha.rear orelse ha.wheel);
+
+                if (wheel) |m| r.drawModelLit(m, transform);
+
+                continue;
+            }
+
+            const set = &chunks[w.kind];
+
+            if (p.part >= set.count) continue;
+
+            const c = &set.items[p.part];
+            const model = oneMesh(&c.mesh, &c.material);
+            const saved = c.material.maps[0].color;
+            const burnt = 1 - 0.25 * smooth(0, 0.5, w.age);
+
+            c.material.maps[0].color = .{ .r = @intFromFloat(@as(f32, @floatFromInt(saved.r)) * burnt), .g = @intFromFloat(@as(f32, @floatFromInt(saved.g)) * burnt), .b = @intFromFloat(@as(f32, @floatFromInt(saved.b)) * burnt), .a = saved.a };
+            r.drawModelLit(model, transform);
+            c.material.maps[0].color = saved;
+        }
+    }
+}
+
+fn channel(c: f32) u8 {
+    return @intFromFloat(std.math.clamp(c, 0, 255));
+}
+
+fn quad(tile: Tile, p: [4]Vec3, col: Rgb, a0: f32, a1: f32) void {
+    span(tile, p, col, a0, a1, 0.005, 0.995);
+}
+
+fn span(tile: Tile, p: [4]Vec3, col: Rgb, a0: f32, a1: f32, v0: f32, v1: f32) void {
+    if (a0 <= 0.004 and a1 <= 0.004) return;
+
+    const k: f32 = @floatFromInt(@intFromEnum(tile));
+    const lo = (k + 0.01) / tile_count;
+    const hi = (k + 0.99) / tile_count;
+    const alpha0 = channel(a0 * 255);
+    const alpha1 = channel(a1 * 255);
+
+    _ = rlgl.rlCheckRenderBatchLimit(4);
+    rlgl.rlSetTexture(atlas.?.id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+    rlgl.rlColor4ub(channel(col[0]), channel(col[1]), channel(col[2]), alpha0);
+    rlgl.rlTexCoord2f(lo, v0);
+    rlgl.rlVertex3f(p[0].x, p[0].y, p[0].z);
+    rlgl.rlTexCoord2f(hi, v0);
+    rlgl.rlVertex3f(p[1].x, p[1].y, p[1].z);
+    rlgl.rlColor4ub(channel(col[0]), channel(col[1]), channel(col[2]), alpha1);
+    rlgl.rlTexCoord2f(hi, v1);
+    rlgl.rlVertex3f(p[2].x, p[2].y, p[2].z);
+    rlgl.rlTexCoord2f(lo, v1);
+    rlgl.rlVertex3f(p[3].x, p[3].y, p[3].z);
+    rlgl.rlEnd();
+    quads += 1;
+}
+
+pub var quads: usize = 0;
+
+fn sprite(v: View, tile: Tile, at: Vec3, size: f32, col: Rgb, alpha: f32) void {
+    const fade = std.math.clamp((at.sub(v.eye).dot(v.forward) - 0.6) / (0.4 + size * 0.4), 0, 1);
+    const rx = v.right.scale(size * 0.5);
+    const uy = v.up.scale(size * 0.5);
+
+    quad(tile, .{ at.sub(rx).sub(uy), at.add(rx).sub(uy), at.add(rx).add(uy), at.sub(rx).add(uy) }, col, alpha * fade, alpha * fade);
+}
+
+fn facing(v: View, tile: Tile, at: Vec3, size: f32, col: Rgb, alpha: f32) void {
+    const centre = at.add(.{ .y = size * 0.22 });
+    const reach = size * 0.5 * v.up.y;
+    const floor = at.y - 0.5;
+
+    if (reach < 0.05 or centre.y - reach >= floor) return sprite(v, tile, centre, size, col, alpha);
+
+    const fade = std.math.clamp((centre.sub(v.eye).dot(v.forward) - 0.6) / (0.4 + size * 0.4), 0, 1);
+    const rx = v.right.scale(size * 0.5);
+    const uy = v.up.scale(size * 0.5);
+    const cut = @min((floor - centre.y) / reach, 0.6);
+    const low = centre.add(uy.scale(cut));
+    const mid = centre.add(uy.scale(@max(cut, 0)));
+    const top = centre.add(uy);
+    const a = alpha * fade;
+
+    if (cut < 0) span(tile, .{ low.sub(rx), low.add(rx), mid.add(rx), mid.sub(rx) }, col, 0, a, texRow(cut), texRow(0));
+
+    span(tile, .{ mid.sub(rx), mid.add(rx), top.add(rx), top.sub(rx) }, col, if (cut < 0) a else 0, a, texRow(@max(cut, 0)), texRow(1));
+}
+
+fn texRow(s: f32) f32 {
+    return 0.005 + 0.99 * (s + 1) * 0.5;
+}
+
+fn ribbon(v: View, tile: Tile, a: Vec3, b: Vec3, wa: f32, wb: f32, col: Rgb, aa: f32, ab: f32) void {
+    const d = b.sub(a);
+
+    if (d.dot(d) < 1e-6) return;
+
+    const along = d.normalize();
+    const side_a = along.cross(v.eye.sub(a)).normalize().scale(wa * 0.5);
+    const side_b = along.cross(v.eye.sub(b)).normalize().scale(wb * 0.5);
+    const near_a = std.math.clamp((a.sub(v.eye).dot(v.forward) - 0.4) / 1.2, 0, 1);
+    const near_b = std.math.clamp((b.sub(v.eye).dot(v.forward) - 0.4) / 1.2, 0, 1);
+
+    quad(tile, .{ a.sub(side_a), a.add(side_a), b.add(side_b), b.sub(side_b) }, col, aa * near_a, ab * near_b);
+}
+
+fn plane(tile: Tile, a: Vec3, b: Vec3, side: Vec3, wa: f32, wb: f32, col: Rgb, aa: f32, ab: f32) void {
+    const sa = side.scale(wa * 0.5);
+    const sb = side.scale(wb * 0.5);
+
+    quad(tile, .{ a.sub(sa), a.add(sa), b.add(sb), b.sub(sb) }, col, aa, ab);
+}
+
+fn storm(v: View, car: vehicle.Vehicle, slot: usize, own: bool) void {
+    const level = auras[slot].level * (if (auras[slot].tier == .shock) @as(f32, 1) else 0);
+
+    if (level <= 0.01) return;
+
+    const palette = [_]Rgb{ .{ 60, 120, 255 }, .{ 230, 40, 235 }, .{ 130, 70, 255 }, .{ 255, 90, 200 }, .{ 90, 210, 255 } };
+    const ahead = car.forward();
+    const side = car.right();
+    const ribbons: usize = if (own) 14 else 5;
+
+    for (0..ribbons) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const seed = fi * 7.31 + @as(f32, @floatFromInt(slot));
+        const cycle = clock * (1.1 + hash(seed, 1) * 0.9) + hash(seed, 2);
+        const pass = @floor(cycle);
+        const t = cycle - pass;
+        const flank: f32 = if (i % 2 == 0) 1 else -1;
+        const out = flank * (1.4 + hash(seed, pass) * 4.2);
+        const high = 0.1 + hash(seed, pass + 3) * 2.8;
+        const head = 22 - t * 44;
+        const length = 12 + hash(seed, pass + 5) * 14;
+        const bend = (hash(seed, pass + 9) - 0.5) * 3.4;
+        const color = palette[@as(usize, @intFromFloat(hash(seed, pass + 11) * 4.99))];
+        const alpha = level * 0.85 * smooth(0, 0.15, t) * (1 - smooth(0.7, 1, t));
+        var last: Vec3 = undefined;
+
+        for (0..9) |k| {
+            const u = @as(f32, @floatFromInt(k)) / 8.0;
+            const along = head - u * length;
+            const curve = bend * u * u * 1.6 + flank * u * 1.6;
+            const at = car.pos.add(ahead.scale(along)).add(side.scale(out + curve)).add(.{ .y = high + @sin(u * 2.6 + seed) * 0.5 + u * u * 0.8 });
+
+            if (k > 0) {
+                const w0 = 0.46 * (1 - (u - 0.12) * 0.75);
+
+                ribbon(v, .ribbon, last, at, w0, w0 * 0.75, color, alpha * (1 - (u - 0.2) * 0.9), alpha * (1 - u * 0.9));
+            }
+
+            last = at;
+        }
+    }
+
+    if (!own or !car.grounded) return;
+
+    const flick = 0.85 + 0.15 * @sin(clock * 31);
+
+    for ([_]f32{ -1, 1 }) |flank| {
+        const base = car.pos.add(side.scale(flank * 6.5)).add(.{ .y = 1.5 });
+
+        plane(.glow, base.add(ahead.scale(9)), base.sub(ahead.scale(7)), .{ .y = 1 }, 4.2, 4.2, .{ 200, 40, 230 }, 0.2 * level * flick, 0.2 * level * flick);
+    }
+
+    const mid = car.pos.add(.{ .y = 0.12 });
+
+    plane(.glow, mid.add(ahead.scale(8)), mid.sub(ahead.scale(7)), side, 11, 11, .{ 190, 30, 220 }, 0.3 * level, 0.3 * level);
+}
+
+fn mix(a: Rgb, b: Rgb, t: f32) Rgb {
+    return .{ a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t };
+}
+
+fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void {
+    const a = auras[slot];
+    const s = car.rush;
+    const tier = a.tier;
+    const level = a.level;
+    const col = a.color;
+    const hot = a.hot;
+    const back = f.basis.z.neg();
+    const surge = 1 + 0.8 * @exp(-s.since * 7);
+    const count: usize = if (car.twoWheeled()) 1 else 2;
+    const phase: f32 = @floatFromInt(slot * 7);
+
+    for (0..count) |p| {
+        const side: f32 = if (p == 0) -1 else 1;
+        const tip = nozzle(car, f.pos, f.basis, side);
+        const flick = 0.82 + 0.13 * @sin(clock * 61 + phase + side * 2) + 0.08 * @sin(clock * 97 + side * 5) + 0.05 * @sin(clock * 143 + phase);
+        const reach = a.length * flick * level * surge;
+        const wide = a.width * (0.9 + 0.1 * @sin(clock * 43 + side + phase)) * (0.5 + 0.5 * level) * (1 + (surge - 1) * 0.5);
+        const end = tip.add(back.scale(reach)).add(f.basis.x.scale(@sin(clock * 37 + side * 3) * 0.03));
+
+        const outer: Rgb = if (tier == .yellow) .{ 255, 96, 6 } else if (tier == .shock and p == 1) .{ 60, 70, 255 } else col;
+
+        plane(.flame, tip, end, f.basis.x, wide * 1.15, wide * 0.7, outer, level, level);
+        plane(.flame, tip, end, f.basis.y, wide * 1.1, wide * 0.7, outer, 0.9 * level, 0.85 * level);
+        plane(.flame, tip, end, f.basis.x.add(f.basis.y).normalize(), wide * 0.9, wide * 0.55, if (tier == .yellow) col else outer, 0.9 * level, 0.8 * level);
+        plane(.flame, tip, tip.add(back.scale(reach * 0.52)), f.basis.x, wide * 0.5, wide * 0.25, hot, level, level);
+        plane(.flame, tip, tip.add(back.scale(reach * 0.52)), f.basis.y, wide * 0.5, wide * 0.25, hot, 0.9 * level, 0.9 * level);
+        ribbon(v, .streak, tip, tip.add(back.scale(reach * 0.9)), wide * 0.75, wide * 0.45, if (tier == .yellow) col else outer, 0.55 * level, 0.35 * level);
+        sprite(v, .glow, tip.add(back.scale(0.4)), wide * (if (near) @as(f32, 3.8) else 3.1), outer, 0.48 * level * flick);
+
+        for (0..8) |k| {
+            const fk: f32 = @floatFromInt(k);
+            const u = fk / 8.0;
+            const wob = 0.86 + 0.14 * @sin(clock * (71 + fk * 13) + side * 3 + fk * 1.7);
+            const at = tip.add(back.scale(0.16 + u * reach * 0.8)).add(f.basis.y.scale(@sin(clock * 53 + fk * 2.1 + side) * 0.025 * u));
+
+            sprite(v, .glow, at, wide * (1.9 - u * 1.2) * wob, mix(col, outer, u), (0.85 - u * 0.6) * level);
+
+            if (k < 5) sprite(v, .glow, at, wide * (0.82 - u * 0.6) * wob, hot, (1 - u * 0.55) * level);
+        }
+
+        if (near and tier != .yellow) sprite(v, .flare, tip.add(back.scale(0.1)), wide * (3.0 + @sin(clock * 23 + side) * 0.4), col, 0.3 * level);
+    }
+
+    if (tier == .shock and !car.twoWheeled()) {
+        const tip = nozzle(car, f.pos, f.basis, 0);
+        const flick = 0.85 + 0.15 * @sin(clock * 53 + phase);
+
+        plane(.flame, tip, tip.add(back.scale(3.0 * flick * level)), f.basis.x, 0.34, 0.2, .{ 70, 110, 255 }, 0.9 * level, 0.6 * level);
+        plane(.flame, tip, tip.add(back.scale(1.2 * flick * level)), f.basis.x, 0.15, 0.08, .{ 180, 232, 255 }, level, level);
+    }
+
+    if (car.grounded) {
+        const mid = car.pos.sub(car.forward().scale(car.spec().length * 0.62)).add(.{ .y = 0.09 });
+        const pool: f32 = switch (tier) {
+            .shock => 0.75,
+            .yellow => 0.55,
+            else => 0.65,
+        };
+        const flick = 0.9 + 0.1 * @sin(clock * 47 + phase);
+
+        plane(.glow, mid.add(car.forward().scale(1.8)), mid.sub(car.forward().scale(a.length + 1.2)), car.right(), car.spec().width * 2.0, car.spec().width * 2.3, col, pool * level * flick, pool * level * 0.8 * flick);
+
+        if (tier == .shock) {
+            plane(.glow, car.pos.add(car.forward().scale(car.spec().length * 1.1)).add(.{ .y = 0.1 }), car.pos.sub(car.forward().scale(car.spec().length * 1.2)).add(.{ .y = 0.1 }), car.right(), car.spec().width * 3.0, car.spec().width * 3.2, col, 0.45 * level, 0.45 * level);
+        }
+    }
+}
+
+fn skin(car: vehicle.Vehicle, f: Frame, seed: f32, i: f32) Vec3 {
+    const s = car.spec();
+    const face = hash(seed, i);
+    var x = (hash(seed, i + 1.3) - 0.5) * s.width;
+    var y = 0.18 + hash(seed, i + 2.7) * s.height * 0.78;
+    const z = (hash(seed, i + 4.1) - 0.5) * s.length * 0.98;
+
+    if (face < 0.34) x = -s.width * 0.53 else if (face < 0.68) x = s.width * 0.53 else y = s.height * (0.62 + 0.4 * (1 - @min(1, @abs(z + s.length * 0.05) / (s.length * 0.36))));
+
+    return f.pos.add(f.basis.x.scale(x)).add(f.basis.y.scale(y)).add(f.basis.z.scale(z));
+}
+
+fn arcs(v: View, car: vehicle.Vehicle, f: Frame, slot: usize) void {
+    const tier = auras[slot].tier;
+    const level = auras[slot].level;
+    const count: usize = switch (tier) {
+        .off, .yellow => 0,
+        .blue => 6,
+        .orange => 5,
+        .shock => 9,
+    };
+
+    if (count == 0) return;
+
+    const col: Rgb = if (tier == .orange) .{ 255, 196, 20 } else tierColor(tier);
+    const hot = hotColor(tier);
+    const step = @floor(clock * 17 + @as(f32, @floatFromInt(slot)) * 0.37);
+
+    for (0..count) |k| {
+        const fk: f32 = @floatFromInt(k);
+        const seed = @mod(step, 211) + fk * 13.7;
+        const a = skin(car, f, seed, 0);
+        var b = skin(car, f, seed, 9);
+        const d = b.sub(a);
+        const len = d.length();
+
+        if (len > 1.5) b = a.add(d.scale(1.5 / len));
+
+        ribbon(v, .bolt, a, b, 0.5, 0.5, col, 0.85 * level, 0.85 * level);
+        ribbon(v, .bolt, a, b, 0.2, 0.2, hot, 0.9 * level, 0.9 * level);
+    }
+
+    if (!car.grounded) return;
+
+    for ([_]f32{ -1, 1 }) |side| {
+        const seed = @mod(step, 193) + side * 31;
+        const from = f.pos.add(f.basis.x.scale(side * car.spec().width * 0.48)).add(f.basis.z.scale(-car.spec().length * 0.34)).add(.{ .y = 0.35 });
+        var to = from.sub(f.basis.z.scale(1.1 + hash(seed, 1) * 1.7)).add(f.basis.x.scale(side * (0.2 + hash(seed, 2) * 1.1)));
+
+        to.y = terrain.height(to.x, to.z) + 0.1;
+        ribbon(v, .bolt, from, to, 0.75, 0.55, col, 0.95 * level, 0.6 * level);
+        ribbon(v, .bolt, from, to, 0.28, 0.2, hot, 0.9 * level, 0.5 * level);
+    }
+}
+
+fn burst(v: View, g: *const Game, b: Burst) void {
+    const car = g.vehicles[b.slot];
+
+    if (car.rush.wrecked()) return;
+
+    const f = frame(g, car);
+    const col = tierColor(b.tier);
+    const hot = hotColor(b.tier);
+    const s = car.spec();
+    const fwd = f.basis.z;
+    const mid = f.pos.add(f.basis.y.scale(s.height * 0.5));
+    const origin = mid.add(fwd.scale(s.length * 0.5 + 2.2)).add(.{ .y = 0.35 });
+
+    if (b.age < 0.26) {
+        const k = b.age / 0.26;
+        const fade = (1 - k) * (1 - k);
+        const rear = nozzle(car, f.pos, f.basis, 0);
+
+        const size: f32 = if (b.tier == .yellow) 0.6 else 1;
+
+        sprite(v, .glow, rear.add(f.basis.z.scale(-0.3)), (1.4 + k * 3.2) * size, if (b.tier == .yellow) .{ 255, 160, 40 } else .{ 120, 225, 255 }, fade * 0.85);
+        sprite(v, .flare, rear.add(f.basis.z.scale(-0.2)), (1.8 + k * 5) * size, if (b.tier == .yellow) .{ 255, 236, 190 } else .{ 235, 252, 255 }, fade * (0.5 + 0.5 * size));
+
+        for (0..9) |i| {
+            const fi: f32 = @floatFromInt(i);
+            const ang = (fi / 9.0) * std.math.pi + 0.15;
+            const out = f.basis.x.scale(@cos(ang)).add(f.basis.y.scale(@sin(ang)));
+
+            ribbon(v, .streak, rear.add(out.scale((0.35 + k * 1.2) * size)), rear.add(out.scale((1.0 + k * 3.4) * size)).sub(f.basis.z.scale(k * 1.6)), 0.06, 0.16, if (b.tier == .yellow) (if (i % 2 == 0) .{ 255, 240, 200 } else .{ 255, 150, 30 }) else if (i % 2 == 0) .{ 220, 250, 255 } else .{ 90, 200, 255 }, fade, fade * 0.7);
+        }
+    }
+
+    if (b.tier == .yellow) return;
+
+    const shock = b.tier == .shock;
+    const life: f32 = if (shock) 0.75 else 0.5;
+
+    if (b.age >= life) return;
+
+    const k = b.age / life;
+    const fade = std.math.pow(f32, 1 - k, 1.4) * smooth(0, 0.04, b.age);
+
+    if (shock and b.age < 0.24) {
+        const w = 1 - b.age / 0.24;
+
+        facing(v, .glow, origin, 4.5 + b.age * 40, .{ 255, 244, 255 }, w);
+        facing(v, .flare, origin, 8 + b.age * 50, .{ 235, 210, 255 }, w * 0.9);
+        facing(v, .glow, mid, 3 + b.age * 16, .{ 255, 255, 255 }, w * 0.6);
+    } else if (!shock and b.age < 0.2) {
+        sprite(v, .glow, origin, 1.6 + b.age * 14, hot, (1 - b.age / 0.2) * 0.8);
+    }
+
+    const rays: usize = if (shock) 38 else 14;
+    const palette = [_]Rgb{ .{ 255, 250, 255 }, .{ 90, 170, 255 }, .{ 190, 70, 255 }, .{ 255, 60, 200 } };
+
+    for (0..rays) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const ang = (fi + hash(b.seed, fi)) / @as(f32, @floatFromInt(rays)) * std.math.tau;
+        const out = f.basis.x.scale(@cos(ang)).add(f.basis.y.scale(@sin(ang) * 0.7 + 0.12));
+        const pace = 8 + hash(b.seed, fi + 5) * 16;
+        const r0 = 0.5 + b.age * pace * 0.5;
+        const r1 = r0 + 1.2 + b.age * pace * (if (shock) @as(f32, 1.8) else 1.1);
+        const a = origin.add(out.scale(r0)).sub(fwd.scale(b.age * pace * 0.5));
+        const e = origin.add(out.scale(r1)).sub(fwd.scale(b.age * pace * 1.7 + 1));
+        const ray = if (shock) palette[@as(usize, @intFromFloat(hash(b.seed, fi + 11) * 3.99))] else if (i % 3 == 0) hot else col;
+
+        ribbon(v, .streak, a, e, 0.05, 0.22 + hash(b.seed, fi + 7) * (if (shock) @as(f32, 0.55) else 0.2), ray, fade * 0.65, fade * 0.95);
+    }
+
+    for (0..7) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const at = skin(car, f, b.seed, fi * 3);
+        const top = at.add(.{ .y = 0.7 + hash(b.seed, fi) * 2.4 * smooth(0, 0.2, b.age) });
+
+        ribbon(v, .streak, at, top, 0.08, 0.04, hot, fade, 0);
+    }
+
+    if (car.grounded) {
+        const size = 2 + b.age * (if (shock) @as(f32, 34) else 14);
+        const at = car.pos.add(.{ .y = 0.12 });
+
+        plane(.ring, at.add(car.forward().scale(size * 0.5)), at.sub(car.forward().scale(size * 0.5)), car.right(), size, size, col, fade * 0.9, fade * 0.9);
+    }
+}
+
+fn sway(age: f32, flank: f32) f32 {
+    return flank * @sin(age * 8) * @min(age * 2.2, 0.85);
+}
+
+fn trailsDraw(eye: Vec3) void {
+    for (&trails) |*t| {
+        for (0..trail_cap - 1) |n| {
+            const i = (t.head + trail_cap - 1 - n) % trail_cap;
+            const j = (i + trail_cap - 1) % trail_cap;
+            const a = t.marks[i];
+            const b = t.marks[j];
+
+            if (!a.joined) continue;
+
+            const life: f32 = if (a.tier == .shock) 1.5 else 0.46;
+
+            if (a.age >= life or b.age >= life * 1.4) continue;
+
+            if (a.pos[0].sub(eye).flatLength() > 130 or a.pos[0].sub(b.pos[0]).flatLength() > 8) continue;
+
+            const shock = a.tier == .shock;
+            const aa = std.math.clamp(1 - a.age / life, 0, 1) * 0.95;
+            const ab = std.math.clamp(1 - b.age / life, 0, 1) * 0.95;
+            const wide: f32 = if (shock) 0.72 else 0.3;
+
+            for (0..2) |w| {
+                const d = b.pos[w].sub(a.pos[w]);
+                const side = (Vec3{ .y = 1 }).cross(d).normalize();
+                const flank: f32 = if (w == 0) 1 else -1;
+                const from = if (shock) a.pos[w].add(side.scale(sway(a.age, flank))) else a.pos[w];
+                const to = if (shock) b.pos[w].add(side.scale(sway(b.age, flank))) else b.pos[w];
+
+                const col: Rgb = if (shock and w == 1) .{ 34, 110, 255 } else tierColor(a.tier);
+
+                plane(.ribbon, from, to, side, wide, wide, col, aa, ab);
+
+                if (shock) {
+                    const lift = Vec3{ .y = 0.03 };
+
+                    plane(.ribbon, from.add(lift), to.add(lift), side, 0.2, 0.2, hotColor(a.tier), aa * 0.85, ab * 0.85);
+                }
+            }
+        }
+    }
+}
+
+fn chevrons(ramp: ramps.Ramp, eye: Vec3) void {
+    const col: Rgb = if (ramp.kind == .jump) .{ 255, 178, 30 } else .{ 255, 40, 160 };
+    const arm = ramp.width * 0.42;
+    const raise = Vec3{ .y = 0.09 };
+
+    for (0..4) |k| {
+        const s0 = ramp.length * @as(f32, @floatFromInt(k)) / 4;
+        const s1 = ramp.length * @as(f32, @floatFromInt(k + 1)) / 4;
+        const near = std.math.clamp((ramp.point((s0 + s1) * 0.5, 0).sub(eye).length() - 8) / 10, 0, 1);
+        const shine = (0.22 + 0.1 * @sin(clock * 5 - @as(f32, @floatFromInt(k)) * 1.3)) * near;
+
+        quad(.glow, .{ ramp.point(s0, -ramp.width * 0.5).add(raise), ramp.point(s1, -ramp.width * 0.5).add(raise), ramp.point(s1, ramp.width * 0.5).add(raise), ramp.point(s0, ramp.width * 0.5).add(raise) }, col, shine, shine);
+    }
+
+    for (0..5) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const run = @mod(clock * 1.1 + fi / 5.0, 1);
+        const s = run * (ramp.length - 2.2);
+        const alpha = 0.95 * smooth(0, 0.12, run) * (1 - smooth(0.85, 1, run));
+
+        for ([_]f32{ -1, 1 }) |side| {
+            const out0 = ramp.point(s, side * arm).add(raise);
+            const out1 = ramp.point(s + 0.75, side * arm).add(raise);
+            const mid1 = ramp.point(s + 2.2, 0).add(raise);
+            const mid0 = ramp.point(s + 1.45, 0).add(raise);
+
+            quad(.ribbon, .{ out0, out1, mid1, mid0 }, col, alpha, alpha);
+        }
+    }
+
+    const pulse = 0.7 + 0.3 * @sin(clock * 7);
+
+    for ([_]f32{ -0.5, 0.5 }) |side| {
+        const foot = ramp.point(0.3, (ramp.width + 0.7) * side);
+
+        plane(.ribbon, foot, foot.add(.{ .y = 4.6 }), ramp.right, 0.5, 0.35, col, 0.9, 0.45);
+        plane(.ribbon, foot, foot.add(.{ .y = 4.6 }), ramp.fwd, 0.5, 0.35, col, 0.9, 0.45);
+        plane(.glow, foot.add(.{ .y = 4.1 }), foot.add(.{ .y = 5.3 }), ramp.right, 1.2, 1.2, col, 0.8 * pulse, 0.8 * pulse);
+    }
+
+    const over = ramp.point(ramp.length * 0.55, 0);
+
+    for (0..3) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const lift = 3.4 + fi * 0.75 + 0.18 * @sin(clock * 3.4);
+        const lit = (0.35 + 0.65 * smooth(0.2, 1, 1 - @abs(@mod(clock * 1.9 - fi / 3.0, 1) - 0.5) * 2)) * 0.95;
+        const apex = over.add(.{ .y = lift + 0.7 });
+
+        for ([_]f32{ -1, 1 }) |side| {
+            const end = over.add(ramp.right.scale(side * ramp.width * 0.3)).add(.{ .y = lift });
+
+            plane(.ribbon, end, apex, .{ .y = 1 }, 0.6, 0.6, col, lit, lit);
+        }
+    }
+
+    for ([_]f32{ -0.5, 0.5 }) |side| {
+        var prev = ramp.point(0, ramp.width * side).add(.{ .y = 0.1 });
+
+        for (1..7) |k| {
+            const next = ramp.point(ramp.length * @as(f32, @floatFromInt(k)) / 6, ramp.width * side).add(.{ .y = 0.1 });
+
+            plane(.ribbon, prev, next, ramp.right, 0.36, 0.36, col, 0.55 * pulse, 0.55 * pulse);
+            prev = next;
+        }
+    }
+
+    plane(.ribbon, ramp.point(ramp.length - 0.18, -ramp.width * 0.5).add(.{ .y = 0.1 }), ramp.point(ramp.length - 0.18, ramp.width * 0.5).add(.{ .y = 0.1 }), ramp.fwd, 0.55, 0.55, col, pulse, pulse);
+}
+
+const wrap_reach: f32 = 50;
+const wrap_cap = 3;
+
+fn wraps(art: *const vehicleart.Art, g: *const Game, v: View) void {
+    var order: [race.racer_count]u8 = undefined;
+    var gaps: [race.racer_count]f32 = undefined;
+    var n: usize = 0;
+
+    for (g.vehicles[0..race.racer_count], 0..) |car, i| {
+        const s = car.rush;
+
+        if (s.wrecked() or auras[i].level <= 0.01) continue;
+        if (auras[i].tier == .yellow) continue;
+
+        const gap = car.pos.sub(v.eye).length();
+
+        if (gap > wrap_reach or !gfx.sphereVisible(car.pos, 4)) continue;
+
+        var at = n;
+
+        while (at > 0 and gaps[at - 1] > gap) : (at -= 1) {
+            gaps[at] = gaps[at - 1];
+            order[at] = order[at - 1];
+        }
+
+        gaps[at] = gap;
+        order[at] = @intCast(i);
+        n += 1;
+    }
+
+    if (n == 0) return;
+
+    const w = wrapper();
+    const eye = [3]f32{ v.eye.x, v.eye.y, v.eye.z };
+
+    rl.SetShaderValue(w.shader, w.view, &eye, rl.SHADER_UNIFORM_VEC3);
+
+    for (order[0..@min(n, wrap_cap)], 0..) |slot, rank| {
+        const car = g.vehicles[slot];
+        const ha = art.models[car.kind] orelse continue;
+        const hero = vehicleart.heroes[car.kind];
+        const s = car.rush;
+        const f = frame(g, car);
+        const close = driving.seat == slot or gaps[rank] < 12;
+        const model = if (close) ha.mid orelse ha.body else ha.far orelse ha.mid orelse ha.body;
+        const aura = auras[slot];
+        const col = aura.color;
+        const hot = aura.hot;
+        const wipe = std.math.clamp(s.since / 0.3, 0, 1);
+        const flash = @exp(-@max(0, s.since - 0.18) * 6) * smooth(0, 0.06, s.since);
+        const strength: f32 = @min(1, aura.strength * (1 + 0.25 * flash)) * aura.level;
+        const fill: f32 = aura.fill;
+        const cold = [3]f32{ 0.75, 0.97, 1.0 };
+        const mixed = std.math.clamp(1 - s.since / 0.22, 0, 1);
+        const tone = [4]f32{ col[0] / 255, col[1] / 255, col[2] / 255, strength };
+        const bright = [3]f32{ hot[0] / 255 + (cold[0] - hot[0] / 255) * mixed, hot[1] / 255 + (cold[1] - hot[1] / 255) * mixed, hot[2] / 255 + (cold[2] - hot[2] / 255) * mixed };
+        const reach = car.spec().length * 0.62;
+        const state = [4]f32{ @mod(clock + @as(f32, @floatFromInt(slot)), 64), reach - wipe * reach * 2.4, fill + flash * 0.2, if (s.since < 0.6) (1 - s.since / 0.6) * 0.5 else 0 };
+        const scale = hero.scale;
+        const grow: f32 = 1.032;
+        const base = f.pos.add(f.basis.y.scale(-hero.ground - car.spec().height * 0.5 * (grow - 1)));
+        const transform = mesh.transform(base, f.basis, scale * grow);
+
+        rl.SetShaderValue(w.shader, w.tone, &tone, rl.SHADER_UNIFORM_VEC4);
+        rl.SetShaderValue(w.shader, w.wrap, &state, rl.SHADER_UNIFORM_VEC4);
+        rl.SetShaderValue(w.shader, w.hot, &bright, rl.SHADER_UNIFORM_VEC3);
+        rl.SetShaderValue(w.shader, w.scale, &scale, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(w.shader, w.lines, &aura.lines, rl.SHADER_UNIFORM_FLOAT);
+
+        for (0..@intCast(model.meshCount)) |i| {
+            if (model.materials[@intCast(model.meshMaterial[i])].maps[0].color.a < 250) continue;
+
+            gfx.tally(model.meshes[i], 1);
+            rl.DrawMesh(model.meshes[i], w.material, transform);
+        }
+    }
+}
+
+pub fn glow(r: *gfx.Renderer, art: *const vehicleart.Art, g: *const Game, v: View) void {
+    if (r.phase == .shadow or !nitro.extras) return;
+
+    if (atlas == null) atlas = buildAtlas();
+
+    quads = 0;
+    r.blend(true);
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlDisableDepthMask();
+    rlgl.rlDisableBackfaceCulling();
+    rlgl.rlSetBlendMode(rl.BLEND_ALPHA);
+
+    for (puffs) |p| {
+        if (p.life <= 0 or nitro.skip & (16 | 1024) != 0 or p.pos.sub(v.eye).length() > 110) continue;
+
+        const k = 1 - std.math.clamp(p.life / p.total, 0, 1);
+        const size = p.size + p.grow * k * (2 - k);
+
+        sprite(v, .smoke, p.pos, size, p.shade, p.alpha * (1 - k) * smooth(0, 0.08, k + 0.02));
+    }
+
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlSetBlendMode(rl.BLEND_ALPHA_PREMULTIPLY);
+
+    if (nitro.skip & 1 == 0) wraps(art, g, v);
+
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlSetBlendMode(rl.BLEND_ADDITIVE);
+
+    if (nitro.skip & 8 == 0) trailsDraw(v.eye);
+
+    for (ramps.active()) |ramp| {
+        const at = ramp.point(ramp.length * 0.5, 0);
+
+        if (at.sub(v.eye).length() < 320 and gfx.sphereVisible(at, ramp.length)) chevrons(ramp, v.eye);
+    }
+
+    for (nitro.field.bottles[0..nitro.field.bottle_count], 0..) |b, i| {
+        if (b.wait > 0) continue;
+
+        const at = bottleAt(b, i);
+        const gap = at.sub(v.eye).length();
+
+        if (gap > 130 or !gfx.sphereVisible(at, 2.5) or (gap > 5 and !pvs.visible(v.eye, at, 1))) continue;
+
+        sprite(v, .glow, at, 2.1, .{ 40, 140, 255 }, 0.5);
+        ribbon(v, .streak, b.pos, b.pos.add(.{ .y = 4.2 }), 0.75, 0.5, .{ 60, 170, 255 }, 0.55, 0.35);
+        plane(.ring, b.pos.add(.{ .y = 0.1, .z = 1.0 }), b.pos.add(.{ .y = 0.1, .z = -1.0 }), .{ .x = 1 }, 2.0, 2.0, .{ 70, 180, 255 }, 0.6, 0.6);
+    }
+
+    for (g.vehicles[0..race.racer_count], 0..) |car, i| {
+        if (car.rush.wrecked() or auras[i].level <= 0.01) continue;
+
+        const gap = car.pos.sub(v.eye).length();
+
+        if (gap > 160 or (gap > 8 and !gfx.sphereVisible(car.pos, 6))) continue;
+
+        const f = frame(g, car);
+
+        if (nitro.skip & 2 == 0) flames(v, car, f, i, gap < 40);
+
+        if (gap < 60 and nitro.skip & 4 == 0) storm(v, car, i, driving.seat == i);
+
+        if (gap < 45 and nitro.skip & 2 == 0) arcs(v, car, f, i);
+    }
+
+    for (bursts) |b| {
+        if (b.age < 0.8 and nitro.skip & (16 | 4096) == 0) burst(v, g, b);
+    }
+
+    for (blasts) |b| {
+        if (b.age >= 0.4 or nitro.skip & (16 | 512) != 0) continue;
+
+        const k = b.age / 0.4;
+
+        facing(v, .glow, b.pos, b.size * (2 + k * 5), b.color, (1 - k) * (1 - k));
+        facing(v, .flare, b.pos, b.size * (3 + k * 8), .{ 255, 240, 220 }, (1 - k) * (1 - k) * 0.9);
+        facing(v, .ring, b.pos, b.size * (1 + k * 11), b.color, (1 - k) * 0.7);
+    }
+
+    for (sparks) |s| {
+        if (s.life <= 0 or nitro.skip & 16 != 0 or s.pos.sub(v.eye).length() > 100) continue;
+
+        const k = std.math.clamp(s.life / s.total, 0, 1);
+
+        if (s.ember) {
+            if (nitro.skip & 2048 != 0) continue;
+
+            sprite(v, .smoke, s.pos, s.size * (1.6 - k * 0.6), s.color, k);
+
+            continue;
+        }
+
+        ribbon(v, .streak, s.pos, s.pos.sub(s.vel.scale(0.045)), s.size * 1.6, s.size * 0.5, s.color, @min(1, k * 2), 0.1);
+    }
+
+    rlgl.rlSetTexture(0);
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlSetBlendMode(rl.BLEND_ALPHA);
+    rlgl.rlEnableDepthMask();
+    rlgl.rlEnableBackfaceCulling();
+    r.blend(false);
+    gfx.draw_calls += 2;
+    gfx.draw_tris += quads * 2;
+}

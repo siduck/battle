@@ -1,0 +1,56 @@
+const std = @import("std");
+const math = @import("math.zig");
+
+pub const Device = enum { keys, pad, touch };
+
+const Feel = struct {
+    curve: f32,
+    slow: f32,
+    fast: f32,
+    back: f32,
+    reverse: f32,
+    assist: f32,
+};
+
+pub fn feel(d: Device) Feel {
+    return switch (d) {
+        .keys => .{ .curve = 1, .slow = 7, .fast = 3.4, .back = 8, .reverse = 12, .assist = 0.75 },
+        .pad => .{ .curve = 1.2, .slow = 14, .fast = 10, .back = 14, .reverse = 18, .assist = 0.5 },
+        .touch => .{ .curve = 1.35, .slow = 10, .fast = 6, .back = 11, .reverse = 14, .assist = 0.9 },
+    };
+}
+
+const fast_speed: f32 = 32;
+
+pub const Pilot = struct {
+    value: f32 = 0,
+
+    pub fn shape(p: *Pilot, raw: f32, device: Device, speed: f32, dt: f32) f32 {
+        const f = feel(device);
+        const x = std.math.clamp(raw, -1, 1);
+        const target = std.math.sign(x) * std.math.pow(f32, @abs(x), f.curve);
+        const pace = math.clamp01((@abs(speed) - 8) / (fast_speed - 8));
+        const rate = if (target * p.value < 0) f.reverse else if (@abs(target) < @abs(p.value)) f.back else f.slow + (f.fast - f.slow) * pace;
+
+        p.value = math.approach(p.value, target, dt * rate);
+
+        return p.value;
+    }
+};
+
+test "a keyboard tap eases in and returns quickly" {
+    var p: Pilot = .{};
+    const dt: f32 = 1.0 / 60.0;
+
+    for (0..6) |_| _ = p.shape(1, .keys, 33, dt);
+
+    try std.testing.expect(p.value > 0.25 and p.value < 0.5);
+
+    for (0..12) |_| _ = p.shape(1, .keys, 33, dt);
+
+    try std.testing.expect(p.value > 0.95);
+
+    for (0..9) |_| _ = p.shape(0, .keys, 33, dt);
+
+    try std.testing.expectEqual(@as(f32, 0), p.value);
+}

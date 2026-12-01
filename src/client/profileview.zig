@@ -92,17 +92,11 @@ pub fn footer(v: View, keys: []const theme.Hint, pad: []const theme.Hint) void {
 }
 
 pub fn hintRow(v: View, keys: []const kit.Hint, pad: []const kit.Hint) void {
-    if (!v.keyed()) return;
-
-    const items = if (theme.pad_live) pad else keys;
-    const w = @min(kit.hintBarWidth(v, items), v.width());
-    const h = kit.hintBarHeight(v);
-
-    kit.hintBar(.{ .x = @round(v.cx() - w / 2), .y = v.bottom - h, .width = w, .height = h }, items, theme.reveal(4).a);
+    kit.footer(v, keys, pad);
 }
 
 pub fn body(v: View) rl.Rectangle {
-    const top = v.top + theme.headerHeight(v) + kit.pad(v);
+    const top = v.top + theme.headerHeight(v) + kit.gap(v);
     const bottom = if (v.keyed()) v.bottom - kit.hintBarHeight(v) - kit.gap(v) else v.bottom;
 
     return .{ .x = v.left, .y = top, .width = v.width(), .height = bottom - top };
@@ -116,7 +110,7 @@ fn tabStrip(v: View) rl.Rectangle {
     const head = theme.headerHeight(v);
     const h = @min(head, v.up(v.tap(56)));
     const words = @max(theme.measure(theme.heavy, "PROFILE", theme.titleSize(v)), theme.measure(theme.body, "Stats from every online match", theme.subSize(v)));
-    const free = v.width() - head - v.sp(24) - words - v.sp(32);
+    const free = v.width() - head - kit.gap(v) - words - kit.pad(v);
     const w = v.down(@min(v.sp(660), free));
 
     return .{ .x = v.right - w, .y = v.top + @round((head - h) / 2), .width = w, .height = h };
@@ -127,7 +121,7 @@ fn header(v: View, sub: [:0]const u8) bool {
     const side = theme.headerHeight(v);
     const back = kit.button(theme.tag("back", 0), e.move(.{ .x = v.left, .y = v.top, .width = side, .height = side }), "", .{ .icon = .back }, e.a);
 
-    theme.headerTitle(v, v.left + side + v.sp(24), "PROFILE", sub, e);
+    theme.headerTitle(v, v.left + side + kit.gap(v), "PROFILE", sub, e);
 
     const strip = e.move(tabStrip(v));
 
@@ -282,7 +276,7 @@ fn operatorLabel(v: View) rl.Rectangle {
     const strip = operatorStrip(v);
     const h = theme.capHeight(theme.heavy, v.fs(18));
 
-    return .{ .x = strip.x, .y = strip.y - v.sp(12) - h, .width = strip.width, .height = h };
+    return .{ .x = strip.x, .y = strip.y - kit.gap(v) - h, .width = strip.width, .height = h };
 }
 
 fn partsLeft(v: View) f32 {
@@ -292,7 +286,7 @@ fn partsLeft(v: View) f32 {
 pub fn stand(v: View) ?homeview.Stand {
     if (tab != .character) return null;
 
-    const feet = operatorStrip(v).y - v.sp(24);
+    const feet = operatorStrip(v).y - kit.pad(v);
     const x = (v.left + partsLeft(v)) / 2;
 
     return .{ .feet = .{ .x = @round(x), .y = feet }, .height = feet - body(v).y - v.sp(16) };
@@ -347,12 +341,10 @@ fn partPanel(v: View, r: rl.Rectangle, p: usize, a: f32) void {
     const default_w = r.width - inset * 2 - (side + space) * count;
     var x = r.x + inset;
 
-    kit.panel(r, a);
+    if (rowFocused(v, p)) kit.ring(r, kit.yellow, kit.slab, a) else kit.panel(r, a);
 
-    if (rowFocused(v, p)) kit.outline(r, kit.stroke(v), kit.yellow, a);
-
-    theme.write(theme.heavy, title, x, top + cap / 2, title_size, theme.fade(kit.cream, a));
-    theme.write(theme.body, shade, x + theme.measure(theme.heavy, title, title_size) + between, top + cap / 2, title_size, theme.fade(kit.muted, a));
+    theme.writeInk(theme.heavy, title, x, top + cap / 2, title_size, theme.fade(kit.cream, a));
+    theme.writeInk(theme.body, shade, x + theme.inkWidth(theme.heavy, title, title_size) + between, top + cap / 2, title_size, theme.fade(kit.muted, a));
 
     for (0..swatch_count) |k| {
         const w = if (k == 0) default_w else side;
@@ -367,17 +359,21 @@ fn partPanel(v: View, r: rl.Rectangle, p: usize, a: f32) void {
             pickSwatch(p, @intCast(k));
         }
 
+        if (chosen == k) {
+            const thick = kit.stroke(v);
+
+            kit.rounded(theme.grow(s, thick + 2), kit.radius(v) + thick + 2, kit.yellow, a);
+            kit.rounded(theme.grow(s, 2), kit.radius(v) + 2, kit.slab, a);
+        }
+
         if (k == 0) {
-            kit.fill(s, kit.raised, a);
-            theme.center(theme.heavy, "DEFAULT", s.x + w / 2, s.y + side / 2, theme.fit(theme.heavy, "DEFAULT", v.fs(18), w - v.sp(16)), theme.fade(kit.cream, a));
+            kit.card(s, kit.raised, a);
+            theme.centerInk(theme.heavy, "DEFAULT", s.x + w / 2, s.y + side / 2, theme.fitInk(theme.heavy, "DEFAULT", v.fs(18), w - v.sp(16)), theme.fade(kit.cream, a));
         } else {
             const c = soldier.swatches[k - 1].rgb;
 
-            kit.fill(s, .{ .r = @intFromFloat(c[0] * 255), .g = @intFromFloat(c[1] * 255), .b = @intFromFloat(c[2] * 255), .a = 255 }, a);
-            kit.outline(s, 1, kit.line, a);
+            kit.ringedThin(s, kit.line, .{ .r = @intFromFloat(c[0] * 255), .g = @intFromFloat(c[1] * 255), .b = @intFromFloat(c[2] * 255), .a = 255 }, a);
         }
-
-        if (chosen == k) kit.outline(theme.grow(s, kit.stroke(v) + 1), kit.stroke(v), kit.yellow, a);
 
         x += w + space;
     }
@@ -396,7 +392,7 @@ fn operators(v: View) void {
     const e = theme.reveal(2.5);
     const inside = theme.pointer.over(strip);
 
-    theme.write(theme.heavy, "OPERATOR", label.x, label.y + label.height / 2 + e.dy, v.fs(18), theme.fade(if (rowFocused(v, operator_row)) kit.yellow else kit.cream, e.a));
+    theme.writeInk(theme.heavy, "OPERATOR", label.x, label.y + label.height / 2 + e.dy, v.fs(18), theme.fade(if (rowFocused(v, operator_row)) kit.yellow else kit.cream, e.a));
 
     if (follow) {
         const at = (w + gap) * @as(f32, @floatFromInt(settings.character));
@@ -469,8 +465,8 @@ fn badgeButton(v: View, r: rl.Rectangle, i: usize, a: f32) void {
     const sub_size = theme.fit(theme.body, theatres[i], v.fs(20), room);
     const at = theme.lines(r.y + r.height / 2, name_size, sub_size, v.sp(12));
 
-    theme.write(theme.heavy, name, x, at.title, name_size, theme.fade(ink, a));
-    theme.write(theme.body, theatres[i], x, at.sub, sub_size, theme.fade(ink, 0.8 * a));
+    theme.writeInk(theme.heavy, name, x, at.title, name_size, theme.fade(ink, a));
+    theme.writeInk(theme.body, theatres[i], x, at.sub, sub_size, theme.fade(ink, 0.8 * a));
 }
 
 fn overview(v: View) rl.Rectangle {
@@ -480,68 +476,77 @@ fn overview(v: View) rl.Rectangle {
     const fit = @min(b.height - v.sp(32), w * 1.42);
     const room_top = @round(b.y + (b.height - fit) / 2);
 
+    const spare = b.width - w - gap;
+    var third = @floor((spare - gap * 2) / 3);
+
+    while (@mod(third * 3 + gap, 2) != 0) third -= 1;
+
+    const wide = third * 3 + gap * 2;
+
     menustage.x_frac = (b.x + w / 2) / v.w;
     menustage.top_px = room_top;
     menustage.bottom_px = v.h - room_top - fit;
     menustage.area = .{ .x = b.x, .y = b.y, .width = w, .height = b.height };
 
-    return .{ .x = b.x + w + gap, .y = b.y, .width = b.width - w - gap, .height = b.height };
+    return .{ .x = b.x + b.width - wide, .y = b.y, .width = wide, .height = b.height };
 }
 
 fn message(v: View, area: rl.Rectangle) ?Action {
     const e = theme.reveal(1);
     const gap = kit.gap(v);
-    const inset = v.sp(24);
-    const pw = v.down(@min(v.sp(640), area.width));
-    const ph = v.down(@min(v.sp(420), area.height));
-    const r = e.move(.{ .x = @round(area.x + (area.width - pw) / 2), .y = @round(area.y + (area.height - ph) / 2), .width = pw, .height = ph });
-    const cx = r.x + pw / 2;
+    const inset = kit.pad(v);
+    const half = @floor((v.down(@min(v.sp(640), area.width)) - inset * 2 - gap) / 2);
+    const pw = half * 2 + gap + inset * 2;
     const login = needsLogin();
     const failed = profile.state == .failed;
     const title: [:0]const u8 = if (login) "LOG IN TO SEE STATS" else if (failed and profile.reason == null) "SERVER NOT REACHABLE" else if (failed) "COULD NOT LOAD STATS" else "LOADING STATS";
     const note: [:0]const u8 = if (!profile.signedIn()) "Kills, levels and playtime live on your account" else if (failed) reasonText(profile.reason) else "Talking to the server";
     const bh = v.up(@max(v.sp(64), v.tap(52)));
-    const by = r.y + ph - bh - inset;
-    const art = @round(@min(v.sp(104), ph * 0.26));
-    const title_size = theme.fit(theme.heavy, title, v.fs(40), pw - inset * 2);
-    const note_size = theme.fit(theme.body, note, v.fs(26), pw - inset * 2);
+    const art = v.sp(96);
+    const title_size = theme.fitInk(theme.heavy, title, v.fs(40), pw - inset * 2);
+    const note_size = theme.fitInk(theme.body, note, v.fs(26), pw - inset * 2);
     const title_cap = theme.capHeight(theme.heavy, title_size);
     const note_cap = theme.capHeight(theme.body, note_size);
-    const spread = @min(v.sp(24), @floor((by - r.y - art - title_cap - note_cap) / 4));
-    const under = @min(v.sp(20), spread);
-    const top = @round(r.y + (by - r.y - art - spread - title_cap - under - note_cap) / 2);
-    const title_y = top + art + spread + title_cap / 2;
+    const ph = inset + art + gap + title_cap + gap + note_cap + gap + bh + inset;
+    const r = e.move(.{ .x = @round(area.x + (area.width - pw) / 2), .y = @round(area.y + (area.height - ph) / 2), .width = pw, .height = ph });
+    const cx = r.x + pw / 2;
+    const top = r.y + inset;
+    const title_y = top + art + gap + title_cap / 2;
+    const by = r.y + ph - bh - inset;
     var out: ?Action = null;
 
     kit.panel(r, e.a);
 
     if (login or failed) {
-        kit.fill(.{ .x = @round(cx - art / 2), .y = top, .width = art, .height = art }, if (login) kit.raised else kit.red, e.a);
-        theme.icon(if (login) .rank else .signal, cx, top + art / 2, @round(art * 0.6), theme.fade(if (login) kit.yellow else kit.cream, e.a));
+        kit.card(.{ .x = @round(cx - art / 2), .y = top, .width = art, .height = art }, if (login) kit.raised else kit.red, e.a);
+        theme.icon(if (login) .rank else .signal, cx, top + art / 2, v.sp(48), theme.fade(if (login) kit.yellow else kit.cream, e.a));
     } else {
         theme.spinner(cx, top + art / 2, art / 2, theme.fade(kit.line, e.a), theme.fade(kit.yellow, e.a));
     }
 
-    theme.center(theme.heavy, title, cx, title_y, title_size, theme.fade(kit.cream, e.a));
-    theme.center(theme.body, note, cx, title_y + title_cap / 2 + under + note_cap / 2, note_size, theme.fade(kit.muted, e.a));
+    theme.centerInk(theme.heavy, title, cx, title_y, title_size, theme.fade(kit.cream, e.a));
+    theme.centerInk(theme.body, note, cx, title_y + title_cap / 2 + gap + note_cap / 2, note_size, theme.fade(kit.muted, e.a));
 
-    const bw = v.down(@min(v.sp(240), (pw - inset * 2 - gap) / 2));
+    const left = r.x + inset;
 
     if (login or failed) {
         const label: [:0]const u8 = if (login) "LOG IN" else "RETRY";
-        const back: rl.Rectangle = .{ .x = @round(cx + gap / 2), .y = by, .width = bw, .height = bh };
+        const back: rl.Rectangle = .{ .x = left + half + gap, .y = by, .width = half, .height = bh };
 
-        if (kit.button(theme.tag("profile", 0), .{ .x = @round(cx - gap / 2) - bw, .y = by, .width = bw, .height = bh }, label, .{ .primary = true, .state = if (v.keyed()) .selected else .normal }, e.a)) out = if (login) .login else .retry;
-        if (kit.button(theme.tag("profile", 1), back, "BACK", .{}, e.a)) out = .back;
+        if (kit.button(theme.tag("profile", 0), .{ .x = left, .y = by, .width = half, .height = bh }, label, .{ .primary = true, .state = if (v.keyed()) .selected else .normal }, e.a)) out = if (login) .login else .retry;
 
-        kit.outline(back, kit.stroke(v), kit.line, e.a);
+        kit.rounded(back, kit.radius(v), kit.line, e.a);
+
+        if (kit.button(theme.tag("profile", 1), theme.grow(back, -kit.stroke(v)), "BACK", .{ .radius = kit.radius(v) - kit.stroke(v) }, e.a)) out = .back;
+
         hintRow(v, &.{ .{ .key = "ENTER", .label = if (login) "Log in" else "Retry" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "A", .label = if (login) "Log in" else "Retry" }, .{ .key = "B", .label = "Back" } });
     } else {
-        const back: rl.Rectangle = .{ .x = @round(cx - bw / 2), .y = by, .width = bw, .height = bh };
+        const back: rl.Rectangle = .{ .x = left, .y = by, .width = half * 2 + gap, .height = bh };
 
-        if (kit.button(theme.tag("profile", 2), back, "BACK", .{}, e.a)) out = .back;
+        kit.rounded(back, kit.radius(v), kit.line, e.a);
 
-        kit.outline(back, kit.stroke(v), kit.line, e.a);
+        if (kit.button(theme.tag("profile", 2), theme.grow(back, -kit.stroke(v)), "BACK", .{ .radius = kit.radius(v) - kit.stroke(v) }, e.a)) out = .back;
+
         hintRow(v, &.{.{ .key = "ESC", .label = "Back" }}, &.{.{ .key = "B", .label = "Back" }});
     }
 
@@ -612,31 +617,31 @@ fn xpText() []const u8 {
     return std.fmt.bufPrint(&xp_buf, "{s} / {s} XP", .{ stats.grouped(&into, p.into), stats.grouped(&span, p.span) }) catch "";
 }
 
-fn badge(v: View, cx: f32, cy: f32, height: f32, level: u32, a: f32) void {
-    const size = @round(height / 0.94);
+fn badge(v: View, cx: f32, cy: f32, size: f32, level: u32, a: f32) void {
     const t = z(0, "{d}", .{level});
     const color = tier(level);
-    const num = theme.fit(theme.heavy, t, @round(height * 0.34), height * 0.5);
+    const height = theme.iconInk(.hexagon, size).height;
+    const num = theme.fitInk(theme.heavy, t, @round(height * 0.34), height * 0.5);
     const label = @round(@max(height * 0.13, v.fs(14)));
     const at = theme.lines(cy, num, label, v.sp(8));
 
     theme.icon(.hexagon, cx, cy, size, theme.fade(color, a));
     theme.icon(.hexagon, cx, cy, @round(size * 0.82), theme.fade(kit.navy, a));
-    theme.center(theme.heavy, t, cx, at.title, num, theme.fade(color, a));
-    theme.center(theme.body, "LEVEL", cx, at.sub, label, theme.fade(kit.cream, a));
+    theme.centerInk(theme.heavy, t, cx, at.title, num, theme.fade(color, a));
+    theme.centerInk(theme.body, "LEVEL", cx, at.sub, label, theme.fade(kit.cream, a));
 }
 
 fn banner(v: View, r: rl.Rectangle, a: f32) void {
     const inset = kit.pad(v);
     const c = &profile.card;
     const prog = stats.progress(c.totals.xp());
-    const hex = @round(@min(r.height - inset * 2, r.width * 0.24));
-    const hex_w = @round(@round(hex / 0.94) * 0.86);
-    const tx = r.x + inset + hex_w + v.sp(24);
-    const right = r.x + r.width - inset - v.sp(8);
+    const hex = @round(@min(r.height - inset * 2, r.width * 0.24) * 1.12);
+    const hex_w = @round(theme.iconInk(.hexagon, hex).width);
+    const tx = r.x + inset + hex_w + inset;
+    const right = r.x + r.width - inset;
     const room = right - tx;
     const name = z(3, "{s}", .{wire.nameSlice(&c.name)});
-    const name_size = theme.fit(theme.heavy, name, @round(@min(v.fs(52), r.height * 0.26)), room);
+    const name_size = theme.fitInk(theme.heavy, name, @round(@min(v.fs(52), r.height * 0.26)), room);
     const name_cap = theme.capHeight(theme.heavy, name_size);
     const chip_h = @min(v.sp(32), @round(r.height * 0.22));
     const bar_h = v.sp(12);
@@ -651,29 +656,29 @@ fn banner(v: View, r: rl.Rectangle, a: f32) void {
 
     kit.panel(r, a);
     badge(v, r.x + inset + hex_w / 2, r.y + r.height / 2, hex, prog.level, a);
-    theme.write(theme.heavy, name, tx, top + name_cap / 2, name_size, theme.fade(kit.cream, a));
+    theme.writeInk(theme.heavy, name, tx, top + name_cap / 2, name_size, theme.fade(kit.cream, a));
 
     if (c.rank > 0) {
         const rank = z(1, "RANK #{d}", .{c.rank});
         const size = @min(v.fs(18), @round(chip_h * 0.66));
-        const w = @round(theme.measure(theme.heavy, rank, size)) + v.sp(12) * 2;
+        const w = @round(theme.inkWidth(theme.heavy, rank, size)) + kit.gap(v) * 2;
 
-        kit.fill(.{ .x = tx, .y = chip_y, .width = w, .height = chip_h }, kit.red, a);
-        theme.center(theme.heavy, rank, tx + w / 2, mid, size, theme.fade(kit.cream, a));
-        jx += w + v.sp(16);
+        kit.card(.{ .x = tx, .y = chip_y, .width = w, .height = chip_h }, kit.red, a);
+        theme.centerInk(theme.heavy, rank, tx + w / 2, mid, size, theme.fade(kit.cream, a));
+        jx += w + kit.gap(v);
     }
 
     const xp_text = z(4, "{s}", .{xpText()});
-    const joined_size = theme.fit(theme.body, joined, meta, (right - jx) * 0.55);
-    const used = jx + theme.measure(theme.body, joined, joined_size) + v.sp(16);
+    const joined_size = theme.fitInk(theme.body, joined, meta, (right - jx) * 0.55);
+    const used = jx + theme.inkWidth(theme.body, joined, joined_size) + kit.gap(v);
 
-    theme.write(theme.body, joined, jx, mid, joined_size, theme.fade(kit.muted, a));
-    theme.writeRight(theme.body, xp_text, right, mid, theme.fit(theme.body, xp_text, meta, right - used), theme.fade(kit.cream, a));
+    theme.writeInk(theme.body, joined, jx, mid, joined_size, theme.fade(kit.muted, a));
+    theme.writeInkRight(theme.body, xp_text, right, mid, theme.fitInk(theme.body, xp_text, meta, right - used), theme.fade(kit.cream, a));
 
     const bar: rl.Rectangle = .{ .x = tx, .y = chip_y + chip_h + spread, .width = room, .height = bar_h };
 
-    kit.fill(bar, kit.line, a);
-    kit.fill(.{ .x = bar.x, .y = bar.y, .width = @round(room * prog.fraction()), .height = bar_h }, kit.yellow, a);
+    kit.rounded(bar, bar_h / 2, kit.line, a);
+    kit.rounded(.{ .x = bar.x, .y = bar.y, .width = @round(room * prog.fraction()), .height = bar_h }, bar_h / 2, kit.yellow, a);
 }
 
 fn card(v: View, r: rl.Rectangle) void {
@@ -691,9 +696,8 @@ fn card(v: View, r: rl.Rectangle) void {
     for (headlines(), 0..) |item, i| {
         const fi: f32 = @floatFromInt(i);
         const se = theme.reveal(2 + fi * 0.4);
-        const w = if (i == 2) r.width - (third + gap) * 2 else third;
 
-        kit.stat(se.move(.{ .x = r.x + (third + gap) * fi, .y = headline_y, .width = w, .height = headline_h }), item, se.a);
+        kit.stat(se.move(.{ .x = r.x + (third + gap) * fi, .y = headline_y, .width = third, .height = headline_h }), item, se.a);
     }
 
     const rows_y = headline_y + headline_h + gap;
@@ -703,8 +707,7 @@ fn card(v: View, r: rl.Rectangle) void {
         const col: f32 = @floatFromInt(i % 2);
         const row: f32 = @floatFromInt(i / 2);
         const re = theme.reveal(3 + row * 0.35 + col * 0.1);
-        const w = if (i % 2 == 1) r.width - half - gap else half;
 
-        kit.statRow(re.move(.{ .x = r.x + (half + gap) * col, .y = rows_y + (row_h + gap) * row, .width = w, .height = row_h }), item, re.a);
+        kit.statRow(re.move(.{ .x = r.x + (half + gap) * col, .y = rows_y + (row_h + gap) * row, .width = half, .height = row_h }), item, re.a);
     }
 }

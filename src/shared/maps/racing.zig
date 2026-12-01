@@ -52,9 +52,12 @@ pub const def: api.Def = .{
     .uv_scale = 64,
 };
 
-const hx: f32 = api.arena_half - 15;
-const hz: f32 = api.arena_half - 21;
-const corner: f32 = 26;
+const route = @import("racing_route.zig");
+const hx = route.hx;
+const hz = route.hz;
+const corner = route.corner;
+const trackPoint = route.point;
+const trackLength = route.length;
 const track_w: f32 = 7.5;
 const street_w: f32 = 6;
 
@@ -284,64 +287,6 @@ fn putS(b: *Builder, e: K, x: f32, z: f32, yaw: f32, s: f32) void {
 
 fn putAt(b: *Builder, e: K, x: f32, y: f32, z: f32, yaw: f32) void {
     b.putAt(of(e), vec(x, y, z), yaw, 1);
-}
-
-fn trackPoint(t: f32) [3]f32 {
-    const sx = hx - corner;
-    const sz = hz - corner;
-    const straight_x = 2 * sx;
-    const straight_z = 2 * sz;
-    const arc = corner * half_pi;
-    const total = 2 * straight_x + 2 * straight_z + 4 * arc;
-    var d = @mod(t, total);
-
-    if (d < straight_x) return .{ -sx + d, -hz, 0 };
-
-    d -= straight_x;
-
-    if (d < arc) {
-        const a = -half_pi + d / corner;
-
-        return .{ sx + @cos(a) * corner, -sz + @sin(a) * corner, d / corner };
-    }
-
-    d -= arc;
-
-    if (d < straight_z) return .{ hx, -sz + d, half_pi };
-
-    d -= straight_z;
-
-    if (d < arc) {
-        const a = d / corner;
-
-        return .{ sx + @cos(a) * corner, sz + @sin(a) * corner, half_pi + d / corner };
-    }
-
-    d -= arc;
-
-    if (d < straight_x) return .{ sx - d, hz, pi };
-
-    d -= straight_x;
-
-    if (d < arc) {
-        const a = half_pi + d / corner;
-
-        return .{ -sx + @cos(a) * corner, sz + @sin(a) * corner, pi + d / corner };
-    }
-
-    d -= arc;
-
-    if (d < straight_z) return .{ -hx, sz - d, pi + half_pi };
-
-    d -= straight_z;
-
-    const a = pi + d / corner;
-
-    return .{ -sx + @cos(a) * corner, -sz + @sin(a) * corner, pi + half_pi + d / corner };
-}
-
-fn trackLength() f32 {
-    return 4 * (hx - corner) + 4 * (hz - corner) + 4 * corner * half_pi;
 }
 
 fn circuit(b: *Builder) void {

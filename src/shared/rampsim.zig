@@ -1,0 +1,338 @@
+const std = @import("std");
+const math = @import("math.zig");
+const terrain = @import("terrain.zig");
+const vehicle = @import("vehicle.zig");
+const world = @import("world.zig");
+const race = @import("race.zig");
+const route = @import("race_route.zig");
+const ramps = @import("ramps.zig");
+const racebot = @import("racebot.zig");
+
+const Vec3 = math.Vec3;
+const dt: f32 = 1.0 / 60.0;
+
+pub const Case = struct { ramp: usize, kind: u8, speed: f32, angle: f32, offset: f32 };
+
+pub const Outcome = struct {
+    launched: bool = false,
+    air: f32 = 0,
+    snap: f32 = 0,
+    leap: f32 = 0,
+    sink: f32 = 0,
+    wall: f32 = 0,
+    kept: f32 = 1,
+    outside: f32 = -99,
+    tilt: f32 = 0,
+    unrolled: f32 = 0,
+    nose: f32 = 0,
+    fell: bool = false,
+    leap_along: f32 = 0,
+    leap_air: bool = false,
+    righted: bool = false,
+    peak: f32 = 0,
+    reach: f32 = 0,
+};
+
+pub fn load(map: terrain.Map) void {
+    terrain.current = map;
+    terrain.configure();
+    terrain.bakeHeights(std.heap.page_allocator);
+    world.build(std.heap.page_allocator);
+    _ = race.State.init(.{});
+    ramps.load(map);
+}
+
+fn surface(x: f32, z: f32, from: f32) f32 {
+    return @max(terrain.height(x, z), ramps.height(x, z, from) orelse -1e9);
+}
+
+pub fn run(c: Case) Outcome {
+    const t = &route.track;
+    const r = ramps.list[c.ramp];
+    const back: f32 = 28;
+    const aim = r.origin.add(r.fwd.scale(-8));
+    const d0 = r.distance - back;
+    const edge = t.at(t.indexAt(d0));
+    const lateral = std.math.clamp(r.lateral + c.angle * 14, -edge.left + 1.3, edge.width_right - 1.3);
+    var start = t.point(d0, lateral);
+    const toward = aim.sub(start);
+    const heading = std.math.atan2(toward.x, toward.z);
+
+    start.y = terrain.height(start.x, start.z);
+
+    var car = vehicle.spawn(c.kind, start, heading);
+
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(&car, world.pieces);
+    car.speed = c.speed;
+    car.nitro = 0;
+
+    var out: Outcome = .{};
+    var hint: usize = t.locate(start).index;
+    var landed_at: f32 = -1;
+    var takeoff: f32 = c.speed;
+    var from: Vec3 = .{};
+    var time: f32 = 0;
+    var last_vy: f32 = 0;
+    var state = race.State.init(.{ .laps = 3 });
+    var bots: racebot.Field = .{};
+    var cars: [race.racer_count]vehicle.Vehicle = undefined;
+    var assist: @import("rush.zig").Field = .{};
+
+    bots.init(state.config);
+    state.phase = .running;
+
+    while (time < 7) : (time += dt) {
+        const here = t.project(car.pos, hint, 20);
+
+        hint = here.index;
+
+        var input: vehicle.Input = .{ .throttle = 1 };
+
+        if (landed_at >= 0) {
+            for (&cars, 0..) |*other, i| {
+                other.* = car;
+                other.pos.x += if (i == 0) 0 else 3000 + @as(f32, @floatFromInt(i)) * 20;
+            }
+
+            for (&state.racers, 0..) |*racer, i| {
+                racer.route_distance = here.distance - @as(f32, if (i == 0) 0 else 200);
+                racer.lateral = here.lateral;
+                racer.hint = here.index;
+            }
+
+            input = bots.drive(&state, &cars, 0, dt);
+        } else if (car.rush.air == .none) {
+            const q = r.local(car.pos.x, car.pos.z);
+
+            if (q[0] < r.length) car.speed = c.speed;
+        }
+
+        const before = car.pos;
+        const was_air = car.rush.air != .none;
+
+        vehicle.step(&car, input, world.pieces, dt);
+
+        state.racers[0].route_distance = t.project(car.pos, hint, 20).distance;
+        state.racers[0].lateral = t.project(car.pos, hint, 20).lateral;
+        state.racers[0].hint = @intCast(hint);
+        cars[0] = car;
+        assist.step(&state, cars[0..1], dt);
+        car = cars[0];
+
+        if (state.reset_requested[0]) out.righted = true;
+
+        const move = car.pos.sub(before);
+        const speed = @sqrt(car.speed * car.speed + car.side * car.side);
+        const near = car.rush.air != .none or was_air or (car.pos.sub(r.origin).flatLength() < r.length + 4);
+
+        if (near) {
+            const rise = move.y - (if (car.rush.air != .none) car.vy * dt else last_vy * dt);
+            const slope = move.flatLength() * 0.45;
+
+            if (landed_at < 0) out.snap = @max(out.snap, @abs(rise) - slope);
+
+            if (move.flatLength() - speed * dt > out.leap) {
+                const q = r.local(car.pos.x, car.pos.z);
+
+                out.leap = move.flatLength() - speed * dt;
+                out.leap_along = q[0];
+                out.leap_air = car.rush.air != .none;
+            }
+        }
+
+        last_vy = if (car.grounded) 0 else car.vy;
+
+        if (car.grounded) {
+            const under = surface(car.pos.x, car.pos.z, car.pos.y);
+
+            if (near) out.sink = @max(out.sink, under - car.pos.y);
+        }
+
+        if (!was_air and car.rush.air != .none) {
+            out.launched = true;
+            takeoff = car.speed;
+            from = car.pos;
+        }
+
+        if (car.rush.air != .none) {
+            out.peak = @max(out.peak, car.pos.y - terrain.height(car.pos.x, car.pos.z));
+        }
+
+        if (was_air and car.rush.air == .none and landed_at < 0) {
+            landed_at = time;
+            out.air = car.rush.flown;
+            out.reach = car.pos.sub(from).flatLength();
+            out.unrolled = @abs(car.rush.roll_goal - car.rush.roll);
+
+            const sample = t.at(here.index);
+
+            out.outside = @max(-here.lateral - sample.left, here.lateral - sample.width_right);
+        }
+
+        if (car.down > 0) out.fell = true;
+        if (car.righting > 0) out.righted = true;
+
+        if (landed_at >= 0) {
+            out.wall = @max(out.wall, car.impact);
+            out.tilt = @max(out.tilt, @abs(car.bank()));
+            out.nose = @max(out.nose, @abs(car.pitch));
+
+            if (time - landed_at > 0.5 and time - landed_at < 0.52) out.kept = car.speed / @max(takeoff, 1);
+            if (time - landed_at > 1.8) break;
+        }
+    }
+
+    return out;
+}
+
+pub fn fault(o: Outcome) ?[]const u8 {
+    if (!o.launched) return "no launch";
+    if (o.air <= 0) return "never landed";
+    if (o.snap > 0.22) return "height snap";
+    if (o.leap > 0.25) return "teleport";
+    if (o.sink > 0.4) return "sinks into ramp";
+    if (o.outside > 0) return "lands off road";
+    if (o.fell) return "bike fell";
+    if (o.righted) return "reset";
+    if (o.unrolled > 0.35) return "lands rolled";
+    if (o.wall > 0.45) return "hits wall";
+    if (o.kept < 0.55 and o.wall > 0.2) return "loses speed";
+
+    return null;
+}
+
+pub const speeds = [_]f32{ 14, 28, 44, 54 };
+pub const angles = [_]f32{ 0, 0.17, -0.17, 0.32, -0.32 };
+
+fn bikeKind() u8 {
+    return race.kindOf(.bike, 0);
+}
+
+test "every ramp takes cars and bikes cleanly" {
+    var bad: usize = 0;
+    var total: usize = 0;
+
+    for ([_]terrain.Map{.t6}) |map| {
+        load(map);
+
+        for (0..ramps.count) |i| {
+            for ([_]u8{ race.carKind(0), bikeKind() }) |kind| {
+                for (speeds) |speed| {
+                    for (angles) |angle| {
+                        const o = run(.{ .ramp = i, .kind = kind, .speed = speed, .angle = angle, .offset = 0 });
+
+                        total += 1;
+
+                        if (fault(o)) |why| {
+                            bad += 1;
+                            std.debug.print("{s} ramp {d} at {d:.0} {s} v={d:.0} a={d:.2}: {s} (air {d:.2} reach {d:.0} snap {d:.2} leap {d:.2} sink {d:.2} wall {d:.2} kept {d:.2} out {d:.1} unrolled {d:.2} tilt {d:.2} nose {d:.2} peak {d:.1} leapat {d:.1} {})\n", .{ @tagName(map), i + 1, ramps.list[i].distance, if (vehicle.specs[kind].class == .bike) "bike" else "car", speed, angle, why, o.air, o.reach, o.snap, o.leap, o.sink, o.wall, o.kept, o.outside, o.unrolled, o.tilt, o.nose, o.peak, o.leap_along, o.leap_air });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    std.debug.print("ramp runs {d}, faulty {d}\n", .{ total, bad });
+
+    try std.testing.expectEqual(@as(usize, 0), bad);
+}
+
+test "nitro races keep every vehicle on the road" {
+    const rush = @import("rush.zig");
+
+    for ([_]terrain.Map{.t6}) |map| {
+        for ([_][2]bool{ .{ false, false }, .{ true, false }, .{ true, true } }) |mode| {
+            const kind = race.carKind(0);
+
+            load(map);
+
+            if (!mode[1]) ramps.clear();
+
+            var state = race.State.init(.{ .laps = 3, .difficulty = .hard });
+            var bots: racebot.Field = .{};
+            var field: rush.Field = .{};
+            var cars: [race.racer_count]vehicle.Vehicle = undefined;
+
+            bots.init(state.config);
+
+            for (&cars, 0..) |*car, i| {
+                const pose = race.gridPose(i);
+
+                car.* = vehicle.spawn(kind, pose.pos, pose.yaw);
+                car.occupied = true;
+                car.racing = true;
+                vehicle.settle(car, world.pieces);
+            }
+
+            field.start(&cars);
+
+            if (!mode[1]) {
+                ramps.clear();
+                field.bottle_count = 0;
+            }
+
+            var cursor: u32 = 0;
+            var time: f32 = 0;
+            var sunk: f32 = 0;
+            var beyond: f32 = 99;
+            var counts: [8]usize = @splat(0);
+            var deep: [route.max_samples]bool = @splat(false);
+
+            while (time < 150) : (time += dt) {
+                field.prepare(&state, &cars);
+
+                for (&cars, 0..) |*car, i| {
+                    var input = bots.drive(&state, &cars, i, dt);
+                    const ahead = state.racers[i].route_distance + @max(car.speed, 10) * 1.3;
+
+                    if (mode[0]) field.botInput(&state, &cars, i, &input, bots.speed[route.track.indexAt(ahead)], dt);
+
+                    const was = car.rush.air;
+
+                    vehicle.step(car, input, world.pieces, dt);
+
+                    if (was != .none and car.rush.air == .none and terrain.rail(car.pos.x, car.pos.z) < -0.3) std.debug.print("  landed past barrier at {d:.0}\n", .{state.racers[i].route_distance});
+
+                    if (terrain.rail(car.pos.x, car.pos.z) < -0.9 and car.rush.air == .none and !car.rush.wrecked()) deep[route.track.indexAt(state.racers[i].route_distance)] = true;
+                }
+
+                bots.step();
+                field.step(&state, &cars, dt);
+                state.step(&cars, dt);
+
+                while (field.event(&cursor)) |e| {
+                    counts[@intFromEnum(e.kind)] += 1;
+
+                    if (e.kind == .stray) std.debug.print("  stray at {d:.0} lateral {d:.1}\n", .{ state.racers[e.from].route_distance, e.value });
+                }
+
+                for (cars) |car| {
+                    if (car.rush.wrecked()) continue;
+
+                    sunk = @max(sunk, terrain.height(car.pos.x, car.pos.z) - car.pos.y);
+                    beyond = @min(beyond, terrain.rail(car.pos.x, car.pos.z));
+                    try std.testing.expect(std.math.isFinite(car.pos.y) and std.math.isFinite(car.speed));
+                }
+            }
+
+            var resets: usize = 0;
+            var laps: usize = 0;
+
+            for (state.racers) |r| {
+                resets += r.resets;
+                laps += r.lap;
+            }
+
+            for (0..route.track.count) |i| {
+                if (deep[i] and (i == 0 or !deep[i - 1])) std.debug.print("  deep from {d:.0}\n", .{@as(f32, @floatFromInt(i)) * route.track.spacing});
+            }
+
+            std.debug.print("{s} {s}: below ground {d:.2} m, past barrier {d:.2} m, resets {d}, laps {d}, boosts {d} wrecks {d} jumps {d} strays {d}\n", .{ @tagName(map), if (!mode[0]) "no nitro" else if (!mode[1]) "nitro" else "nitro+ramps", sunk, -beyond, resets, laps, counts[0], counts[1], counts[4], counts[7] });
+
+            try std.testing.expect(sunk < 0.4);
+        }
+    }
+}

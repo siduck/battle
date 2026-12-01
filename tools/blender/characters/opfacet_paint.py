@@ -38,17 +38,55 @@ def folds(t, c, light, seed, strength=1.0):
     return np.where((d < 0)[:, None], c * (1 + d[:, None] * np.array((1.1, 1.04, 0.86), np.float32)), mix(c, np.clip(light * 1.12, 0, 1), np.clip(d * 1.5, 0, 1)))
 
 
+def body_folds(t, c, seed):
+    if not t.name.startswith("body_low"):
+        return op.s3.weave(t, c, 0.8, seed + 40)
+
+    x, y, z = t.x, t.y, t.z
+    ax = np.abs(x)
+    arm, leg, torso, th, ath = op.regions(t)
+    side = np.where(x >= 0, 1.0, -1.0)
+    lx = (x - side * 0.1) * side
+    lm, am = leg.astype(np.float32), arm.astype(np.float32)
+    base_crease = op.s3.crease
+    crease = lambda c, f, sp_, m, d=0.22, l=0.12, w=0.16: base_crease(c, f, sp_, m, d * 1.3, l * 1.3, w)
+    c = op.s3.weave(t, c, 1.0, seed + 40)
+    jitter = (fbm(t.P, 9, seed + 41, 2) - 0.5).astype(np.float32)
+    broken = smooth(0.32, 0.62, fbm(t.P, 16, seed + 42, 2))
+    boot = lm * smooth(0.262, 0.292, y) * (1 - smooth(0.37, 0.43, y))
+    c = crease(c, y + 0.03 * np.sin(th * 1.6 + side) + 0.016 * np.sin(th * 4.2 + 2 * side) + 0.045 * jitter, 0.042, boot * broken, 0.3, 0.14, 0.12)
+    knee_back = lm * smooth(2.1, 2.6, np.abs(th)) * smooth(0.49, 0.51, y) * (1 - smooth(0.565, 0.59, y))
+    c = crease(c, y + 0.022 * (np.abs(th) - math.pi) ** 2 + 0.02 * jitter, 0.027, knee_back, 0.2, 0.08, 0.13)
+    whisker = lm * smooth(1.5, 0.6, np.abs(th)) * smooth(0.7, 0.76, y) * (1 - smooth(0.86, 0.9, y))
+    c = crease(c, y * 0.72 + lx * 0.7 + 0.02 * jitter, 0.034, whisker * smooth(0.0, 0.05, -lx + 0.06) * broken, 0.16, 0.08, 0.13)
+    elbow_in = am * (1 - smooth(0.04, 0.075, np.abs(ax - 0.47))) * smooth(-0.4, 0.6, -np.cos(ath + 0.4))
+    c = crease(c, ax + 0.016 * np.sin(ath * 2.0) + 0.01 * jitter, 0.017, elbow_in, 0.28, 0.12, 0.14)
+    cuff = am * smooth(0.58, 0.61, ax) * (1 - smooth(0.66, 0.672, ax))
+    c = crease(c, ax + 0.012 * np.sin(ath * 3.0 + 1.0) + 0.008 * jitter, 0.019, cuff, 0.24, 0.1, 0.15)
+    upper = am * smooth(0.2, 0.25, ax) * (1 - smooth(0.36, 0.4, ax))
+    c = crease(c, ax * 0.8 + (y - 1.438) * 0.6 + 0.012 * jitter, 0.03, upper, 0.14, 0.08, 0.16)
+    waist = (torso * smooth(0.97, 0.99, y) * (1 - smooth(1.035, 1.05, y))).astype(np.float32)
+    c = crease(c, y + 0.006 * np.sin(x * 34 + z * 20) + 0.004 * jitter, 0.016, waist, 0.16, 0.08, 0.16)
+    rub = smooth(0.55, 0.8, fbm(t.P, 20, seed + 43, 2)) * np.clip(gauss(t.d, 0.006) * 1.2, 0, 1)
+    c = mix(c, np.clip(c * 1.28 + 0.01, 0, 1), rub * 0.45)
+    splash = smooth(0.36, 0.27, y) * smooth(0.6, 0.72, vnoise(t.P, 160, seed + 44)) * 0.22 * lm
+
+    return mix(c, np.clip(c * 1.25 + np.array((0.05, 0.04, 0.025), np.float32), 0, 1), splash)
+
+
 def cloth(t, base, deep, light, seed, jitter=0.17, facet_light=0.22, dust=None):
     c = t.fill(base)
     c = mix(c, deep, smooth(0.40, 0.70, fbm(t.P, 4.2, seed, 2)) * 0.7)
     c = mix(c, light, smooth(0.52, 0.80, fbm(t.P, 6.0, seed + 1, 2)) * 0.6)
     warm = base * np.array((1.14, 1.0, 0.86), np.float32)
     c = mix(c, np.clip(warm, 0, 1), smooth(0.55, 0.82, fbm(t.P, 8.5, seed + 6, 2)) * 0.6)
-    c = facets(t, c, seed + 2, jitter * 0.75, facet_light)
-    c = folds(t, c, light, seed)
+    limb = t.name.startswith("body_low")
+    c = facets(t, c, seed + 2, jitter * (0.3 if limb else 0.4), facet_light * (0.45 if limb else 0.85))
+    c = folds(t, c, light, seed, 1.55)
     c *= (1 + (vnoise(t.P, 340, seed + 3) - 0.5) * 0.055 + (fbm(t.P, 60, seed + 4, 2) - 0.5) * 0.035)[:, None]
     c = mix(c, np.clip(light * 1.3, 0, 1), np.clip(gauss(t.d, 0.004) * 0.3 * (0.65 + 0.35 * t.up), 0, 1))
     c *= (1 - 0.26 * gauss(t.dv, 0.008))[:, None]
+    c = body_folds(t, c, seed)
 
     if dust is not None:
         low = smooth(0.46, 0.24, t.y) * smooth(0.35, 0.75, fbm(t.P, 11, seed + 13, 2)) * 0.34
@@ -87,7 +125,7 @@ def sleeve_cloth(t, base, deep, light, seed=11, creases=True):
     c *= (1 + (vnoise(t.P, 340, seed + 3) - 0.5) * 0.05)[:, None]
     c = mix(c, np.clip(light * 1.2, 0, 1), np.clip(gauss(t.d, 0.0028) * 0.14, 0, 1))
 
-    return c
+    return op.s3.weave(t, c, 1.0, seed + 40)
 
 
 def rib_cuff(t, color, light):
@@ -107,7 +145,7 @@ def seam(c, d, mask, dark=0.28, light=0.14, width=0.0018):
 
 
 def stitch_line(c, d, along, mask, color, strength=0.45):
-    return mix(c, color, band(d, 0.0008, 0.0007) * dashes(along, 0.0095) * mask * strength)
+    return mix(c, color, band(d, 0.0013, 0.0009) * dashes(along, 0.0095) * mask * min(strength * 1.15, 1.0))
 
 
 def worn(t, c, color, seed, amount=0.35, width=0.0034):
@@ -141,8 +179,14 @@ def pouch(color, edge, facing=None):
         d = rect(u, v + hv * 0.22, hu * 0.64, hv * 0.52, 0.008)
         c = line(c, d, face * (hv > 0.035), 0.4, 0.34, 0.0019)
         c = stitch_line(c, d + 0.005, u + v, face * (hv > 0.035), np.clip(edge * 1.3, 0, 1), 0.6)
+        c = c * (1 - 0.38 * gauss(v - hv * 0.28, 0.0045) * face * (hv > 0.045))[:, None]
+        lid = op.BOUNDS.get(t.name.split("_")[0] + "_flap")
 
-        return c * (1 - 0.38 * gauss(v - hv * 0.28, 0.0045) * face * (hv > 0.045))[:, None]
+        if lid is not None:
+            gap = lid[0][1] - t.y
+            c = c * (1 - 0.5 * gauss(gap, 0.013) * (gap > -0.002))[:, None]
+
+        return mix(c, c * 0.8 + np.array((0.05, 0.042, 0.03), np.float32), smooth(-hv * 0.2, -hv * 0.95, v) * smooth(0.42, 0.78, fbm(t.P, 14, 77, 3)) * 0.4)
 
     return paint
 
@@ -385,8 +429,9 @@ def sleeve_hands(base, deep, light):
         r = (r - np.floor(r)).astype(np.float32)
         tri = ((np.mod(t.u * 11, 1.0) + np.mod(t.s / 0.035, 1.0)) > 1.0).astype(np.float32)
         r = np.mod(r + tri * 0.47, 1.0)
-        c = mix(c, deep, smooth(0.62, 0.95, r) * 0.4)
-        c = mix(c, light, smooth(0.36, 0.05, r) * 0.3)
+        c = mix(c, deep, smooth(0.62, 0.95, r) * 0.18)
+        c = mix(c, light, smooth(0.36, 0.05, r) * 0.13)
+        c *= (1 + (vnoise(t.P, 1400, 395) - 0.5) * 0.1 + (vnoise(t.P * np.array((1.0, 5.0, 1.0), np.float32), 500, 396) - 0.5) * 0.08)[:, None]
 
         return c * (0.96 + 0.08 * (lum > 0.0))[:, None]
 

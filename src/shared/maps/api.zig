@@ -15,6 +15,16 @@ pub const Kind = props.Kind;
 pub const Info = props.Info;
 pub const Tone = world.Tone;
 pub const Rgb = [3]u8;
+pub const Mode = enum { combat, racing };
+pub const RouteSample = struct { x: f32, z: f32, left: f32, right: f32 };
+pub const GridSlot = struct { x: f32, z: f32, yaw: f32 };
+
+pub const Route = struct {
+    samples: []const RouteSample,
+    spacing: f32,
+    gates: []const u16 = &.{},
+    grid: [11]GridSlot,
+};
 
 pub const half_pi: f32 = std.math.pi / 2.0;
 
@@ -75,6 +85,8 @@ pub const Def = struct {
     note: [:0]const u8,
     tint: Rgb,
     ready: bool = true,
+    mode: Mode = .combat,
+    route: ?*const Route = null,
     half: f32 = arena_half + arena_rim,
     play: f32 = arena_half,
     facet: f32 = 2.5,
@@ -82,6 +94,7 @@ pub const Def = struct {
     height: *const fn (x: f32, z: f32) f32,
     ground: *const fn (x: f32, z: f32) Rgb,
     road: ?*const fn (x: f32, z: f32) f32 = null,
+    rail: ?*const fn (x: f32, z: f32) f32 = null,
     flat: ?*const fn (x: f32, z: f32) f32 = null,
     water: ?*const fn (x: f32, z: f32) bool = null,
     sea: ?Sea = null,
@@ -105,6 +118,7 @@ pub const Def = struct {
     grip: f32 = 0.84,
     car_top: f32 = arena_car_top,
     paved: bool = false,
+    scan: bool = false,
     scatter: Scatter = .{},
 };
 

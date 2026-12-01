@@ -7,12 +7,22 @@ const shared = @import("shared");
 const occlude = @import("occlude.zig");
 const assets = @import("assets.zig");
 const matlib = @import("matlib.zig");
+const etc = @import("etc.zig");
 
 const Vec3 = shared.math.Vec3;
 
 pub const near_plane: f32 = 0.08;
 pub var sharpen_amount: f32 = 0.22;
 pub var vm_near: f32 = 0.02;
+pub var vm_hip: f32 = 0;
+pub var vm_place: usize = 1;
+
+const vm_places = [_][3]f64{
+    .{ 1, 0, 0 },
+    .{ 1, 0.1, -0.05 },
+    .{ 0.9, 0.16, -0.08 },
+    .{ 0.82, 0.24, -0.14 },
+};
 pub const far_plane: f32 = 800;
 
 pub var shadow_res: c_int = if (assets.mobile) 1024 else 2048;
@@ -495,9 +505,122 @@ const lit_fs_tail = lit_fs_grounded ++ lit_fs_light;
 const lit_fs_body = lit_fs_pre ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_tail;
 
 const lit_fs = lit_fs_head ++ lit_fs_body;
-const lit_fs_open = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_tint ++ lit_fs_tail;
+const lit_fs_road =
+    \\    if (detail > 6.5 && (tint.a < 0.994 || tint.a > 0.998)) {
+    \\        float road = clamp((1.0 - tint.a) * 1.6, 0.0, 1.0);
+    \\        vec3 avg = texture(texture0, uv, 3.5).rgb;
+    \\        vec3 mid = texture(texture0, uv, 1.2).rgb;
+    \\        float lum = dot(mid, vec3(0.3, 0.59, 0.11));
+    \\        float alum = dot(avg, vec3(0.3, 0.59, 0.11));
+    \\        float amx = max(max(avg.r, avg.g), avg.b);
+    \\        float asat = (amx - min(min(avg.r, avg.g), avg.b)) / max(amx, 0.001);
+    \\        float near = 1.0 - smoothstep(25.0, 160.0, dist);
+    \\        vec3 an = abs(n);
+    \\        highp vec2 wuv = an.y > 0.6 ? worldPos.xz : (an.x > an.z ? worldPos.zy : worldPos.xy);
+    \\        vec4 d1 = texture(mtex3, wuv * 0.31);
+    \\        float dev = lum - alum;
+    \\        float mmx = max(max(mid.r, mid.g), mid.b);
+    \\        float msat = (mmx - min(min(mid.r, mid.g), mid.b)) / max(mmx, 0.001);
+    \\        float paint = max(smoothstep(0.07, 0.13, dev) * smoothstep(0.42, 0.55, lum) * smoothstep(0.55, 0.9, road), smoothstep(0.78, 0.87, lum));
+    \\        float keep = max(paint * (1.0 - smoothstep(0.3, 0.5, msat)), smoothstep(0.14, 0.24, msat));
+    \\        float rub = smoothstep(-0.02, -0.09, dev);
+    \\        vec3 tone = vec3(0.27, 0.268, 0.275) * mix(0.72, 1.22, clamp(alum * 1.6, 0.0, 1.0));
+    \\        vec3 asph = tone * (1.0 + (d1.r - 0.5) * mix(0.35, 1.05, near)) * (1.0 - rub * 0.35);
+    \\        vec3 lines = mix(vec3(0.84, 0.84, 0.82), mid * vec3(1.05, 1.05, 1.1), step(0.24, msat));
+    \\        vec3 roadc = mix(asph, lines * (1.0 + (d1.r - 0.5) * 0.25), keep * 0.95);
+    \\        float grassW = smoothstep(0.0, 0.035, avg.g - max(avg.r * 0.97, avg.b * 1.1));
+    \\        float steep = 1.0 - smoothstep(0.5, 0.78, an.y);
+    \\        float rockW = max(steep, (1.0 - smoothstep(0.07, 0.16, asat)) * (1.0 - grassW)) * (1.0 - grassW * (1.0 - steep));
+    \\        float dirtW = max(1.0 - grassW - rockW, 0.0);
+    \\        vec3 sharp = max(mix(avg, base, 1.2), vec3(0.0));
+    \\        float dm = (d1.g - 0.5) * 1.1 * grassW + (d1.b - 0.5) * 0.9 * dirtW + (d1.a - 0.5) * 1.1 * rockW;
+    \\        vec3 land = sharp * (1.0 + dm * mix(0.4, 1.0, near));
+    \\        land = mix(land, land * vec3(1.03, 1.06, 0.9), grassW * smoothstep(0.5, 0.7, d1.g) * 0.6);
+    \\        base = mix(land, roadc, road);
+    \\    }
+    \\
+;
+
+const lit_fs_open = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_road ++ lit_fs_tint ++ lit_fs_tail;
 const lit_fs_opaque = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_deco ++ lit_fs_tail;
 const lit_fs_plain = lit_fs_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
+
+const lit_fs_car_head =
+    \\uniform sampler2D texture1;
+    \\uniform sampler2D texture2;
+    \\uniform highp mat4 matNormal;
+    \\uniform vec3 reflSky;
+    \\uniform vec3 reflHorizon;
+    \\uniform vec3 reflGround;
+    \\uniform vec4 carTune;
+    \\
+;
+
+const lit_fs_car_light =
+    \\    vec4 mk = texture(texture1, uv);
+    \\    vec3 g = normalize(worldNormal);
+    \\    vec3 n = normalize(mat3(matNormal) * (texture(texture2, uv).rgb * 2.0 - 1.0));
+    \\    if (!gl_FrontFacing) {
+    \\        g = -g;
+    \\        n = -n;
+    \\    }
+    \\    n = normalize(n + g * max(0.25 - dot(n, g), 0.0) * 2.0);
+    \\    highp vec3 toEye = viewPos - worldPos;
+    \\    highp float dist = length(toEye);
+    \\    vec3 v = normalize(toEye);
+    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    float rough = mk.r;
+    \\    float metal = mk.g;
+    \\    float glass = 1.0 - smoothstep(0.025, 0.05, rough);
+    \\    base *= mix(1.0, carTune.z, glass);
+    \\    rough = max(rough, 0.05);
+    \\    float ndl0 = max(dot(n, sunDir), 0.0);
+    \\    float ndl = ndl0;
+    \\    if (staticShadow > 0.5 && ndl > 0.0) {
+    \\        highp vec4 lp = lightVP * vec4(worldPos + g * (0.12 + 0.2 * (1.0 - ndl)), 1.0);
+    \\        highp vec3 sp = lp.xyz * 0.5 + 0.5;
+    \\        highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
+    \\        if (min(rim.x, rim.y) > 0.0 && sp.z < 1.0) {
+    \\            highp float o = shadowTexel;
+    \\            highp float ref = sp.z - 0.0006 - 0.0016 * (1.0 - ndl);
+    \\            float lit = texture(shadowMap, vec3(sp.xy + vec2(-0.4, -1.2) * o, ref));
+    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(1.2, -0.4) * o, ref));
+    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(0.4, 1.2) * o, ref));
+    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(-1.2, 0.4) * o, ref));
+    \\            ndl *= mix(1.0, lit * 0.25, smoothstep(0.0, 0.03, min(rim.x, rim.y)));
+    \\        }
+    \\    }
+    \\    float sunVis = ndl0 > 0.0 ? ndl / ndl0 : 0.0;
+    \\    vec3 fill = mix(groundFill.rgb, skyFill.rgb, n.y * 0.5 + 0.5);
+    \\    vec3 light = fill + sunLight.rgb * ndl + 0.06 * max(n.y, 0.0);
+    \\    float ndv = max(dot(n, v), 0.02);
+    \\    vec3 r = reflect(-v, n);
+    \\    float gloss = 1.0 - rough;
+    \\    float fres = pow(1.0 - ndv, 5.0);
+    \\    vec3 f0 = mix(vec3(0.04), base, metal);
+    \\    vec3 F = f0 + (max(vec3(gloss * gloss), f0) - f0) * fres;
+    \\    float soft = 0.04 + rough * 0.7;
+    \\    vec3 sky = mix(reflHorizon, reflSky, sqrt(clamp(r.y, 0.0, 1.0)));
+    \\    vec3 envc = mix(reflGround, sky, smoothstep(-soft, soft * 0.5, r.y));
+    \\    envc = mix(envc, (reflSky + reflHorizon * 2.0 + reflGround) * 0.25, smoothstep(0.2, 0.8, rough));
+    \\    float spocc = clamp(mk.b * 1.5 - 0.25, 0.0, 1.0);
+    \\    spocc *= clamp(1.0 + dot(r, g) * 2.0, 0.0, 1.0);
+    \\    vec3 spec = envc * F * spocc * carTune.x;
+    \\    vec3 hv = normalize(sunDir + v);
+    \\    float a = rough * rough;
+    \\    float power = min(2.0 / (a * a), 400.0);
+    \\    float lobe = exp2((max(dot(n, hv), 0.0) - 1.0) * power * 1.4427) * (power + 8.0) * 0.04;
+    \\    vec3 glint = sunLight.rgb * min(lobe * ndl0 * sunVis, 6.0) * (f0 + (1.0 - f0) * pow(1.0 - max(dot(hv, v), 0.0), 5.0)) * gloss * carTune.y * mk.b;
+    \\    vec3 col = base * min(light, vec3(1.12)) * (1.0 - metal * 0.8) * (1.0 - F);
+    \\    vec3 over = max(col - carTune.w, 0.0);
+    \\    col = min(col, vec3(carTune.w)) + (1.0 - carTune.w) * (1.0 - exp(-over / (1.0 - carTune.w))) + spec + glint;
+    \\    float fog = min(1.0 - exp(-max(dist - sunLight.w, 0.0) * fogDensity * 0.55), 0.85);
+    \\    col = mix(col, fogColor, fog);
+    \\    finalColor = vec4(col, 1.0);
+    \\}
+;
+
+const lit_fs_car = lit_fs_head ++ lit_fs_car_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_car_light;
 
 const sky_vs =
     \\#version 330
@@ -555,6 +678,99 @@ pub const Surface = struct {
     roughness: f32 = 0.78,
     metallic: f32 = 0,
 };
+
+pub const CarMaps = struct {
+    normal: rl.Texture2D,
+    mask: rl.Texture2D,
+
+    pub fn load(dir: []const u8, name: []const u8, part: []const u8) ?CarMaps {
+        const normal = carMap(dir, name, part, "nrm") orelse return null;
+        const mask = carMap(dir, name, part, "mat") orelse {
+            rl.UnloadTexture(normal);
+
+            return null;
+        };
+
+        return .{ .normal = normal, .mask = mask };
+    }
+
+    pub fn unload(m: CarMaps) void {
+        rl.UnloadTexture(m.normal);
+        rl.UnloadTexture(m.mask);
+    }
+};
+
+fn carMap(dir: []const u8, name: []const u8, part: []const u8, kind: []const u8) ?rl.Texture2D {
+    var buf: [512]u8 = undefined;
+
+    if (assets.mobile) {
+        const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}/{s}.{s}.etc", .{ dir, name, part, kind }, 0) catch return null;
+
+        if (!assets.exists(path)) return null;
+
+        return etc.load(path);
+    }
+
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}/{s}.{s}.png", .{ dir, name, part, kind }, 0) catch return null;
+
+    if (!assets.exists(path)) return null;
+
+    var tex = rl.LoadTexture(path.ptr);
+
+    if (tex.id == 0) return null;
+
+    rl.GenTextureMipmaps(&tex);
+    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
+
+    return tex;
+}
+
+const CarShader = struct {
+    shader: rl.Shader,
+    locs: Locs,
+    sky: c_int,
+    horizon: c_int,
+    ground: c_int,
+    tune: c_int,
+};
+
+var car_shader: ?CarShader = null;
+var car_dirty = true;
+var car_eye = [3]f32{ 0, 0, 0 };
+pub var car_tune = [4]f32{ 1.4, 1, 0.45, 0.72 };
+
+fn gradeColor(r: *const Renderer, c0: [3]f32) [3]f32 {
+    if (r.in_post) return c0;
+
+    var c: [3]f32 = undefined;
+
+    for (&c, c0) |*o, v| {
+        const x = v * r.exposure;
+
+        o.* = std.math.clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0, 1);
+    }
+
+    const l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+    const chroma = @max(c[0], @max(c[1], c[2])) - @min(c[0], @min(c[1], c[2]));
+    const k = r.grade_sat + (1 - chroma) * 0.12;
+    const t = std.math.clamp((l - 0.12) / 0.58, 0, 1);
+    const warm = t * t * (3 - 2 * t);
+    const cool = [3]f32{ 0.975, 0.99, 1.03 };
+    const hot = [3]f32{ 1.025, 1.0, 0.965 };
+    var out: [3]f32 = undefined;
+
+    for (&out, 0..) |*o, i| {
+        var x = l + (c[i] - l) * k;
+
+        x *= cool[i] + (hot[i] - cool[i]) * warm;
+        x = x + (x * x * (3 - 2 * x) - x) * 0.17;
+        x = @max(x - 0.008, 0) * 1.008;
+        x *= r.grade_tint[i];
+        o.* = std.math.pow(f32, std.math.clamp(x, 0, 1), 1.0 / 2.2);
+    }
+
+    return out;
+}
 
 const Locs = struct {
     shadow_map: c_int,
@@ -639,6 +855,10 @@ const SkyLocs = struct {
 };
 
 pub const Phase = enum { shadow, main };
+
+pub fn viewProjectionGl() rlgl.Matrix {
+    return asMat(rlgl.Matrix, rm.MatrixMultiply(asMat(rm.Matrix, rlgl.rlGetMatrixModelview()), asMat(rm.Matrix, rlgl.rlGetMatrixProjection())));
+}
 pub var clock: ?f32 = null;
 
 
@@ -647,7 +867,7 @@ const inst_cap: usize = 16384;
 pub var draw_calls: u64 = 0;
 pub var draw_tris: u64 = 0;
 
-fn tally(mesh: rl.Mesh, n: usize) void {
+pub fn tally(mesh: rl.Mesh, n: usize) void {
     draw_calls += 1;
     draw_tris += @as(u64, @intCast(mesh.triangleCount)) * n;
 }
@@ -1363,6 +1583,8 @@ pub const Renderer = struct {
         r.sea_time = time;
         r.cam_fovy = cam.fovy;
         r.ao_done = false;
+        car_dirty = true;
+        car_eye = view;
 
         glproc.depthRange(0, 1);
 
@@ -1968,6 +2190,76 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit, loc, &solid, rl.SHADER_UNIFORM_FLOAT);
     }
 
+    fn carShader(r: *Renderer) CarShader {
+        const cs = car_shader orelse made: {
+            const sh = fastShader(lit_vs, lit_fs_car);
+
+            car_shader = .{
+                .shader = sh,
+                .locs = locsFor(sh),
+                .sky = rl.GetShaderLocation(sh, "reflSky"),
+                .horizon = rl.GetShaderLocation(sh, "reflHorizon"),
+                .ground = rl.GetShaderLocation(sh, "reflGround"),
+                .tune = rl.GetShaderLocation(sh, "carTune"),
+            };
+
+            if (std.c.getenv("DF_CARTUNE")) |spec| {
+                var it = std.mem.splitScalar(u8, std.mem.sliceTo(spec, 0), ',');
+
+                for (&car_tune) |*t| t.* = std.fmt.parseFloat(f32, it.next() orelse break) catch t.*;
+            }
+
+            break :made car_shader.?;
+        };
+
+        if (!car_dirty) return cs;
+
+        car_dirty = false;
+
+        const sun = [3]f32{ r.sun_dir.x, r.sun_dir.y, r.sun_dir.z };
+        const hazy = r.haze > 0;
+        const fog_tint = [3]f32{ 0.42, 0.62, 0.9 };
+        var horizon: [3]f32 = undefined;
+        var ground: [3]f32 = undefined;
+
+        for (&horizon, &ground, 0..) |*h, *gr, i| {
+            h.* = if (hazy) r.haze_color[i] * 1.08 + 0.03 else r.fog_color[i] + (fog_tint[i] - r.fog_color[i]) * 0.18;
+            gr.* = h.* * 0.05 + 0.012;
+        }
+
+        const sky = gradeColor(r, .{ r.zenith[0] * 0.8 + horizon[0] * 0.2, r.zenith[1] * 0.8 + horizon[1] * 0.2, r.zenith[2] * 0.8 + horizon[2] * 0.2 });
+        const hor = gradeColor(r, horizon);
+        const gnd = gradeColor(r, ground);
+
+        r.setLit(cs.shader, cs.locs, car_eye, sun, r.static_texel, env_slot, shadow_slot);
+        rl.SetShaderValue(cs.shader, cs.sky, &sky, rl.SHADER_UNIFORM_VEC3);
+        rl.SetShaderValue(cs.shader, cs.horizon, &hor, rl.SHADER_UNIFORM_VEC3);
+        rl.SetShaderValue(cs.shader, cs.ground, &gnd, rl.SHADER_UNIFORM_VEC3);
+        rl.SetShaderValue(cs.shader, cs.tune, &car_tune, rl.SHADER_UNIFORM_VEC4);
+
+        return cs;
+    }
+
+    pub fn drawCar(r: *Renderer, model: rl.Model, transform: rl.Matrix, maps: CarMaps) void {
+        if (r.skip) return;
+
+        if (r.phase != .main) return r.drawModelLit(model, transform);
+
+        const cs = r.carShader();
+
+        for (0..@intCast(model.meshCount)) |i| {
+            var material = model.materials[@intCast(model.meshMaterial[i])];
+
+            if (material.maps[0].color.a < 250) continue;
+
+            material.shader = cs.shader;
+            material.maps[rl.MATERIAL_MAP_METALNESS].texture = maps.mask;
+            material.maps[rl.MATERIAL_MAP_NORMAL].texture = maps.normal;
+            tally(model.meshes[i], 1);
+            rl.DrawMesh(model.meshes[i], material, transform);
+        }
+    }
+
     pub fn setSheen(r: *Renderer, k: f32) void {
         if (r.phase == .shadow) return;
 
@@ -2001,12 +2293,18 @@ pub const Renderer = struct {
         const hfov = 2 * std.math.atan(@tan(base / 2) * (16.0 / 9.0));
         const fovy = if (aspect < 16.0 / 9.0) 2 * std.math.atan(@tan(hfov / 2) / aspect) else base;
         const near: f64 = @max(0.02, vm_near);
-        const top = near * @tan(fovy / 2);
+        const wide = std.math.clamp((aspect - 16.0 / 9.0) / (20.0 / 9.0 - 16.0 / 9.0), 0, 1);
+        const hip: f64 = wide * std.math.clamp(vm_hip, 0, 1);
+        const place = vm_places[@min(vm_place, vm_places.len - 1)];
+        const size = 1 + (place[0] - 1) * hip;
+        const sx = place[1] * hip;
+        const sy = place[2] * hip;
+        const top = near * @tan(fovy / 2) / size;
         const right = top * aspect;
 
         rlgl.rlMatrixMode(rlgl.RL_PROJECTION);
         rlgl.rlLoadIdentity();
-        rlgl.rlFrustum(-right, right, -top, top, near, 50);
+        rlgl.rlFrustum(-right * (1 + sx), right * (1 - sx), -top * (1 + sy), top * (1 - sy), near, 50);
         rlgl.rlMatrixMode(rlgl.RL_MODELVIEW);
     }
 
@@ -2165,6 +2463,10 @@ fn esFragment(comptime src: [:0]const u8, comptime fast: bool) [:0]const u8 {
 
 pub fn shader(comptime vs: [:0]const u8, comptime fs: [:0]const u8) rl.Shader {
     return shaderPrecision(vs, fs, false);
+}
+
+pub fn mediumShader(comptime vs: [:0]const u8, comptime fs: [:0]const u8) rl.Shader {
+    return shaderPrecision(vs, fs, true);
 }
 
 fn fastShader(comptime vs: [:0]const u8, comptime fs: [:0]const u8) rl.Shader {

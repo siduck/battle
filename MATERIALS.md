@@ -1,6 +1,7 @@
 # Materials
 
 Files: src/client/assets/textures/mat0..mat4.png (1024 px, 4 greyscale detail maps per RGBA image, mipmapped, trilinear, repeat).
+Not shipped since the unlit look (Nov 25 2026): nothing calls `loadMaterials`, so the five images were removed from the assets. Restore them from git history before turning this back on.
 They are luminance only, centred on mid grey, low contrast, so they multiply over vertex colours and never change a palette hue.
 Shader: lit_fs, functions matTap(id, uv), matTri(id, worldPos, normal, scale) (world-space triplanar), matF(v) = 0.62 + v * 0.76.
 Fade: full detail up to 35 m, gone by 70 m. Desktop only; off on Android and on Prism. DF_NOMAT=1 disables it for A/B tests.

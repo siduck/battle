@@ -7,6 +7,8 @@ const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const reload = @import("reload.zig");
 const gunmag = @import("gunmag.zig");
+const fight_state = @import("brawl.zig");
+const haptics = @import("haptics.zig");
 
 const Vec3 = shared.math.Vec3;
 const weapons = shared.weapons;
@@ -15,29 +17,55 @@ const vehicle = shared.vehicle;
 const Game = game_mod.Game;
 
 pub const Clip = enum {
-    pistol,
-    magnum,
-    smg,
-    rifle,
-    lmg,
-    spinner,
-    dmr,
-    sniper,
-    shotgun,
+    gun_nine,
+    gun_hand_cannon,
+    gun_wheelgun,
+    gun_buzz,
+    gun_hornet,
+    gun_whip,
+    gun_liner,
+    gun_brick,
+    gun_tri_shot,
+    gun_scout_carbine,
+    gun_bruiser,
+    gun_relic,
+    gun_marksman,
+    gun_tapper,
+    gun_hunter,
+    gun_hush,
+    gun_longshot,
+    gun_ranger,
+    gun_farsight,
+    gun_scatter,
+    gun_breacher,
+    gun_barrel_roll,
+    gun_chatter,
+    gun_anchor,
+    gun_spinner,
+    gun_boomer,
     nitro,
-    launcher,
-    rocket,
     pistol_far,
     magnum_far,
+    revolver_far,
     smg_far,
     rifle_far,
     lmg_far,
     spinner_far,
     dmr_far,
+    hush_far,
     sniper_far,
     shotgun_far,
-    launcher_far,
     rocket_far,
+    spin_up,
+    spin_down,
+    swing_edge,
+    swing_machete,
+    swing_scimitar,
+    swing_chain,
+    hit_edge,
+    hit_machete,
+    hit_scimitar,
+    hit_chain,
     swing1,
     swing2,
     swing3,
@@ -63,9 +91,17 @@ pub const Clip = enum {
     bolt_close,
     rocket_in,
     rocket_seat,
+    rev_open,
+    rev_load,
+    rev_close,
+    rev_cock,
     swap,
     dry,
     pickup,
+    punch,
+    kick,
+    thwack,
+    grab,
     step_sand_L1,
     step_sand_L2,
     step_sand_L3,
@@ -91,6 +127,8 @@ pub const Clip = enum {
     bounce,
     fireball,
     fire_blast,
+    tyre_hiss,
+    tyre_pop,
     door_open,
     door_close,
     skid,
@@ -107,13 +145,72 @@ pub const Clip = enum {
 pub const Ui = enum { hover, click, back, toast, err };
 
 const clip_count = @typeInfo(Clip).@"enum".field_names.len;
-const voices = 5;
+const voices = 12;
+const world_voices = 4;
+const far_voices = 6;
 
 const Bank = struct {
     sounds: [voices]rl.Sound = undefined,
     count: u8 = 0,
-    next: u8 = 0,
-    last: f64 = -1,
+    own: u8 = 0,
+    next: [2]u8 = .{ 0, 0 },
+    last: [2]f64 = .{ -1, -1 },
+};
+
+const Lane = enum(u1) { own, world };
+
+const Report = struct { weapon: []const u8, near: Clip, far: Clip };
+
+const reports = [_]Report{
+    .{ .weapon = "Nine", .near = .gun_nine, .far = .pistol_far },
+    .{ .weapon = "Hand Cannon", .near = .gun_hand_cannon, .far = .magnum_far },
+    .{ .weapon = "Wheelgun", .near = .gun_wheelgun, .far = .revolver_far },
+    .{ .weapon = "Buzz", .near = .gun_buzz, .far = .smg_far },
+    .{ .weapon = "Hornet", .near = .gun_hornet, .far = .smg_far },
+    .{ .weapon = "Whip", .near = .gun_whip, .far = .smg_far },
+    .{ .weapon = "Liner", .near = .gun_liner, .far = .rifle_far },
+    .{ .weapon = "Brick", .near = .gun_brick, .far = .rifle_far },
+    .{ .weapon = "Tri-Shot", .near = .gun_tri_shot, .far = .rifle_far },
+    .{ .weapon = "Scout Carbine", .near = .gun_scout_carbine, .far = .rifle_far },
+    .{ .weapon = "Bruiser", .near = .gun_bruiser, .far = .rifle_far },
+    .{ .weapon = "Relic", .near = .gun_relic, .far = .rifle_far },
+    .{ .weapon = "Marksman", .near = .gun_marksman, .far = .dmr_far },
+    .{ .weapon = "Tapper", .near = .gun_tapper, .far = .dmr_far },
+    .{ .weapon = "Hunter", .near = .gun_hunter, .far = .dmr_far },
+    .{ .weapon = "Hush", .near = .gun_hush, .far = .hush_far },
+    .{ .weapon = "Longshot", .near = .gun_longshot, .far = .sniper_far },
+    .{ .weapon = "Ranger", .near = .gun_ranger, .far = .sniper_far },
+    .{ .weapon = "Farsight", .near = .gun_farsight, .far = .sniper_far },
+    .{ .weapon = "Scatter", .near = .gun_scatter, .far = .shotgun_far },
+    .{ .weapon = "Breacher", .near = .gun_breacher, .far = .shotgun_far },
+    .{ .weapon = "Barrel Roll", .near = .gun_barrel_roll, .far = .shotgun_far },
+    .{ .weapon = "Chatter", .near = .gun_chatter, .far = .lmg_far },
+    .{ .weapon = "Anchor", .near = .gun_anchor, .far = .lmg_far },
+    .{ .weapon = "Spinner", .near = .gun_spinner, .far = .spinner_far },
+    .{ .weapon = "Boomer", .near = .gun_boomer, .far = .rocket_far },
+    .{ .weapon = "Edge", .near = .swing_edge, .far = .swing_edge },
+    .{ .weapon = "Machete", .near = .swing_machete, .far = .swing_machete },
+    .{ .weapon = "Scimitar", .near = .swing_scimitar, .far = .swing_scimitar },
+};
+
+const weapon_reports: [weapons.count]Report = blk: {
+    @setEvalBranchQuota(20000);
+
+    var out: [weapons.count]Report = undefined;
+    var found: [weapons.count]bool = @splat(false);
+
+    for (reports) |r| {
+        const i = weapons.indexOf(r.weapon);
+
+        out[i] = r;
+        found[i] = true;
+    }
+
+    for (found, 0..) |ok, i| {
+        if (!ok) @compileError("no sound for " ++ weapons.specs[i].name);
+    }
+
+    break :blk out;
 };
 
 const Listener = struct {
@@ -135,7 +232,7 @@ const variants = [_][2]f32{ .{ 1, 1 }, .{ 0.965, 0.92 }, .{ 1.035, 0.96 } };
 const Memory = struct {
     slot: u8 = 255,
     weapon: u8 = 255,
-    mag: u16 = 0,
+    shots: u8 = 0,
     reloading: bool = false,
     switching: bool = false,
     bob_step: i64 = 0,
@@ -170,6 +267,9 @@ const Memory = struct {
     bolt_t: f32 = -1,
     bolt_cooldown: f32 = 0,
     horn_cd: [vehicle.count]f32 = @splat(0),
+    fight_reload: f32 = 0,
+    spin: f32 = 0,
+    spin_falling: bool = false,
 };
 
 var mem: Memory = .{};
@@ -183,12 +283,32 @@ fn fileName(c: Clip) []const u8 {
 
 fn polyphony(c: Clip) u8 {
     return switch (c) {
-        .pistol, .magnum, .smg, .rifle, .lmg, .spinner, .dmr, .shotgun => voices,
         .shell, .mag_out, .mag_in, .mag_slap, .charge, .pistol_out, .pistol_in, .slide, .bolt_open, .bolt_close, .rocket_in, .rocket_seat => 2,
         .step_sand_L1, .step_sand_L2, .step_sand_L3, .step_sand_R1, .step_sand_R2, .step_sand_R3 => 2,
         .step_stone_L1, .step_stone_L2, .step_stone_L3, .step_stone_R1, .step_stone_R2, .step_stone_R3 => 2,
-        .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .pump, .swap, .door_open, .door_close => 1,
+        .ui_hover, .ui_click, .ui_back, .ui_toast, .ui_error, .pump, .swap, .door_open, .door_close, .spin_up, .spin_down => 1,
         else => 3,
+    };
+}
+
+fn lanes(c: Clip) [2]u8 {
+    for (weapons.specs, weapon_reports) |s, r| {
+        if (s.fire == .melee) continue;
+
+        if (r.near == c) return .{ if (s.interval < 0.15 or s.burst > 1) 8 else 4, world_voices };
+
+        if (r.far == c) return .{ 0, far_voices };
+    }
+
+    return .{ polyphony(c), 0 };
+}
+
+fn trim(c: Clip) f32 {
+    return switch (c) {
+        .mag_out, .mag_in, .mag_slap, .charge, .pistol_out, .pistol_in, .slide, .shell, .pump, .bolt_open, .bolt_close, .rocket_in, .rocket_seat, .rev_open, .rev_load, .rev_close, .rev_cock, .swap => 0.7,
+        .punch, .kick, .thwack => 0.7,
+        .clash1, .clash2, .clash3, .clash4, .parry => 0.75,
+        else => 1,
     };
 }
 
@@ -215,10 +335,12 @@ pub fn init() void {
 
         if (base.frameCount > 0) {
             const bank = &banks[i];
-            const n = polyphony(c);
+            const split = lanes(c);
+            const n = split[0] + split[1];
 
             bank.sounds[0] = base;
             bank.count = 1;
+            bank.own = split[0];
 
             while (bank.count < n) : (bank.count += 1) bank.sounds[bank.count] = rl.LoadSoundAlias(base);
         }
@@ -284,6 +406,7 @@ fn hornSound() void {
     bank.sounds[0] = base;
     bank.sounds[1] = rl.LoadSoundAlias(base);
     bank.count = 2;
+    bank.own = 2;
 }
 
 fn math01(v: f32) f32 {
@@ -340,22 +463,30 @@ fn rand() f32 {
 }
 
 fn emit(c: Clip, volume: f32, pitch: f32, pan: f32) void {
+    voice(c, .own, volume, pitch, pan);
+}
+
+fn voice(c: Clip, want: Lane, volume: f32, pitch: f32, pan: f32) void {
     if (!ready or volume <= 0.005) return;
 
     const bank = &banks[@intFromEnum(c)];
 
     if (bank.count == 0) return;
 
+    const lane: Lane = if (bank.own == 0) .world else if (bank.own >= bank.count) .own else want;
+    const l = @intFromEnum(lane);
+    const first: u8 = if (lane == .own) 0 else bank.own;
+    const size: u8 = if (lane == .own) @min(bank.own, bank.count) else bank.count - bank.own;
     const now = rl.GetTime();
 
-    if (now - bank.last < 0.025) return;
+    if (now - bank.last[l] < 0.025) return;
 
-    bank.last = now;
+    bank.last[l] = now;
 
-    const s = bank.sounds[bank.next];
+    const s = bank.sounds[first + bank.next[l]];
 
-    bank.next = (bank.next + 1) % bank.count;
-    rl.SetSoundVolume(s, std.math.clamp(volume, 0, 1));
+    bank.next[l] = (bank.next[l] + 1) % size;
+    rl.SetSoundVolume(s, std.math.clamp(volume * trim(c), 0, 1));
     rl.SetSoundPitch(s, pitch);
     rl.SetSoundPan(s, std.math.clamp(pan, -1, 1));
     rl.PlaySound(s);
@@ -376,6 +507,18 @@ fn at(c: Clip, pos: Vec3, volume: f32, reach: f32, vary: f32) void {
 
 fn near(c: Clip, volume: f32, vary: f32) void {
     emit(c, volume * settings.volume(.sfx), 1 + (rand() - 0.5) * vary, 0);
+}
+
+pub fn cue(c: Clip, pos: ?Vec3, volume: f32, pitch: f32) void {
+    const p = pos orelse return emit(c, volume * settings.volume(.sfx), pitch * (1 + (rand() - 0.5) * 0.04), 0);
+    const to = p.sub(listener.pos);
+    const d = to.length();
+
+    if (d > 90) return;
+
+    const pan = if (d > 0.5) to.scale(1 / d).dot(listener.right) * 0.75 else 0;
+
+    emit(c, volume * settings.volume(.sfx) / (1 + (d / 14) * (d / 14)), pitch * (1 + (rand() - 0.5) * 0.06), pan);
 }
 
 fn variant() [2]f32 {
@@ -404,9 +547,9 @@ fn shotAt(c: Clip, pos: Vec3, volume: f32) void {
     const level = volume * v[1] * settings.volume(.sfx);
     const far = smooth01((d - 5) / 40) * std.math.pi / 2;
 
-    emit(c, level / (1 + d / 15) * @cos(far), pitch, pan);
+    voice(c, .world, level / (1 + d / 15) * @cos(far), pitch, pan);
 
-    if (farClip(c)) |f| emit(f, level / (1 + d / 25) * @sin(far), pitch, pan * 0.6);
+    if (farClip(c)) |f| voice(f, .world, level / (1 + d / 25) * @sin(far), pitch, pan * 0.6);
 }
 
 fn smooth01(v: f32) f32 {
@@ -416,20 +559,11 @@ fn smooth01(v: f32) f32 {
 }
 
 fn farClip(c: Clip) ?Clip {
-    return switch (c) {
-        .pistol => .pistol_far,
-        .magnum => .magnum_far,
-        .smg => .smg_far,
-        .rifle => .rifle_far,
-        .lmg => .lmg_far,
-        .spinner => .spinner_far,
-        .dmr => .dmr_far,
-        .sniper => .sniper_far,
-        .shotgun => .shotgun_far,
-        .launcher => .launcher_far,
-        .rocket => .rocket_far,
-        else => null,
-    };
+    for (weapon_reports) |r| {
+        if (r.near == c) return r.far;
+    }
+
+    return null;
 }
 
 pub fn ui(kind: Ui) void {
@@ -445,27 +579,48 @@ pub fn ui(kind: Ui) void {
 }
 
 fn gunClip(weapon: u8) Clip {
-    const s = weapons.specs[weapon];
+    return weapon_reports[weapon].near;
+}
 
-    if (std.mem.eql(u8, s.name, "Spinner")) return .spinner;
+fn bladeClip(weapon: u8) Clip {
+    return if (weapon < weapons.count and weapons.isMelee(weapons.specs[weapon])) gunClip(weapon) else swingClip();
+}
 
-    return switch (s.class) {
-        .pistol => if (s.damage >= 45) .magnum else .pistol,
-        .smg => .smg,
-        .rifle => .rifle,
-        .dmr => .dmr,
-        .sniper => .sniper,
-        .shotgun => .shotgun,
-        .lmg => .lmg,
-        .launcher => if (s.fire == .rocket) .rocket else .launcher,
-        .special => .spinner,
-        .melee => .swing1,
+fn bladeHit(swung: Clip) Clip {
+    return switch (swung) {
+        .swing_edge => .hit_edge,
+        .swing_machete => .hit_machete,
+        .swing_scimitar => .hit_scimitar,
+        else => .slash,
     };
 }
 
 const Cue = struct { t: f32, clip: Clip, volume: f32 = 1 };
 
-fn reloadCues(kind: reload.Kind, empty: bool, shells: u16, buf: *[8]Cue) []const Cue {
+const wheelgun = weapons.indexOf("Wheelgun");
+
+fn revolverCues(empty: bool, buf: *[8]Cue) []const Cue {
+    const k: f32 = if (empty) 0.86 else 1;
+    const steps = [_]Cue{
+        .{ .t = 0.13, .clip = .rev_open },
+        .{ .t = 0.37, .clip = .rev_load },
+        .{ .t = 0.46, .clip = .rev_load, .volume = 0.85 },
+        .{ .t = 0.55, .clip = .rev_load },
+        .{ .t = 0.64, .clip = .rev_close },
+    };
+
+    for (steps, buf[0..steps.len]) |step, *c| c.* = .{ .t = step.t * k, .clip = step.clip, .volume = step.volume };
+
+    if (!empty) return buf[0..steps.len];
+
+    buf[steps.len] = .{ .t = 0.86 + 0.14 * 0.3, .clip = .rev_cock };
+
+    return buf[0 .. steps.len + 1];
+}
+
+fn reloadCues(weapon: u8, kind: reload.Kind, empty: bool, shells: u16, buf: *[8]Cue) []const Cue {
+    if (weapon == wheelgun and kind == .pistol) return revolverCues(empty, buf);
+
     var n: usize = 0;
 
     switch (kind) {
@@ -540,12 +695,34 @@ fn handPitch(spec: weapons.Spec) f32 {
     };
 }
 
-fn playCues(kind: reload.Kind, empty: bool, shells: u16, from: f32, to: f32, pitch: f32) void {
+fn playCues(weapon: u8, kind: reload.Kind, empty: bool, shells: u16, from: f32, to: f32, pitch: f32) void {
     var buf: [8]Cue = undefined;
 
-    for (reloadCues(kind, empty, shells, &buf)) |c| {
-        if (c.t > from and c.t <= to) emit(c.clip, c.volume * settings.volume(.sfx), pitch * (1 + (rand() - 0.5) * 0.04), 0);
+    for (reloadCues(weapon, kind, empty, shells, &buf)) |c| {
+        if (c.t > from and c.t <= to) {
+            handFeel(c.clip);
+            emit(c.clip, c.volume * settings.volume(.sfx), pitch * (1 + (rand() - 0.5) * 0.04), 0);
+        }
     }
+}
+
+fn handFeel(c: Clip) void {
+    const kind: haptics.Kind = switch (c) {
+        .mag_out, .pistol_out, .rev_open => .mag_out,
+        .mag_in, .pistol_in => .mag_in,
+        .mag_slap, .rev_close => .mag_slap,
+        .charge => .charge,
+        .slide, .rev_cock => .slide,
+        .shell, .rev_load => .shell,
+        .pump => .pump,
+        .bolt_open => .bolt_open,
+        .bolt_close => .bolt_close,
+        .rocket_in => .rocket_in,
+        .rocket_seat => .rocket_seat,
+        else => return,
+    };
+
+    haptics.play(kind, 1);
 }
 
 fn reloadSounds(g: *const Game) void {
@@ -565,7 +742,7 @@ fn reloadSounds(g: *const Game) void {
 
         const t = math01(1 - a.reloading / mem.reload_total);
 
-        playCues(mem.reload_kind, mem.reload_empty, mem.reload_shells, mem.reload_t, t, mem.reload_pitch);
+        playCues(held.weapon, mem.reload_kind, mem.reload_empty, mem.reload_shells, mem.reload_t, t, mem.reload_pitch);
         mem.reload_t = t;
     } else {
         mem.reload_t = -1;
@@ -576,7 +753,7 @@ fn reloadSounds(g: *const Game) void {
 
         const t = math01(1 - a.cooldown / spec.interval);
 
-        playCues(.bolt, false, 0, mem.bolt_t, t, 1);
+        playCues(held.weapon, .bolt, false, 0, mem.bolt_t, t, 1);
         mem.bolt_t = t;
     } else {
         mem.bolt_t = -1;
@@ -606,29 +783,230 @@ fn onStone(p: Vec3) bool {
 }
 
 pub fn update(g: *const Game, dt: f32, fire_pressed: bool) void {
-    if (!ready) return;
+    if (!ready) {
+        reloadSounds(g);
+        mem.slot = g.arsenal.active;
+        mem.weapon = g.arsenal.current().weapon;
+
+        if (g.racing) fightReload();
+
+        return;
+    }
 
     const v = g.view();
 
     listener = .{ .pos = v.eye, .right = v.right };
 
     player(g, fire_pressed);
+    motor(spinning(g));
     bots(g);
     blasts(g);
     projectiles(g);
     melee(g);
     feed(g);
     vehicles(g, dt);
+
+    if (g.racing) fightReload();
+}
+
+fn spinning(g: *const Game) f32 {
+    if (g.racing) {
+        const f = fight_state.fighter(shared.race.player_slot);
+
+        return if (f.tool.gun() and shared.brawl.gunSpec(f.tool).spinup > 0) f.spin else 0;
+    }
+
+    const a = g.arsenal;
+
+    return if (weapons.specs[a.current().weapon].spinup > 0) a.spin else 0;
+}
+
+fn motor(spin: f32) void {
+    if (spin > mem.spin and (mem.spin <= 0 or mem.spin_falling)) {
+        halt(.spin_down);
+        near(.spin_up, 0.8, 0.03);
+        mem.spin_falling = false;
+    }
+
+    if (spin < mem.spin and !mem.spin_falling) {
+        halt(.spin_up);
+        near(.spin_down, 0.8, 0.03);
+        mem.spin_falling = true;
+    }
+
+    mem.spin = spin;
+}
+
+fn halt(c: Clip) void {
+    const bank = &banks[@intFromEnum(c)];
+
+    for (bank.sounds[0..bank.count]) |s| rl.StopSound(s);
+}
+
+pub fn fight(e: shared.brawl.Event) void {
+    const player_slot = shared.race.player_slot;
+    const mine = e.from == player_slot;
+    const me = e.to == player_slot;
+    const heft: f32 = switch (e.tool) {
+        .fists => 1.35,
+        .sword => 1.12,
+        .chain => 1.05,
+        .bat => 0.98,
+        .axe => 0.82,
+        .hammer => 0.72,
+        else => 1,
+    };
+
+    switch (e.kind) {
+        .whoosh => {
+            const clip: Clip = switch (e.tool) {
+                .sword => .swing_scimitar,
+                .chain => .swing_chain,
+                .axe => .swing_machete,
+                else => swingClip(),
+            };
+            const pitch: f32 = if (e.amount > 0) 0.84 else switch (e.tool) {
+                .sword, .chain => 1,
+                .axe => 0.84,
+                else => heft,
+            };
+
+            if (mine) emit(clip, 0.7 * settings.volume(.sfx), pitch * (1 + (rand() - 0.5) * 0.06), 0) else at(clip, e.at, 0.55, 7, 0.1);
+        },
+        .grab => at(.grab, e.at, 0.55, 8, 0.1),
+        .choke => {
+            at(.grab, e.at, 0.55, 9, 0.2);
+
+            if (me) near(.hurt, 0.35, 0.2) else at(.bot_hit, e.at, 0.4, 9, 0.2);
+        },
+        .slam => {
+            at(.kick, e.at, 1, 13, 0.08);
+            at(.crash_metal, e.at, 0.6, 12, 0.1);
+        },
+        .escape => at(.thwack, e.at, 0.7, 10, 0.1),
+        .hit => {
+            switch (e.tool) {
+                .fists => at(.punch, e.at, 1, 10, 0.12),
+                .bat => at(.thwack, e.at, 1, 12, 0.1),
+                .chain => at(.hit_chain, e.at, 1, 12, 0.1),
+                .sword => at(.hit_scimitar, e.at, 1, 12, 0.1),
+                .axe => {
+                    at(.hit_machete, e.at, 1, 12, 0.08);
+                    at(.thwack, e.at, 0.6, 12, 0.08);
+                },
+                .hammer => {
+                    at(.kick, e.at, 1, 13, 0.08);
+                    at(.parry, e.at, 0.7, 12, 0.08);
+                },
+                else => {},
+            }
+
+            if (me) near(.hurt, 0.7, 0.12);
+        },
+        .impact => {
+            at(.kick, e.at, 1, 11, 0.1);
+            at(.crash_metal, e.at, 0.3, 10, 0.2);
+
+            if (me) near(.hurt, 0.55, 0.12);
+        },
+        .throw => {
+            at(.kick, e.at, 0.9, 12, 0.08);
+            at(swingClip(), e.at, 0.7, 9, 0.1);
+        },
+        .shot => {
+            const clip = gunClip(e.tool.weapon());
+            const level: f32 = if (shared.brawl.gunSpec(e.tool).interval < 0.1) 0.8 else 0.9;
+
+            if (mine) shot(clip, level) else shotAt(clip, e.at, level);
+
+            if (e.to == shared.brawl.none) return;
+
+            if (me) near(.hurt, 0.6, 0.12) else at(.bot_hit, e.dir, 0.8, 18, 0.15);
+        },
+        .pellet => {},
+        .rocket => if (mine) shot(.gun_boomer, 1) else shotAt(.gun_boomer, e.at, 1),
+        .blast => {
+            at(.boom_big, e.at, 1, 48, 0.08);
+            at(.fire_blast, e.at, 0.7, 36, 0.1);
+        },
+        .wrecked => {
+            at(.crash_metal, e.at, 0.7, 26, 0.12);
+
+            if (mine and !me) near(.headshot, 0.8, 0);
+        },
+        .tyre => {
+            at(.tyre_hiss, e.at, 1, 22, 0.1);
+            at(.land, e.at, 0.9, 16, 0.12);
+
+            if (me) near(.tyre_hiss, 0.8, 0.05);
+        },
+        .knockout => {
+            at(.crash_metal, e.at, 1, 16, 0.08);
+            at(.kick, e.at, 0.8, 14, 0.1);
+            at(.bot_down, e.at, 0.7, 14, 0.1);
+
+            if (mine) near(.headshot, 0.9, 0);
+        },
+        .pickup => if (mine) near(.pickup, 1, 0.05) else at(.pickup, e.at, 0.5, 9, 0.1),
+        .block => {
+            at(.parry, e.at, 1, 12, 0.06);
+            at(clashClip(), e.at, 0.8, 12, 0.1);
+        },
+        .swing, .kick, .disarm, .miss => {},
+    }
+}
+
+pub fn reinflate(pos: Vec3, mine: bool) void {
+    if (mine) near(.tyre_pop, 0.9, 0.08) else at(.tyre_pop, pos, 0.8, 14, 0.12);
+}
+
+pub fn tumbled(pos: Vec3, force: f32) void {
+    at(.land, pos, std.math.clamp(force, 0.3, 1), 12, 0.15);
+}
+
+fn fightReload() void {
+    const f = fight_state.fighter(shared.race.player_slot);
+
+    if (!f.tool.gun()) {
+        mem.fight_reload = 0;
+
+        return;
+    }
+
+    const weapon = f.tool.weapon();
+    const spec = weapons.specs[weapon];
+    const stats = shared.brawl.gunSpec(f.tool);
+    const working = f.reload > 0;
+
+    if (!working and (!reload.boltAction(spec) or f.shot <= 0 or f.mags[weapon] == 0)) {
+        mem.fight_reload = 0;
+
+        return;
+    }
+
+    const t = math01(1 - if (working) f.reload / stats.reload else f.shot / stats.interval);
+    const kind = if (working) reload.kind(spec, gunmag.found[weapon]) else reload.Kind.bolt;
+    var buf: [8]Cue = undefined;
+
+    for (reloadCues(@intCast(weapon), kind, f.mags[weapon] == 0, stats.mag -| f.mags[weapon], &buf)) |c| {
+        if (c.t > mem.fight_reload and c.t <= t) {
+            handFeel(c.clip);
+            near(c.clip, 0.85, 0.05);
+        }
+    }
+
+    mem.fight_reload = t;
 }
 
 fn player(g: *const Game, fire_pressed: bool) void {
     const a = g.arsenal;
     const held = a.current();
+    const fired = g.shots -% mem.shots;
 
-    if (a.active == mem.slot and held.weapon == mem.weapon and held.mag < mem.mag and a.reloading <= 0) {
-        const shots = @min(mem.mag - held.mag, 3);
+    if (fired > 0) {
+        const shots = @min(fired, 3);
         const c = gunClip(held.weapon);
-        var k: u16 = 0;
+        var k: u8 = 0;
 
         while (k < shots) : (k += 1) shot(c, 1);
     }
@@ -645,7 +1023,7 @@ fn player(g: *const Game, fire_pressed: bool) void {
 
     mem.slot = a.active;
     mem.weapon = held.weapon;
-    mem.mag = held.mag;
+    mem.shots = g.shots;
     mem.reloading = reloading;
     mem.switching = switching;
 
@@ -702,7 +1080,7 @@ fn bots(g: *const Game) void {
 
         if (b.dead >= 0 and mem.bot_dead[i] < 0) at(.bot_down, b.body.pos, 0.8, 16, 0.1);
 
-        if (b.swing >= 0 and mem.bot_swing[i] < 0) at(swingClip(), chest, 0.7, 10, 0.15);
+        if (b.swing >= 0 and mem.bot_swing[i] < 0) at(bladeClip(b.weapon), chest, 0.7, 10, 0.15);
 
         mem.bot_shot[i] = b.shot;
         mem.bot_hp[i] = b.hp;
@@ -750,13 +1128,17 @@ fn projectiles(g: *const Game) void {
 fn melee(g: *const Game) void {
     const m = g.melee_state;
 
-    if (m.kind != .none and (mem.melee_kind == .none or m.t < mem.melee_t - 0.01)) {
-        const c = swingClip();
+    const c = bladeClip(m.weapon);
 
-        if (m.kind == .heavy) emit(c, 0.9 * settings.volume(.sfx), 0.82, 0) else near(c, 0.75, 0.12);
+    if (m.kind != .none and (mem.melee_kind == .none or m.t < mem.melee_t - 0.01)) {
+        if (m.kind == .heavy) emit(c, 0.9 * settings.volume(.sfx), 0.82, 0) else near(c, 0.75, 0.1);
     }
 
-    if (m.struck and !mem.melee_struck and g.hit_marker > 0.01) near(if (m.kind == .heavy) .blunt else .slash, 0.8, 0.1);
+    if (m.struck and !mem.melee_struck and g.hit_marker > 0.01) {
+        const heavy = m.kind == .heavy;
+
+        emit(bladeHit(c), 0.9 * settings.volume(.sfx), if (heavy) 0.86 else 1 + (rand() - 0.5) * 0.1, 0);
+    }
 
     if (m.cue != .none and (m.cue != mem.cue or m.cue_t > mem.cue_t + 0.01)) {
         switch (m.cue) {
@@ -824,9 +1206,8 @@ fn vehicles(g: *const Game, dt: f32) void {
         return;
     };
     const v = g.vehicles[i];
-    const s = v.spec();
     const speed = @abs(v.speed);
-    const frac = std.math.clamp(speed / @max(s.top_speed, 1), 0, 1);
+    const frac = std.math.clamp(speed / @max(v.topSpeed(), 1), 0, 1);
 
     if (mem.speed - speed > 7) near(.crash_metal, std.math.clamp((mem.speed - speed) / 18, 0.4, 1), 0.1);
 

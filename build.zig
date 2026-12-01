@@ -52,6 +52,8 @@ pub fn build(b: *std.Build) void {
         },
     });
 
+    addZstd(b, client);
+
     const exe = b.addExecutable(.{
         .name = "dronefire",
         .root_module = client,
@@ -125,6 +127,15 @@ fn addSqlite(b: *std.Build, m: *std.Build.Module) void {
     });
 }
 
+fn addZstd(b: *std.Build, m: *std.Build.Module) void {
+    m.addIncludePath(b.path("third_party/zstd"));
+    m.addCSourceFiles(.{
+        .root = b.path("third_party/zstd"),
+        .files = &.{ "common/debug.c", "common/entropy_common.c", "common/error_private.c", "common/fse_decompress.c", "common/xxhash.c", "common/zstd_common.c", "decompress/huf_decompress.c", "decompress/zstd_ddict.c", "decompress/zstd_decompress.c", "decompress/zstd_decompress_block.c" },
+        .flags = &.{ "-O3", "-fno-sanitize=undefined", "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_TRACE=0", "-DXXH_NAMESPACE=ZSTD_" },
+    });
+}
+
 fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     const arm = serverExe(b, b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .linux, .abi = .musl }), optimize);
     const local = serverExe(b, b.resolveTargetQuery(.{ .abi = .musl }), optimize);
@@ -146,6 +157,18 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
 
     const profile_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/shared/profile.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const race_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/race.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }) });
+
+    const brawl_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/brawl.zig"),
         .target = b.graph.host,
         .optimize = .debug,
     }) });
@@ -172,13 +195,35 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     test_net.dependOn(&b.addRunArtifact(shared_tests).step);
     test_net.dependOn(&b.addRunArtifact(login_tests).step);
     test_net.dependOn(&b.addRunArtifact(profile_tests).step);
+    test_net.dependOn(&b.addRunArtifact(race_tests).step);
+    test_net.dependOn(&b.addRunArtifact(brawl_tests).step);
     test_net.dependOn(&b.addRunArtifact(server_tests).step);
+
+    const ramp_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/rampsim.zig"),
+        .target = b.graph.host,
+        .optimize = .fast,
+    }) });
+
+    test_net.dependOn(&b.addRunArtifact(ramp_tests).step);
+
+    const test_input = b.step("test-input", "Run gamepad and haptics tests");
+
+    for ([_][]const u8{ "src/client/haptics.zig", "src/client/padshape.zig", "src/client/motors.zig", "src/client/gyro.zig" }) |path| {
+        const tests = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path(path),
+            .target = b.graph.host,
+            .optimize = .debug,
+        }) });
+
+        test_input.dependOn(&b.addRunArtifact(tests).step);
+    }
 }
 
-const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs" };
+const game_assets = [_][]const u8{ "guns", "sky", "props", "characters", "sounds", "ui", "textures", "pvs", "tracks", "cars" };
 
 fn packMode(b: *std.Build, default: bool) []const u8 {
-    const pack = b.option(bool, "pack", "Pack props kits and guns into .tar.zst archives (needs zstd on PATH)") orelse default;
+    const pack = b.option(bool, "pack", "Pack props kits into .tar.zst archives and other large files into .zst (needs zstd on PATH)") orelse default;
 
     return if (pack) "pack" else "loose";
 }
@@ -220,6 +265,7 @@ const manifest_xml =
     \\<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.dronefire.game" android:versionCode="1" android:versionName="0.1">
     \\    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35"/>
     \\    <uses-permission android:name="android.permission.INTERNET"/>
+    \\    <uses-permission android:name="android.permission.VIBRATE"/>
     \\    <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
     \\    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     \\    <uses-feature android:name="android.hardware.gamepad" android:required="false"/>
@@ -296,6 +342,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     client.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include", .{sysroot}) });
     client.addSystemIncludePath(.{ .cwd_relative = b.fmt("{s}/usr/include/aarch64-linux-android", .{sysroot}) });
     client.addSystemIncludePath(.{ .cwd_relative = glue });
+    addZstd(b, client);
     client.addCSourceFile(.{ .file = .{ .cwd_relative = b.fmt("{s}/android_native_app_glue.c", .{glue}) }, .flags = &.{"-Dpthread_attr_setdetachstate=df_glue_attr"} });
     client.addLibraryPath(.{ .cwd_relative = libs });
 
@@ -335,7 +382,7 @@ fn buildAndroid(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     pack.addArg(sdk);
     pack.addFileArg(manifest);
     pack.addArtifactArg(lib);
-    pack.addDirectoryArg(packAssets(b, "android", packMode(b, false)));
+    pack.addDirectoryArg(packAssets(b, "android", packMode(b, true)));
     pack.addDirectoryArg(b.path("src/client/android/res"));
 
     const apk = pack.addOutputFileArg("dronefire.apk");

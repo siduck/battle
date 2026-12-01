@@ -10,22 +10,32 @@ const driving = @import("driving.zig");
 const air = @import("air.zig");
 const theme = @import("theme.zig");
 const net = @import("net.zig");
+const brawl = @import("brawl.zig");
+const brawlview = @import("brawlview.zig");
 
 const Controls = game_mod.Controls;
 
-pub const Button = enum { fire, fire2, aim, jump, boost, reload, swap, grenade, use, pause, gas, brake, horn, camera, flip, seat };
+pub const Button = enum { fire, fire2, aim, jump, boost, reload, swap, grenade, use, pause, gas, brake, horn, camera, flip, seat, kick, grab, right, block, target, spin };
 
 const buttons = std.enums.values(Button);
 
 pub const slots = game_mod.knife_slot + 1;
 
-pub const Mode = enum { foot, car, ride, jet };
+pub const Mode = enum { foot, car, race, ride, jet };
 
 const State = struct {
     mode: Mode = .foot,
     usable: bool = false,
+    bike: bool = false,
+    gun: bool = false,
     pickup: bool = false,
     empty: bool = false,
+    blade: bool = false,
+    auto: bool = false,
+    aims: bool = true,
+    guards: bool = false,
+    reloads: bool = true,
+    nades: bool = true,
 
     fn flying(s: State) bool {
         return s.mode == .jet;
@@ -33,6 +43,10 @@ const State = struct {
 
     fn armed(s: State) bool {
         return s.mode == .foot or s.mode == .ride;
+    }
+
+    fn toggles(s: State) bool {
+        return s.armed() or (s.mode == .race and !s.bike);
     }
 };
 
@@ -46,6 +60,7 @@ const Role = union(enum) {
     board,
     slot: u8,
     button: Button,
+    spent,
 };
 
 const Finger = struct {
@@ -61,13 +76,16 @@ pub const Circle = struct {
     x: f32,
     y: f32,
     r: f32,
+    alpha: f32 = 1,
 };
+
+const Anchor = enum { right, left, top };
 
 const Spot = struct {
     x: f32,
     y: f32,
     d: f32,
-    anchor: enum { right, left, top } = .right,
+    anchor: Anchor = .right,
 };
 
 pub const Layout = struct {
@@ -77,13 +95,13 @@ pub const Layout = struct {
     bar: ?rl.Rectangle,
     armed: bool,
     dock: f32,
+    slot_gap: f32 = 0,
 
     pub fn slot(l: Layout, index: usize) rl.Rectangle {
         const bar = l.bar orelse return .{ .x = 0, .y = 0, .width = 0, .height = 0 };
-        const step = bar.width / slots;
-        const space = 0.9 * l.unit;
+        const step = (bar.width + l.slot_gap) / slots;
 
-        return .{ .x = @round(bar.x + step * @as(f32, @floatFromInt(index)) + space / 2), .y = bar.y, .width = @round(step - space), .height = bar.height };
+        return .{ .x = bar.x + step * @as(f32, @floatFromInt(index)), .y = bar.y, .width = step - l.slot_gap, .height = bar.height };
     }
 };
 
@@ -107,7 +125,11 @@ pub fn active() bool {
 pub fn context(g: *const game_mod.Game, usable: bool) void {
     state = .{ .usable = usable };
 
-    if (air.current() != null) {
+    if (g.racing) {
+        state.mode = .race;
+        state.bike = g.vehicles[shared.race.player_slot].twoWheeled();
+        state.gun = state.bike and brawl.fighter(shared.race.player_slot).tool.gun();
+    } else if (air.current() != null) {
         state.mode = .jet;
     } else if (driving.current(g) != null) {
         state.mode = if (driving.driver()) .car else .ride;
@@ -116,8 +138,19 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
     }
 
     const held = g.arsenal.current();
+    const spec = held.spec();
 
-    state.empty = held.spec().mag > 0 and held.mag == 0;
+    state.empty = spec.mag > 0 and held.mag == 0;
+    state.blade = shared.weapons.isMelee(spec);
+
+    if (state.armed()) {
+        state.aims = !shared.weapons.isMelee(spec);
+        state.guards = shared.weapons.isMelee(spec);
+        state.reloads = spec.mag > 0 and held.reserve > 0;
+        state.nades = g.arsenal.grenades > 0;
+    }
+
+    state.auto = settings.touch_auto_gas and (state.mode == .car or state.mode == .race);
 }
 
 const AndroidActivity = extern struct {
@@ -234,86 +267,339 @@ fn unitFor(w: f32, h: f32) f32 {
     return @min(size, @min(w / 118, h / 62));
 }
 
-fn at(x: f32, y: f32, d: f32) Spot {
-    return .{ .x = x, .y = y, .d = d };
+const btn_gap: f32 = 2;
+const btn_d: f32 = 7.5;
+const main_d: f32 = 12;
+const edge_mm: f32 = 3;
+const floor_mm: f32 = 4;
+const knob_mm: f32 = 7.5;
+const icon_mm: f32 = 4;
+const reach_mm: f32 = 12;
+const rack_w: f32 = 33;
+const rack_h: f32 = 7.5;
+const rack_right: f32 = 3;
+const rack_top: f32 = 19;
+
+const left_in: f32 = 17;
+const left_up: f32 = 32;
+const right_in: f32 = 24;
+const right_up: f32 = 29;
+const look_low: f32 = 37;
+const look_high: f32 = 44;
+const look_in: f32 = 56;
+
+pub const Thumb = struct {
+    rest_x: f32 = right_in,
+    rest_y: f32 = right_up,
+    pivot_x: f32 = 0,
+    pivot_y: f32 = right_up - 22,
+    near: f32 = 22,
+    far: f32 = 44,
+    reach: f32 = 56,
+
+    pub fn comfort(t: Thumb, x: f32, y: f32) f32 {
+        const r = std.math.hypot(x - t.pivot_x, y - t.pivot_y);
+        const band = if (r < t.near)
+            @max(0.3, 1 - (t.near - r) / 12 * 0.7)
+        else if (r <= t.far)
+            1
+        else if (r <= t.reach)
+            1 - (r - t.far) / @max(1, t.reach - t.far) * 0.65
+        else
+            0;
+
+        return band * edgeEase(x) * edgeEase(y);
+    }
+};
+
+fn edgeEase(d: f32) f32 {
+    const k = std.math.clamp(d / 8, 0, 1);
+
+    return 0.4 + 0.6 * k * k * (3 - 2 * k);
 }
 
-fn spot(b: Button) ?Spot {
-    if (b == .pause) return .{ .x = 8.5, .y = 8.5, .d = 8.5, .anchor = .top };
-    if (b == .use and !state.usable) return null;
-    if (b == .fire2) return if (state.mode == .car) null else .{ .x = 11, .y = 43, .d = 11, .anchor = .left };
+pub var thumbs: [2]Thumb = .{ .{ .rest_x = left_in, .rest_y = left_up, .pivot_y = left_up - 22 }, .{} };
+
+pub const Place = enum { foot, ride, jet, car, racecar, racebike, autocar, autoracecar, autobike };
+
+pub const Tweak = struct { dx: f32 = 0, dy: f32 = 0, size: f32 = 1, alpha: f32 = 1 };
+
+pub var tweaks: [std.enums.values(Place).len][buttons.len + 1]Tweak = @splat(@splat(.{}));
+pub var editing: ?Place = null;
+var stick_alpha: f32 = 1;
+
+pub fn preview(place: Place) void {
+    editing = place;
+    state = .{ .usable = true, .gun = true, .mode = switch (place) {
+        .foot => .foot,
+        .ride => .ride,
+        .jet => .jet,
+        .car, .autocar => .car,
+        else => .race,
+    }, .bike = place == .racebike or place == .autobike, .auto = place == .autocar or place == .autoracecar or place == .autobike };
+}
+
+pub fn stickBase(l: Layout) f32 {
+    return knob_mm * l.unit * l.stick.r / (reach_mm * l.unit);
+}
+
+fn tweak(l: *Layout, place: Place) void {
+    const mm = pxPerMm();
+    const list = &tweaks[@intFromEnum(place)];
+
+    for (&l.buttons, 0..) |*maybe, i| {
+        const c = &(maybe.* orelse continue);
+        const t = list[i];
+
+        c.x += t.dx * mm;
+        c.y -= t.dy * mm;
+        c.r = @round(c.r * t.size);
+        c.alpha = t.alpha;
+    }
+
+    const t = list[buttons.len];
+
+    l.stick.x += t.dx * mm;
+    l.stick.y -= t.dy * mm;
+    l.stick.r *= t.size;
+    stick_alpha = t.alpha;
+}
+
+const Box = struct { x0: f32, x1: f32, y0: f32, y1: f32 };
+
+const Hand = struct {
+    core: ?Button = null,
+    stick: bool = false,
+    list: []const Button = &.{},
+};
+
+const Plan = struct {
+    right: Hand,
+    left: Hand = .{ .stick = true },
+    race: bool = false,
+    aims: bool = false,
+};
+
+fn plan(place: Place) Plan {
+    return switch (place) {
+        .foot => .{ .right = .{ .core = .fire, .list = &.{ .aim, .jump, .reload, .swap, .grenade, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
+        .ride => .{ .right = .{ .core = .fire, .list = &.{ .aim, .reload, .swap, .grenade, .seat, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
+        .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use } }, .aims = true },
+        .car => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
+        .racecar => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .jump, .spin, .horn, .camera, .flip } }, .left = .{ .stick = true, .list = &.{ .fire, .aim } }, .race = true },
+        .racebike => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .fire, .right, .kick, .jump, .spin, .camera, .flip } }, .left = .{ .stick = true, .list = &.{ .block, .grab, .target } }, .race = true },
+        .autocar => .{ .right = .{ .core = .brake, .list = &.{ .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
+        .autoracecar => .{ .right = .{ .core = .fire, .list = &.{ .boost, .brake, .aim, .jump, .spin, .horn, .camera, .flip } }, .race = true },
+        .autobike => .{ .right = .{ .core = .kick, .list = &.{ .fire, .right, .boost, .block, .brake, .jump, .grab, .target, .spin, .camera, .flip } }, .race = true },
+    };
+}
+
+const Table = struct {
+    spots: [std.enums.values(Place).len][buttons.len]?Spot,
+    sticks: [std.enums.values(Place).len]rl.Vector2,
+    key: [3]f32,
+};
+
+var table_cache: ?Table = null;
+
+pub fn relayout() void {
+    table_cache = null;
+}
+
+fn seat(into: *[buttons.len]?Spot, b: Button, x: f32, y: f32, d: f32, anchor: Anchor) void {
+    into[@backingInt(b)] = .{ .x = x, .y = y, .d = d, .anchor = anchor };
+}
+
+const Frame = struct {
+    wide: f32,
+    high: f32,
+    scale: f32,
+    keep: []const Box,
+};
+
+fn fits(f: Frame, x: f32, y: f32, d: f32, taken: []const [3]f32) bool {
+    if (x - d / 2 < edge_mm or y - d / 2 < floor_mm or y + d / 2 > f.high - edge_mm or x + d / 2 > f.wide / 2 - btn_gap) return false;
+
+    for (f.keep) |k| {
+        if (x + d / 2 + btn_gap > k.x0 and x - d / 2 - btn_gap < k.x1 and y + d / 2 + btn_gap > k.y0 and y - d / 2 - btn_gap < k.y1) return false;
+    }
+
+    for (taken) |t| {
+        if (std.math.hypot(x - t[0], y - t[1]) < (d + t[2]) / 2 + btn_gap - 0.01) return false;
+    }
+
+    return true;
+}
+
+fn hand(into: *[buttons.len]?Spot, thumb: Thumb, f: Frame, h: Hand, anchor: Anchor) rl.Vector2 {
+    const core_d: f32 = if (h.stick) 2 * knob_mm else main_d;
+    const rx = std.math.clamp(thumb.rest_x / f.scale, edge_mm + core_d / 2, f.wide / 2 - core_d);
+    const ry = std.math.clamp(thumb.rest_y / f.scale, floor_mm + core_d / 2, f.high - edge_mm - core_d / 2);
+    var taken: [16][3]f32 = undefined;
+    var count: usize = 1;
+
+    taken[0] = .{ rx, ry, core_d };
+
+    if (h.core) |b| seat(into, b, rx, ry, core_d, anchor);
+
+    const pitch = btn_d + btn_gap;
+    const ring = (if (h.stick) reach_mm else core_d / 2) + btn_gap + btn_d / 2;
+    const step = 2 * std.math.asin(@min(1, pitch / 2 / ring));
+    const half = step / 2;
+    const across = ring * @sin(half);
+    const valley = ring * @cos(half) + @sqrt(pitch * pitch - across * across);
+    const tangent = std.math.atan2(ry * f.scale - thumb.pivot_y, rx * f.scale - thumb.pivot_x) + std.math.pi / 2.0;
+    var spots: [40][3]f32 = undefined;
+    var n: usize = 0;
+
+    for (0..3) |level| {
+        const radius = switch (level) {
+            0 => ring,
+            1 => valley,
+            else => ring + 2 * (valley - ring),
+        };
+        const offset: f32 = if (level == 1) 0.5 else 0;
+        const around: usize = @intFromFloat(@floor(2 * std.math.pi / step));
+
+        for (0..around) |j| {
+            if (n >= spots.len) break;
+
+            const a = tangent + (@as(f32, @floatFromInt(j)) + offset) * step;
+            const x = rx + radius * @cos(a);
+            const y = ry + radius * @sin(a);
+
+            spots[n] = .{ x, y, thumb.comfort(x * f.scale, y * f.scale) - 0.04 * @as(f32, @floatFromInt(level)) };
+            n += 1;
+        }
+    }
+
+    for (h.list) |b| {
+        var best: ?usize = null;
+
+        for (spots[0..n], 0..) |c, i| {
+            if (c[2] <= 0.05 or !fits(f, c[0], c[1], btn_d, taken[0..count])) continue;
+
+            if (best == null or c[2] > spots[best.?][2]) best = i;
+        }
+
+        const i = best orelse continue;
+
+        seat(into, b, spots[i][0], spots[i][1], btn_d, anchor);
+        taken[count] = .{ spots[i][0], spots[i][1], btn_d };
+        count += 1;
+        spots[i][2] = 0;
+    }
+
+    return .{ .x = rx, .y = ry };
+}
+
+fn table(w: f32, h: f32, u: f32) *const Table {
+    const floor = h - theme.bottomInset();
+    const edge = theme.sideInsets();
+    const key: [3]f32 = .{ w, h, u };
+
+    if (table_cache) |t| {
+        if (std.mem.eql(f32, &t.key, &key)) return &table_cache.?;
+    }
+
+    var t: Table = .{ .spots = @splat(@splat(null)), .sticks = @splat(.{}), .key = key };
+    const mm = pxPerMm();
+    const scale = u / mm;
+    const wide = (w - edge[0] - edge[1]) / u;
+    const high = floor / u;
+    const ceiling = (floor - rack_top * mm - rack_h * u) / u - btn_gap;
+    const card = (floor - 23 * mm) / u;
+    const hud: Box = .{ .x0 = wide / 2 - 24 * mm / u, .x1 = wide, .y0 = 0, .y1 = 15 * mm / u };
+    const rack_box: Box = .{ .x0 = rack_right, .x1 = rack_right + rack_w, .y0 = ceiling, .y1 = high };
+    const card_box: Box = .{ .x0 = 0, .x1 = 40 * mm / u, .y0 = card, .y1 = high };
+    const pause_box: Box = .{ .x0 = 0, .x1 = 14 * mm / u, .y0 = high - 14 * mm / u, .y1 = high };
+    const look_box: Box = .{ .x0 = 0, .x1 = look_in * mm / u, .y0 = look_low * mm / u, .y1 = look_high * mm / u };
+
+    for (std.enums.values(Place)) |place| {
+        const p = plan(place);
+        const into = &t.spots[@intFromEnum(place)];
+        const right_keep: []const Box = if (p.race) &.{ hud, rack_box } else if (p.aims) &.{ hud, look_box } else &.{hud};
+        const left_keep: []const Box = if (p.race) &.{ hud, card_box, pause_box } else &.{ hud, pause_box };
+
+        _ = hand(into, thumbs[1], .{ .wide = wide, .high = high, .scale = scale, .keep = right_keep }, p.right, .right);
+        t.sticks[@intFromEnum(place)] = hand(into, thumbs[0], .{ .wide = wide, .high = high, .scale = scale, .keep = left_keep }, p.left, .left);
+    }
+
+    table_cache = t;
+
+    return &table_cache.?;
+}
+
+fn current() Place {
+    if (editing) |place| return place;
 
     return switch (state.mode) {
-        .foot => switch (b) {
-            .fire => at(24.5, 22, 16),
-            .jump => at(9, 23, 10.5),
-            .aim => at(15.5, 35.5, 10.5),
-            .reload => at(15, 9.5, 9.5),
-            .swap => at(33.5, 9.5, 9.5),
-            .grenade => at(33.5, 36, 9.5),
-            .use => at(43.5, 23, 10.5),
-            else => null,
-        },
-        .car => switch (b) {
-            .gas => at(12, 20, 17),
-            .boost => at(12, 38, 11),
-            .brake => at(30.5, 14.5, 15),
-            .jump => at(30.5, 31, 11),
-            .horn => at(30.5, 45, 10),
-            .flip => at(46, 11, 9.5),
-            .camera => at(46, 24, 9.5),
-            .seat => at(46, 37, 9.5),
-            .use => at(46, 50, 9.5),
-            else => null,
-        },
-        .ride => switch (b) {
-            .fire => at(24.5, 22, 16),
-            .seat => at(9, 23, 10.5),
-            .aim => at(15.5, 35.5, 10.5),
-            .reload => at(15, 9.5, 9.5),
-            .swap => at(33.5, 9.5, 9.5),
-            .grenade => at(33.5, 36, 9.5),
-            .use => at(43.5, 23, 10.5),
-            else => null,
-        },
-        .jet => switch (b) {
-            .fire => at(30, 20, 16),
-            .boost => at(11, 15, 13),
-            .aim => at(23.5, 39, 12),
-            .use => at(10.5, 50, 10.5),
-            else => null,
-        },
+        .foot => .foot,
+        .ride => .ride,
+        .jet => .jet,
+        .car => if (state.auto) .autocar else .car,
+        .race => if (state.bike) (if (state.auto) .autobike else .racebike) else if (state.auto) .autoracecar else .racecar,
+    };
+}
+
+fn spot(b: Button, w: f32, h: f32, u: f32) ?Spot {
+    if (b == .pause) return .{ .x = 8.5, .y = 8.5, .d = btn_d, .anchor = .top };
+
+    return table(w, h, u).spots[@intFromEnum(current())][@backingInt(b)];
+}
+
+fn offered(b: Button) bool {
+    return switch (b) {
+        .use => state.usable,
+        .target => state.gun,
+        .aim => state.aims or state.guards,
+        .reload => state.reloads,
+        .grenade => state.nades,
+        else => true,
     };
 }
 
 pub fn layout(w: f32, h: f32) Layout {
+    var l = arrange(w, h);
+
+    for (buttons) |b| {
+        if (!offered(b)) l.buttons[@backingInt(b)] = null;
+    }
+
+    return l;
+}
+
+fn arrange(w: f32, h: f32) Layout {
     const u = unitFor(w, h);
-    const lift = 11 * tablet(h) * dpi() / 25.4;
     const floor = h - theme.bottomInset();
+    const edge = theme.sideInsets();
+    const rest = table(w, h, u).sticks[@intFromEnum(current())];
     var l: Layout = .{
         .unit = u,
         .buttons = @splat(null),
-        .stick = .{ .x = @round(24 * u), .y = @round(floor - 21 * u - lift), .r = @round(14 * u) },
+        .stick = .{ .x = @round(edge[0] + rest.x * u), .y = @round(floor - rest.y * u), .r = @round(reach_mm * u) },
         .bar = null,
         .armed = state.armed(),
         .dock = floor - 2.5 * u,
     };
 
     for (buttons) |b| {
-        const s = spot(b) orelse continue;
+        const s = spot(b, w, h, u) orelse continue;
 
-        l.buttons[@intFromEnum(b)] = .{
-            .x = @round(if (s.anchor == .right) w - s.x * u else s.x * u),
-            .y = @round(if (s.anchor == .top) s.y * u else floor - s.y * u - lift),
+        l.buttons[@backingInt(b)] = .{
+            .x = if (s.anchor == .right) w - edge[1] - s.x * u else if (s.anchor == .left) edge[0] + s.x * u else s.x * u,
+            .y = if (s.anchor == .top) s.y * u else floor - s.y * u,
             .r = @round(s.d * u / 2),
         };
     }
+
+    tweak(&l, current());
 
     if (!state.armed()) return l;
 
     const bu = u / @max(1, settings.touch_size);
     const top = floor - 10 * bu;
-    var half = 29.5 * bu;
+    var half = 20.6 * bu;
 
     for (l.buttons) |maybe| {
         const c = maybe orelse continue;
@@ -323,9 +609,14 @@ pub fn layout(w: f32, h: f32) Layout {
 
     if (l.stick.y + l.stick.r > top) half = @min(half, w / 2 - l.stick.x - l.stick.r - 1.5 * u);
 
-    const tall = @round(@min(7.5 * bu, half * 2 / slots * 0.72));
+    const count: f32 = @floatFromInt(slots);
+    const space = @round(btn_gap * bu);
+    const cell = @floor((half * 2 - space * (count - 1)) / count);
+    const tall = @round(@min(5.3 * bu, cell * 0.72));
+    const wide = cell * count + space * (count - 1);
 
-    l.bar = .{ .x = @round(w / 2 - half), .y = @round(floor - 2.5 * bu - tall), .width = @round(half * 2), .height = tall };
+    l.slot_gap = space;
+    l.bar = .{ .x = @round(w / 2 - wide / 2), .y = @round(floor - space - tall), .width = wide, .height = tall };
     l.dock = l.bar.?.y;
 
     return l;
@@ -352,8 +643,8 @@ fn nearest(l: Layout, p: rl.Vector2) ?Button {
     var edge: f32 = 0;
 
     for (buttons) |b| {
-        const c = l.buttons[@intFromEnum(b)] orelse continue;
-        const slop: f32 = if (b == .fire or b == .pause) 2.2 else 1.4;
+        const c = l.buttons[@backingInt(b)] orelse continue;
+        const slop: f32 = if (b == .pause or c.r > btn_d / 2 * l.unit + 1) 2.2 else 1.4;
         const distance = std.math.hypot(p.x - c.x, p.y - c.y) - c.r;
 
         if (distance <= slop * l.unit and (best == null or distance < edge)) {
@@ -365,6 +656,84 @@ fn nearest(l: Layout, p: rl.Vector2) ?Button {
     return best;
 }
 
+const fade_tau: f32 = 0.05;
+
+const Look = struct {
+    spot: Circle,
+    icon: art.Icon,
+    word: ?[:0]const u8,
+    warn: bool,
+    on: f32,
+    level: f32 = 0,
+
+    fn near(a: Look, b: Look) bool {
+        return @abs(a.spot.x - b.spot.x) < 0.5 and @abs(a.spot.y - b.spot.y) < 0.5 and @abs(a.spot.r - b.spot.r) < 0.5;
+    }
+
+    fn matches(a: Look, b: Look) bool {
+        return a.near(b) and a.icon == b.icon and (a.word == null) == (b.word == null);
+    }
+};
+
+const Fade = struct {
+    front: ?Look = null,
+    back: ?Look = null,
+
+    fn presence(look: ?Look) f32 {
+        return if (look) |l| l.level else 0;
+    }
+
+    fn joined(f: Fade) bool {
+        const now = f.front orelse return false;
+        const old = f.back orelse return false;
+
+        return now.near(old);
+    }
+
+    fn turn(f: *Fade, next: ?Look) void {
+        var incoming = next;
+        var revived = false;
+
+        if (incoming) |*now| {
+            if (f.back) |old| {
+                if (old.matches(now.*)) {
+                    now.level = old.level;
+                    revived = true;
+                }
+            }
+        }
+
+        if (revived or presence(f.front) >= presence(f.back)) f.back = f.front;
+
+        f.front = incoming;
+    }
+
+    fn step(f: *Fade, next: ?Look, keep: f32) void {
+        const same = if (f.front) |now| next != null and now.matches(next.?) else next == null;
+
+        if (!same) {
+            f.turn(next);
+        } else if (next) |now| {
+            const level = f.front.?.level;
+
+            f.front = now;
+            f.front.?.level = level;
+        }
+
+        if (f.front) |*now| {
+            now.level = 1 - (1 - now.level) * keep;
+
+            if (now.level > 0.995) now.level = 1;
+        }
+
+        if (f.back) |*old| {
+            old.level *= keep;
+
+            if (old.level < 0.01) f.back = null;
+        }
+    }
+};
+
 pub const Touch = struct {
     fingers: [10]?Finger = @splat(null),
     origin: rl.Vector2 = .{},
@@ -373,7 +742,11 @@ pub const Touch = struct {
     aiming: bool = false,
     moving: bool = false,
     sprinting: bool = false,
+    arming: bool = false,
+    locked: bool = false,
     press: [buttons.len]f32 = @splat(0),
+    fades: [buttons.len]Fade = @splat(.{}),
+    guarding: bool = false,
 
     fn find(t: *Touch, id: i32, p: rl.Vector2, dt: f32) ?*Finger {
         const reach = @max(18, 2500 * dt) * pxPerMm();
@@ -410,6 +783,14 @@ pub const Touch = struct {
 
         if (nearest(l, p)) |b| return .{ .button = b };
 
+        if (state.mode == .race) {
+            for (brawlview.cells[0..brawlview.cell_count], 0..) |r, i| {
+                const grown: rl.Rectangle = .{ .x = r.x, .y = r.y - r.height * 0.5, .width = r.width, .height = r.height * 2 };
+
+                if (rl.CheckCollisionPointRec(p, grown)) return .{ .slot = @intCast(i) };
+            }
+        }
+
         if (l.bar) |bar| {
             if (p.x >= bar.x and p.x < bar.x + bar.width and p.y >= bar.y - l.unit) {
                 const index: u8 = @intFromFloat((p.x - bar.x) / bar.width * slots);
@@ -430,10 +811,22 @@ pub const Touch = struct {
         const emulate = !assets.mobile and rl.GetTouchPointCount() == 0 and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT);
         const count: usize = if (emulate) 1 else @intCast(rl.GetTouchPointCount());
 
-        if (!state.armed()) t.aiming = false;
+        const turned = t.guarding != state.guards;
+
+        t.guarding = state.guards;
+
+        if (!state.toggles() or !state.aims) t.aiming = false;
 
         for (&t.fingers) |*f| {
-            if (f.*) |*finger| finger.seen = false;
+            if (f.*) |*finger| {
+                finger.seen = false;
+
+                if (finger.role == .button) {
+                    const b = finger.role.button;
+
+                    if (l.buttons[@backingInt(b)] == null or (turned and b == .aim)) finger.role = .spent;
+                }
+            }
         }
 
         for (0..count) |i| {
@@ -449,17 +842,35 @@ pub const Touch = struct {
 
                 switch (finger.role) {
                     .move => t.knob = p,
-                    .board, .slot => {},
+                    .board, .slot, .spent => {},
                     .look => {
                         out.look_x += dx;
                         out.look_y += dy;
                     },
-                    .button => |b| if (steers(b)) {
+                    .button => |b| {
+                        const onto = if (pedal(b)) nearest(l, p) else null;
+
+                        if (onto) |next| {
+                            const c = l.buttons[@backingInt(next)].?;
+
+                            if (next != b and pedal(next) and std.math.hypot(p.x - c.x, p.y - c.y) < c.r) {
+                                finger.role = .{ .button = next };
+                                finger.start = p;
+                                finger.sliding = false;
+
+                                continue;
+                            }
+                        }
+
+                        if (!steers(b)) continue;
+
                         if (finger.sliding) {
                             out.look_x += dx;
                             out.look_y += dy;
-                        } else {
-                            finger.sliding = std.math.hypot(p.x - finger.start.x, p.y - finger.start.y) > slide_mm * pxPerMm();
+                        } else if (std.math.hypot(p.x - finger.start.x, p.y - finger.start.y) > slide_mm * pxPerMm()) {
+                            finger.sliding = true;
+                            out.look_x += p.x - finger.start.x;
+                            out.look_y += p.y - finger.start.y;
                         }
                     },
                 }
@@ -475,13 +886,21 @@ pub const Touch = struct {
                 .move => {
                     t.origin = p;
                     t.knob = p;
+                    t.locked = false;
                 },
-                .look => {},
+                .look, .spent => {},
                 .board => net.board_open = !net.board_open,
                 .slot => |index| out.controls.select = index,
                 .button => |b| switch (b) {
-                    .fire, .fire2 => out.controls.fire_pressed = true,
-                    .aim => if (state.armed()) {
+                    .fire, .fire2 => if (state.mode == .race and state.bike) {
+                        out.controls.strike[0] = true;
+                    } else {
+                        out.controls.fire_pressed = true;
+                    },
+                    .right => out.controls.strike[1] = true,
+                    .block => out.controls.block = true,
+                    .target => out.controls.next_target = true,
+                    .aim => if (state.toggles() and !state.guards) {
                         t.aiming = !t.aiming;
                     },
                     .reload => out.controls.reload = true,
@@ -494,6 +913,13 @@ pub const Touch = struct {
                     .pause => out.pause = true,
                     .camera => out.controls.camera = true,
                     .flip => out.controls.reset = true,
+                    .kick => out.controls.kick = true,
+                    .spin => out.controls.trick = true,
+                    .grab => if (state.gun) {
+                        out.controls.shoot_pressed = true;
+                    } else {
+                        out.controls.grab = true;
+                    },
                     .seat => out.controls.seat = 255,
                     .jump, .boost, .gas, .brake, .horn => {},
                 },
@@ -510,6 +936,8 @@ pub const Touch = struct {
             const finger = f.* orelse continue;
 
             if (!finger.seen) {
+                if (finger.role == .move and t.arming) t.locked = true;
+
                 f.* = null;
 
                 continue;
@@ -517,18 +945,26 @@ pub const Touch = struct {
 
             switch (finger.role) {
                 .move => t.moving = true,
-                .look, .board, .slot => {},
+                .look, .board, .slot, .spent => {},
                 .button => |b| {
-                    t.press[@intFromEnum(b)] = 1;
+                    t.press[@backingInt(b)] = 1;
 
                     switch (b) {
-                        .fire, .fire2 => out.controls.fire_down = true,
+                        .fire, .fire2 => if (state.mode == .race and state.bike) {
+                            out.controls.strike_down[0] = true;
+                        } else {
+                            out.controls.fire_down = true;
+                        },
+                        .right => out.controls.strike_down[1] = true,
+                        .grab => if (state.gun) {
+                            out.controls.shoot = true;
+                        },
                         .jump => out.controls.jump = true,
                         .boost => out.controls.boost = true,
                         .gas => out.controls.gas = 1,
                         .brake => out.controls.brake_pedal = 1,
                         .horn => out.controls.horn = true,
-                        .aim => if (state.flying()) {
+                        .aim => if (state.flying() or state.guards) {
                             out.controls.aim = true;
                         },
                         else => {},
@@ -536,6 +972,8 @@ pub const Touch = struct {
                 },
             }
         }
+
+        if (state.auto and out.controls.brake_pedal == 0 and !out.controls.jump) out.controls.gas = 1;
 
         if (t.moving) {
             var dx = t.knob.x - t.origin.x;
@@ -559,10 +997,21 @@ pub const Touch = struct {
             const ahead = if (len > 0) -dy / len else 0;
 
             out.controls.right = side * strength;
-            out.controls.forward = if (state.mode == .car) 0 else ahead * strength;
+            out.controls.steer_from = .touch;
+            out.controls.forward = if (state.mode == .car or state.mode == .race) 0 else ahead * strength;
             out.controls.sprint = tilt >= 0.98 and ahead > 0.7;
+            t.arming = state.mode == .foot and tilt >= 1.2 and ahead > 0.85;
             t.thumb = .{ .x = t.origin.x + dx * k, .y = t.origin.y + dy * k };
+        } else if (t.locked and state.mode == .foot) {
+            out.controls.forward = 1;
+            out.controls.sprint = true;
+            t.arming = false;
+            t.origin = .{ .x = l.stick.x, .y = l.stick.y };
+            t.knob = .{ .x = l.stick.x, .y = l.stick.y - reach };
+            t.thumb = t.knob;
         } else {
+            t.locked = false;
+            t.arming = false;
             t.origin = .{ .x = l.stick.x, .y = l.stick.y };
             t.knob = t.origin;
             t.thumb = t.origin;
@@ -572,45 +1021,102 @@ pub const Touch = struct {
 
         if (t.aiming) out.controls.aim = true;
 
+        const keep = @exp(-rl.GetFrameTime() / fade_tau);
+
+        for (buttons, &t.fades) |b, *f| f.step(t.lookOf(l, b), keep);
+
         return out;
+    }
+
+    fn lookOf(t: *const Touch, l: Layout, b: Button) ?Look {
+        const c = l.buttons[@backingInt(b)] orelse return null;
+
+        return .{
+            .spot = c,
+            .icon = glyphFor(b),
+            .word = wordFor(b),
+            .warn = b == .reload and state.empty and state.armed(),
+            .on = if (b == .aim and t.aiming) 1 else t.press[@backingInt(b)],
+        };
+    }
+
+    fn fadeOf(t: *const Touch, l: Layout, b: Button) Fade {
+        if (editing == null) return t.fades[@backingInt(b)];
+
+        var look = t.lookOf(l, b);
+
+        if (look) |*now| now.level = 1;
+
+        return .{ .front = look };
     }
 
     pub fn draw(t: *const Touch, font: rl.Font, w: f32, h: f32) void {
         const l = layout(w, h);
         const u = l.unit;
         const op = settings.touch_opacity;
-        const rest = !t.moving;
+        const rest = !t.moving and !t.locked;
         const center = if (rest) rl.Vector2{ .x = l.stick.x, .y = l.stick.y } else t.origin;
         const knob = if (rest) center else t.thumb;
 
         _ = font;
 
         art.prepare(u);
-        art.disc(center.x, center.y, l.stick.r, 1, ui.fade(shade, (if (rest) @as(f32, 0.32) else 0.42) * op));
-        art.ring(center.x, center.y, l.stick.r, 0.28 * u, 1, ui.fade(ui.white, (if (rest) @as(f32, 0.3) else 0.5) * op));
-        art.disc(knob.x, knob.y, 5.5 * u, 1, ui.fade(ui.white, (if (rest) @as(f32, 0.55) else 0.9) * op));
 
-        if (t.sprinting) {
-            const above = center.y - l.stick.r - 10 * u;
+        joystick(center, knob, l.stick.r, u, rest);
 
-            art.disc(center.x, above, 4 * u, 1, ui.fade(shade, 0.5 * op));
-            art.icon(.sprint, center.x, above, 5.5 * u, 1, ui.fade(ui.white, 0.96 * @max(op, 0.5)));
+        if (t.sprinting or t.arming or t.locked) {
+            const above = center.y - (knob_mm + btn_gap + btn_d / 2) * u;
+            const lit: f32 = if (t.arming or t.locked) 1 else 0;
+
+            art.disc(center.x, above, btn_d / 2 * u, 1, mix(ui.fade(shade, 0.5 * op), ui.fade(ui.accent, 0.9 * @max(op, 0.5)), lit));
+            art.icon(.sprint, center.x, above, icon_mm * u, 1, mix(ui.fade(ui.white, 0.96 * @max(op, 0.5)), ui.fade(shade, 0.95), lit));
         }
 
         for (buttons) |b| {
-            const c = l.buttons[@intFromEnum(b)] orelse continue;
-            const press = t.press[@intFromEnum(b)];
-            const on: f32 = if (b == .aim and t.aiming) 1 else press;
-            const warn = b == .reload and state.empty and state.armed();
+            const f = t.fadeOf(l, b);
+            const old = f.back orelse continue;
 
-            button(c, glyphFor(b), u, on, 1 - 0.07 * press, b == .fire or b == .gas, warn);
+            if (!f.joined()) whole(old, u, t.press[@backingInt(b)]);
+        }
+
+        for (buttons) |b| {
+            const f = t.fadeOf(l, b);
+            const now = f.front orelse continue;
+            const press = t.press[@backingInt(b)];
+
+            if (f.joined()) swapped(f.back.?, now, u, press) else whole(now, u, press);
         }
     }
 };
 
+fn joystick(center: rl.Vector2, knob: rl.Vector2, reach: f32, u: f32, rest: bool) void {
+    const op = settings.touch_opacity * stick_alpha;
+    const base = knob_mm * u * reach / (reach_mm * u);
+    const dot = 2.7 * u;
+    const dx = knob.x - center.x;
+    const dy = knob.y - center.y;
+    const len = @sqrt(dx * dx + dy * dy);
+    const k = if (len > 0) @min(len / reach, 1) * (base - dot) / len else 0;
+    const x = center.x + dx * k;
+    const y = center.y + dy * k;
+
+    art.disc(center.x, center.y, base, 1, ui.fade(shade, (if (rest) @as(f32, 0.5) else 0.56) * op));
+    art.ring(center.x, center.y, base, 0.28 * u, 1, ui.fade(ui.white, (if (rest) @as(f32, 0.32) else 0.5) * op));
+    art.disc(x, y, dot, 1, ui.fade(ui.white, (if (rest) @as(f32, 0.18) else 0.32) * op));
+    art.ring(x, y, dot, icon_mm * u / 12, 1, ui.fade(ui.white, (if (rest) @as(f32, 0.7) else 0.96) * @max(op, 0.5)));
+}
+
+fn pedal(b: Button) bool {
+    return switch (b) {
+        .gas, .brake, .boost => state.mode == .car or state.mode == .race,
+        .jump => state.mode == .car or state.mode == .race,
+        else => false,
+    };
+}
+
 fn steers(b: Button) bool {
     return switch (b) {
-        .fire, .aim, .jump, .boost, .gas, .brake => true,
+        .fire, .right, .grab, .aim, .jump, .boost, .gas, .brake => true,
         else => false,
     };
 }
@@ -630,23 +1136,73 @@ fn mix(a: rl.Color, b: rl.Color, k: f32) rl.Color {
     return .{ .r = Part.of(a.r, b.r, k), .g = Part.of(a.g, b.g, k), .b = Part.of(a.b, b.b, k), .a = Part.of(a.a, b.a, k) };
 }
 
-fn button(c: Circle, kind: art.Icon, u: f32, on: f32, scale: f32, primary: bool, warn: bool) void {
-    const op = settings.touch_opacity;
-    const solid = @max(op, 0.5);
-    const idle = ui.fade(shade, (if (primary) @as(f32, 0.56) else 0.5) * op);
-    const rim = if (warn) ui.fade(ui.accent, solid) else ui.fade(ui.white, (if (primary) @as(f32, 0.62) else 0.32) * op);
-    const part: f32 = if (primary) 0.56 else if (kind == .pause) 0.46 else 0.55;
-    const ink = if (warn) ui.accent else ui.white;
+fn sunk(press: f32) f32 {
+    return 1 - 0.07 * press;
+}
 
-    art.disc(c.x, c.y, c.r, scale, mix(idle, ui.fade(ui.white, 0.9 * solid), on));
-    art.ring(c.x, c.y, c.r, (if (primary) @as(f32, 0.5) else 0.28) * u, scale, mix(rim, ui.fade(ui.white, solid), on));
-    art.icon(kind, c.x, c.y, c.r * 2 * part, scale, mix(ui.fade(ink, 0.96 * solid), ui.fade(shade, 0.95), on));
+fn swell(level: f32) f32 {
+    return 0.9 + 0.1 * level;
+}
+
+fn idleOf(look: Look, u: f32) f32 {
+    if (look.word != null) return 0.62;
+
+    return if (look.spot.r > btn_d / 2 * u + 1) 0.66 else 0.6;
+}
+
+fn whole(look: Look, u: f32, press: f32) void {
+    const grow = swell(look.level);
+
+    plate(look.spot, idleOf(look, u), look.on, sunk(press) * grow, look.level);
+    face(look, u, look.on, sunk(press), grow, look.level);
+}
+
+fn swapped(old: Look, now: Look, u: f32, press: f32) void {
+    const total = old.level + now.level;
+    const on = (old.on * old.level + now.on * now.level) / @max(total, 0.001);
+
+    plate(now.spot, idleOf(now, u), on, sunk(press), @min(1, total));
+    face(old, u, on, sunk(press), swell(old.level), old.level);
+    face(now, u, on, sunk(press), swell(now.level), now.level);
+}
+
+fn plate(c: Circle, idle: f32, on: f32, scale: f32, level: f32) void {
+    const op = settings.touch_opacity * c.alpha;
+    const solid = @max(op, 0.5 * c.alpha);
+
+    art.disc(c.x, c.y, c.r, scale, mix(ui.fade(shade, idle * op * level), ui.fade(ui.white, 0.9 * solid * level), on));
+}
+
+fn face(look: Look, u: f32, on: f32, sink: f32, grow: f32, level: f32) void {
+    const c = look.spot;
+    const solid = @max(settings.touch_opacity * c.alpha, 0.5 * c.alpha);
+
+    if (look.word) |word| {
+        const size = theme.fit(theme.heavy, word, 2.9 * u, icon_mm * 0.95 * u) * grow;
+
+        theme.center(theme.heavy, word, c.x, c.y, size, mix(ui.fade(ui.white, 0.96 * solid * level), ui.fade(shade, 0.95 * level), on));
+
+        return;
+    }
+
+    const ink = if (look.warn) ui.accent else ui.white;
+
+    art.icon(look.icon, c.x, c.y, icon_mm * u, sink * grow, ui.fade(ink, 0.96 * solid * (1 - on) * level));
+
+    if (on > 0) art.pressedIcon(look.icon, c.x, c.y, icon_mm * u, sink * grow, ui.fade(ui.white, 0.95 * on * level));
 }
 
 fn glyphFor(b: Button) art.Icon {
     return switch (b) {
-        .fire, .fire2 => .fire,
-        .aim => if (state.flying()) .missile else .aim,
+        .fire => if (state.mode == .race and state.bike) .hit_left else if (state.blade and state.armed()) .knife else .fire,
+        .fire2 => if (state.blade and state.armed()) .knife else .fire,
+        .right => .hit_right,
+        .kick => .kick,
+        .grab => if (state.gun) .fire else .grab,
+        .block => .block,
+        .target => .target,
+        .spin => .swap,
+        .aim => if (state.flying()) .missile else if (state.guards) .block else .aim,
         .jump => if (state.mode == .foot) .jump else .brake,
         .gas => .gas,
         .brake => .pedal,
@@ -663,6 +1219,16 @@ fn glyphFor(b: Button) art.Icon {
     };
 }
 
+pub fn rack(w: f32, h: f32) rl.Rectangle {
+    const u = unitFor(w, h);
+
+    return .{ .x = w - theme.sideInsets()[1] - (rack_right + rack_w) * u, .y = @round(rack_top * pxPerMm()), .width = rack_w * u, .height = rack_h * u };
+}
+
+fn wordFor(b: Button) ?[:0]const u8 {
+    return if (state.mode == .race and b == .spin) "360" else null;
+}
+
 pub fn boardButton(left: f32, middle: f32, on: bool) rl.Rectangle {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
@@ -670,8 +1236,12 @@ pub fn boardButton(left: f32, middle: f32, on: bool) rl.Rectangle {
     const r = @round(4.25 * u);
     const c: Circle = .{ .x = @round(left + 2 * u + r), .y = @round(@max(middle, r + 2.5 * u)), .r = r };
 
+    const lit: f32 = if (on) 1 else 0;
+
     art.prepare(u);
-    button(c, .board, u, if (on) 1 else 0, 1, false, false);
+
+    plate(c, 0.6, lit, 1, 1);
+    face(.{ .spot = c, .icon = .board, .word = null, .warn = false, .on = lit }, u, lit, 1, 1, 1);
 
     return .{ .x = c.x - r * 1.4, .y = c.y - r * 1.4, .width = r * 2.8, .height = r * 2.8 };
 }

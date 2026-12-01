@@ -12,7 +12,8 @@ The files in `src/client/assets/` are the source. Nobody edits them for size. Ev
 | `.png` images | Re-compressed without loss: same pixels, better PNG filters and zlib level 9. The tool decodes its own output again and fails the file if a single byte differs | `png.zig` |
 | `sky/sky.hdr` | Shrunk 8x per side (2048x1024 to 256x128). The game only reads the sun pixel from it, and each new pixel keeps the brightest original pixel of its 8x8 block, so the sun colour comes out exactly the same | `hdr.zig` |
 | `.etc` textures | Copied for Android, left out on desktop (desktop never reads them) | `main.zig` |
-| `props/<kit>/` | Packed into one `props/<kit>.tar.zst` per kit (desktop builds only, see below) | `main.zig` |
+| `props/<kit>/` | Packed into one `props/<kit>.tar.zst` per kit (see below) | `main.zig` |
+| other `.glb`, `.gltf`, `.etc`, `.bin`, `.ao` of 4 KB or more | Compressed one by one into `<file>.zst`, kept only when smaller | `main.zig` |
 | everything else | Copied unchanged | `main.zig` |
 
 If a conversion fails for any reason, the tool prints `<file>: kept as is (<reason>)` and copies the original file, so a strange file never breaks the build.
@@ -37,15 +38,15 @@ Normals become int16, never int8. raylib reads int8 normals through a plain C `c
 
 ### The packs
 
-Each prop kit folder becomes one standard tar file, compressed with zstd: `props/courtyard.tar.zst` holds every file of `props/courtyard/`. A kit's LOD files look a lot like its base models, so compressing them together makes them about 35% smaller than the per-file compression an APK or zip does.
+Each prop kit folder becomes one standard tar file, compressed with zstd: `props/japan.tar.zst` holds every file of `props/japan/`. A kit's LOD files look a lot like its base models, so compressing them together makes them about 35% smaller than the per-file compression an APK or zip does.
 
-Desktop builds pack by default. Unpacking a kit costs 0.1 to 0.25 seconds per map load on a desktop CPU, and saves about 11 MB of download.
+Every other large model, texture and data file is compressed on its own into `<file>.zst` (zstd level 19). zstd packs these 8 to 10% smaller than the APK's deflate or the desktop archive's gzip, and since each file is unpacked alone, nothing extra stays in memory.
 
-Android builds do not pack. Zig's zstd decoder runs at only about 7 MB/s on the A21s's Cortex-A55 cores, against 200 MB/s on a desktop. A test build that also packed `guns/` took 6 seconds just to unpack the guns, and its first map load was 5 seconds slower. The APK already deflates each file, and Android unpacks that with its native zlib, which is fast. To try the pack on Android anyway, build with `-Dandroid -Dpack=true`.
+Both desktop and Android builds pack by default. The game unpacks with the reference zstd decoder in `third_party/zstd` (C, decompression only), which unpacks faster than zlib inflates the same files, so loading does not get slower. Zig's own `std.compress.zstd` was too slow for this on phones (about 7 MB/s on the A21s's Cortex-A55 cores), which is why Android used to ship loose files.
 
-Guns are not packed on any platform: they gain only 2 MB, and unpacking all 30 MB of them costs 0.6 seconds at startup even on a desktop.
+The APK stores `.zst` files without its own deflate on top (`-0 zst` in `tools/apk.zig`), so nothing is compressed twice.
 
-To pack another folder, call `packFolder` for it in `main.zig`, after `packProps`. Only pack folders whose files are all loaded together, because the game unpacks the whole archive into memory to read any one file from it.
+To pack another folder as one archive, call `packFolder` for it in `main.zig`, after `packProps`. Only pack folders whose files are all loaded together, because the game unpacks the whole archive into memory to read any one file from it. Prop kits fit this: a map loads its kit in one go and `pack.release()` frees it right after.
 
 The build needs the `zstd` program on `PATH`. If it is missing, the tool prints a message and leaves the folder as loose files. The game loads both.
 
@@ -54,11 +55,12 @@ The build needs the `zstd` program on `PATH`. If it is missing, the tool prints 
 `src/client/pack.zig` hooks raylib's file loading (`SetLoadFileDataCallback` and `SetLoadFileTextCallback`), so `LoadModel`, `LoadImage`, `LoadFileText` and the rest work unchanged. For every file:
 
 1. If the loose file exists, read it.
-2. Otherwise look for `<folder>.tar.zst` next to the file's folder, unpack it with `std.compress.zstd`, list it with `std.tar`, and return the file from memory.
+2. Otherwise, if `<file>.zst` exists, unpack and return it.
+3. Otherwise look for `<folder>.tar.zst` next to the file's folder, unpack it, list it with `std.tar`, and return the file from memory.
 
 One unpacked archive stays in memory while it is being used. `pack.release()` frees it after the props load, in `main.zig` and `backdrop.zig`. `assets.exists()` checks both places too.
 
-Sounds stay loose because raylib streams music straight from the file.
+Sounds stay loose because raylib streams music straight from the file. Images (`.png`, `.jpg`) stay loose because they are compressed already.
 
 ## Running it
 
@@ -92,5 +94,5 @@ Do nothing special. Export the model or image into `src/client/assets/` as usual
 
 ## Turning it off
 
-- Pack off, conversion still on: `-Dpack=false` (already the default for Android).
+- Pack off, conversion still on: `-Dpack=false`.
 - Everything off: in `build.zig`, make `packAssets` return `b.path("src/client/assets")` instead of the tool's output. The game then ships the source files unchanged, the same as before this pipeline, plus a few small extra files from that folder (fonts, icons) that it never reads.

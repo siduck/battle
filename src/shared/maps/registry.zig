@@ -3,6 +3,7 @@ const props = @import("../props.zig");
 pub const api = @import("api.zig");
 
 pub const Def = api.Def;
+pub const Mode = api.Mode;
 pub const default_cars = api.default_cars;
 pub const PlaneSlot = api.PlaneSlot;
 pub const Palette = api.Palette;
@@ -20,6 +21,7 @@ const all = struct {
     pub const racing = @import("racing.zig");
     pub const lab = @import("lab.zig");
     pub const scifi = @import("scifi.zig");
+    pub const t6 = @import("t6.zig");
 };
 
 pub fn get(m: terrain.Map) ?*const Def {

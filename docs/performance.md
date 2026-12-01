@@ -87,7 +87,7 @@ Which LOD a soldier uses depends on its height on screen (`gfx.pixelSize`), like
 | 56 to 240 px | LOD1 | about 3 to 13 m |
 | under 56 px | LOD2 | further |
 
-A soldier keeps its LOD until the size moves 15% past the threshold (`soldier.hysteresis`), and at most four soldiers use LOD0 at once (`near_cap`). The shadow pass always uses LOD2. Riders in vehicles use LOD0 above 56 px and LOD1 below. Every LOD is drawn once off screen on the first frame of a match, so no first-use upload lands mid-fight.
+A soldier keeps its LOD until the size moves 15% past the threshold (`soldier.hysteresis`), and at most four soldiers use LOD0 at once (`near_cap`). The shadow pass always uses LOD2. Riders in vehicles use the same thresholds (LOD0 at 240 px or more, LOD2 under 56 px) with the 15% hysteresis kept per rider (`Track.level`); a thrown rider has no hysteresis. `adb shell setprop debug.df.riderold 1` gives the old rider pick (LOD0 above 56 px, LOD1 below) for A/B. Every LOD is drawn once off screen on the first frame of a match, so no first-use upload lands mid-fight.
 
 Player colours tint the masked parts in the soldier shader (`lit_fs_tint`): only soldiers with custom colours set the `tinted` uniform, which adds one texture tap for their pixels. Bots cycle through the default look and the few outfits in `soldier.bot_colors`.
 
@@ -244,3 +244,76 @@ are placed.
   glass and interior) or gltfpack safe mode (`-noq -kn -km -si`). Never Blender Decimate and never
   gltfpack `-sa` on textured meshes: both shred the UVs.
 
+
+# Race frame pacing (Samsung A21s, Dec 1 2026)
+
+The A21s (Mali-G52, 60 Hz) missed the 1% low target in the 11-rider bike race on T6. Every drop
+inside the game was GPU bound: in the slow frames the main thread needs 6 to 10 ms and waits on
+the GPU for the rest (`bench slow frame` lines below show `cpu` well under `dt`). Threads cannot
+help those frames.
+
+## What changed
+
+- **Race riders use the soldier LOD rules** (`soldier.riderLevel`): LOD0 at 240 px or more,
+  LOD1 down to 56 px, LOD2 below, 15% hysteresis per rider. Before, every rider nearer than about
+  13 m drew LOD0 (11k triangles), so the packed start grid drew ten of them.
+- **Only the four largest vehicles on screen draw LOD0** (`vehicleart.rank`, called once per
+  frame from `render.scene`). Others that would pick LOD0 draw LOD1. This was the documented
+  vehicle rule; the code had lost it.
+- **Trackside shaders run at mediump** (`gfx.mediumShader`), with the UVs still highp. Same
+  look, about half the slow frames in the T6 forest view.
+
+Testing on Android, no rebuild:
+
+```
+adb shell setprop debug.df.riderold 1    # old rider LOD pick
+adb shell setprop debug.df.carcap 99     # no LOD0 cap (default 4)
+adb shell setprop debug.df.tsmedium 0    # trackside shaders at highp (read at map load)
+adb shell setprop debug.df.skip 131072   # no touch controls; 262144 no HUD
+adb shell setprop debug.df.nitroskip 512 # no blasts; 1024 puffs, 2048 embers, 4096 bursts
+```
+
+## Bench diagnostics (`src/client/bench.zig`)
+
+During a benchmark, every frame slower than 20.5 ms and every 60th frame logs one line:
+
+```
+bench slow frame 1290 dt 20.9 cpu 8.4 tris 327k draws 186 world 154 props 0 cars 169 soldiers 0 fx 2794 vehicles 148 riders 16 sim 0.5 input 0.1 post 0.8 scene 6.6
+```
+
+`world`, `props`, `cars`, `soldiers` are thousands of triangles per scene part, `fx` raw
+triangles (nitro sprites count 2 per quad), `vehicles` and `riders` split `cars`. `sim`,
+`input` (frame start to sim), `post` (sim to scene) and `scene` are main-thread ms. The race
+bench is deterministic, so the same frame numbers show the same moment in two runs of one APK.
+On desktop, `DF_BENCH_AT=380,1290` saves `at_<frame>.png` at those frames.
+
+Do not poll `dumpsys` on the phone during a measured run: it runs on the cores the main thread
+is pinned to and caused 25 to 50 ms hitches in the old runner (`run.sh` polled every 6 s).
+
+## What is left
+
+One view on T6 (race clock about 27 to 29 s, forest hillside right of the track) stays GPU bound
+at about 19.6 ms for about 80 frames. The cost is the alpha-tested trackside foliage: with the
+cutout pass off, or drawn as opaque cards (test builds), the view holds 16.7 ms. Tried without a
+gain: depth prepass for the cutout pass, front-to-back sorted cutout triangles per chunk, cutout
+before the terrain, no mip bias, trimming every card triangle to its texture's alpha hull (same
+pixels, but five times the cutout triangles made it slower). All remaining options change the
+look (fewer or smaller tree cards, one card instead of two on far trees).
+
+## Numbers
+
+A21s, T6 bike race (`racecar 4`), bench `run` = opening 900 frames, `full` = 450 frames from race
+second 19. "Before" is the 03:00 tree, "after" the tree at 06:37 (other agents' gameplay changes are
+in both, so the trajectory differs); "fixes off" is the after APK with
+`riderold=1 carcap=99 tsmedium=0`.
+
+| Run | run avg | run 1% low | full avg | full 1% low | triangles run / full | PSS MB |
+|---|---|---|---|---|---|---|
+| before, 3 runs | 57.58, 57.57, 57.57 | 39.5, 39.4, 40.0 | 58.63, 58.76, 58.76 | 34.3, 34.1, 34.4 | 299k / 203k | 113 |
+| after, 3 runs | 59.81, 59.80, 59.80 | 51.4, 46.2, 50.0 | 58.25, 58.01, 58.25 | 48.2, 36.2 (one 42 ms CPU hitch), 43.4 | 272k / 277k | 115 |
+| after, fixes off | 59.01 | 46.0 | 56.83 | 44.0 | 308k / 313k | 115 |
+| shockwaves (`shocks 1`), before / after | 59.11 / 59.69 | 42.2 / 46.5 | 59.94 / 59.94 | 54.8 / 55.1 | 228k / 216k | 113 / 115 |
+| T6 car race (`racecar 0`), after | 59.80 | 48.5 | 59.93 | 48.5 | 268k / 195k | 116 |
+
+The after full segment on T6 contains the forest view above (about 80 frames at 19.6 ms); the
+before full segment did not reach it and instead had a wreck burst.

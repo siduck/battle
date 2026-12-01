@@ -4,6 +4,7 @@ const mips = @import("mips.zig");
 const shared = @import("shared");
 const mesh = @import("mesh.zig");
 const palette = @import("palette.zig");
+const track = @import("track.zig");
 
 const Vec3 = shared.math.Vec3;
 const vec = shared.math.vec;
@@ -60,6 +61,8 @@ pub fn dropModels(m: Models) void {
 
 fn dropMap() void {
     const gpa = std.heap.page_allocator;
+
+    track.unload();
 
     for (chunks) |c| {
         rl.UnloadMesh(c.hi);
@@ -377,6 +380,14 @@ fn skirt(b: *Builder, a: Vec3, c: Vec3, out: Vec3) void {
 }
 
 fn buildChunks() void {
+    if (shared.maps.current()) |d| {
+        if (d.scan) {
+            track.load(@tagName(shared.terrain.current));
+
+            return;
+        }
+    }
+
     const t = shared.terrain;
     const per: f32 = t.facet * 28;
     const n: usize = @intFromFloat(@ceil(t.half * 2 / per));

@@ -191,6 +191,9 @@ fn admit(addr: Addr, go: gate_mod.Go) void {
     }
 
     w.u32v(go.account);
+
+    if (go.intent == .create) w.u8v(go.minutes);
+
     deliver(addr, w.buf[0..w.len]);
 }
 

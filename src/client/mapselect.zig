@@ -25,14 +25,14 @@ var dir_buf: [512]u8 = undefined;
 var dir_len: usize = 0;
 var picked: usize = 0;
 
-fn collect() []const Entry {
+fn collect(mode: shared.maps.Mode) []const Entry {
     var n: usize = 0;
 
     inline for (@typeInfo(Map).@"enum".field_names) |tag| {
         const m = @field(Map, tag);
 
         if (shared.maps.get(m)) |d| {
-            if (d.ready and n < max_entries) {
+            if (d.ready and d.mode == mode and n < max_entries) {
                 entry_buf[n] = .{ .map = m, .name = d.name, .note = d.note, .tint = .{ .r = d.tint[0], .g = d.tint[1], .b = d.tint[2], .a = 255 } };
                 n += 1;
             }
@@ -40,6 +40,14 @@ fn collect() []const Entry {
     }
 
     return entry_buf[0..n];
+}
+
+pub fn has(mode: shared.maps.Mode) bool {
+    return collect(mode).len > 0;
+}
+
+fn mapTotal(mode: shared.maps.Mode) usize {
+    return collect(mode).len;
 }
 
 fn padId() ?c_int {
@@ -125,8 +133,9 @@ fn below(sel: usize, dy: i32, cols: usize, count: usize) usize {
     return best;
 }
 
-pub fn pick() ?Map {
-    const entries = collect();
+pub fn pick(mode: shared.maps.Mode) ?Map {
+    const sized = mapTotal(.combat);
+    const entries = collect(mode);
     var cool: f32 = 0;
 
     if (entries.len == 0) return null;
@@ -174,7 +183,7 @@ pub fn pick() ?Map {
         const v = theme.view();
         const gap = kit.gap(v);
         const edge = kit.stroke(v);
-        const inset = v.sp(12);
+        const inset = gap;
         const name_size = v.fs(26);
         const note_size = v.fs(20);
         const name_cap = theme.capHeight(theme.heavy, name_size);
@@ -191,7 +200,7 @@ pub fn pick() ?Map {
 
         while (try_cols <= 6) : (try_cols += 1) {
             const tc: f32 = @floatFromInt(try_cols);
-            const tr: f32 = @floatFromInt((entries.len + try_cols - 1) / try_cols);
+            const tr: f32 = @floatFromInt((@max(sized, entries.len) + try_cols - 1) / try_cols);
             const w = v.down((avail_w - gap * (tc - 1)) / tc);
             const h = v.down((avail_h - gap * (tr - 1)) / tr);
             const image_h = h - edge - text_h;
@@ -246,19 +255,22 @@ pub fn pick() ?Map {
 
             kit.row(f, if (i == sel) .selected else .normal, in.a);
             picture(e.map, image, 0, kit.slab, rl.WHITE, in.a);
-            theme.write(theme.heavy, e.name, tx, name_cy, theme.fit(theme.heavy, e.name, name_size, text_w), theme.fade(kit.cream, in.a));
-            theme.write(theme.body, e.note, tx, note_cy, theme.fit(theme.body, e.note, note_size, text_w), theme.fade(kit.muted, in.a));
+            theme.notchTop(image, kit.radius(v) - edge, theme.fade(if (i == sel) kit.yellow else kit.slab, in.a));
+            theme.writeInk(theme.heavy, e.name, tx, name_cy, theme.fitInk(theme.heavy, e.name, name_size, text_w), theme.fade(kit.cream, in.a));
+            theme.writeInk(theme.body, e.note, tx, note_cy, theme.fitInk(theme.body, e.note, note_size, text_w), theme.fade(kit.muted, in.a));
 
             if (i == sel) {
                 const badge_s = @min(v.sp(48), image.height);
-                const badge: rl.Rectangle = .{ .x = image.x + image.width - badge_s - v.sp(8), .y = image.y + image.height - badge_s - v.sp(8), .width = badge_s, .height = badge_s };
+                const badge: rl.Rectangle = .{ .x = image.x + image.width - badge_s - gap, .y = image.y + image.height - badge_s - gap, .width = badge_s, .height = badge_s };
 
-                kit.fill(badge, kit.red, in.a);
-                theme.icon(.play, badge.x + badge_s / 2, badge.y + badge_s / 2, @round(badge_s * 0.56), theme.fade(kit.cream, in.a));
+                kit.card(badge, kit.red, in.a);
+                theme.icon(.play, badge.x + badge_s / 2, badge.y + badge_s / 2, kit.iconSize(v), theme.fade(kit.cream, in.a));
             }
         }
 
-        kit.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = "Play" }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = "Play" }, .{ .key = "B", .label = "Back" } });
+        const verb: [:0]const u8 = if (mode == .racing) "Select" else "Play";
+
+        kit.footer(v, &.{ .{ .key = "ARROWS", .label = "Choose" }, .{ .key = "ENTER", .label = verb }, .{ .key = "ESC", .label = "Back" } }, &.{ .{ .key = "D-PAD", .label = "Choose" }, .{ .key = "A", .label = verb }, .{ .key = "B", .label = "Back" } });
 
         if (std.c.getenv("DF_MAPSHOT")) |shot| {
             shot_frames += 1;
@@ -331,8 +343,8 @@ pub fn loading(label: [:0]const u8, progress: f32) void {
     const note_cap = theme.capHeight(theme.body, note_size);
     const line_cap = theme.capHeight(theme.body, line_size);
     const bar_h = v.sp(8);
-    const words = v.sp(24) + name_cap + gap + note_cap;
-    const tail = v.sp(32) + bar_h + v.sp(16) + line_cap;
+    const words = kit.pad(v) + name_cap + gap + note_cap;
+    const tail = kit.pad(v) + bar_h + gap + line_cap;
     const tallest = v.down(@min(v.sp(440), v.height() - words - tail));
     const iw = if (def != null) @min(tallest * 2, v.down(v.width())) else v.down(@min(v.sp(560), v.width() * 0.62));
     const ih = if (def != null) v.down(iw * 0.5) else 0;
@@ -345,22 +357,22 @@ pub fn loading(label: [:0]const u8, progress: f32) void {
     var y = v.down((v.h - head - tail) / 2);
 
     if (def) |d| {
-        picture(m, .{ .x = x, .y = y, .width = iw, .height = ih }, 0, kit.navy, rl.WHITE, 1);
-        theme.write(theme.heavy, d.name, x, y + ih + v.sp(24) + name_cap / 2, theme.fit(theme.heavy, d.name, name_size, iw), kit.cream);
-        theme.write(theme.body, d.note, x, y + ih + v.sp(24) + name_cap + gap + note_cap / 2, theme.fit(theme.body, d.note, note_size, iw), kit.muted);
+        picture(m, .{ .x = x, .y = y, .width = iw, .height = ih }, kit.dialogRadius(v), kit.navy, rl.WHITE, 1);
+        theme.writeInk(theme.heavy, d.name, x, y + ih + kit.pad(v) + name_cap / 2, theme.fitInk(theme.heavy, d.name, name_size, iw), kit.cream);
+        theme.writeInk(theme.body, d.note, x, y + ih + kit.pad(v) + name_cap + gap + note_cap / 2, theme.fitInk(theme.body, d.note, note_size, iw), kit.muted);
     } else {
         logo(x, y, iw);
     }
 
-    y += head + v.sp(32);
+    y += head + kit.pad(v);
 
     var pct_buf: [64]u8 = undefined;
     const line = std.fmt.bufPrintSentinel(&pct_buf, "{s}  {d}%", .{ label, @as(u32, @intFromFloat(p * 100)) }, 0) catch label;
     const spin = v.sp(24);
 
-    kit.fill(.{ .x = x, .y = y, .width = iw, .height = bar_h }, kit.line, 1);
-    kit.fill(.{ .x = x, .y = y, .width = @round(iw * p), .height = bar_h }, kit.cream, 1);
-    theme.write(theme.body, line, x, y + bar_h + v.sp(16) + line_cap / 2, line_size, kit.muted);
+    kit.rounded(.{ .x = x, .y = y, .width = iw, .height = bar_h }, bar_h / 2, kit.line, 1);
+    kit.rounded(.{ .x = x, .y = y, .width = @round(iw * p), .height = bar_h }, bar_h / 2, kit.cream, 1);
+    theme.writeInk(theme.body, line, x, y + bar_h + gap + line_cap / 2, line_size, kit.muted);
     theme.spinner(v.right - spin, v.bottom - spin, spin, kit.line, kit.cream);
 
     if (std.c.getenv("DF_LOADSHOT")) |shot| {

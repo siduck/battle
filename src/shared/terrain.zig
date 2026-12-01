@@ -11,7 +11,7 @@ pub var play: f32 = fresh_play;
 pub const town: f32 = 54;
 pub const road_half: f32 = 7;
 
-pub const Map = enum { town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast, construction, japan, forest, racing, lab, scifi };
+pub const Map = enum { town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast, construction, japan, forest, racing, lab, scifi, t6 };
 
 const registry = @import("maps/registry.zig");
 const islands_map = @import("maps/islands.zig");
@@ -89,6 +89,13 @@ pub fn roadLine(z: f32) f32 {
         .valley => 40 * @sin(z * 0.011) + 12 * @sin(z * 0.03 + 1),
         else => 0,
     };
+}
+
+pub fn rail(x: f32, z: f32) f32 {
+    const d = registry.current() orelse return 99;
+    const f = d.rail orelse return 99;
+
+    return f(x, z);
 }
 
 pub fn roadDistance(x: f32, z: f32) f32 {

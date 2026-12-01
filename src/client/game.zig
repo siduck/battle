@@ -11,14 +11,19 @@ const Rarity = weapons.Rarity;
 const world = shared.world;
 const terrain = shared.terrain;
 const vehicle = shared.vehicle;
+const race_rules = shared.race;
+const nitro = @import("nitro.zig");
+const brawl = @import("brawl.zig");
 const driving = @import("driving.zig");
 const vehicleart = @import("vehicleart.zig");
 const air = @import("air.zig");
 const jobs = @import("jobs.zig");
 const feel = @import("feel.zig");
+const haptics = @import("haptics.zig");
 
 var pieces: []const map.Piece = &.{};
 var bot_clear: [16]bool = @splat(false);
+var chase: shared.nav.Field = .{};
 const tau: f32 = std.math.pi * 2;
 
 pub const max_hp: f32 = 100;
@@ -30,7 +35,7 @@ const fire_speed: f32 = 36;
 const fire_radius: f32 = 3.4;
 const fire_push: f32 = 15.5;
 
-pub var god_mode = true;
+pub var god_mode = false;
 pub var bot_rockets = false;
 
 pub var bots_passive = false;
@@ -62,8 +67,19 @@ fn botSpread() f32 {
     return switch (difficulty) {
         .easy => 1.5,
         .normal => 1,
-        .hard => 0.65,
+        .hard => 0.72,
     };
+}
+
+fn botDamage(wave: u32) f32 {
+    const level: f32 = switch (difficulty) {
+        .easy => 0.75,
+        .normal => 0.9,
+        .hard => 1.05,
+    };
+    const ramp = 0.75 + 0.035 * @as(f32, @floatFromInt(@min(wave, 10)));
+
+    return level * ramp;
 }
 
 fn botToughness() f32 {
@@ -87,6 +103,8 @@ const bot_swing: f32 = 0.85;
 const melee_bot_share: f32 = 0.3;
 const farsight_bot_share: f32 = 0.04;
 const max_alive: usize = 6;
+pub const run_lives: u8 = 3;
+const nav_budget: usize = 2500;
 fn bounds() f32 {
     return terrain.play - 4;
 }
@@ -317,6 +335,10 @@ pub const Bot = struct {
     strafe_t: f32 = 0,
     seen: f32 = 0,
     stuck: f32 = 0,
+    mark: Vec3 = .{},
+    mark_t: f32 = 0,
+    detour_t: f32 = 0,
+    detour_dir: Vec3 = .{},
     input: movement.Input = .{},
     dead: f32 = -1,
     flash: f32 = 0,
@@ -411,17 +433,22 @@ pub const Assist = struct {
     snap: f32 = 0,
 };
 
-pub const Buzz = struct {
-    strong: f32 = 0,
-    weak: f32 = 0,
-    time: f32 = 0,
+fn gunFeel(spec: weapons.Spec) haptics.Kind {
+    if (spec.fire == .grenade) return .grenade_throw;
 
-    pub fn add(b: *Buzz, strong: f32, weak: f32, time: f32) void {
-        b.strong = @max(b.strong, strong);
-        b.weak = @max(b.weak, weak);
-        b.time = @max(b.time, time);
-    }
-};
+    return switch (spec.class) {
+        .pistol => if (spec.damage >= 40) .magnum else .pistol,
+        .smg => .smg,
+        .rifle => .rifle,
+        .dmr => .dmr,
+        .sniper => .sniper,
+        .shotgun => .shotgun,
+        .lmg => .lmg,
+        .special => .spinner,
+        .launcher => .rocket,
+        .melee => .swing,
+    };
+}
 
 fn wrapAngle(a: f32) f32 {
     return a - tau * @round(a / tau);
@@ -430,6 +457,7 @@ fn wrapAngle(a: f32) f32 {
 pub const Controls = struct {
     forward: f32 = 0,
     right: f32 = 0,
+    steer_from: shared.steering.Device = .keys,
     gas: f32 = 0,
     brake_pedal: f32 = 0,
     boost: bool = false,
@@ -437,6 +465,7 @@ pub const Controls = struct {
     fire_down: bool = false,
     fire_pressed: bool = false,
     aim: bool = false,
+    aim_pull: f32 = 1,
     reload: bool = false,
     grenade: bool = false,
     interact: bool = false,
@@ -451,8 +480,17 @@ pub const Controls = struct {
     enter: bool = false,
     reset: bool = false,
     horn: bool = false,
+    kick: bool = false,
     camera: bool = false,
     seat: ?u8 = null,
+    strike: [2]bool = .{ false, false },
+    strike_down: [2]bool = .{ false, false },
+    block: bool = false,
+    grab: bool = false,
+    shoot: bool = false,
+    shoot_pressed: bool = false,
+    next_target: bool = false,
+    trick: bool = false,
 };
 
 pub const View = struct {
@@ -576,14 +614,22 @@ pub const Game = struct {
     banner_kind: Banner = .none,
     score: u32 = 0,
     kills: u32 = 0,
+    lives: u8 = run_lives,
+    over: bool = false,
+    run_start: f32 = 0,
+    run_time: f32 = 0,
+    fired: u32 = 0,
+    landed: u32 = 0,
     hit_marker: f32 = 0,
     hit_kill: bool = false,
     hurt_flash: f32 = 0,
     hurt_dir: f32 = 0,
     bob: f32 = 0,
     assist: Assist = .{},
-    buzz: Buzz = .{},
     vehicles: [vehicle.count]vehicle.Vehicle = undefined,
+    racing: bool = false,
+    race: race_rules.State = .{},
+    race_bots: shared.racebot.Field = .{},
     fire_charges: f32 = fire_max,
     fire_cd: f32 = 0,
     fire_hold: f32 = 0,
@@ -783,32 +829,83 @@ pub const Game = struct {
 
         g.accumulator += @min(frame_dt, 0.25);
 
+        var race_c = c;
+
+        if (g.racing) {
+            if (c.reset or c.reload) g.race.requestReset();
+
+            race_c.enter = false;
+            race_c.seat = null;
+            race_c.grenade = false;
+
+            if (!g.race.driving() or !g.race.canDrive(race_rules.player_slot)) {
+                race_c.fire_down = false;
+                race_c.fire_pressed = false;
+                race_c.aim = false;
+                race_c.interact = false;
+                race_c.kick = false;
+                race_c.strike = .{ false, false };
+                race_c.strike_down = .{ false, false };
+                race_c.block = false;
+                race_c.grab = false;
+                race_c.shoot = false;
+                race_c.shoot_pressed = false;
+                race_c.forward = 0;
+                race_c.right = 0;
+                race_c.gas = 0;
+                race_c.brake_pedal = 0;
+                race_c.boost = false;
+                race_c.trick = false;
+                race_c.jump = false;
+                race_c.reset = false;
+            }
+        }
+
+        if (g.racing) {
+            nitro.route(g, &race_c);
+            brawl.collect(race_c);
+            nitro.collect(race_c);
+        }
+
         while (g.accumulator >= movement.dt) {
             g.prev_pos = g.player.pos;
 
-            if (air.flying()) air.tick(g, c) else if (driving.driving()) driving.tick(g, c) else g.walk(input);
+            if (g.racing) {
+                driving.tick(g, race_c);
+                g.race.step(&g.vehicles, movement.dt);
 
-            input.jump = alive and c.jump;
-            g.jump_latch = false;
+                if (g.race.takeResetNotice()) {
+                    const car = g.vehicles[race_rules.player_slot];
 
-            if (!air.flying()) air.tick(g, .{});
+                    g.yaw = car.yaw;
+                    g.pitch = -0.12;
+                    driving.recenterRace(car);
+                }
+            } else {
+                if (air.flying()) air.tick(g, c) else if (driving.driving()) driving.tick(g, c) else g.walk(input);
 
-            if (!driving.driving()) driving.tick(g, .{});
+                input.jump = alive and c.jump;
+                g.jump_latch = false;
 
-            shared.grid.prepare(pieces);
-            jobs.each(g.bots.items.len, g, stepBot);
+                if (!air.flying()) air.tick(g, .{});
 
-            driving.solid(g);
-            air.solid(g);
+                if (!driving.driving()) driving.tick(g, .{});
 
-            for (&g.bots.items, 0..) |*b, i| {
-                if (b.active and !b.remote and b.dead < 0 and b.body.pos.y < movement.kill_y) g.damageBot(i, 1e6, b.body.pos, false);
+                shared.grid.prepare(pieces);
+                jobs.each(g.bots.items.len, g, stepBot);
+
+                driving.solid(g);
+                air.solid(g);
+
+                for (&g.bots.items, 0..) |*b, i| {
+                    if (b.active and !b.remote and b.dead < 0 and b.body.pos.y < movement.kill_y) g.damageBot(i, 1e6, b.body.pos, false);
+                }
             }
 
             g.accumulator -= movement.dt;
         }
 
-        if (g.player.pos.y < movement.kill_y) g.respawn();
+        if (!g.racing and g.player.pos.y < movement.kill_y) g.respawn();
     }
 
     fn stepBot(g: *Game, i: usize) void {
@@ -833,8 +930,12 @@ pub const Game = struct {
     fn walk(g: *Game, input: movement.Input) void {
         const was = g.player.grounded;
         const from = g.player.pos.y;
+        const sink = -g.player.vel.y;
 
         movement.step(&g.player, input, pieces);
+
+        if (!was and g.player.grounded) haptics.landing(sink);
+        if (was and !g.player.grounded and g.player.vel.y > 2) haptics.play(.jump, 0.7);
 
         const rise = g.player.pos.y - from;
 
@@ -872,6 +973,15 @@ pub const Game = struct {
     }
 
     pub fn update(g: *Game, dt: f32, c: Controls, v: View) void {
+        if (g.racing) {
+            g.time += dt;
+            driving.update(g, dt, c);
+            brawl.update(g, dt);
+            nitro.update(g, dt);
+
+            return;
+        }
+
         g.time += dt;
         g.hit_marker = @max(0, g.hit_marker - dt);
         g.hurt_flash = @max(0, g.hurt_flash - dt);
@@ -1039,6 +1149,7 @@ pub const Game = struct {
 
         a.active = slot +% 1;
         a.equip(slot);
+        haptics.play(.pickup, 1);
     }
 
     fn updateArsenal(g: *Game, dt: f32, c: Controls, v: View) void {
@@ -1051,14 +1162,18 @@ pub const Game = struct {
         a.throw_cd = @max(0, a.throw_cd - dt);
         a.shown = @max(0, a.shown - dt);
 
+        const drawn = a.active;
+
         if (c.select) |slot| a.equip(slot);
 
         if (c.quick_swap) a.equip(a.previous);
 
         if (c.cycle != 0) a.cycle(c.cycle);
 
+        if (a.active != drawn) haptics.play(.swap, 1);
+
         const spec = a.spec();
-        const aim_target: f32 = if (c.aim and spec.fire != .melee and a.switching <= 0 and a.reloading <= 0) 1 else 0;
+        const aim_target: f32 = if (c.aim and spec.fire != .melee and a.switching <= 0 and a.reloading <= 0) c.aim_pull else 0;
         const ads_rate: f32 = if (aim_target > g.ads) spec.ads_speed else 9;
 
         g.ads = math.approach(g.ads, aim_target, dt * ads_rate);
@@ -1093,9 +1208,12 @@ pub const Game = struct {
             if (a.slots[a.active]) |thrown| {
                 a.slots[a.active] = null;
                 a.throw_cd = 0.4;
+                haptics.play(.gun_throw, 1);
+                const ahead = movement.raycast(pieces, v.eye, v.forward, 0.5);
+
                 g.projectiles.spawn(.{
                     .kind = .gun,
-                    .pos = v.eye.add(v.forward.scale(0.5)),
+                    .pos = v.eye.add(v.forward.scale(if (ahead) |h| @max(0, h.t - 0.15) else 0.5)),
                     .vel = v.forward.scale(24).add(.{ .y = 2.5 }).add(g.player.vel.scale(0.6)),
                     .life = 6,
                     .damage = 60,
@@ -1112,6 +1230,7 @@ pub const Game = struct {
         if (c.grenade and a.grenades > 0 and a.throw_cd <= 0) {
             a.grenades -= 1;
             a.throw_cd = weapons.grenade.interval;
+            haptics.play(.grenade_throw, 1);
             g.throwGrenade(v, weapons.grenade, 4.5, 1);
         }
 
@@ -1159,7 +1278,7 @@ pub const Game = struct {
         }
 
         if (held.mag == 0) {
-            if (held.reserve > 0) a.reloading = reload_time;
+            if (held.reserve > 0) a.reloading = reload_time else if (c.fire_pressed) haptics.play(.dry, 1);
 
             return;
         }
@@ -1185,7 +1304,7 @@ pub const Game = struct {
         a.flash = 0.05;
         g.recoil += spec.recoil * (1 - 0.4 * g.ads);
         g.recoil_yaw += (g.rand() - 0.5) * spec.recoil * 0.6 * (1 - g.ads);
-        g.buzz.add(@min(0.8, spec.recoil * 9), @min(0.9, 0.25 + spec.recoil * 6), @min(0.18, 0.05 + spec.recoil));
+        haptics.play(gunFeel(spec), 1);
 
         switch (spec.fire) {
             .hitscan => g.fireHitscan(v, spec, damage),
@@ -1226,6 +1345,13 @@ pub const Game = struct {
     fn fireHitscan(g: *Game, v: View, spec: weapons.Spec, damage: f32) void {
         const spread = g.aimSpread();
         var pellet: u8 = 0;
+        var landed = false;
+
+        g.fired += 1;
+
+        defer {
+            if (landed) g.landed += 1;
+        }
 
         while (pellet < spec.pellets) : (pellet += 1) {
             const dir = g.spreadDir(v, spread);
@@ -1251,6 +1377,8 @@ pub const Game = struct {
 
             if (struck) |hit| {
                 const falloff: f32 = if (limit > spec.range * 0.5) 0.7 else 1;
+
+                landed = true;
                 g.damageBot(hit.index, g.headKill(hit.index, damage * falloff, hit.head), end, hit.head);
             } else if (wall_hit != null or jet_hit != null) {
                 if (world.breakGlass(end)) |at| {
@@ -1271,6 +1399,12 @@ pub const Game = struct {
         if (weapons.isMelee(g.arsenal.spec()) and g.dead <= 0) return;
 
         m.* = .{ .shake = m.shake, .cue = m.cue, .cue_t = m.cue_t };
+    }
+
+    pub fn feelBlast(g: *const Game, at: Vec3, radius: f32) void {
+        const to = at.sub(g.player.center());
+
+        haptics.blast(radius, to.length(), haptics.bearing(to.x, to.z, g.yaw));
     }
 
     pub fn blastShake(g: *Game, at: Vec3, radius: f32) void {
@@ -1427,6 +1561,7 @@ pub const Game = struct {
         m.struck = false;
         m.queued = false;
         m.power = power;
+        haptics.play(if (kind == .heavy) .swing_heavy else .swing, 1);
         m.length = switch (kind) {
             .heavy => spec.interval * 1.7,
             else => if (arc == 2) spec.interval * 1.25 else spec.interval,
@@ -1547,6 +1682,7 @@ pub const Game = struct {
                     b.melee_cd = 0;
                     g.sparks(contact, 6);
                     g.cueMelee(.staggered);
+                    haptics.play(.blocked, 1);
 
                     return;
                 }
@@ -1555,6 +1691,7 @@ pub const Game = struct {
                 b.guard = -1;
                 g.sparks(contact, 3);
                 g.cueMelee(.blocked);
+                haptics.play(.blocked, 0.75);
             }
 
             g.damageBot(i, dealt, contact, false);
@@ -1571,7 +1708,7 @@ pub const Game = struct {
         if (hits > 0) {
             m.hitstop = if (heavy) 0.11 else 0.055;
             m.shake = @max(m.shake, if (heavy) @as(f32, 0.45) else 0.22);
-            g.buzz.add(if (heavy) 0.6 else 0.3, 0.5, 0.1);
+            haptics.play(if (heavy) .hit_heavy else .hit_light, 1);
 
             return;
         }
@@ -1579,6 +1716,7 @@ pub const Game = struct {
         if (movement.raycast(pieces, v.eye, v.forward, reach)) |h| {
             g.sparks(v.eye.add(v.forward.scale(h.t)), 1);
             m.shake = @max(m.shake, 0.12);
+            haptics.play(.wall_hit, 1);
         }
     }
 
@@ -1595,7 +1733,7 @@ pub const Game = struct {
         m.hitstop = 0.09;
         m.shake = 0.5;
         g.sparks(at, 8);
-        g.buzz.add(0.5, 0.5, 0.12);
+        haptics.play(.clash, 1);
         g.cueMelee(.clash);
     }
 
@@ -1668,7 +1806,7 @@ pub const Game = struct {
             m.hitstop = 0.08;
             m.shake = 0.35;
             g.sparks(at, 8);
-            g.buzz.add(0.4, 0.5, 0.1);
+            haptics.play(.parry, 1);
             g.cueMelee(.parry);
 
             return;
@@ -1678,6 +1816,7 @@ pub const Game = struct {
             m.shake = 0.25;
             g.sparks(at, 4);
             g.cueMelee(.blocked);
+            haptics.play(.blocked, 1);
             g.player.vel = g.player.vel.add(flat.scale(2.5));
         } else {
             g.player.vel = g.player.vel.add(flat.scale(spec.knockback * 0.8)).add(.{ .y = 1.5 + spec.knockback * 0.15 });
@@ -1687,7 +1826,7 @@ pub const Game = struct {
             m.shake = @max(m.shake, 0.3);
         }
 
-        g.hurt(spec.damage * 0.55 * (if (guarded) @as(f32, 0.15) else 1), b.body.eye());
+        g.hurt(spec.damage * 0.55 * botDamage(g.wave) * (if (guarded) @as(f32, 0.15) else 1), b.body.eye());
     }
 
     fn melee(g: *Game, v: View, spec: weapons.Spec) void {
@@ -1695,6 +1834,7 @@ pub const Game = struct {
         const limit = if (wall_hit) |h| h.t else spec.range;
 
         if (g.hitBot(v.eye, v.forward, limit, 0.25)) |hit| {
+            haptics.play(.hit_light, 1);
             g.damageBot(hit.index, spec.damage, v.eye.add(v.forward.scale(hit.t)), false);
 
             return;
@@ -1725,7 +1865,20 @@ pub const Game = struct {
         return @max(amount, rest);
     }
 
-    fn hitBot(g: *Game, origin: Vec3, dir: Vec3, limit: f32, pad: ?f32) ?BotHit {
+    pub fn enemyInSights(g: *const Game) bool {
+        const spec = g.arsenal.spec();
+
+        if (g.dead > 0 or spec.fire == .melee or spec.range <= 0) return false;
+
+        const v = g.view();
+        const wall = movement.raycast(pieces, v.eye, v.forward, spec.range);
+        const limit = if (wall) |h| h.t else spec.range;
+        const car = driving.hitVehicle(g, v.eye, v.forward, limit);
+
+        return g.hitBot(v.eye, v.forward, if (car) |h| h.t else limit, null) != null;
+    }
+
+    fn hitBot(g: *const Game, origin: Vec3, dir: Vec3, limit: f32, pad: ?f32) ?BotHit {
         const extra = pad orelse 0;
         var best: ?BotHit = null;
         var reach = limit;
@@ -1781,7 +1934,7 @@ pub const Game = struct {
         g.kills += 1;
         g.score += if (head) 150 else 100;
         g.hit_kill = true;
-        g.buzz.add(0.2, 0.5, 0.1);
+        haptics.play(.kill, 1);
         g.feed.spawn(.{ .kind = .bot_down, .value = if (head) 150 else 100, .life = 3 });
 
         const ground = b.body.pos;
@@ -1820,14 +1973,27 @@ pub const Game = struct {
         g.since_hurt = 0;
         g.hurt_flash = 0.45;
         g.hurt_dir = std.math.atan2(to.x, to.z) - g.yaw;
-        g.buzz.add(@min(1, 0.3 + amount / 30), 0.4, 0.22);
+        haptics.hurt(amount, haptics.bearing(to.x, to.z, g.yaw));
 
         if (g.hp > 0) return;
 
+        haptics.play(.death, 1);
         g.hp = 0;
         g.dead = respawn_time;
         g.banner = respawn_time;
         g.banner_kind = .erased;
+
+        if (g.wave > 0 and !g.racing) {
+            g.lives -|= 1;
+
+            if (g.lives == 0) {
+                g.over = true;
+                g.dead = 1e9;
+                g.banner = 0;
+                g.banner_kind = .none;
+                g.run_time = g.time - g.run_start;
+            }
+        }
 
         if (driving.passenger()) driving.exit(g);
     }
@@ -1837,10 +2003,7 @@ pub const Game = struct {
         driving.splash(g, at, radius, damage);
         air.splash(g, at, radius, damage);
 
-        const near = math.clamp01(1 - g.player.center().distance(at) / 25);
-
-        if (near > 0) g.buzz.add(near, near * 0.6, 0.3 * near);
-
+        g.feelBlast(at, radius);
         g.blastShake(at, radius);
 
         for (g.bots.items, 0..) |d, i| {
@@ -1912,16 +2075,13 @@ pub const Game = struct {
             .knockback = fire_push * (1 + 0.5 * power),
             .heading = v.forward,
         });
-        g.buzz.add(0.25, 0.1, 0.08);
+        haptics.play(.fireball, 0.5 + 0.5 * power);
     }
 
     fn fireballBlast(g: *Game, at: Vec3, radius: f32, push: f32) void {
         g.explosions.spawn(.{ .pos = at, .radius = radius, .life = 2.0, .total = 2.0, .fire = true });
         g.blastShake(at, radius);
-
-        const near = math.clamp01(1 - g.player.center().distance(at) / 20);
-
-        if (near > 0) g.buzz.add(near * 0.8, near * 0.5, 0.25 * near);
+        g.feelBlast(at, radius);
 
         for (&g.bots.items, 0..) |*d, i| {
             if (!d.alive()) continue;
@@ -1988,6 +2148,8 @@ pub const Game = struct {
                     g.fireballBlast(p.pos, p.splash, p.knockback);
                 }
 
+                if (p.kind == .gun) g.landGun(p.*, p.pos);
+
                 continue;
             }
 
@@ -2012,14 +2174,23 @@ pub const Game = struct {
             }
 
             if (p.kind == .gun) {
-                if (struck) |i| {
+                if (struck) |i| if (p.damage > 0) {
                     g.damageBot(i, p.damage, p.pos.add(dir.scale(limit)), false);
                     p.vel = p.vel.scale(-0.2);
                     p.damage = 0;
-                }
+                };
 
-                if (wall != null) {
-                    p.active = false;
+                if (wall) |h| {
+                    const at = p.pos.add(dir.scale(@max(0, h.t - 0.02))).add(h.normal.scale(0.12));
+
+                    if (h.normal.y > 0.6) {
+                        p.active = false;
+                        g.landGun(p.*, at);
+                    } else {
+                        p.pos = at;
+                        p.vel = p.vel.sub(h.normal.scale(p.vel.dot(h.normal) * 1.25)).scale(0.3);
+                        p.damage = 0;
+                    }
 
                     continue;
                 }
@@ -2105,6 +2276,13 @@ pub const Game = struct {
                 },
             }
         }
+    }
+
+    fn landGun(g: *Game, p: Projectile, at: Vec3) void {
+        const item = p.item orelse return;
+        const floor = movement.raycast(pieces, at.add(.{ .y = 0.1 }), .{ .y = -1 }, 60) orelse return;
+
+        g.drops.spawn(.{ .held = item, .pos = at.add(.{ .y = 0.6 - floor.t }), .life = 40, .phase = g.rand() * tau });
     }
 
     pub fn launch(g: *Game, p: Projectile) void {
@@ -2374,10 +2552,7 @@ pub const Game = struct {
 
         g.explosions.spawn(.{ .pos = at, .radius = radius, .life = life, .total = life, .fire = fire });
         g.blastShake(at, radius);
-
-        const near = math.clamp01(1 - g.player.center().distance(at) / 25);
-
-        if (near > 0) g.buzz.add(near, near * 0.6, 0.3 * near);
+        g.feelBlast(at, radius);
 
         if (!fire) driving.splash(g, at, radius, damage);
 
@@ -2457,6 +2632,12 @@ pub const Game = struct {
         shared.grid.prepare(pieces);
         jobs.each(g.bots.items.len, g, lookBot);
 
+        if (!online and !g.racing) {
+            shared.nav.prepare(pieces, bounds());
+
+            if (g.bots.countActive() > 0) chase.update(g.player.pos, nav_budget);
+        }
+
         for (&g.bots.items, 0..) |*b, bot_i| {
             if (!b.active) continue;
 
@@ -2527,13 +2708,54 @@ pub const Game = struct {
             }
 
             var input: movement.Input = .{};
+            const route = chase.toward(b.body.pos, 2);
 
-            if (los) {
+            b.mark_t += dt;
+
+            if (b.body.pos.distance(b.mark) > 1.5) {
+                b.mark = b.body.pos;
+                b.mark_t = 0;
+            }
+
+            b.detour_t = @max(-5, b.detour_t - dt);
+
+            if (b.mark_t > 2.5 and b.detour_t < -1.1 and !(los and dist < 24)) {
+                b.detour_t = 0.9;
+                b.detour_dir = shared.nav.Field.detour(b.body.pos, g.rand()) orelse math.flatDir(b.yaw + std.math.pi);
+                input.jump = true;
+            }
+
+            if (!los and (b.mark_t > 6 or (b.mark_t > 4 and chase.valid and !chase.reaches(b.body.pos)))) {
+                const spot = g.spawnSpot();
+
+                b.body = movement.Player.spawn(spot);
+                b.prev = spot;
+                b.mark = spot;
+                b.mark_t = 0;
+            }
+
+            if (b.detour_t > 0) {
+                b.yaw = turnToward(b.yaw, std.math.atan2(b.detour_dir.x, b.detour_dir.z), dt * 8);
+                input.forward = 1;
+            } else if (los) {
                 b.yaw = turnToward(b.yaw, std.math.atan2(dir.x, dir.z), dt * 6);
                 b.pitch = std.math.asin(std.math.clamp(dir.y, -1, 1));
-                input.forward = if (dist > 24) 1 else if (dist < 9) -0.7 else 0;
+                input.forward = if (dist < 9) -0.7 else 0;
                 input.right = b.strafe * 0.85;
+
+                if (dist > 24) {
+                    const way = if (route) |r| r.normalize() else math.flatDir(b.yaw);
+                    const fwd = math.flatDir(b.yaw);
+
+                    input.forward = way.dot(fwd);
+                    input.right = std.math.clamp(way.dot(fwd.cross(math.up)) + b.strafe * 0.4, -1, 1);
+                }
+
                 b.goal = g.player.pos;
+            } else if (route) |r| {
+                b.yaw = turnToward(b.yaw, std.math.atan2(r.x, r.z), dt * 7);
+                b.pitch *= 0.9;
+                input.forward = 1;
             } else {
                 if (b.retarget <= 0 or b.body.pos.distance(b.goal) < 2) {
                     b.goal = g.pickGoal(g.player.pos);
@@ -2603,7 +2825,7 @@ pub const Game = struct {
             if (spec.fire == .rocket) {
                 const aim = target.sub(muzzle).normalize();
 
-                g.projectiles.spawn(.{ .kind = .rocket, .pos = muzzle, .vel = aim.scale(spec.speed * rocket_exit), .life = rocket_life, .gravity = rocket_drop, .damage = spec.damage * 0.3, .splash = spec.splash, .knockback = spec.knockback, .heading = aim, .owner = @intCast(bot_i) });
+                g.projectiles.spawn(.{ .kind = .rocket, .pos = muzzle, .vel = aim.scale(spec.speed * rocket_exit), .life = rocket_life, .gravity = rocket_drop, .damage = spec.damage * 0.3 * botDamage(g.wave), .splash = spec.splash, .knockback = spec.knockback, .heading = aim, .owner = @intCast(bot_i) });
                 g.backblast(muzzle.sub(aim.scale(1.1)), muzzle.add(aim.scale(0.3)), aim);
 
                 continue;
@@ -2624,7 +2846,7 @@ pub const Game = struct {
                 g.tracers.spawn(.{ .from = muzzle, .to = if (closest.distance(target) < 0.5) end else muzzle.add(shot_dir.scale(reach)), .life = 0.07 });
 
                 if (closest.distance(target) < 0.5 and along < reach) {
-                    g.hurt(spec.damage * 0.3, muzzle);
+                    g.hurt(spec.damage * 0.3 * botDamage(g.wave), muzzle);
                 } else if (wall != null) {
                     g.impacts.spawn(.{ .pos = muzzle.add(shot_dir.scale(reach)), .life = 1.2, .seed = g.rand() });
                 }
@@ -2650,6 +2872,7 @@ pub const Game = struct {
             if (g.dead > 0 or p.pos.distance(center) > 1.5) continue;
 
             p.active = false;
+            haptics.play(.pickup, 1);
 
             switch (p.kind) {
                 .ammo => {
@@ -2670,6 +2893,44 @@ pub const Game = struct {
                 },
             }
         }
+    }
+
+    pub fn startRace(g: *Game, config: race_rules.Config) void {
+        g.racing = true;
+        g.race = race_rules.State.init(config);
+        g.race_bots.init(config);
+        g.accumulator = 0;
+        g.wave_break = 1e9;
+        g.to_spawn = 0;
+        g.bots = .{};
+        const requested = config.player_car;
+        const player_kind = if (requested < vehicle.count) requested else race_rules.carKind(0);
+
+        for (&g.vehicles, 0..) |*v, i| {
+            if (i >= race_rules.racer_count) {
+                v.* = vehicle.spawn(@intCast(i), .{ .y = -100 }, 0);
+                v.wreck = 1e9;
+
+                continue;
+            }
+
+            const pose = race_rules.gridPose(i);
+            const kind = if (i == race_rules.player_slot) player_kind else race_rules.botKind(player_kind, i);
+
+            v.* = vehicle.spawn(kind, pose.pos, pose.yaw);
+            v.occupied = true;
+            v.racing = true;
+            vehicle.settle(v, world.pieces);
+        }
+
+        driving.resetRace();
+        driving.start(g, race_rules.player_slot);
+        driving.place = 0;
+        g.vehicles[race_rules.player_slot].occupied = true;
+        g.yaw = g.vehicles[race_rules.player_slot].yaw;
+        g.pitch = -0.12;
+        brawl.start(g);
+        nitro.start(g);
     }
 
     pub fn parkVehicles(g: *Game) void {
@@ -2843,7 +3104,7 @@ pub const Game = struct {
         });
     }
 
-    fn spawnBot(g: *Game) void {
+    fn spawnSpot(g: *Game) Vec3 {
         var at: Vec3 = g.player.pos;
         var attempt: u32 = 0;
 
@@ -2858,9 +3119,14 @@ pub const Game = struct {
 
             at = p;
 
-            break;
+            if (!chase.valid or chase.reaches(p) or attempt > 24) break;
         }
 
+        return at;
+    }
+
+    fn spawnBot(g: *Game) void {
+        const at = g.spawnSpot();
         const weapon = g.botWeapon();
         const hp = (80 + @as(f32, @floatFromInt(g.wave)) * 8) * botToughness();
 
@@ -2908,12 +3174,14 @@ pub const Game = struct {
     }
 
     fn updateWaves(g: *Game, dt: f32) void {
-        if (online) return;
+        if (online or g.over) return;
 
         if (g.wave_break > 0) {
             g.wave_break -= dt;
 
             if (g.wave_break <= 0) {
+                if (g.wave == 0) g.run_start = g.time;
+
                 g.wave += 1;
                 g.to_spawn = 2 + g.wave * 2;
                 g.spawn_timer = 0;
@@ -2949,7 +3217,33 @@ pub const Game = struct {
         g.wave_break = 4;
     }
 
-    fn respawn(g: *Game) void {
+    pub fn restartRun(g: *Game) void {
+        g.bots = .{};
+        g.pickups = .{};
+        g.projectiles = .{};
+        g.wave = 0;
+        g.to_spawn = 0;
+        g.spawn_timer = 0;
+        g.wave_break = 2.5;
+        g.banner = 0;
+        g.banner_kind = .none;
+        g.score = 0;
+        g.kills = 0;
+        g.lives = run_lives;
+        g.over = false;
+        g.run_time = 0;
+        g.fired = 0;
+        g.landed = 0;
+        g.respawn();
+    }
+
+    pub fn accuracy(g: Game) u32 {
+        if (g.fired == 0) return 0;
+
+        return @intCast(g.landed * 100 / g.fired);
+    }
+
+    pub fn respawn(g: *Game) void {
         var best: usize = 0;
         var best_score: f32 = -1;
 

@@ -2,7 +2,6 @@ const std = @import("std");
 const builtin = @import("builtin");
 const rl = @import("raylib");
 
-const zstd = std.compress.zstd;
 const mobile = builtin.abi.isAndroid();
 const gpa = std.heap.c_allocator;
 
@@ -14,6 +13,11 @@ extern fn fclose(handle: *File) c_int;
 extern fn fread(ptr: [*]u8, size: usize, n: usize, handle: *File) usize;
 extern fn fseek(handle: *File, offset: c_long, whence: c_int) c_int;
 extern fn ftell(handle: *File) c_long;
+extern fn ZSTD_getFrameContentSize(src: [*]const u8, size: usize) c_ulonglong;
+extern fn ZSTD_decompress(dst: [*]u8, capacity: usize, src: [*]const u8, size: usize) usize;
+extern fn ZSTD_isError(code: usize) c_uint;
+
+const zstd_unknown: c_ulonglong = std.math.maxInt(c_ulonglong) - 1;
 
 const seek_set = 0;
 const seek_end = 2;
@@ -39,13 +43,22 @@ pub fn release() void {
     while (it.next()) |key| gpa.free(key.*);
 
     archive.files.deinit(gpa);
-    gpa.free(archive.data);
+    if (archive.data.len != 0) rl.MemFree(archive.data.ptr);
     gpa.free(archive.dir);
     archive = .{};
 }
 
 pub fn exists(path: [:0]const u8) bool {
     if (openRead(path.ptr)) |f| {
+        _ = fclose(f);
+
+        return true;
+    }
+
+    var buf: [1024]u8 = undefined;
+    const packed_path = std.fmt.bufPrintSentinel(&buf, "{s}.zst", .{path}, 0) catch return false;
+
+    if (openRead(packed_path.ptr)) |f| {
         _ = fclose(f);
 
         return true;
@@ -89,25 +102,17 @@ fn rlAlloc(len: usize) ?[]u8 {
     return ptr[0..len];
 }
 
-fn decompress(compressed: []const u8) ?[]u8 {
-    var in: std.Io.Reader = .fixed(compressed);
-    const magic = in.takeInt(u32, .little) catch return null;
+fn decompress(compressed: []const u8, extra: usize) ?[]u8 {
+    const size = ZSTD_getFrameContentSize(compressed.ptr, compressed.len);
 
-    if (magic != @backingInt(zstd.Decompress.Frame.Magic.zstandard)) return null;
+    if (size >= zstd_unknown) return null;
 
-    const header = zstd.Decompress.Frame.Zstandard.Header.decode(&in) catch return null;
-    const size: usize = @intCast(header.content_size orelse return null);
-    const out = gpa.alloc(u8, size + zstd.block_size_max) catch return null;
+    const len: usize = @intCast(size);
+    const out = rlAlloc(len + extra) orelse return null;
+    const written = ZSTD_decompress(out.ptr, len, compressed.ptr, compressed.len);
 
-    @memset(out[size..], 0);
-    in = .fixed(compressed);
-
-    var writer: std.Io.Writer = .fixed(out);
-    var stream: zstd.Decompress = .init(&in, &.{}, .{ .window_len = @intCast(@max(size, zstd.default_window_len)) });
-    const written = stream.reader.streamRemaining(&writer) catch 0;
-
-    if (written != size) {
-        gpa.free(out);
+    if (ZSTD_isError(written) != 0 or written != len) {
+        rl.MemFree(out.ptr);
 
         return null;
     }
@@ -131,7 +136,7 @@ fn openArchive(dir: []const u8) bool {
 
     defer rl.MemFree(compressed.ptr);
 
-    const data = decompress(compressed) orelse return false;
+    const data = decompress(compressed, 0) orelse return false;
 
     release();
     archive.data = data;
@@ -177,6 +182,7 @@ fn findInArchive(path: []const u8) ?[]const u8 {
 
 fn load(path: [*:0]const u8, extra: usize) ?[]u8 {
     if (readFile(path, extra)) |loose| return loose;
+    if (loadPacked(path, extra)) |unpacked| return unpacked;
 
     const bytes = findInArchive(std.mem.span(path)) orelse return null;
     const out = rlAlloc(bytes.len + extra) orelse return null;
@@ -184,6 +190,16 @@ fn load(path: [*:0]const u8, extra: usize) ?[]u8 {
     @memcpy(out[0..bytes.len], bytes);
 
     return out;
+}
+
+fn loadPacked(path: [*:0]const u8, extra: usize) ?[]u8 {
+    var buf: [1024]u8 = undefined;
+    const packed_path = std.fmt.bufPrintSentinel(&buf, "{s}.zst", .{path}, 0) catch return null;
+    const compressed = readFile(packed_path.ptr, 0) orelse return null;
+
+    defer rl.MemFree(compressed.ptr);
+
+    return decompress(compressed, extra);
 }
 
 fn loadData(path: [*c]const u8, size: [*c]c_int) callconv(.c) [*c]u8 {

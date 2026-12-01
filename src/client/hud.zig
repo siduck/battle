@@ -1,4 +1,6 @@
 const std = @import("std");
+const brawlview = @import("brawlview.zig");
+const nitroview = @import("nitroview.zig");
 const rl = @import("raylib");
 const shared = @import("shared");
 const ui = @import("ui.zig");
@@ -9,8 +11,11 @@ const settings = @import("settings.zig");
 const game_mod = @import("game.zig");
 const icons_mod = @import("icons.zig");
 const kit = @import("kit.zig");
+const minimap = @import("minimap.zig");
+const records = @import("records.zig");
 
 const weapons = shared.weapons;
+const race_rules = shared.race;
 const Game = game_mod.Game;
 const v2 = ui.v2;
 
@@ -27,6 +32,12 @@ pub var asking = false;
 pub var left_edge: ?f32 = null;
 
 pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool, pad: bool) void {
+    if (g.racing) {
+        raceHud(g, icons, playing, pad);
+
+        return;
+    }
+
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const u = @min(h / 900, w / 1500);
@@ -44,20 +55,24 @@ pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool
 
     if (!in_air and !at_wheel) crosshair(g, cx, cy, u);
 
+    if (playing and !in_air and !at_wheel) ammoCue(g, cx, cy, u, pad);
+
     if (!playing) {} else if (touch.shown) {
         dock(g, font, icons, u, w, h, &buf);
     } else {
-        vitals(g, font, u, 36 * u, h - 36 * u, &buf);
+        vitals(g, font, u, 36 * u, h - 36 * u, &buf, null);
 
         if (!in_air and !at_wheel) inventory(g, font, icons, u, w, h, &buf);
     }
 
-    feed(g, font, u, w, &buf);
+    const map = if (playing) minimap.combat(&g) else null;
+
+    feed(g, font, u, w, if (map) |r| r.y + r.height + 12 * u else 76 * u, &buf);
     eliminated(g, u, cx, cy, &buf);
     banner(g, font, u, cx, h, &buf);
     prompt(g, font, u, cx, cy, pad, &buf);
 
-    if (!playing) pause(pad);
+    if (!playing) pause(pad, .none);
     if (!game_mod.online and !menu.showing) topBar(g, u, w, &buf);
 
     if (settings.show_fps) {
@@ -71,6 +86,321 @@ pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool
 
         kit.infoBar(@round(px), @round(py), u, &cells);
     }
+}
+
+pub fn raceTime(buf: []u8, value: f32) [:0]const u8 {
+    if (value <= 0) return "--:--.---";
+
+    const millis: u32 = @intFromFloat(@max(0, value) * 1000);
+    const minutes = millis / 60000;
+    const seconds = millis / 1000 % 60;
+    const rest = millis % 1000;
+
+    return print(buf, "{d:0>2}:{d:0>2}.{d:0>3}", .{ minutes, seconds, rest });
+}
+
+fn raceStat(v: theme.View, x: f32, mid: f32, label: [:0]const u8, value: [:0]const u8, label_w: f32, size: f32, color: rl.Color) void {
+    theme.write(theme.body, label, x, mid, v.fs(17), theme.fade(theme.mist, 0.9));
+    theme.write(theme.heavy, value, x + label_w, mid, size, color);
+}
+
+const Ride = enum { none, car, bike };
+
+const race_keys = [_]Key{
+    .{ .k = "W", .a = "Gas" },           .{ .k = "S", .a = "Brake" },     .{ .k = "A / D", .a = "Steer" },
+    .{ .k = "Space", .a = "Handbrake" }, .{ .k = "Shift", .a = "Boost" }, .{ .k = "C", .a = "Camera" },
+    .{ .k = "R", .a = "Reset" },         .{ .k = "Esc", .a = "Pause" },
+};
+
+const car_keys = race_keys ++ [_]Key{ .{ .k = "RMB", .a = "Lean out" }, .{ .k = "LMB", .a = "Shoot" }, .{ .k = "Wheel", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
+
+const bike_keys = [_]Key{
+    .{ .k = "Space", .a = "Handbrake" }, .{ .k = "Shift", .a = "Boost" }, .{ .k = "LMB", .a = "Hit left" },
+    .{ .k = "RMB", .a = "Hit right" },   .{ .k = "E", .a = "Kick" },      .{ .k = "Q", .a = "Grab" },
+    .{ .k = "F", .a = "Deflect" },       .{ .k = "1-4", .a = "Weapon" },  .{ .k = "Tab", .a = "Target" },
+    .{ .k = "Esc", .a = "Pause" },
+};
+
+const race_pad = [_]Key{
+    .{ .k = "RT", .a = "Gas" },       .{ .k = "LT", .a = "Brake" },    .{ .k = "LS", .a = "Steer" },
+    .{ .k = "A", .a = "Handbrake" },  .{ .k = "B", .a = "Boost" },     .{ .k = "Up", .a = "Camera" },
+    .{ .k = "Hold Y", .a = "Reset" }, .{ .k = "Start", .a = "Pause" },
+};
+
+const car_pad = race_pad ++ [_]Key{ .{ .k = "LB", .a = "Lean out" }, .{ .k = "RB", .a = "Shoot" }, .{ .k = "D-pad", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
+
+const bike_pad = [_]Key{
+    .{ .k = "A", .a = "Handbrake" }, .{ .k = "L3", .a = "Boost" },      .{ .k = "X", .a = "Hit left" },
+    .{ .k = "Y", .a = "Hit right" }, .{ .k = "B", .a = "Kick" },        .{ .k = "RB", .a = "Shoot / grab" },
+    .{ .k = "LB", .a = "Deflect" },  .{ .k = "D-pad", .a = "Weapon" },  .{ .k = "R3", .a = "Target" },
+    .{ .k = "Start", .a = "Pause" },
+};
+
+const bike_list = race_keys ++ [_]Key{
+    .{ .k = "LMB", .a = "Hit left" },  .{ .k = "RMB", .a = "Hit right" },  .{ .k = "Hold", .a = "Charged hit" },
+    .{ .k = "LMB", .a = "Fire gun" },  .{ .k = "E", .a = "Kick" },         .{ .k = "Q", .a = "Grab" },
+    .{ .k = "F", .a = "Deflect" },     .{ .k = "1-4", .a = "Weapon type" }, .{ .k = "Wheel", .a = "All weapons" },
+    .{ .k = "Tab", .a = "Next target" }, .{ .k = "T", .a = "Reload" },     .{ .k = "W W", .a = "Boost" },
+};
+
+const bike_pad_list = [_]Key{
+    .{ .k = "RT", .a = "Gas" },         .{ .k = "LT", .a = "Brake" },      .{ .k = "LS", .a = "Steer" },
+    .{ .k = "A", .a = "Handbrake" },    .{ .k = "L3", .a = "Boost" },      .{ .k = "RT RT", .a = "Boost" },
+    .{ .k = "X", .a = "Hit left" },     .{ .k = "Y", .a = "Hit right" },   .{ .k = "Hold", .a = "Charged hit" },
+    .{ .k = "B", .a = "Kick" },         .{ .k = "RB", .a = "Shoot / grab" }, .{ .k = "LB", .a = "Deflect" },
+    .{ .k = "D-pad", .a = "Weapon type" }, .{ .k = "R3", .a = "Next target" }, .{ .k = "Back", .a = "Camera" },
+    .{ .k = "Hold Back", .a = "Reset" }, .{ .k = "Start", .a = "Pause" },
+};
+
+fn raceKeys(pad: bool, ride: Ride) []const Key {
+    if (ride == .bike) return if (pad) &bike_pad else &bike_keys;
+
+    return if (pad) &car_pad else &car_keys;
+}
+
+fn rideOf(g: Game) Ride {
+    if (!g.racing) return .none;
+
+    return if (g.vehicles[shared.race.player_slot].twoWheeled()) .bike else .car;
+}
+
+fn raceHud(g: Game, icons: *const icons_mod.Icons, playing: bool, pad: bool) void {
+    const v = theme.view();
+    const state = &g.race;
+
+    nitroview.under(g);
+
+    if (state.phase != .results) {
+        const player = shared.race.player_slot;
+        var lap_buf: [32]u8 = undefined;
+        var pos_buf: [32]u8 = undefined;
+        var current_buf: [32]u8 = undefined;
+        var total_buf: [32]u8 = undefined;
+        var last_buf: [32]u8 = undefined;
+        var best_buf: [32]u8 = undefined;
+        const lap = print(&lap_buf, "{d}/{d}", .{ state.currentLap(player), state.config.laps });
+        const pos = print(&pos_buf, "{d}/{d}", .{ state.position(player), race_rules.racer_count });
+        const current = raceTime(&current_buf, state.racers[player].current_lap);
+        const total = raceTime(&total_buf, state.racers[player].total);
+        const last = raceTime(&last_buf, state.racers[player].last_lap);
+        const saved = if (records.kept(shared.terrain.current)) records.lap(g.vehicles[player].kind) else 0;
+        const best = raceTime(&best_buf, if (saved > 0) saved else state.racers[player].best_lap);
+        const pad_x = v.sp(16);
+        const big = v.fs(26);
+        const small = v.fs(19);
+        const label_w = v.up(theme.measure(theme.body, "TOTAL", v.fs(17))) + v.sp(12);
+        const pos_w = label_w + v.up(theme.measure(theme.heavy, "11/11", big)) + v.sp(16);
+        const lap_h = v.up(big * 1.9);
+        const beside = touch.besidePause(v.w, v.h);
+        const left = if (touch.shown) @max(v.left, @round(beside.x)) else v.left;
+        const top = if (touch.shown) @max(v.sp(8), @round(beside.y - lap_h / 2)) else v.top;
+        const place: rl.Rectangle = .{ .x = left, .y = top, .width = pos_w * 2 + pad_x * 2 - v.sp(16), .height = lap_h };
+
+        theme.round(place, v.sp(12), theme.fade(theme.night, 0.66));
+        raceStat(v, place.x + pad_x, place.y + lap_h / 2, "POS", pos, label_w, big, theme.sun);
+        raceStat(v, place.x + pad_x + pos_w, place.y + lap_h / 2, "LAP", lap, label_w, big, theme.cream);
+
+        const time_w = label_w + v.up(theme.measure(theme.heavy, "00:00.000", big)) + v.sp(20);
+        const clock_w = time_w * 2 + pad_x * 2 - v.sp(20);
+        const clock: rl.Rectangle = .{ .x = v.right - clock_w, .y = top, .width = clock_w, .height = lap_h + v.up(small * 1.3) };
+        const first = clock.y + lap_h / 2;
+        const second = clock.y + clock.height - v.up(small * 1.3) / 2 - v.sp(8);
+
+        theme.round(clock, v.sp(12), theme.fade(theme.night, 0.66));
+        raceStat(v, clock.x + pad_x, first, "LAP", current, label_w, big, theme.cream);
+        raceStat(v, clock.x + pad_x + time_w, first, "TOTAL", total, label_w, big, theme.cream);
+        raceStat(v, clock.x + pad_x, second, "LAST", last, label_w, small, theme.fade(theme.cream, 0.82));
+        raceStat(v, clock.x + pad_x + time_w, second, "BEST", best, label_w, small, if (records.lap_beaten) theme.sun else theme.fade(theme.cream, 0.82));
+        nitroview.gauge(g, place, clock);
+
+        if (playing) minimap.racing(&g, clock.y + clock.height + v.sp(12));
+
+        if (state.racers[player].wrong_way) {
+            const w = v.sp(300);
+            const r: rl.Rectangle = .{ .x = @round(v.cx() - w / 2), .y = v.h / 2 - v.sp(180), .width = w, .height = v.sp(52) };
+
+            theme.round(r, v.sp(12), theme.fade(theme.brick, 0.92));
+            theme.center(theme.heavy, "WRONG WAY", v.cx(), r.y + r.height / 2, v.fs(30), theme.cream);
+        }
+
+        if (state.phase == .countdown) {
+            var count_buf: [8]u8 = undefined;
+            const count = print(&count_buf, "{d}", .{@max(1, @as(u32, @intFromFloat(@ceil(state.countdown))))});
+
+            theme.center(theme.heavy, count, v.cx(), v.h * 0.27, v.fs(150), theme.cream);
+            theme.center(theme.body, "GET READY", v.cx(), v.h * 0.27 + v.fs(96), v.fs(26), theme.cream);
+        } else if (state.go_timer > 0) {
+            theme.center(theme.heavy, "GO", v.cx(), v.h * 0.27, v.fs(150), theme.cream);
+        }
+
+        brawlview.drawHud(g, icons, place.x, place.y + place.height + v.sp(8), place.width);
+    }
+
+    if (!playing) pause(pad, rideOf(g));
+}
+
+fn raceBefore(a: race_rules.Racer, b: race_rules.Racer) bool {
+    if (a.finish_place > 0 and b.finish_place > 0) return a.finish_place < b.finish_place;
+    if (a.finish_place > 0) return true;
+    if (b.finish_place > 0) return false;
+
+    return a.progress > b.progress;
+}
+
+pub const RaceAction = enum { none, restart, setup, menu };
+
+var results_seen: f64 = 0;
+var results_since: f64 = 0;
+
+pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
+    _ = font;
+
+    const v = theme.view();
+    const state = &g.race;
+    const width = v.down(@min(v.sp(920), v.width()));
+    const row_h = v.sp(34);
+    const recorded = records.kept(shared.terrain.current);
+    const head_h = v.sp(if (recorded) 148 else 112);
+    const buttons_h = v.up(v.tap(64));
+    const gap = v.sp(20);
+    const table_h = row_h * 11;
+    const height = head_h + table_h + gap + buttons_h + v.sp(24);
+    const r: rl.Rectangle = .{ .x = @round(v.cx() - width / 2), .y = @round(v.h / 2 - height / 2), .width = width, .height = height };
+    var action: RaceAction = .none;
+    var total_buf: [32]u8 = undefined;
+
+    kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, kit.navy, 0.66);
+    kit.fill(r, kit.navy, 0.96);
+    kit.fill(.{ .x = r.x, .y = r.y, .width = kit.stroke(v) * 3, .height = r.height }, kit.red, 1);
+
+    const player = shared.race.player_slot;
+    const place = state.position(player);
+    const now = rl.GetTime();
+
+    if (now - results_seen > 0.25) results_since = now;
+
+    results_seen = now;
+    const ready = now - results_since > 0.6;
+    const title = print(&total_buf, "FINISHED  {d} / 11", .{place});
+
+    theme.write(theme.heavy, "RACE RESULTS", r.x + v.sp(28), r.y + v.sp(38), v.fs(40), kit.cream);
+    theme.writeRight(theme.body, title, r.x + r.width - v.sp(28), r.y + v.sp(38), v.fs(28), kit.yellow);
+
+    if (recorded) {
+        const kind = g.vehicles[player].kind;
+        var saved_lap: [32]u8 = undefined;
+        var saved_time: [32]u8 = undefined;
+        var race_label: [32]u8 = undefined;
+        const entries = [_]struct { label: [:0]const u8, value: [:0]const u8, beaten: bool }{
+            .{ .label = "BEST LAP", .value = raceTime(&saved_lap, records.lap(kind)), .beaten = records.lap_beaten },
+            .{ .label = print(&race_label, "BEST {d} LAP RACE", .{state.config.laps}), .value = raceTime(&saved_time, records.time(kind, state.config.laps)), .beaten = records.time_beaten },
+        };
+
+        for (entries, 0..) |entry, i| {
+            const x = r.x + v.sp(28) + (width - v.sp(56)) / 2 * @as(f32, @floatFromInt(i));
+            const mid = r.y + v.sp(80);
+            const after = x + theme.measure(theme.body, entry.label, v.fs(19)) + v.sp(12);
+
+            theme.write(theme.body, entry.label, x, mid, v.fs(19), kit.muted);
+            theme.write(theme.heavy, entry.value, after, mid, v.fs(23), if (entry.beaten) kit.yellow else kit.cream);
+
+            if (entry.beaten) theme.write(theme.heavy, "NEW", after + theme.measure(theme.heavy, entry.value, v.fs(23)) + v.sp(12), mid, v.fs(19), kit.yellow);
+        }
+    }
+
+    const tx = r.x + v.sp(28);
+    const col_pos = tx;
+    const col_name = tx + v.sp(82);
+    const col_best = tx + width * 0.52;
+    const col_total = tx + width * 0.72;
+    const rows_y = r.y + head_h;
+
+    theme.write(theme.body, "POS", col_pos, rows_y - v.sp(18), v.fs(17), kit.muted);
+    theme.write(theme.body, "RACER", col_name, rows_y - v.sp(18), v.fs(17), kit.muted);
+    theme.write(theme.body, "BEST LAP", col_best, rows_y - v.sp(18), v.fs(17), kit.muted);
+    theme.write(theme.body, "TOTAL", col_total, rows_y - v.sp(18), v.fs(17), kit.muted);
+
+    var order: [race_rules.racer_count]usize = undefined;
+
+    for (&order, 0..) |*slot, i| slot.* = i;
+
+    for (1..order.len) |i| {
+        var j = i;
+
+        while (j > 0 and raceBefore(state.racers[order[j]], state.racers[order[j - 1]])) : (j -= 1) {
+            std.mem.swap(usize, &order[j], &order[j - 1]);
+        }
+    }
+
+    for (order, 0..) |slot, rank| {
+        const racer = state.racers[slot];
+        const y = rows_y + row_h * @as(f32, @floatFromInt(rank));
+        const mid = y + row_h / 2;
+        var pos_buf: [8]u8 = undefined;
+        var name_buf: [32]u8 = undefined;
+        var best_buf: [32]u8 = undefined;
+        const pos_text = print(&pos_buf, "{d}", .{rank + 1});
+        var sign_buf: [shared.net.name_len]u8 = undefined;
+        const name = if (slot == player) "YOU" else print(&name_buf, "{s}", .{std.ascii.upperString(&sign_buf, shared.net.callsigns[slot % shared.net.callsigns.len])});
+        const best = raceTime(&best_buf, racer.best_lap);
+        const total = if (racer.finish_place > 0) raceTime(&total_buf, racer.finish_time) else "RACING";
+
+        if (slot == player) kit.fill(.{ .x = tx - v.sp(10), .y = y + v.sp(2), .width = width - v.sp(36), .height = row_h - v.sp(4) }, kit.raised, 1);
+
+        theme.write(theme.heavy, pos_text, col_pos, mid, v.fs(21), if (slot == player) kit.yellow else kit.cream);
+        theme.write(theme.heavy, name, col_name, mid, v.fs(22), if (slot == player) kit.yellow else kit.cream);
+        theme.write(theme.body, best, col_best, mid, v.fs(22), kit.cream);
+        theme.write(theme.body, total, col_total, mid, v.fs(22), if (racer.finish_place > 0) kit.cream else kit.muted);
+    }
+
+    const button_y = r.y + height - v.sp(24) - buttons_h;
+    const button_w = (width - v.sp(56) - gap * 2) / 3;
+    const labels = [_][:0]const u8{ "RESTART", "CHANGE RIDE", "MAIN MENU" };
+    const actions = [_]RaceAction{ .restart, .setup, .menu };
+
+    for (labels, actions, 0..) |label, act, i| {
+        const rect: rl.Rectangle = .{ .x = r.x + v.sp(28) + (button_w + gap) * @as(f32, @floatFromInt(i)), .y = button_y, .width = button_w, .height = buttons_h };
+        const e = theme.reveal(@floatFromInt(i));
+        const face = e.move(rect);
+        const click = kit.button(theme.tag("raceresult", i), face, "", .{ .primary = i == 0 }, e.a);
+        const b: theme.Hit = .{ .click = click, .face = face };
+
+        const keyed = v.keyed() or pad;
+        const hint: [:0]const u8 = if (pad) ([_][:0]const u8{ "A", "Y", "B" })[i] else ([_][:0]const u8{ "ENTER", "C", "ESC" })[i];
+        const ks = v.fs(17);
+        const key_h = v.sp(28);
+        const key_w = if (keyed) @max(key_h, v.up(theme.measure(theme.heavy, hint, ks)) + v.sp(16)) else 0;
+        const gap_w = if (keyed) v.sp(12) else 0;
+        const size = theme.fit(theme.heavy, label, v.fs(26), b.face.width - key_w - gap_w - v.sp(24));
+        const text_w = theme.measure(theme.heavy, label, size);
+        const x = @round(b.face.x + (b.face.width - text_w - gap_w - key_w) / 2);
+        const mid = b.face.y + b.face.height / 2;
+
+        theme.write(theme.heavy, label, x, mid, size, kit.cream);
+
+        if (keyed) {
+            const key: rl.Rectangle = .{ .x = x + text_w + gap_w, .y = mid - key_h / 2, .width = key_w, .height = key_h };
+
+            kit.fill(key, kit.dusk, 0.4);
+            theme.center(theme.heavy, hint, key.x + key_w / 2, mid, ks, kit.cream);
+        }
+
+        if (b.click and ready) action = act;
+    }
+
+    if (!ready) return .none;
+
+    if (rl.IsKeyPressed(rl.KEY_ENTER)) action = .restart;
+    if (rl.IsKeyPressed(rl.KEY_C)) action = .setup;
+    if (rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK)) action = .menu;
+
+    if (@import("pads.zig").find()) |id| {
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN)) action = .restart;
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_UP)) action = .setup;
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) action = .menu;
+    }
+
+    return action;
 }
 
 fn hurt(g: Game, w: f32, h: f32, u: f32, cx: f32, cy: f32) void {
@@ -263,28 +593,32 @@ fn crosshair(g: Game, cx: f32, cy: f32, u: f32) void {
 
     const a = g.arsenal;
     const spec = a.spec();
-    const gap = (6 + g.aimSpread() * 500) * u;
-    const len = 9 * u;
-    const t = 2.5 * u;
+    const size = settings.crosshair_size;
+    const gap = (6 + g.aimSpread() * 500) * u * size;
+    const len = 9 * u * size;
+    const t = 2.5 * u * @sqrt(size);
+    const sighted = g.ads < 0.6 and g.enemyInSights();
 
     if (spec.class == .melee) {
         meleeReticle(g, cx, cy, u);
     } else if (spec.class == .shotgun and spec.pellets > 1 and g.ads < 0.6) {
-        rl.DrawRing(v2(cx, cy), gap + 2 * u, gap + 5.5 * u, 0, 360, 48, ui.fade(ui.ink, 0.6));
-        rl.DrawRing(v2(cx, cy), gap + 2.8 * u, gap + 4.7 * u, 0, 360, 48, ui.white);
-        rl.DrawCircleV(v2(cx, cy), 2 * u, ui.white);
+        const ink = if (sighted) ui.red else ui.white;
+
+        rl.DrawRing(v2(cx, cy), gap + 2 * u * size, gap + 5.5 * u * size, 0, 360, 48, ui.fade(ui.ink, 0.6));
+        rl.DrawRing(v2(cx, cy), gap + 2.8 * u * size, gap + 4.7 * u * size, 0, 360, 48, ink);
+        rl.DrawCircleV(v2(cx, cy), 2 * u * size, ink);
     } else if (g.ads < 0.6) {
-        const col = settings.crosshairColor();
+        const col = if (sighted) ui.red else settings.crosshairColor();
 
         switch (settings.crosshair_style) {
             1 => {
-                rl.DrawCircleV(v2(cx, cy), 4 * u, ui.fade(ui.ink, 0.6));
-                rl.DrawCircleV(v2(cx, cy), 2.6 * u, col);
+                rl.DrawCircleV(v2(cx, cy), 4 * u * size, ui.fade(ui.ink, 0.6));
+                rl.DrawCircleV(v2(cx, cy), 2.6 * u * size, col);
             },
             2 => {
-                rl.DrawRing(v2(cx, cy), gap + 3 * u, gap + 6.5 * u, 0, 360, 48, ui.fade(ui.ink, 0.6));
-                rl.DrawRing(v2(cx, cy), gap + 3.8 * u, gap + 5.7 * u, 0, 360, 48, col);
-                rl.DrawCircleV(v2(cx, cy), 1.8 * u, col);
+                rl.DrawRing(v2(cx, cy), gap + 3 * u * size, gap + 6.5 * u * size, 0, 360, 48, ui.fade(ui.ink, 0.6));
+                rl.DrawRing(v2(cx, cy), gap + 3.8 * u * size, gap + 5.7 * u * size, 0, 360, 48, col);
+                rl.DrawCircleV(v2(cx, cy), 1.8 * u * size, col);
             },
             3 => {
                 shadowLine(v2(cx - len * 1.2, cy), v2(cx + len * 1.2, cy), t, col);
@@ -295,7 +629,7 @@ fn crosshair(g: Game, cx: f32, cy: f32, u: f32) void {
                 shadowLine(v2(cx + gap, cy), v2(cx + gap + len, cy), t, col);
                 shadowLine(v2(cx, cy - gap - len), v2(cx, cy - gap), t, col);
                 shadowLine(v2(cx, cy + gap), v2(cx, cy + gap + len), t, col);
-                rl.DrawCircleV(v2(cx, cy), 1.6 * u, col);
+                rl.DrawCircleV(v2(cx, cy), 1.6 * u * size, col);
             },
         }
     } else {
@@ -345,19 +679,20 @@ fn crosshair(g: Game, cx: f32, cy: f32, u: f32) void {
 pub fn dockBase(w: f32, h: f32, u: f32) f32 {
     const l = touch.layout(w, h);
 
-    return l.dock - 1.2 * l.unit - 10 * u;
+    return l.dock - (if (l.bar != null) l.slot_gap else 1.2 * l.unit) - 10 * u;
 }
 
 fn dock(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     const l = touch.layout(w, h);
     const hp = print(buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
-    const health = ui.width(theme.heavy, hp, 44 * u) + 222 * u;
     const ammo_w = if (l.armed) compactWidth(g, font, u, buf) + 28 * u else 0;
-    const space = if (l.armed) 8 * u else 0;
-    const left = w / 2 - (health + space + ammo_w) / 2;
+    const space = if (l.bar != null) l.slot_gap else if (l.armed) 8 * u else 0;
+    const natural = ui.width(theme.heavy, hp, 44 * u) + 222 * u;
+    const health = if (l.bar) |bar| @max(natural, bar.width - space - ammo_w) else natural;
+    const left = if (l.bar) |bar| bar.x + bar.width / 2 - (health + space + ammo_w) / 2 else w / 2 - (health + space + ammo_w) / 2;
     const base = dockBase(w, h, u);
 
-    vitals(g, font, u, left + 14 * u, base, buf);
+    vitals(g, font, u, left + 14 * u, base, buf, health);
 
     if (l.armed) ammoCompact(g, font, u, left + health + space + ammo_w - 14 * u, base, buf);
 
@@ -365,17 +700,17 @@ fn dock(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h
 
     var i: u8 = 0;
 
-    while (i < touch.slots) : (i += 1) slotCard(g, icons, u, i, l.slot(i));
+    while (i < touch.slots) : (i += 1) slotCard(g, icons, u, i, l.slot(i), true);
 }
 
-fn vitals(g: Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8) void {
+fn vitals(g: Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, wide: ?f32) void {
     const frac = math01(g.hp / game_mod.max_hp);
     const low = frac < 0.3;
     const hp = print(buf, "{d}", .{@as(u32, @intFromFloat(@ceil(g.hp)))});
     const size = 44 * u;
     const nw = ui.width(theme.heavy, hp, size);
     const bar_x = x + nw + 14 * u;
-    const bar_w = 180 * u;
+    const bar_w = if (wide) |card| card - nw - 42 * u else 180 * u;
     const bar_h = 5 * u;
     const bar_y = base - 12 * u;
     const segs: f32 = 4;
@@ -439,20 +774,21 @@ fn inventory(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f
         const x = row_x + @as(f32, @floatFromInt(i)) * (slot_w + gap);
         const key = print(buf, "{d}", .{i + 1});
 
-        slotCard(g, icons, u, i, .{ .x = x, .y = row_y, .width = slot_w, .height = slot_h });
+        slotCard(g, icons, u, i, .{ .x = x, .y = row_y, .width = slot_w, .height = slot_h }, false);
         if (!theme.pad_live) ui.caps(font, key, x + 6 * u, row_y + 3 * u, 11 * u, ui.fade(ui.white, if (i == g.arsenal.active) @as(f32, 0.85) else @as(f32, 0.4)));
     }
 
     ammo(g, font, u, right, row_y - 10 * u, buf);
 }
 
-fn slotCard(g: Game, icons: *const icons_mod.Icons, u: f32, i: u8, rect: rl.Rectangle) void {
+fn slotCard(g: Game, icons: *const icons_mod.Icons, u: f32, i: u8, rect: rl.Rectangle, touching: bool) void {
     const a = g.arsenal;
     const maybe: ?game_mod.Held = if (i == game_mod.knife_slot) a.blade else a.slots[i];
     const active = i == a.active;
+    const round = if (touching) @min(1, 10 / @max(1, @min(rect.width, rect.height))) else 0.18;
 
-    rl.DrawRectangleRounded(rect, 0.18, 6, ui.fade(ui.panel, if (active) @as(f32, 0.95) else @as(f32, 0.55)));
-    rl.DrawRectangleRoundedLinesEx(rect, 0.18, 6, 1, if (active) ui.fade(ui.white, 0.55) else ui.edge);
+    rl.DrawRectangleRounded(rect, round, 6, ui.fade(ui.panel, if (active) @as(f32, 0.95) else @as(f32, 0.55)));
+    rl.DrawRectangleRoundedLinesEx(rect, round, 6, 1, if (active) ui.fade(ui.white, 0.55) else ui.edge);
 
     const held = maybe orelse return;
     const tex = icons.tex[held.weapon].texture;
@@ -505,7 +841,7 @@ fn ammoCompact(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8)
     const mag = print(buf, "{d}", .{cur.mag});
     const mw = ui.width(theme.heavy, mag, 48 * u);
 
-    ui.text(theme.heavy, mag, sep_x - 10 * u - mw, middle - 25 * u, 48 * u, if (cur.mag == 0) ui.red else ui.white);
+    ui.text(theme.heavy, mag, sep_x - 10 * u - mw, middle - 25 * u, 48 * u, magColor(cur));
 }
 
 fn ammoWidth(g: Game, font: rl.Font, u: f32, buf: []u8) f32 {
@@ -547,7 +883,7 @@ fn ammo(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
         const msize = 48 * u;
         const mw = ui.width(theme.heavy, mag, msize);
 
-        ui.text(theme.heavy, mag, sep_x - 10 * u - mw, base - msize - 2 * u, msize, if (cur.mag == 0) ui.red else ui.white);
+        ui.text(theme.heavy, mag, sep_x - 10 * u - mw, base - msize - 2 * u, msize, magColor(cur));
     }
 
     const name = print(buf, "{s}", .{spec.name});
@@ -574,13 +910,66 @@ fn topBar(g: Game, u: f32, w: f32, buf: []u8) void {
     const cells = [_]kit.Cell{
         .{ .text = print(buf[0..32], "WAVE {d}", .{g.wave}) },
         .{ .text = print(buf[32..64], "{d} LEFT", .{left}) },
+        .{ .text = switch (g.lives) {
+            0 => "0 LIVES",
+            1 => "1 LIFE",
+            2 => "2 LIVES",
+            else => "3 LIVES",
+        }, .color = if (g.lives <= 1) kit.red else kit.cream },
         .{ .text = print(buf[64..96], "{d} PTS", .{g.score}), .color = kit.muted },
     };
 
     kit.infoBar(@round(w / 2 - kit.infoWidth(u, &cells) / 2), y, u, &cells);
 }
 
-fn feed(g: Game, font: rl.Font, u: f32, w: f32, buf: []u8) void {
+fn lowAmmo(held: game_mod.Held) bool {
+    const full = held.spec().mag;
+
+    return full > 0 and held.mag <= (if (full > 1) @max(1, full / 4) else 0);
+}
+
+fn magColor(held: game_mod.Held) rl.Color {
+    if (held.mag == 0) return ui.red;
+
+    return if (lowAmmo(held)) kit.yellow else ui.white;
+}
+
+fn ammoCue(g: Game, cx: f32, cy: f32, u: f32, pad: bool) void {
+    const a = g.arsenal;
+    const held = a.current();
+
+    if (g.dead > 0 or a.reloading > 0 or g.scoped() or !lowAmmo(held)) return;
+
+    const v = theme.screenView();
+    const can = held.reserve > 0;
+    const key: [:0]const u8 = if (!can or touch.shown) "" else if (pad) "X" else "R";
+    const label: [:0]const u8 = if (!can) (if (held.mag == 0) "NO AMMO" else "LOW AMMO") else if (touch.shown) "TAP RELOAD" else "RELOAD";
+    const note: [:0]const u8 = if (can and held.mag > 0) "low ammo" else "";
+    const size = v.fs(18);
+    const high = v.sp(32);
+    const inset = v.sp(8);
+    const key_w = if (key.len > 0) high - inset else 0;
+    const label_w = theme.measure(theme.heavy, label, size);
+    const note_w = if (note.len > 0) theme.measure(theme.body, note, size) + v.sp(12) else 0;
+    const wide = @round(inset * 3 + key_w + (if (key.len > 0) inset else 0) + label_w + note_w);
+    const r: rl.Rectangle = .{ .x = @round(cx - wide / 2), .y = @round(cy + 48 * u), .width = wide, .height = high };
+    const mid = r.y + high / 2;
+    var x = r.x + inset * 1.5;
+
+    kit.fill(r, kit.navy, 0.74);
+
+    if (key.len > 0) {
+        kit.fill(.{ .x = r.x + inset / 2, .y = r.y + inset / 2, .width = key_w, .height = key_w }, kit.raised, 1);
+        theme.center(theme.heavy, key, r.x + inset / 2 + key_w / 2, mid, size, kit.cream);
+        x = r.x + inset / 2 + key_w + inset;
+    }
+
+    theme.write(theme.heavy, label, x, mid, size, if (held.mag == 0 and !can) kit.red else kit.yellow);
+
+    if (note.len > 0) theme.write(theme.body, note, x + label_w + v.sp(12), mid, size, kit.muted);
+}
+
+fn feed(g: Game, font: rl.Font, u: f32, w: f32, top: f32, buf: []u8) void {
     var row: f32 = 0;
 
     for (g.feed.items) |f| {
@@ -603,7 +992,7 @@ fn feed(g: Game, font: rl.Font, u: f32, w: f32, buf: []u8) void {
         const tw = ui.width(font, line, size);
         const alpha = @min(1, f.life * 2);
         const slide = (1 - math01(f.life * 4)) * 0;
-        const y = 76 * u + row * 34 * u;
+        const y = top + row * 34 * u;
         const bw = tw + 30 * u;
         const clear = if (touch.shown) touch.feedRight(w, @floatFromInt(rl.GetScreenHeight())) else null;
         const bx = (clear orelse w - 36 * u) - bw + slide;
@@ -718,8 +1107,8 @@ const ride_keys = [_]Key{ .{ .k = "Ctrl 1-4", .a = "Seat" }, .{ .k = "F", .a = "
 
 const ride_pad = [_]Key{ .{ .k = "R3", .a = "Seat" }, .{ .k = "Y", .a = "Exit" } };
 
-fn driveKeys(font: rl.Font, u: f32, w: f32, h: f32, pad: bool, wheel: bool) void {
-    const keys: []const Key = if (wheel) (if (pad) &wheel_pad else &wheel_keys) else if (pad) &ride_pad else &ride_keys;
+fn driveKeys(font: rl.Font, u: f32, w: f32, h: f32, pad: bool, wheel: bool, ride: Ride) void {
+    const keys: []const Key = if (ride != .none) raceKeys(pad, ride) else if (wheel) (if (pad) &wheel_pad else &wheel_keys) else if (pad) &ride_pad else &ride_keys;
     const ks = 13 * u;
     const ls = 12 * u;
     const gap = 18 * u;
@@ -764,7 +1153,7 @@ pub fn interact(font: rl.Font, u: f32, cx: f32, y: f32, key: [:0]const u8, verb:
     rl.DrawRectangleRec(.{ .x = x + 12 * u, .y = y + ph - 2 * u, .width = pw - 24 * u, .height = 2 * u }, color);
 }
 
-fn pause(pad: bool) void {
+fn pause(pad: bool, ride: Ride) void {
     if (menu.showing) return;
 
     const v = theme.view();
@@ -776,7 +1165,7 @@ fn pause(pad: bool) void {
 
     if (asking) return;
 
-    const Bind = struct { k: [:0]const u8, a: [:0]const u8 };
+    const Bind = Key;
     const keyboard = [_]Bind{
         .{ .k = "WASD", .a = "Move" },      .{ .k = "Space", .a = "Jump" },
         .{ .k = "LMB", .a = "Shoot" },      .{ .k = "RMB", .a = "Aim" },
@@ -798,40 +1187,60 @@ fn pause(pad: bool) void {
     const how: [:0]const u8 = if (pad) "Press Start to play" else if (touching) "Tap anywhere to play" else "Click anywhere to play";
     const x = l.play.x;
 
-    kit.fill(l.panel, kit.navy, 0.96);
-    kit.fill(.{ .x = l.panel.x, .y = l.panel.y, .width = l.edge, .height = l.panel.height }, kit.red, 1);
-    theme.write(theme.heavy, "PAUSED", x, l.title, theme.fit(theme.heavy, "PAUSED", l.title_size, l.play.width), kit.cream);
-    theme.write(theme.body, how, x, l.how, theme.fit(theme.body, how, l.how_size, l.play.width), kit.muted);
+    kit.edged(l.panel, kit.dialogRadius(v), l.edge, kit.red, kit.navy, 0.96);
+    theme.writeInk(theme.heavy, "PAUSED", x, l.title, theme.fitInk(theme.heavy, "PAUSED", l.title_size, l.play.width), kit.cream);
+    theme.writeInk(theme.body, how, x, l.how, theme.fitInk(theme.body, how, l.how_size, l.play.width), kit.muted);
     menu.drawResume();
 
     if (touching) return;
 
-    const binds: []const Bind = if (pad) &controller else &keyboard;
-    const cols: usize = 3;
+    const binds: []const Bind = if (ride == .bike) (if (pad) &bike_pad_list else &bike_list) else if (ride != .none) raceKeys(pad, ride) else if (pad) &controller else &keyboard;
+    const cols: usize = if (binds.len > 15) 4 else 3;
     const rows: f32 = @floatFromInt((binds.len + cols - 1) / cols);
-    const inset = v.sp(32);
+    const inset = kit.pad(v);
+    const gap = kit.gap(v);
     const key_h = v.sp(40);
-    const between = v.sp(24);
     const from = left_edge.?;
-    const wide = v.down(@min(v.sp(920), v.right - from));
-    const high = inset * 2 + rows * key_h + (rows - 1) * between;
-    const card: rl.Rectangle = .{ .x = @round(from + (v.right - from - wide) / 2), .y = @round(v.top + (v.height() - high) / 2), .width = wide, .height = high };
-    const column = v.down((card.width - inset * 2) / @as(f32, @floatFromInt(cols)));
     const ks = v.fs(22);
+    const label_size = v.fs(26);
     var kw = v.sp(72);
-
-    for (binds) |b| kw = @max(kw, v.up(theme.measure(theme.heavy, b.k, ks)) + v.sp(24));
-
-    kit.fill(card, kit.navy, 0.96);
+    var longest: [4]f32 = @splat(0);
 
     for (binds, 0..) |b, i| {
-        const bx = card.x + inset + column * @as(f32, @floatFromInt(i % cols));
-        const by = card.y + inset + (key_h + between) * @as(f32, @floatFromInt(i / cols));
-        const mid = by + key_h / 2;
+        kw = @max(kw, v.up(theme.inkWidth(theme.heavy, b.k, ks)) + v.sp(24));
+        longest[i % cols] = @max(longest[i % cols], @ceil(theme.inkWidth(theme.body, b.a, label_size)));
+    }
 
-        kit.fill(.{ .x = bx, .y = by, .width = kw, .height = key_h }, kit.raised, 1);
-        theme.center(theme.heavy, b.k, bx + kw / 2, mid, ks, kit.cream);
-        theme.write(theme.body, b.a, bx + kw + v.sp(16), mid, theme.fit(theme.body, b.a, v.fs(26), column - kw - v.sp(24)), kit.cream);
+    const across: f32 = @floatFromInt(cols);
+    var natural = inset * 2 + inset * (across - 1);
+
+    for (longest[0..cols]) |w| natural += kw + gap + w;
+
+    const excess = @ceil(@max(0, natural - (v.right - from)) / across);
+    const wide = natural - excess * across;
+    const high = inset * 2 + rows * key_h + (rows - 1) * gap;
+    const card: rl.Rectangle = .{ .x = @round(from + (v.right - from - wide) / 2), .y = @round(v.top + (v.height() - high) / 2), .width = wide, .height = high };
+
+    kit.rounded(card, kit.dialogRadius(v), kit.navy, 0.96);
+
+    var bx = card.x + inset;
+
+    for (0..cols) |col| {
+        const room = longest[col] - excess;
+        var at = col;
+        var by = card.y + inset;
+
+        while (at < binds.len) : (at += cols) {
+            const b = binds[at];
+            const mid = by + key_h / 2;
+
+            kit.rounded(.{ .x = bx, .y = by, .width = kw, .height = key_h }, kit.radius(v), kit.raised, 1);
+            theme.centerInk(theme.heavy, b.k, bx + kw / 2, mid, ks, kit.cream);
+            theme.writeInk(theme.body, b.a, bx + kw + gap, mid, theme.fitInk(theme.body, b.a, label_size, room), kit.cream);
+            by += key_h + gap;
+        }
+
+        bx += kw + gap + room + inset;
     }
 }
 
@@ -867,8 +1276,9 @@ pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
 
     if (driving.current(&g)) |v| {
         const s = v.spec();
-        const x = if (touch.shown) w / 2 - 160 * u else 40 * u;
-        const base = if (touch.shown) dockBase(w, h, u) - 74 * u else h - 118 * u;
+        const x = if (touch.shown) w / 2 - 160 * u else if (g.racing) 54 * u else 40 * u;
+        const floor = h - theme.bottomInset();
+        const base = if (!touch.shown) h - 118 * u else if (g.racing) floor - 36 * u else dockBase(w, h, u) - 74 * u;
         const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6))});
         const size = 40 * u;
         const nw = ui.width(font, kmh, size);
@@ -883,18 +1293,20 @@ pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
         const seg_w = (bar_w - gap * (segs - 1)) / segs;
         var i: f32 = 0;
 
-        if (touch.shown) ui.card(x - 14 * u, base - 44 * u, @max(nw, 60 * u) + bar_w + 82 * u, 68 * u, 0.85);
+        if (touch.shown or g.racing) ui.card(x - 14 * u, base - 44 * u, @max(nw, 60 * u) + bar_w + 82 * u, 68 * u, 0.85);
 
         ui.text(font, kmh, x, base - size, size, ui.white);
         ui.text(font, "KM/H", x, base + 2 * u, 13 * u, ui.fade(ui.white, 0.6));
 
-        while (i < segs) : (i += 1) {
-            const sx = bar_x + i * (seg_w + gap);
-            const fill = math01(frac * segs - i);
+        if (!g.racing) {
+            while (i < segs) : (i += 1) {
+                const sx = bar_x + i * (seg_w + gap);
+                const fill = math01(frac * segs - i);
 
-            rl.DrawRectangleRec(.{ .x = sx, .y = bar_y, .width = seg_w, .height = bar_h }, ui.fade(ui.ink, 0.45));
+                rl.DrawRectangleRec(.{ .x = sx, .y = bar_y, .width = seg_w, .height = bar_h }, ui.fade(ui.ink, 0.45));
 
-            if (fill > 0) rl.DrawRectangleRec(.{ .x = sx, .y = bar_y, .width = seg_w * fill, .height = bar_h }, if (low) ui.red else ui.rgba(255, 196, 90, 255));
+                if (fill > 0) rl.DrawRectangleRec(.{ .x = sx, .y = bar_y, .width = seg_w * fill, .height = bar_h }, if (low) ui.red else ui.rgba(255, 196, 90, 255));
+            }
         }
 
         ui.text(font, s.name, bar_x, bar_y - 22 * u, 15 * u, ui.fade(ui.white, 0.6));
@@ -904,6 +1316,12 @@ pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
         const glow = if (v.boosting) 0.5 + 0.5 * @sin(@as(f32, @floatCast(rl.GetTime())) * 30) else 0;
         const blue = ui.rgba(90, 190, 255, 255);
 
+        if (g.racing) {
+            if (!touch.shown) driveKeys(font, u, w, h, pad, driving.driver(), rideOf(g));
+
+            return;
+        }
+
         rl.DrawRectangleRounded(.{ .x = bar_x, .y = ny, .width = bar_w, .height = nh }, 1, 6, ui.fade(ui.ink, 0.45));
 
         if (v.nitro > 0.01) rl.DrawRectangleRounded(.{ .x = bar_x, .y = ny, .width = bar_w * math01(v.nitro), .height = nh }, 1, 6, if (v.nitro >= 0.999) ui.rgba(150, 220, 255, 255) else blue);
@@ -912,9 +1330,9 @@ pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
 
         ui.text(font, "NITRO", bar_x + bar_w + 8 * u, ny - 3 * u, 12 * u, ui.fade(blue, if (v.nitro >= 0.999) 1 else 0.7));
 
-        if (v.boosting) speedLines(w, h, u, @abs(v.speed) / @max(s.top_speed, 1));
+        if (v.boosting) speedLines(w, h, u, @abs(v.speed) / @max(v.topSpeed(), 1));
 
-        if (!touch.shown) driveKeys(font, u, w, h, pad, driving.driver());
+        if (!touch.shown) driveKeys(font, u, w, h, pad, driving.driver(), rideOf(g));
 
         return;
     }

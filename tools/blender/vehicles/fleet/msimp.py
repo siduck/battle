@@ -186,7 +186,9 @@ def rebuild(ob, pos, nrm, mat, uvs, uv_names, tris, col=None):
     good = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])
     faces = faces[good]
     tris = tris[good]
-    _, once = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)
+    start = np.argmin(faces, axis=1)
+    turned = np.take_along_axis(faces, (start[:, None] + np.arange(3)[None, :]) % 3, axis=1)
+    _, once = np.unique(turned, axis=0, return_index=True)
     once = np.sort(once)
     faces = faces[once]
     tris = tris[once]

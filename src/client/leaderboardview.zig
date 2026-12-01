@@ -65,25 +65,25 @@ fn row(r: rl.Rectangle, place: u32, e: stats.Entry, mine: bool, a: f32) void {
     const value = z(1, "{s}", .{leaderboard.board.sort.format(&vbuf, e.value)});
     const name = z(2, "{s}", .{wire.nameSlice(&e.name)});
     const size = @min(v.fs(28), @round(h * 0.44));
-    const value_w = theme.measure(theme.heavy, value, size);
+    const value_w = theme.inkWidth(theme.heavy, value, size);
     const level = stats.progress(e.xp).level;
-    const nx = r.x + pad + tile + pad;
+    const nx = r.x + pad + tile + kit.gap(v);
     const chip = @round(@min(h * 0.56, size * 1.6));
-    const name_room = r.x + r.width - pad - value_w - v.sp(24) - chip - v.sp(12) - nx;
-    const shown_size = theme.fit(theme.heavy, name, size, name_room);
+    const name_room = r.x + r.width - pad - value_w - pad - chip - kit.gap(v) - nx;
+    const shown_size = theme.fitInk(theme.heavy, name, size, name_room);
 
     kit.row(r, if (mine) .selected else .normal, a);
 
     if (medal(place)) |m| {
-        kit.fill(.{ .x = rank_cx - tile / 2, .y = mid - tile / 2, .width = tile, .height = tile }, m, a);
-        theme.center(theme.heavy, rank, rank_cx, mid, @round(tile * 0.5), theme.fade(kit.navy, a));
+        kit.card(.{ .x = @round(rank_cx - tile / 2), .y = @round(mid - tile / 2), .width = tile, .height = tile }, m, a);
+        theme.centerInk(theme.heavy, rank, rank_cx, mid, @round(tile * 0.5), theme.fade(kit.navy, a));
     } else {
-        theme.center(theme.heavy, rank, rank_cx, mid, theme.fit(theme.heavy, rank, @round(tile * 0.56), tile), if (mine) ink else muted(a));
+        theme.centerInk(theme.heavy, rank, rank_cx, mid, theme.fitInk(theme.heavy, rank, @round(tile * 0.56), tile), if (mine) ink else muted(a));
     }
 
-    theme.write(theme.heavy, name, nx, mid, shown_size, ink);
-    profileview.levelChip(@round(nx + theme.measure(theme.heavy, name, shown_size) + v.sp(12) + chip * 0.43), mid, chip, level, false, a);
-    theme.writeRight(theme.heavy, value, r.x + r.width - pad, mid, size, ink);
+    theme.writeInk(theme.heavy, name, nx, mid, shown_size, ink);
+    profileview.levelChip(@round(nx + theme.inkWidth(theme.heavy, name, shown_size) + kit.gap(v) + chip * 0.43), mid, chip, level, false, a);
+    theme.writeInkRight(theme.heavy, value, r.x + r.width - pad, mid, size, ink);
 }
 
 fn sortRect(v: View) rl.Rectangle {
@@ -103,11 +103,11 @@ fn header(v: View) Action {
     const tile: rl.Rectangle = e.move(.{ .x = v.left + s + kit.gap(v), .y = v.top, .width = s, .height = s });
 
     kit.panel(tile, e.a);
-    theme.icon(.trophy, tile.x + s / 2, tile.y + s / 2, @round(s * 0.5), theme.fade(kit.cream, e.a));
+    theme.icon(.trophy, tile.x + s / 2, tile.y + s / 2, kit.iconSize(v), theme.fade(kit.cream, e.a));
 
     const sub = if (leaderboard.state == .ready) z(3, "Top {d} of {d} players by {s}", .{ leaderboard.board.len, leaderboard.board.total, leaderboard.board.sort.label() }) else z(3, "Best players on the server", .{});
 
-    theme.headerTitle(v, tile.x + s + v.sp(24), "LEADERBOARD", if (v.cramped()) "" else sub, e);
+    theme.headerTitle(v, tile.x + s + kit.gap(v), "LEADERBOARD", if (v.cramped()) "" else sub, e);
 
     const refresh_r = e.move(.{ .x = v.right - s, .y = v.top, .width = s, .height = s });
     const waiting = leaderboard.state == .waiting;
@@ -120,25 +120,22 @@ fn header(v: View) Action {
     const label = leaderboard.sort.label();
     const smid = sf.y + sf.height / 2;
     const small = v.fs(20);
-    const lx = sf.x + kit.pad(v) + @round(theme.measure(theme.body, "Sort", small)) + v.sp(12);
-    const caret_r = v.sp(8);
+    const lx = sf.x + kit.pad(v) + @round(theme.inkWidth(theme.body, "Sort", small)) + kit.gap(v);
+    const caret = kit.iconSize(v);
+    const caret_w = theme.iconInk(.down, caret).width;
 
     if (kit.button(theme.tag("lb-sort", 0), sf, "", .{ .state = if (menu_open) .selected else .normal }, e.a)) menu_open = !menu_open;
 
-    theme.write(theme.body, "Sort", sf.x + kit.pad(v), smid, small, muted(e.a));
-    theme.write(theme.heavy, label, lx, smid, theme.fit(theme.heavy, label, v.fs(26), sf.x + sf.width - kit.pad(v) - caret_r * 2 - v.sp(12) - lx), theme.fade(kit.cream, e.a));
-    caret(sf.x + sf.width - kit.pad(v) - caret_r, smid, caret_r, theme.fade(kit.cream, e.a));
+    theme.writeInk(theme.body, "Sort", sf.x + kit.pad(v), smid, small, muted(e.a));
+    theme.writeInk(theme.heavy, label, lx, smid, theme.fitInk(theme.heavy, label, v.fs(26), sf.x + sf.width - kit.pad(v) - caret_w - kit.gap(v) - lx), theme.fade(kit.cream, e.a));
+    theme.icon(.down, sf.x + sf.width - kit.pad(v) - caret_w / 2, smid, caret, theme.fade(kit.cream, e.a));
 
     return out;
 }
 
-fn caret(cx: f32, cy: f32, r: f32, color: rl.Color) void {
-    rl.DrawTriangle(.{ .x = cx - r, .y = cy - r * 0.5 }, .{ .x = cx, .y = cy + r * 0.5 }, .{ .x = cx + r, .y = cy - r * 0.5 }, color);
-}
-
 fn dropdown(v: View) void {
     const sort_r = sortRect(v);
-    const gap = v.sp(8);
+    const gap = kit.gap(v);
     const top = sort_r.y + sort_r.height + gap;
     const room = v.bottom - top - gap * 2;
     const tall = v.tap(48);
@@ -153,8 +150,7 @@ fn dropdown(v: View) void {
     const panel: rl.Rectangle = .{ .x = @max(v.left, sort_r.x + sort_r.width - width), .y = top, .width = width, .height = gap + (ih + gap) * fr };
     var inside = theme.pointer.over(panel);
 
-    kit.fill(panel, kit.navy, 1);
-    kit.outline(panel, kit.stroke(v), kit.line, 1);
+    kit.ringed(panel, kit.dialogRadius(v), kit.line, kit.navy, 1);
 
     for (sorts, 0..) |srt, i| {
         const r: rl.Rectangle = .{ .x = panel.x + gap + (cw + gap) * @as(f32, @floatFromInt(i / rows)), .y = top + gap + (ih + gap) * @as(f32, @floatFromInt(i % rows)), .width = cw, .height = ih };
@@ -182,7 +178,7 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
     const x = v.left;
     const top = kit.bodyTop(v);
     const bottom = kit.bodyBottom(v);
-    const gap = v.sp(8);
+    const gap = kit.gap(v);
     const base = v.tap(56);
     const count = @max(1, @floor((bottom - top - kit.gap(v) - base + gap) / (base + gap)));
     const rh = @floor((bottom - top - kit.gap(v) - gap * (count - 1)) / (count + 1));
@@ -203,10 +199,10 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
         scroll = std.math.clamp(scroll, 0, max_scroll);
 
         if (board.len == 0) {
-            const at = theme.lines(area.y + area.height / 2, v.fs(40), v.fs(26), v.sp(16));
+            const at = theme.lines(area.y + area.height / 2, v.fs(40), v.fs(26), kit.gap(v));
 
-            theme.center(theme.heavy, "NO RANKED PLAYERS YET", v.cx(), at.title, v.fs(40), theme.fade(kit.cream, e.a));
-            theme.center(theme.body, "Play an online match to get on the board", v.cx(), at.sub, v.fs(26), muted(e.a));
+            theme.centerInk(theme.heavy, "NO RANKED PLAYERS YET", v.cx(), at.title, v.fs(40), theme.fade(kit.cream, e.a));
+            theme.centerInk(theme.body, "Play an online match to get on the board", v.cx(), at.sub, v.fs(26), muted(e.a));
         } else {
             rl.BeginScissorMode(@intFromFloat(area.x), @intFromFloat(area.y), @intFromFloat(area.width), @intFromFloat(area.height));
 
@@ -230,7 +226,7 @@ pub fn draw(v: View, dx: i32, dy: i32) Action {
                 const knob_h = @max(v.sp(40), track_h * area.height / content);
                 const knob_y = area.y + (track_h - knob_h) * (scroll / max_scroll);
 
-                kit.fill(.{ .x = x + list_w + v.sp(8), .y = knob_y, .width = v.sp(4), .height = knob_h }, kit.faint, 1);
+                kit.rounded(.{ .x = x + list_w + v.sp(8), .y = knob_y, .width = v.sp(4), .height = knob_h }, v.sp(4) / 2, kit.faint, 1);
             }
         }
 
@@ -286,7 +282,7 @@ fn you(v: View, r: rl.Rectangle) void {
     const label = if (leaderboard.me()[0] == 0) "LOG IN TO GET RANKED" else z(4, "{s}: NOT RANKED FOR {s} YET", .{ wire.nameSlice(&board.you.name), board.sort.label() });
 
     kit.panel(moved, e.a);
-    theme.center(theme.heavy, label, moved.x + moved.width / 2, moved.y + moved.height / 2, theme.fit(theme.heavy, label, v.fs(26), moved.width - kit.pad(v) * 2), theme.fade(kit.cream, e.a));
+    theme.centerInk(theme.heavy, label, moved.x + moved.width / 2, moved.y + moved.height / 2, theme.fitInk(theme.heavy, label, v.fs(26), moved.width - kit.pad(v) * 2), theme.fade(kit.cream, e.a));
 }
 
 fn state(v: View, top: f32, h: f32) void {
@@ -295,11 +291,16 @@ fn state(v: View, top: f32, h: f32) void {
 
     if (leaderboard.state != .failed) return theme.spinner(v.cx(), cy, v.sp(48), theme.fade(kit.line, e.a), theme.fade(kit.cream, e.a));
 
-    const art = v.sp(80);
+    const art = v.sp(48);
     const title_size = v.fs(40);
-    const at = theme.lines(cy + art / 2 + v.sp(12), title_size, v.fs(26), v.sp(16));
+    const note_size = v.fs(26);
+    const title_cap = theme.capHeight(theme.heavy, title_size);
+    const note_cap = theme.capHeight(theme.body, note_size);
+    const block = art + kit.pad(v) + title_cap + kit.gap(v) + note_cap;
+    const start = @round(cy - block / 2);
+    const title_cy = start + art + kit.pad(v) + title_cap / 2;
 
-    theme.icon(.signal, v.cx(), cy - art / 2 - v.sp(12), art, muted(e.a));
-    theme.center(theme.heavy, "SERVER NOT REACHABLE", v.cx(), at.title, title_size, theme.fade(kit.cream, e.a));
-    theme.center(theme.body, "Tap refresh to try again", v.cx(), at.sub, v.fs(26), muted(e.a));
+    theme.icon(.signal, v.cx(), start + art / 2, art, muted(e.a));
+    theme.centerInk(theme.heavy, "SERVER NOT REACHABLE", v.cx(), title_cy, title_size, theme.fade(kit.cream, e.a));
+    theme.centerInk(theme.body, "Tap refresh to try again", v.cx(), title_cy + title_cap / 2 + kit.gap(v) + note_cap / 2, note_size, muted(e.a));
 }

@@ -5,11 +5,12 @@ const Vec3 = math.Vec3;
 
 pub const port: u16 = 27015;
 pub const magic: u16 = 0xDF1E;
-pub const version: u8 = 13;
+pub const version: u8 = 14;
 pub const max_slots = 16;
 pub const max_humans = 12;
 pub const max_packet = 1200;
 pub const name_len = 12;
+pub const callsigns = [max_slots][]const u8{ "Rook", "Viper", "Ghost", "Ranger", "Echo", "Falcon", "Nomad", "Cinder", "Jackal", "Raven", "Onyx", "Mako", "Talon", "Drift", "Bishop", "Hawk" };
 pub const tick_hz = 60;
 pub const snapshot_every = 2;
 pub const tick_ms: f64 = 1000.0 / @as(f64, tick_hz);
@@ -573,6 +574,7 @@ pub const Snapshot = struct {
     echo: u32 = 0,
     held: u16 = 0,
     hit_ack: u16 = 0,
+    clock: Clock = .{},
     you: u8 = 0,
     count: u8 = 0,
     ents: [max_slots]Ent = undefined,
@@ -584,6 +586,7 @@ pub const Snapshot = struct {
         w.u32v(s.echo);
         w.u16v(s.held);
         w.u16v(s.hit_ack);
+        s.clock.write(w);
         w.u8v(s.you);
         w.u8v(s.count);
 
@@ -601,6 +604,7 @@ pub const Snapshot = struct {
         s.echo = r.u32v();
         s.held = r.u16v();
         s.hit_ack = r.u16v();
+        s.clock = Clock.read(r);
         s.you = r.u8v();
         s.count = @min(r.u8v(), max_slots);
 
@@ -611,6 +615,51 @@ pub const Snapshot = struct {
         for (s.events[0..s.event_count]) |*e| e.* = Event.read(r);
 
         return s;
+    }
+};
+
+pub const round_lengths = [_]u8{ 10, 15, 20 };
+pub const default_minutes: u8 = round_lengths[0];
+pub const results_s: f32 = 15;
+
+pub fn matchMinutes(asked: u8) u8 {
+    if (asked < 13) return 10;
+
+    if (asked < 18) return 15;
+
+    return 20;
+}
+
+pub const Phase = enum(u2) { waiting, live, results, _ };
+
+pub const Clock = struct {
+    phase: Phase = .waiting,
+    minutes: u8 = default_minutes,
+    round: u4 = 0,
+    left_ds: u16 = 0,
+
+    pub const wire_len = 3;
+
+    pub fn write(k: Clock, w: *Writer) void {
+        const length: u8 = switch (matchMinutes(k.minutes)) {
+            10 => 0,
+            15 => 1,
+            else => 2,
+        };
+
+        w.u8v(@as(u8, @backingInt(k.phase)) | length << 2 | @as(u8, k.round) << 4);
+        w.u16v(k.left_ds);
+    }
+
+    pub fn read(r: *Reader) Clock {
+        const b = r.u8v();
+        const left = r.u16v();
+
+        return .{ .phase = @fromBackingInt(@as(u2, @truncate(b))), .minutes = round_lengths[@min(2, (b >> 2) & 3)], .round = @truncate(b >> 4), .left_ds = left };
+    }
+
+    pub fn seconds(k: Clock) f32 {
+        return @as(f32, @floatFromInt(k.left_ds)) / 10;
     }
 };
 
@@ -726,4 +775,43 @@ test "passenger seats" {
     d.sitIn(0);
 
     try std.testing.expectEqual(@as(u8, 0), d.seat());
+}
+
+test "match length clamps and clock round trips" {
+    try std.testing.expectEqual(@as(u8, 10), matchMinutes(0));
+    try std.testing.expectEqual(@as(u8, 10), matchMinutes(12));
+    try std.testing.expectEqual(@as(u8, 15), matchMinutes(15));
+    try std.testing.expectEqual(@as(u8, 20), matchMinutes(18));
+    try std.testing.expectEqual(@as(u8, 20), matchMinutes(255));
+
+    var s: Snapshot = .{ .time = 3, .clock = .{ .phase = .results, .minutes = 15, .round = 11, .left_ds = 12000 } };
+    var w: Writer = .{};
+
+    w.start(.{ .kind = .snapshot, .code = 1, .token = 1 });
+    s.write(&w);
+
+    var r: Reader = .{ .data = w.bytes() };
+
+    _ = r.header().?;
+
+    const out = Snapshot.read(&r);
+
+    try std.testing.expect(r.ok);
+    try std.testing.expectEqual(Phase.results, out.clock.phase);
+    try std.testing.expectEqual(@as(u8, 15), out.clock.minutes);
+    try std.testing.expectEqual(@as(u4, 11), out.clock.round);
+    try std.testing.expectEqual(@as(u16, 12000), out.clock.left_ds);
+}
+
+test "a packet from an older protocol reads as a version reject" {
+    var w: Writer = .{};
+
+    w.start(.{ .kind = .hello, .code = 5 });
+    w.buf[2] = version - 1;
+
+    var r: Reader = .{ .data = w.bytes() };
+    const h = r.header().?;
+
+    try std.testing.expectEqual(Kind.reject, h.kind);
+    try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), h.token);
 }

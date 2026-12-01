@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import soften
 import swat3_head
 import swat_paint as sp
 
@@ -60,7 +61,7 @@ class Texels:
         self.mid = (lo + hi) / 2
         self.d, self.along, self.up = sp.nearest_edge(P, ridge)
         self.dv = sp.nearest_edge(P, valley)[0]
-        k = 0.9 if name.startswith("body_low") else 0.7
+        k = 0.62 if name.startswith("body_low") else 0.7
         self.facet = FN * k + N * (1 - k)
         self.facet /= np.maximum(np.linalg.norm(self.facet, axis=1), 1e-6)[:, None]
 
@@ -69,6 +70,37 @@ class Texels:
 
     def fill(self, color):
         return np.broadcast_to(color, (self.n, 3)).astype(np.float32).copy()
+
+
+BOUNDS = {}
+
+
+def weave(t, c, amount=1.0, seed=7):
+    a = np.abs(t.N)
+    ux = np.where(a[:, 0] > np.maximum(a[:, 1], a[:, 2]), t.z, t.x)
+    uy = np.where(a[:, 1] > np.maximum(a[:, 0], a[:, 2]), t.z, t.y)
+    q = np.stack((ux, uy, np.zeros(t.n, np.float32)), 1)
+    warp = sp.vnoise(q, (1500, 260, 1), seed)
+    weft = sp.vnoise(q, (260, 1500, 1), seed + 1)
+    grid = band((np.mod(ux / 0.0068, 1.0) - 0.5) * 0.0068, 0.0005, 0.0005) + band((np.mod(uy / 0.0068, 1.0) - 0.5) * 0.0068, 0.0005, 0.0005)
+    k = 1 + ((warp - 0.5) * 0.06 + (weft - 0.5) * 0.04 + np.clip(grid, 0, 1) * 0.035) * amount
+
+    return c * k[:, None]
+
+
+def crease(c, f, spacing, mask, depth=0.22, lift=0.12, width=0.16):
+    s = np.mod(f / spacing, 1.0) - 0.5
+    width = width * 1.5
+    valley = gauss(s, width)
+    ridge = gauss(s + 0.26, width * 1.5)
+
+    return c * (1 - depth * valley * mask + lift * ridge * mask)[:, None]
+
+
+def grime(t, c, color, amount, seed):
+    n = smooth(0.42, 0.78, fbm(t.P, 14, seed, 3))
+
+    return mix(c, color, np.clip(n * amount, 0, 1))
 
 
 def tone(t, color, seed, amount=1.0, warm=None):
@@ -88,8 +120,8 @@ def bevel(t, c, strength=0.32, width=0.0034, valley=0.22, light=rgb(196, 176, 15
     return c * (1 - valley * gauss(t.dv, width * 1.4))[:, None]
 
 
-def stitch(t, c, inset, strength=0.35, min_area=3e-4):
-    line = band(t.d - inset, 0.0011, 0.0009) * (t.area > min_area)
+def stitch(t, c, inset, strength=0.5, min_area=3e-4):
+    line = band(t.d - inset, 0.0015, 0.001) * (t.area > min_area)
     c = c * (1 - 0.14 * band(t.d - inset, 0.003, 0.002) * (t.area > min_area))[:, None]
 
     return mix(c, np.clip(c * 1.65, 0, 1), line * dashes(t.along, 0.0095) * strength)
@@ -104,9 +136,13 @@ def line(c, d, mask, dark=0.3, light=0.16, width=0.0022):
 def nylon(t, color, seed, inset=0.01, edge=0.34, sew=True):
     c = tone(t, color, seed)
     c *= (1 + (sp.vnoise(t.P, 340, seed + 5) - 0.5) * 0.055)[:, None]
+    c = weave(t, c, 0.8, seed + 13)
+    c = c * (1 - 0.12 * band(t.d - inset * 0.55, 0.0011, 0.001) * (t.area > 3e-4))[:, None]
 
     if sew:
         c = stitch(t, c, inset)
+
+    c = mix(c, np.clip(c * 1.45 + 0.02, 0, 1), smooth(0.6, 0.8, fbm(t.P, 60, seed + 17, 2)) * gauss(t.d, 0.0035) * 0.5)
 
     return bevel(t, c, edge)
 
@@ -170,9 +206,34 @@ def uniform(t):
     c = c * (1 - 0.1 * (torso & (y > 1.04)))[:, None]
     c = c * (1 - 0.14 * torso * smooth(1.07, 1.03, y) * smooth(0.97, 1.0, y))[:, None]
     c = line(c, y - 1.006, (torso & (y < 1.03)).astype(np.float32), 0.3, 0.14)
+    c = weave(t, c, 1.0, 5)
+    jitter = (fbm(t.P, 9, 31, 2) - 0.5).astype(np.float32)
+    boot = lm * smooth(0.262, 0.292, y) * (1 - smooth(0.37, 0.43, y))
+    broken = smooth(0.32, 0.62, fbm(t.P, 16, 39, 2))
+    c = crease(c, y + 0.03 * np.sin(th * 1.6 + side) + 0.016 * np.sin(th * 4.2 + 2 * side) + 0.045 * jitter, 0.042, boot * broken, 0.3, 0.14, 0.12)
+    knee_back = lm * smooth(2.1, 2.6, np.abs(th)) * smooth(0.49, 0.51, y) * (1 - smooth(0.565, 0.59, y))
+    c = crease(c, y + 0.022 * (np.abs(th) - math.pi) ** 2 + 0.02 * jitter, 0.027, knee_back, 0.2, 0.08, 0.13)
+    whisker = lm * smooth(1.5, 0.6, np.abs(th)) * smooth(0.7, 0.76, y) * (1 - smooth(0.86, 0.9, y))
+    c = crease(c, y * 0.72 + lx * 0.7 + 0.02 * jitter, 0.034, whisker * smooth(0.0, 0.05, -lx + 0.06) * broken, 0.16, 0.08, 0.13)
+    shin = lm * smooth(0.4, 0.43, y) * (1 - smooth(0.47, 0.49, y)) * smooth(1.6, 0.8, np.abs(th))
+    c = crease(c, y - 0.02 * th + 0.01 * jitter, 0.024, shin, 0.18, 0.1, 0.14)
+    elbow_in = am * (1 - smooth(0.04, 0.075, np.abs(ax - 0.47))) * smooth(-0.4, 0.6, -np.cos(ath + 0.4))
+    c = crease(c, ax + 0.016 * np.sin(ath * 2.0) + 0.01 * jitter, 0.017, elbow_in, 0.28, 0.12, 0.14)
+    cuff_bunch = am * smooth(0.58, 0.61, ax) * (1 - smooth(0.66, 0.672, ax))
+    c = crease(c, ax + 0.012 * np.sin(ath * 3.0 + 1.0) + 0.008 * jitter, 0.019, cuff_bunch, 0.24, 0.1, 0.15)
+    upper = am * smooth(0.2, 0.25, ax) * (1 - smooth(0.36, 0.4, ax))
+    c = crease(c, ax * 0.8 + (y - 1.438) * 0.6 + 0.012 * jitter, 0.03, upper, 0.14, 0.08, 0.16)
+    waist = torso * smooth(0.97, 0.99, y) * (1 - smooth(1.035, 1.05, y))
+    c = crease(c, y + 0.006 * np.sin(x * 34 + z * 20) + 0.004 * jitter, 0.016, waist.astype(np.float32), 0.16, 0.08, 0.16)
+    rub = smooth(0.55, 0.8, fbm(t.P, 20, 33, 2)) * np.clip(gauss(t.d, 0.006) * 1.2, 0, 1)
+    c = mix(c, np.clip(c * 1.28 + 0.01, 0, 1), rub * 0.45)
+    seat = lm * smooth(2.2, 2.9, np.abs(th)) * smooth(0.8, 0.88, y)
+    c = c * (1 + 0.06 * seat)[:, None]
     dust = smooth(0.44, 0.27, y) * smooth(0.35, 0.75, fbm(t.P, 11, 14, 2)) * 0.24
+    c = mix(c, rgb(104, 92, 76), dust)
+    splash = smooth(0.36, 0.27, y) * smooth(0.6, 0.72, sp.vnoise(t.P, 160, 37)) * 0.25
 
-    return mix(c, rgb(104, 92, 76), dust)
+    return mix(c, rgb(112, 98, 80), splash * lm)
 
 
 def molle(t, c, h, y0, y1, face, pitch=0.043, width=0.024):
@@ -249,8 +310,16 @@ def pouch(t):
     u, v, face, hu, hv = frame_of(t)
     c *= (0.86 + 0.24 * smooth(-hv, hv * 0.7, v))[:, None]
     d = sp.rect(u, v + hv * 0.28, hu * 0.62, hv * 0.46, 0.008)
+    c = line(c, d, face * (hv > 0.03), 0.3, 0.2, 0.0019)
+    flap = BOUNDS.get(t.name.split("_")[0] + "_flap")
 
-    return line(c, d, face * (hv > 0.03), 0.3, 0.2, 0.0019)
+    if flap is not None:
+        gap = flap[0][1] - t.y
+        c = c * (1 - 0.55 * gauss(gap, 0.014) * (gap > -0.002) * smooth(0.0, 0.3, t.FN[:, 1] + 0.9))[:, None]
+
+    low = smooth(-hv * 0.2, -hv * 0.95, v)
+
+    return grime(t, c, rgb(96, 84, 66), low * 0.4, seed + 21)
 
 
 def flap(t):
@@ -343,6 +412,9 @@ def knee_cap(t):
             c = mix(c, t.fill(rgb(80, 66, 52)), (1 - smooth(0.0036, 0.0048, r)) * face)
 
     c *= (0.9 + 0.16 * smooth(-0.07, 0.06, v))[:, None]
+    c *= (1 + (sp.vnoise(t.P, 620, 62) - 0.5) * 0.08)[:, None]
+    ring = sp.rect(u, v, 0.056, 0.058, 0.02)
+    c = line(c, ring, face, 0.22, 0.16, 0.0016)
     dirt = smooth(0.5, 0.76, fbm(t.P, 24, 61, 2)) * smooth(0.01, -0.06, v)
 
     return mix(c, rgb(92, 76, 60), dirt * 0.4)
@@ -378,11 +450,16 @@ def sleeve_patch(t):
 def helmet(t):
     c = hard(t, HELMET, 71, 0.5, 0.34, 0.3)
     c *= (0.86 + 0.24 * smooth(1.68, 1.82, t.y))[:, None]
+    c *= (1 + (sp.vnoise(t.P, 760, 72) - 0.5) * 0.07 + (sp.vnoise(t.P, 240, 73) - 0.5) * 0.04)[:, None]
+    scratch = smooth(0.74, 0.8, sp.vnoise(t.P * np.array((1.0, 6.0, 1.0), np.float32), 70, 74)) * smooth(0.45, 0.7, fbm(t.P, 12, 75, 2))
+    c = mix(c, np.clip(c * 1.5 + 0.03, 0, 1), scratch * 0.35)
     rim = 1.708 + 0.012 * np.clip(t.z / 0.15, 0, 1) - 0.046 * np.clip(-t.z / 0.14, 0, 1) ** 0.8
     over = t.y - rim
     trim = (1 - smooth(0.009, 0.0115, over)) * (t.FN[:, 1] > -0.5)
     c = mix(c, c * 0.62, trim)
     c = line(c, over - 0.0125, np.ones(t.n, np.float32), 0.28, 0.2, 0.0017)
+    edge = gauss(over - 0.011, 0.0022) * smooth(0.45, 0.65, fbm(t.P, 40, 76, 2))
+    c = mix(c, np.clip(c * 1.9 + 0.04, 0, 1), edge * 0.6)
     lat = np.abs(t.x)
     top = ((t.y > 1.772) & (t.FN[:, 1] > 0.4)).astype(np.float32)
     c = line(c, lat - 0.05, top, 0.3, 0.2, 0.0019)
@@ -409,18 +486,28 @@ def ear_cup(t):
 
 def visor(t):
     x, y = t.x, t.y
-    f = np.clip((y - 1.655) / 0.058, 0, 1)
-    c = mix(t.fill(rgb(32, 46, 60)), rgb(72, 104, 126), smooth(0.0, 0.6, f))
-    c = mix(c, rgb(116, 154, 174), gauss(f - 0.66, 0.2) * 0.7)
-    c = mix(c, rgb(52, 72, 90), smooth(0.82, 1.0, f))
-    horizon = f - 0.36 - 0.06 * np.sin(x * 38)
-    c = mix(c, rgb(36, 50, 62), smooth(0.03, -0.05, horizon) * 0.6)
+    a = np.arctan2(x, np.maximum(t.z, 1e-3)).astype(np.float32)
+    f = np.clip((y - 1.653) / 0.056, 0, 1)
+    q = np.stack((a, f * 0.3, np.zeros(t.n, np.float32)), 1)
+    hz = 0.44 + 0.04 * np.sin(a * 2.3 + 0.6) + 0.035 * (sp.vnoise(q, (9, 1, 1), 3) - 0.5)
+    sky = mix(t.fill(rgb(62, 94, 122)), rgb(170, 200, 216), smooth(hz, 0.96, f))
+    cloud = smooth(0.5, 0.75, fbm(np.stack((a * 0.4, f * 0.25, np.zeros(t.n, np.float32)), 1), (3, 5, 1), 9, 3))
+    sky = mix(sky, rgb(196, 214, 222), cloud * smooth(hz + 0.1, 0.9, f) * 0.35)
+    skyline = smooth(0.55, 0.62, sp.vnoise(q, (26, 1, 1), 5)) * 0.1 + smooth(0.5, 0.8, sp.vnoise(q, (60, 1, 1), 6)) * 0.04
+    sky = mix(sky, rgb(34, 44, 54), (f < hz + skyline).astype(np.float32) * 0.9)
+    ground = mix(t.fill(rgb(20, 23, 27)), rgb(58, 56, 52), smooth(0.0, hz, f))
+    c = mix(ground, sky, smooth(hz - 0.012, hz + 0.012, f))
+    c = mix(c, rgb(150, 176, 190), gauss(f - hz - 0.02, 0.035) * 0.35)
+    c = mix(c, rgb(30, 38, 48), smooth(0.88, 1.0, f) * 0.75)
+    c = mix(c, rgb(20, 24, 30), smooth(0.12, 0.0, f) * 0.6)
     skew = x * 0.9 + (y - 1.683) * 1.1
 
-    for pos, w, a in ((-0.058, 0.015, 0.34), (-0.026, 0.0045, 0.32), (0.082, 0.007, 0.16)):
-        c = mix(c, rgb(190, 214, 226), (1 - smooth(w * 0.55, w, np.abs(skew - pos))) * a)
+    for pos, w, k in ((-0.058, 0.014, 0.42), (-0.03, 0.004, 0.55), (0.078, 0.008, 0.2)):
+        c = mix(c, rgb(226, 238, 244), (1 - smooth(w * 0.5, w, np.abs(skew - pos))) * k * smooth(0.1, 0.35, f))
 
-    return mix(c, c * 0.55, smooth(0.09, 0.13, np.abs(x)) * 0.6)
+    c = mix(c, np.clip(c * 1.2 + 0.03, 0, 1), smooth(0.7, 1.35, np.abs(a)) * 0.45)
+
+    return mix(c, c * 0.5, smooth(1.3, 1.45, np.abs(a)) * 0.7)
 
 
 def frame_trim(t):
@@ -514,9 +601,19 @@ def boot(t):
             r = np.hypot(np.abs(u) - 0.033, y - (0.168 + 0.026 * k))
             c = mix(c, t.fill(rgb(122, 108, 92)), band(r - 0.0042, 0.0016) * (z > 0.03) * 0.8)
 
-    dust = smooth(0.08, 0.04, y) * smooth(0.35, 0.75, fbm(t.P, 22, 103, 2))
+    if t.name.startswith("boot"):
+        flex = (z > 0.04) * smooth(0.07, 0.085, y) * (1 - smooth(0.13, 0.15, y))
+        c = crease(c, y - 0.35 * np.abs(u) + 0.004 * (fbm(t.P, 30, 104, 2) - 0.5), 0.011, flex.astype(np.float32), 0.26, 0.16, 0.13)
+        scuff = (z > 0.09) * smooth(0.55, 0.75, fbm(t.P, 34, 105, 2))
+        c = mix(c, np.clip(c * 1.55 + 0.035, 0, 1), scuff * 0.45)
+    else:
+        flex = (z > 0.0) * smooth(0.12, 0.14, y) * (1 - smooth(0.2, 0.22, y))
+        c = crease(c, y + 0.3 * np.abs(u) + 0.004 * (fbm(t.P, 30, 106, 2) - 0.5), 0.013, flex.astype(np.float32), 0.2, 0.12, 0.13)
 
-    return mix(c, rgb(98, 84, 68), dust * 0.3)
+    c *= (1 + (sp.vnoise(t.P, 520, 107) - 0.5) * 0.06)[:, None]
+    dust = smooth(0.1, 0.03, y) * smooth(0.3, 0.7, fbm(t.P, 22, 103, 2))
+
+    return mix(c, rgb(104, 90, 72), dust * 0.4)
 
 
 def tongue(t):
@@ -542,6 +639,9 @@ def sole(t):
     lug = band((np.mod(h / 0.03, 1.0) - 0.5) * 0.03, 0.0042)
     c = c * (1 - 0.5 * lug * (t.y < 0.017) * side)[:, None]
     c = line(c, t.y - 0.0285, side, 0.38, 0.3, 0.0018)
+    mid = side * smooth(0.012, 0.015, t.y) * (1 - smooth(0.024, 0.027, t.y))
+    c = mix(c, c * 1.38 + 0.015, mid * 0.8)
+    c = line(c, t.y - 0.0125, side, 0.3, 0.12, 0.0012)
     dust = smooth(0.016, 0.0, t.y) * 0.5 + smooth(0.55, 0.8, fbm(t.P, 30, 113, 2)) * 0.2
     c = mix(c, rgb(104, 90, 72), np.clip(dust, 0, 0.55))
 
@@ -650,28 +750,60 @@ def painter(name):
 FLAT = ("visor", "bootlace")
 
 
+def limb_axis(t):
+    axis = np.zeros((t.n, 3), np.float32)
+    arm = (np.abs(t.x) > 0.2) & (t.y > 1.3)
+    axis[arm, 0] = 1.0
+    axis[~arm, 1] = 1.0
+
+    return axis
+
+
+def damp(n, axis, k):
+    n = n - axis * ((n * axis).sum(1) * (1 - k))[:, None]
+
+    return n / np.maximum(np.linalg.norm(n, axis=1), 1e-6)[:, None]
+
+
 def finish(t, c):
-    key = np.maximum(t.facet @ KEY_A, (t.facet @ KEY_B) * 0.86)
+    cloth = t.name.startswith("body_low")
+    facet = damp(t.facet, limb_axis(t), 0.4) if cloth else t.facet
+    key = np.maximum(facet @ KEY_A, (facet @ KEY_B) * 0.86)
     amount = 0.56 if t.name.startswith("body_low") else 0.38
 
     if t.name.startswith(FLAT):
         amount = 0.12
 
-    light = 1 - amount * 0.5 + amount * smooth(-0.25, 1.0, key) + 0.05 * t.facet[:, 1]
+    light = 1 - amount * 0.5 + amount * smooth(-0.25, 1.0, key) + 0.05 * facet[:, 1]
     ao = smooth(0.06, 0.9, t.ao)
     contact = smooth(0.08, 0.95, t.contact)
-    floor = 0.66 if t.name.startswith(("body_low", "legstrap", "kneestrap", "belt")) else 0.58
+    floor = 0.66 if t.name.startswith(("legstrap", "kneestrap", "belt")) else 0.74 if cloth else 0.58
 
     if t.name.startswith(("visor", "bootlace", "kneecap", "cup")):
         floor = 0.8
 
-    shade = (floor + (1 - floor) * ao) * (0.76 + 0.24 * contact)
+    if not cloth and not t.name.startswith(FLAT):
+        ao = ao ** 1.35
+        floor -= 0.08
+
+    shade = (floor + (1 - floor) * ao) * (0.72 + 0.28 * contact)
     cool = np.array((0.9, 0.93, 1.08), np.float32)
-    crisp = (t.FN - t.N) @ KEY_A + 0.7 * ((t.FN - t.N) @ KEY_B) + 0.5 * (t.FN[:, 1] - t.N[:, 1])
-    light = light * (1 + np.clip(crisp, -0.4, 0.4) * (0.62 if t.name.startswith("body_low") else 0.0 if t.name.startswith("kneecap") else 0.3))
+    dn = t.FN - t.N
+
+    if cloth:
+        axis = limb_axis(t)
+        dn = dn - axis * ((dn * axis).sum(1) * 0.65)[:, None]
+
+    crisp = dn @ KEY_A + 0.7 * (dn @ KEY_B) + 0.5 * dn[:, 1]
+    light = light * (1 + np.clip(crisp, -0.4, 0.4) * (0.36 if t.name.startswith("body_low") else 0.0 if t.name.startswith("kneecap") else 0.3))
     c = c * (light * shade)[:, None] * mix(np.ones((t.n, 3), np.float32), np.broadcast_to(cool, (t.n, 3)), np.clip((1.04 - light * shade) * 1.2, 0, 1))
     warm = np.array((1.06, 1.0, 0.93), np.float32)
     c = c * mix(np.ones((t.n, 3), np.float32), np.broadcast_to(warm, (t.n, 3)), smooth(0.55, 1.0, key))
+
+    if not cloth and not t.name.startswith(FLAT + ("visor",)):
+        rim = gauss(t.d, 0.0026) * smooth(-0.3, 0.7, t.up) * smooth(0.25, 0.7, ao)
+        c = mix(c, np.clip(c * 1.4 + 0.035, 0, 1), rim * 0.5)
+        c = c * (1 + 0.08 * np.clip(facet[:, 1], 0, 1))[:, None]
 
     return np.clip(c * (0.93 + 0.13 * smooth(0.15, 1.75, t.y))[:, None], 0, 1)
 
@@ -757,6 +889,12 @@ def body():
     starts = np.searchsorted(owner, np.arange(len(names) + 1))
 
     for k, name in enumerate(names):
+        corners = P[tris[face_part == k].ravel()]
+
+        if len(corners):
+            BOUNDS[name] = (corners.min(0), corners.max(0))
+
+    for k, name in enumerate(names):
         pix = covered[starts[k] : starts[k + 1]]
 
         if len(pix) == 0:
@@ -788,6 +926,8 @@ def body():
 
     for name in ("swat.lod1.glb", "swat.lod2.glb"):
         strip_image(os.path.join(MODEL, name), os.path.join(OUT, name))
+
+    soften.run(OUT, os.path.join(MODEL, "parts.json"), 0.45, "swat")
 
     decoded = Image.open(io.BytesIO(data))
     sp.etc(decoded, os.path.join(OUT, "swat.m1.etc"), 1024)

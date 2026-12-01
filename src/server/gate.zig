@@ -15,6 +15,7 @@ pub const Go = struct {
     intent: login.Intent,
     code: u16,
     map: u8,
+    minutes: u8 = net.default_minutes,
     nonce: u32,
     account: u32,
     name: [net.name_len]u8,
@@ -169,7 +170,7 @@ pub const Gate = struct {
 
                 if (req.intent != .profile) g.auth.noteLogin(account.id, wall);
 
-                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .nonce = nonce, .account = account.id, .name = account.name };
+                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .minutes = net.matchMinutes(req.minutes), .nonce = nonce, .account = account.id, .name = account.name };
 
                 return .{ .go = p.go };
             },
@@ -222,7 +223,7 @@ const Client = struct {
         for (&chal) |*b| b.* = r.u8v();
 
         const session = login.clientKey(c.kp, spub, chal, c.nonce, c.name).?;
-        var req: login.Request = .{ .intent = intent, .code = 321, .map = 1, .pass_len = @intCast(password.len) };
+        var req: login.Request = .{ .intent = intent, .code = 321, .map = 1, .minutes = 99, .pass_len = @intCast(password.len) };
 
         @memcpy(req.pass[0..password.len], password);
 
@@ -273,6 +274,7 @@ test "full handshake: create, login, wrong password, bad name, restart" {
 
     try std.testing.expect(first == .go);
     try std.testing.expectEqual(@as(u16, 321), first.go.code);
+    try std.testing.expectEqual(@as(u8, 20), first.go.minutes);
     try std.testing.expectEqualStrings("rex", net.nameSlice(&first.go.name));
 
     const wrong = try run(&g, ip, 1001, "rex", "hunter23", 2);

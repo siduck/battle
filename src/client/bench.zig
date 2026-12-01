@@ -4,6 +4,7 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const info = @import("build_info");
 const assets = @import("assets.zig");
+const render = @import("render.zig");
 const settings = @import("settings.zig");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
@@ -28,6 +29,7 @@ const list = [_]Entry{
     .{ .map = .racing, .name = "Highway" },
     .{ .map = .lab, .name = "Research Lab" },
     .{ .map = .scifi, .name = "Spaceport" },
+    .{ .map = .t6, .name = "Club Circuit" },
 };
 
 pub const seed: u64 = 4242;
@@ -461,10 +463,38 @@ fn memory() f32 {
     return 0;
 }
 
+pub var hold = false;
+pub var split: [3]f32 = .{ 0, 0, 0 };
+
 pub fn sample(s: Sample, bots: usize) void {
-    if (!active or screen) return;
+    if (!active or screen or hold) return;
 
     const measuring = !warming();
+
+    if (measuring and (s.dt > 0.0205 or frame % 60 == 0 or std.c.getenv("DF_BENCH_LOGALL") != null)) {
+        var line_buf: [300]u8 = undefined;
+        const pt = render.part_tris;
+        const slow = std.fmt.bufPrintSentinel(&line_buf, "bench {s} frame {d} dt {d:.1} cpu {d:.1} tris {d}k draws {d} world {d} props {d} cars {d} soldiers {d} fx {d} vehicles {d} riders {d} sim {d:.1} input {d:.1} post {d:.1} scene {d:.1}", .{ if (s.dt > 0.0205) "slow" else "tick", frame, s.dt * 1000, s.cpu, s.tris / 1000, s.draws, pt[0] / 1000, pt[1] / 1000, pt[3] / 1000, pt[4] / 1000, pt[5], render.car_tris / 1000, render.rider_tris / 1000, s.sim, split[0], split[1], split[2] }, 0) catch "";
+
+        rl.TraceLog(rl.LOG_INFO, "%s", slow.ptr);
+    }
+
+    render.part_tris = @splat(0);
+    render.car_tris = 0;
+    render.rider_tris = 0;
+
+    if (std.c.getenv("DF_BENCH_AT")) |at| {
+        var it = std.mem.tokenizeScalar(u8, std.mem.span(at), ',');
+
+        while (it.next()) |item| {
+            if ((std.fmt.parseInt(u32, item, 10) catch continue) != frame) continue;
+
+            var name: [64]u8 = undefined;
+            const file = std.fmt.bufPrintSentinel(&name, "at_{d}.png", .{frame}, 0) catch "at.png";
+
+            rl.TakeScreenshot(file.ptr);
+        }
+    }
 
     if (measuring and count < times.len) {
         times[count] = s.dt;

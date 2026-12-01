@@ -18,6 +18,19 @@ pub const Fit = struct {
 
 pub const Hold = enum { bars, waist };
 
+pub const Reach = struct { weight: f32 = 0, target: Vec3 = .{}, pole: Vec3 = .{ .z = 1 }, grip: Vec3 = .{ .y = 1 }, stretch: f32 = 1 };
+
+pub const Overlay = struct {
+    torso: Vec3 = .{},
+    head: [2]f32 = .{ 0, 0 },
+    hips: Vec3 = .{},
+    roll: f32 = 0,
+    arms: [2]Reach = @splat(.{}),
+    legs: [2]Reach = @splat(.{}),
+    neck: Reach = .{},
+    tilt: f32 = 0,
+};
+
 pub const Targets = struct {
     seat: Vec3,
     hands: [2]Vec3,
@@ -26,6 +39,8 @@ pub const Targets = struct {
     knees: [2]f32,
     lean: f32,
     hold: Hold,
+    twist: f32 = 0,
+    act: Overlay = .{},
 };
 
 pub const Ready = struct {
@@ -164,6 +179,30 @@ fn pitched(angle: f32) Quat {
     return .{ .x = @sin(angle * 0.5), .y = 0, .z = 0, .w = @cos(angle * 0.5) };
 }
 
+fn yawed(angle: f32) Quat {
+    return .{ .x = 0, .y = @sin(angle * 0.5), .z = 0, .w = @cos(angle * 0.5) };
+}
+
+fn rolled(angle: f32) Quat {
+    return .{ .x = 0, .y = 0, .z = @sin(angle * 0.5), .w = @cos(angle * 0.5) };
+}
+
+fn mix(a: rl.Vector3, b: rl.Vector3, k: f32) rl.Vector3 {
+    return add(a, mul(sub(b, a), k));
+}
+
+fn partial(q: Quat, k: f32) Quat {
+    const s: f32 = if (q.w < 0) -1 else 1;
+    const r: Quat = .{ .x = q.x * s * k, .y = q.y * s * k, .z = q.z * s * k, .w = 1 + (q.w * s - 1) * k };
+    const n = @sqrt(r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w);
+
+    return .{ .x = r.x / n, .y = r.y / n, .z = r.z / n, .w = r.w / n };
+}
+
+fn point(v: Vec3, k: f32) rl.Vector3 {
+    return .{ .x = v.x * k, .y = v.y * k, .z = v.z * k };
+}
+
 fn between(a: rl.Vector3, b: rl.Vector3) Quat {
     const u = unit(a);
     const v = unit(b);
@@ -205,7 +244,17 @@ fn frame(along: rl.Vector3, side: rl.Vector3) Quat {
     return .{ .x = (z.x + x.z) / s, .y = (z.y + y.z) / s, .z = s * 0.25, .w = (x.y - y.x) / s };
 }
 
-fn turn(sk: *const Skeleton, pose: []rl.Transform, bone: usize, q: Quat) void {
+fn carry(sk: *const Skeleton, pose: []rl.Transform, bone: usize, by: rl.Vector3) void {
+    var rest = sk.under[bone];
+
+    while (rest != 0) : (rest &= rest - 1) {
+        const p = &pose[@ctz(rest)];
+
+        p.translation = add(p.translation, by);
+    }
+}
+
+pub fn turn(sk: *const Skeleton, pose: []rl.Transform, bone: usize, q: Quat) void {
     const pivot = pose[bone].translation;
     var rest = sk.under[bone];
 
@@ -240,11 +289,7 @@ fn reach(sk: *const Skeleton, pose: []rl.Transform, limb: Limb, target: rl.Vecto
     turn(sk, pose, limb.mid, between(sub(pose[limb.end].translation, mid), sub(end, mid)));
 }
 
-fn yawed(angle: f32) Quat {
-    return .{ .x = 0, .y = @sin(angle * 0.5), .z = 0, .w = @cos(angle * 0.5) };
-}
-
-fn hold(sk: *const Skeleton, pose: []rl.Transform, i: usize, grip: rl.Vector3, fingers: rl.Vector3, thumb: rl.Vector3, pole: rl.Vector3) void {
+fn grasp(sk: *const Skeleton, pose: []rl.Transform, i: usize, grip: rl.Vector3, fingers: rl.Vector3, thumb: rl.Vector3, pole: rl.Vector3) void {
     const arm = sk.arms[i];
     const hand = sk.hands[i];
 
@@ -268,15 +313,21 @@ pub fn ready(sk: *const Skeleton, bind: []const rl.Transform, pose: []rl.Transfo
         const flat = qmul(yawed(t.toes[i]), bind[leg.end].rotation);
 
         turn(sk, pose, leg.end, qmul(flat, qconj(pose[leg.end].rotation)));
-        hold(sk, pose, i, t.hands[i], t.fingers[i], t.thumbs[i], t.elbows[i]);
+        grasp(sk, pose, i, t.hands[i], t.fingers[i], t.thumbs[i], t.elbows[i]);
     }
 
     turn(sk, pose, sk.neck, yawed(t.head));
 }
 
+pub fn hold(sk: *const Skeleton, pose: []rl.Transform, arm: usize, wrist: rl.Vector3, pole: rl.Vector3) void {
+    reach(sk, pose, sk.arms[arm], wrist, pole);
+}
+
 pub fn apply(sk: *const Skeleton, bind: []const rl.Transform, pose: []rl.Transform, t: Targets, scale: f32, aim: f32) void {
     const unscale = 1 / scale;
-    const hips = rl.Vector3{ .x = t.seat.x * unscale, .y = (t.seat.y + hip_height) * unscale, .z = t.seat.z * unscale };
+    const act = t.act;
+    const seated = t.seat.add(.{ .y = hip_height }).add(act.hips);
+    const hips = point(seated, unscale);
     const shift = sub(hips, pose[sk.hips].translation);
 
     for (pose) |*p| p.translation = add(p.translation, shift);
@@ -291,16 +342,46 @@ pub fn apply(sk: *const Skeleton, bind: []const rl.Transform, pose: []rl.Transfo
     turn(sk, pose, sk.chest, pitched(bow * 0.12));
     turn(sk, pose, sk.neck, pitched(-bow * 0.85));
 
+    if (t.twist != 0) {
+        turn(sk, pose, sk.spine2, yawed(t.twist * 0.45));
+        turn(sk, pose, sk.chest, yawed(t.twist * 0.4));
+        turn(sk, pose, sk.neck, yawed(-t.twist * 0.6));
+    }
+
+    const torso = act.torso;
+
+    if (torso.x != 0 or torso.y != 0 or torso.z != 0) {
+        for ([_]usize{ sk.spine1, sk.spine2, sk.chest }, [_]f32{ 0.3, 0.35, 0.35 }) |bone, share| {
+            turn(sk, pose, bone, qmul(yawed(torso.y * share), qmul(pitched(torso.x * share), rolled(torso.z * share))));
+        }
+    }
+
+    if (act.neck.weight > 0) {
+        const goal = point(act.neck.target, unscale);
+        const slide = mul(sub(goal, pose[sk.neck].translation), act.neck.weight * 0.34);
+
+        for (pose) |*p| p.translation = add(p.translation, .{ .x = slide.x, .y = 0, .z = slide.z * 0.5 });
+
+        const pivot = pose[sk.spine1].translation;
+
+        turn(sk, pose, sk.spine1, partial(between(sub(pose[sk.neck].translation, pivot), sub(goal, pivot)), act.neck.weight));
+    }
+
+    const nod = qmul(yawed(act.head[0] - torso.y * 0.55), qmul(pitched(act.head[1] - torso.x * 0.5), rolled(-torso.z * 0.55 + act.tilt)));
+
+    turn(sk, pose, sk.neck, nod);
+
     for (0..2) |i| {
         const side: f32 = if (i == 0) 1 else -1;
-        const ankle = rl.Vector3{ .x = t.feet[i].x * unscale, .y = t.feet[i].y * unscale, .z = t.feet[i].z * unscale };
+        const kick = act.legs[i];
+        const ankle = mix(point(t.feet[i], unscale), point(seated.add(kick.target), unscale), kick.weight);
         const leg = sk.legs[i];
 
-        reach(sk, pose, leg, ankle, .{ .x = side * t.knees[i], .y = 0.35, .z = 1 });
+        reach(sk, pose, leg, ankle, mix(.{ .x = side * t.knees[i], .y = 0.35, .z = 1 }, point(kick.pole, 1), kick.weight));
 
         const flat = qmul(pitched(t.toes[i]), bind[leg.end].rotation);
 
-        turn(sk, pose, leg.end, qmul(flat, qconj(pose[leg.end].rotation)));
+        turn(sk, pose, leg.end, partial(qmul(flat, qconj(pose[leg.end].rotation)), 1 - kick.weight));
     }
 
     if (aim > 0.999) return;
@@ -320,15 +401,45 @@ pub fn apply(sk: *const Skeleton, bind: []const rl.Transform, pose: []rl.Transfo
             .bars => .{ .x = 0, .y = 0.035, .z = 0 },
             .waist => .{ .x = side * 0.025, .y = 0, .z = 0 },
         };
-        const wrist = add(sub(grip, mul(fingers, 0.08)), palm);
         const arm = sk.arms[i];
         const hand = sk.hands[i];
+        const move = act.arms[i];
+        const w = move.weight;
+        var wrist = add(sub(grip, mul(fingers, 0.08)), palm);
+        var pole = rl.Vector3{ .x = side * 0.75, .y = -0.6, .z = -0.35 };
 
-        reach(sk, pose, arm, wrist, .{ .x = side * 0.75, .y = -0.6, .z = -0.35 });
+        if (w > 0 and move.stretch != 1) {
+            const k = 1 + (move.stretch - 1) * w;
+
+            carry(sk, pose, arm.mid, mul(sub(pose[arm.mid].translation, pose[arm.root].translation), k - 1));
+            carry(sk, pose, arm.end, mul(sub(pose[arm.end].translation, pose[arm.mid].translation), k - 1));
+        }
+
+        if (w > 0) {
+            const held = add(pose[sk.chest].translation, point(move.target, unscale));
+            const toward = unit(sub(held, pose[arm.root].translation));
+
+            wrist = mix(wrist, sub(held, mul(toward, 0.07)), w);
+            pole = mix(pole, point(move.pole, 1), w);
+        }
+
+        reach(sk, pose, arm, wrist, pole);
+
+        var point_to = fingers;
+        var over = thumb;
+
+        if (w > 0) {
+            const axis = unit(point(move.grip, 1));
+            const forearm = sub(pose[arm.end].translation, pose[arm.mid].translation);
+            const open = unit(sub(forearm, mul(axis, dot(forearm, axis))));
+
+            point_to = unit(mix(fingers, open, w));
+            over = unit(mix(thumb, axis, w));
+        }
 
         const along = sub(pose[hand.middle].translation, pose[arm.end].translation);
         const across = sub(pose[hand.index].translation, pose[hand.pinky].translation);
 
-        turn(sk, pose, arm.end, qmul(frame(fingers, thumb), qconj(frame(along, across))));
+        turn(sk, pose, arm.end, qmul(frame(point_to, over), qconj(frame(along, across))));
     }
 }

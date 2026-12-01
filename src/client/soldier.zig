@@ -3,6 +3,8 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const ride = @import("ride.zig");
+const brawlart = @import("brawlart.zig");
+const brawlpose = @import("brawlpose.zig");
 const pvs = @import("pvs.zig");
 const occlude = @import("occlude.zig");
 const mesh = @import("mesh.zig");
@@ -93,12 +95,13 @@ pub const Look = struct {
     ok: bool = false,
 };
 
-const Track = struct {
+pub const Track = struct {
     clip: Clip = .idle,
     time: f32 = 0,
     prev: Clip = .idle,
     prev_time: f32 = 0,
     blend: f32 = 1,
+    level: u8 = 3,
 };
 
 pub const Bones = struct {
@@ -118,6 +121,8 @@ pub const Rig = struct {
     spine1: usize = 0,
     spine2: usize = 0,
     sit: ride.Skeleton = .{},
+    grips: [2]Vec3 = @splat(.{}),
+    grip_dirs: [2]Vec3 = @splat(.{ .z = 1 }),
     tier: []u8 = &.{},
     pose: []rl.Transform = &.{},
     aim_pose: []rl.Transform = &.{},
@@ -812,6 +817,66 @@ pub fn drawStill(r: *gfx.Renderer, rig: *Rig, kit: Kit, arts: *const [shared.wea
     return head;
 }
 
+pub fn drawThrown(r: *gfx.Renderer, rig: *Rig, kit: Kit, look: usize, colors: u16, hips: Vec3, basis: Basis, time: f32, roll: f32) void {
+    if (!rig.ok or !rig.sit.ok) return;
+
+    const f = rig.frame(.death, time);
+    const a = rig.anim(.death);
+    const low = rig.bonePos(.death, time, rig.sit.hips);
+    const high = rig.bonePos(.death, time, rig.bones.head);
+    const along = basis.x.scale(high.x - low.x).add(basis.y.scale(high.y - low.y)).add(basis.z.scale(high.z - low.z)).normalize();
+    const turned: Basis = .{ .x = spun(basis.x, along, roll), .y = spun(basis.y, along, roll), .z = spun(basis.z, along, roll) };
+    const pos = hips.sub(turned.x.scale(low.x * scale)).sub(turned.y.scale(low.y * scale)).sub(turned.z.scale(low.z * scale));
+
+    const flail = std.math.clamp(1 - (time - 0.75) * 1.1, 0, 1);
+
+    if (flail > 0.01 and rig.pose.len > 0 and rig.pose.len == rig.tier.len) {
+        sample(rig, .death, time, rig.pose);
+
+        const beat = time * 19 + roll * 2;
+
+        for (0..2) |k| {
+            const side: f32 = if (k == 0) 1 else -1;
+            const step = @as(f32, @floatFromInt(k)) * 2.4;
+
+            ride.turn(&rig.sit, rig.pose, rig.sit.arms[k].root, qmul(qaxis(0, 0, 1, side * (0.7 + @sin(beat + step) * 0.9) * flail), qaxis(1, 0, 0, @sin(beat * 1.3 + step) * 0.9 * flail)));
+            ride.turn(&rig.sit, rig.pose, rig.sit.arms[k].mid, qaxis(1, 0, 0, -(0.4 + @sin(beat * 0.8 + step) * 0.5) * flail));
+            ride.turn(&rig.sit, rig.pose, rig.sit.legs[k].root, qmul(qaxis(1, 0, 0, @sin(beat * 0.9 + step * 1.3) * 0.75 * flail), qaxis(0, 0, 1, side * 0.35 * flail)));
+        }
+
+        var tmp = a;
+
+        rig.pose_ptr[0] = rig.pose.ptr;
+        tmp.keyframeCount = 1;
+        tmp.keyframePoses = @ptrCast(&rig.pose_ptr);
+        rl.UpdateModelAnimationEx(rig.model, tmp, 0, tmp, 0, 0);
+    } else {
+        rl.UpdateModelAnimationEx(rig.model, a, f, a, f, 1);
+    }
+
+    const dressed = dress(r, rig, look, colors);
+
+    r.drawModel(rig.wear(look, riderLevel(hips, null), rig.model.boneMatrices), mesh.transform(pos, turned, scale));
+
+    if (dressed) undress(r);
+
+    if (rig.gear) return;
+
+    const place = struct {
+        fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
+            return p.add(bs.x.scale(local.x * scale)).add(bs.y.scale(local.y * scale)).add(bs.z.scale(local.z * scale));
+        }
+    }.at;
+
+    r.draw(kit.helmet, mesh.transform(place(pos, turned, high).add(turned.y.scale(0.06)), turned, 1), true);
+}
+
+fn spun(v: Vec3, axis: Vec3, angle: f32) Vec3 {
+    const c = @cos(angle);
+
+    return v.scale(c).add(axis.cross(v).scale(@sin(angle))).add(axis.scale(axis.dot(v) * (1 - c)));
+}
+
 pub fn chestAt(rig: *const Rig, time: f32) rl.Vector3 {
     const p = rig.bonePos(.idle, time, rig.bones.chest);
 
@@ -938,14 +1003,85 @@ fn warm(r: *gfx.Renderer, rig: *Rig, eye: Vec3) void {
     }
 }
 
-fn riderLevel(seat: Vec3) u8 {
+var rider_old = false;
+var rider_reads: u32 = 0;
+
+fn riderLevel(seat: Vec3, track: ?*Track) u8 {
     const px = gfx.pixelSize(seat, 1.8);
 
-    return if (px >= far_pixels) 0 else 1;
+    if (assets.mobile and rider_reads % 512 == 0) {
+        var prop: [92]u8 = @splat(0);
+
+        rider_old = __system_property_get("debug.df.riderold", &prop) > 0 and prop[0] == '1';
+    }
+
+    rider_reads +%= 1;
+
+    if (rider_old) return if (px >= far_pixels) 0 else 1;
+
+    const t = track orelse return levelFor(px, 3);
+    const level = levelFor(px, t.level);
+
+    t.level = level;
+
+    return level;
 }
 
 const twist_yaw_limit: f32 = 2.09;
 const twist_pitch_limit: f32 = 0.78;
+
+fn seatInCar(rig: *Rig, floor: f32) void {
+    for (rig.pose) |*p| p.translation.y = @max(p.translation.y, floor);
+
+    if (!rig.sit.ok) return;
+
+    const bones = rig.model.skeleton.bones;
+
+    for (rig.pose, 0..) |*p, i| {
+        var k: i32 = @intCast(i);
+
+        while (k >= 0) : (k = bones[@intCast(k)].parent) {
+            if (k != rig.sit.legs[0].root and k != rig.sit.legs[1].root) continue;
+
+            p.translation = rig.pose[@intCast(k)].translation;
+            p.scale = .{ .x = 0, .y = 0, .z = 0 };
+
+            break;
+        }
+    }
+}
+
+fn reloadSeated(rig: *Rig, arts: *const [shared.weapons.count]gunart.Art, weapon: u8, job: brawlpose.Job, mounted: ?render.Mounted, pos: Vec3, basis: Basis) render.Held {
+    const right = rig.sit.arms[1];
+    const left = rig.sit.arms[0];
+    const wrist = worldOf(pos, basis, rig.pose[right.end].translation);
+    const resting = worldOf(pos, basis, rig.pose[left.end].translation);
+    const sight = worldOf(.{}, basis, qrot(qmul(qaxis(0, 1, 0, rig.aim_yaw), qaxis(1, 0, 0, -rig.aim_pitch)), .{ .x = 0, .y = 0, .z = 1 })).normalize();
+    const base = if (mounted) |m| m.held else render.seatedGun(arts, weapon, wrist, Basis.facing(sight));
+    const pivot = if (mounted) |m| m.grip else wrist;
+    const held = render.offsetGun(base, pivot, sight, render.seatedOffset(job.pose.gun, mounted != null));
+    const moved = pivot.sub(base.origin);
+    const grip = held.origin.add(held.basis.x.scale(moved.dot(base.basis.x))).add(held.basis.y.scale(moved.dot(base.basis.y))).add(held.basis.z.scale(moved.dot(base.basis.z)));
+    const reach = job.pose.hand * job.pose.hand * (3 - 2 * job.pose.hand);
+    const other = if (mounted) |m| m.support else resting;
+    const palm = render.reloadPalm(arts, weapon, held, job.kind, job.pose);
+    const free = other.lerp(palm.sub(sight.scale(0.05)), reach);
+
+    ride.hold(&rig.sit, rig.pose, 1, modelPoint(pos, basis, if (mounted != null) grip.sub(sight.scale(0.06)) else grip), .{ .x = -0.5, .y = -1, .z = -0.1 });
+    ride.hold(&rig.sit, rig.pose, 0, modelPoint(pos, basis, free), .{ .x = 0.6, .y = -1, .z = -0.1 });
+
+    return held;
+}
+
+fn modelPoint(pos: Vec3, basis: Basis, at: Vec3) rl.Vector3 {
+    const off = at.sub(pos);
+
+    return .{ .x = off.dot(basis.x) / scale, .y = off.dot(basis.y) / scale, .z = off.dot(basis.z) / scale };
+}
+
+fn worldOf(pos: Vec3, basis: Basis, at: rl.Vector3) Vec3 {
+    return pos.add(basis.x.scale(at.x * scale)).add(basis.y.scale(at.y * scale)).add(basis.z.scale(at.z * scale));
+}
 
 pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, seat: Vec3, basis: Basis, drop: f32, sit: ?ride.Targets, weapon: u8, aim: ?Vec3, kick: f32, dt: f32) void {
     if (!rig.ok) return;
@@ -975,7 +1111,7 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
 
         const dressed = dress(r, rig, look, colors);
 
-        r.drawModel(rig.wear(look, riderLevel(seat), rig.model.boneMatrices), world);
+        r.drawModel(rig.wear(look, riderLevel(seat, track), rig.model.boneMatrices), world);
 
         if (dressed) undress(r);
 
@@ -1037,6 +1173,27 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
         for (stages) |s| twistStage(rig, s.tier, s.bone, qmul(qaxis(0, 1, 0, yaw * s.share), qaxis(1, 0, 0, -pitch * s.share)));
     }
 
+    if (drop > 0) seatInCar(rig, (drop - 0.06) / scale);
+
+    var mounted: ?render.Mounted = null;
+    var working: ?render.Held = null;
+    const job = if (brawlart.racing and w >= 0.35 and rig.sit.ok) brawlart.job else null;
+
+    if (brawlart.racing and w >= 0.35 and rig.sit.ok and shared.weapons.specs[weapon].fire == .rocket) {
+        const right = rig.sit.arms[1];
+        const sight = toWorld(basis, qrot(qmul(qaxis(0, 1, 0, rig.aim_yaw), qaxis(1, 0, 0, -rig.aim_pitch)), .{ .x = 0, .y = 0, .z = 1 })).normalize();
+        const launch = render.shoulderGun(arts, weapon, look, place(pos, basis, .{ .x = rig.pose[right.root].translation.x, .y = rig.pose[right.root].translation.y, .z = rig.pose[right.root].translation.z }), basis.x.neg(), sight);
+        for ([_]Vec3{ launch.support, launch.grip }, [_]f32{ 0.6, -0.5 }, 0..) |at, side, arm| {
+            const off = at.sub(sight.scale(0.06)).sub(pos);
+
+            ride.hold(&rig.sit, rig.pose, arm, .{ .x = off.dot(basis.x) / scale, .y = off.dot(basis.y) / scale, .z = off.dot(basis.z) / scale }, .{ .x = side, .y = -1, .z = -0.1 });
+        }
+
+        mounted = launch;
+    }
+
+    if (job) |j| working = reloadSeated(rig, arts, weapon, j, mounted, pos, basis);
+
     var tmp = rig.anim(.drive);
 
     rig.pose_ptr[0] = rig.pose.ptr;
@@ -1046,13 +1203,40 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
 
     const dressed = dress(r, rig, look, colors);
 
-    r.drawModel(rig.wear(look, riderLevel(seat), rig.model.boneMatrices), world);
+    r.drawModel(rig.wear(look, riderLevel(seat, track), rig.model.boneMatrices), world);
 
     if (dressed) undress(r);
 
     const head = place(pos, basis, Vec3{ .x = rig.pose[rig.bones.head].translation.x, .y = rig.pose[rig.bones.head].translation.y, .z = rig.pose[rig.bones.head].translation.z });
     const chest = place(pos, basis, Vec3{ .x = rig.pose[chest_bone].translation.x, .y = rig.pose[chest_bone].translation.y, .z = rig.pose[chest_bone].translation.z });
     const hand = place(pos, basis, Vec3{ .x = rig.pose[rig.bones.hand].translation.x, .y = rig.pose[rig.bones.hand].translation.y, .z = rig.pose[rig.bones.hand].translation.z });
+    if (rig.sit.ok) {
+        for (0..2) |k| {
+            const arm = rig.sit.arms[k];
+            const fingers = rig.sit.hands[k];
+            const wrist = rig.pose[arm.end].translation;
+            const knuckle = rig.pose[fingers.middle].translation;
+
+            rig.grips[k] = place(pos, basis, .{ .x = (wrist.x + knuckle.x) * 0.5, .y = (wrist.y + knuckle.y) * 0.5, .z = (wrist.z + knuckle.z) * 0.5 });
+            rig.grip_dirs[k] = toWorld(basis, .{ .x = knuckle.x - wrist.x, .y = knuckle.y - wrist.y, .z = knuckle.z - wrist.z }).normalize();
+        }
+    }
+
+    brawlart.look = look;
+    brawlart.back_at = chest;
+    brawlart.origin_at = pos;
+
+    if (rig.sit.ok) {
+        const joints = [_]usize{ rig.sit.arms[0].root, rig.sit.arms[0].mid, rig.sit.arms[0].end, rig.sit.hands[0].middle, rig.sit.arms[1].root, rig.sit.arms[1].mid, rig.sit.arms[1].end, rig.sit.hands[1].middle, rig.sit.spine1, rig.sit.neck, rig.bones.head };
+
+        for (joints, &brawlart.joints_at) |bone, *at| {
+            const t = rig.pose[bone].translation;
+
+            at.* = place(pos, basis, .{ .x = t.x, .y = t.y, .z = t.z });
+        }
+    }
+    brawlart.guns = .{ .models = models, .arts = arts };
+
     const body_q = qaxis(0, 1, 0, rig.aim_yaw * w);
     const gear: Basis = .{
         .x = toWorld(basis, qrot(body_q, .{ .x = 1, .y = 0, .z = 0 })),
@@ -1070,5 +1254,20 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
 
     const point = toWorld(basis, qrot(qmul(qaxis(0, 1, 0, rig.aim_yaw), qaxis(1, 0, 0, -rig.aim_pitch)), .{ .x = 0, .y = 0, .z = 1 })).normalize();
 
-    render.drawGunBare(r, models, arts, weapon, hand.sub(point.scale(render.gripDepth(arts, weapon))), Basis.facing(point), 1, false);
+    if (!brawlart.racing) return render.drawGunBare(r, models, arts, weapon, hand.sub(point.scale(render.gripDepth(arts, weapon))), Basis.facing(point), 1, false);
+
+    const held = if (mounted) |m| m.held else render.heldGun(arts, weapon, hand, point);
+    const size = render.raceScale(weapon);
+
+    if (job) |j| {
+        if (working) |at| {
+            const shown = if (mounted != null) at else render.seatedGun(arts, weapon, hand, at.basis);
+
+            return render.drawReloadGun(r, models, arts, weapon, shown, j.kind, j.pose, true);
+        }
+    }
+
+    render.drawGunBare(r, models, arts, weapon, held.origin, held.basis, size, false);
+
+    if (brawlart.loaded) render.drawLoaded(r, arts, weapon, held.origin, held.basis, size);
 }

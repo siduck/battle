@@ -5,6 +5,8 @@ const assets = @import("assets.zig");
 const touch = @import("touch.zig");
 const pads = @import("pads.zig");
 const mips = @import("mips.zig");
+const rlgl = @import("rlgl");
+const lucide = @import("lucide.zig");
 
 const rgba = ui.rgba;
 const v2 = ui.v2;
@@ -71,13 +73,12 @@ const banner_set = blk: {
     break :blk set;
 };
 
-const cell: usize = 128;
-const sheet_cols: usize = 4;
+const atlas_w = 1024;
+const atlas_h = 512;
+const icon_cap = 320;
+const art_slots = 128;
 
-pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars };
-
-const icon_count = @typeInfo(Icon).@"enum".field_names.len;
-const sheet_rows = (icon_count + sheet_cols - 1) / sheet_cols;
+pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down };
 
 pub var body: rl.Font = undefined;
 pub var bold: rl.Font = undefined;
@@ -116,7 +117,12 @@ var display: Sized = .{ .data = logo_data, .set = &display_set };
 var banner: Sized = .{ .data = display_data, .set = &banner_set };
 var disc: rl.Texture2D = undefined;
 var hollow: rl.Texture2D = undefined;
-var sheet: rl.Texture2D = undefined;
+var atlas: rl.Texture2D = undefined;
+var arts: [art_slots]Art = undefined;
+var art_count: usize = 0;
+var shelf_x: u32 = 0;
+var shelf_y: u32 = 0;
+var shelf_h: u32 = 0;
 var ready = false;
 
 fn load(data: []const u8, px: c_int, set: ?[]const c_int) rl.Font {
@@ -165,218 +171,164 @@ fn makeCorner(inverse: bool) rl.Texture2D {
     return upload(pixels, n, n);
 }
 
-const P = struct { x: f32, y: f32 };
+const Art = struct {
+    which: Icon,
+    px: u32,
+    weight: u32,
+    x: u32,
+    y: u32,
+};
 
-fn circle(p: P, cx: f32, cy: f32, r: f32) f32 {
-    return @sqrt((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy)) - r;
+fn paths(which: Icon) []const lucide.Stroke {
+    return switch (which) {
+        inline else => |i| @field(lucide, @tagName(i)),
+    };
 }
 
-fn box(p: P, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) f32 {
-    const qx = @abs(p.x - (x0 + x1) / 2) - ((x1 - x0) / 2 - r);
-    const qy = @abs(p.y - (y0 + y1) / 2) - ((y1 - y0) / 2 - r);
-    const ox = @max(qx, 0);
-    const oy = @max(qy, 0);
+const spans = blk: {
+    @setEvalBranchQuota(200000);
 
-    return @sqrt(ox * ox + oy * oy) + @min(@max(qx, qy), 0) - r;
-}
+    var out: [@typeInfo(Icon).@"enum".field_names.len][4]f32 = undefined;
 
-fn line(p: P, ax: f32, ay: f32, bx: f32, by: f32, half: f32) f32 {
-    const dx = bx - ax;
-    const dy = by - ay;
-    const t = std.math.clamp(((p.x - ax) * dx + (p.y - ay) * dy) / (dx * dx + dy * dy), 0, 1);
+    for (&out, 0..) |*span, i| {
+        span.* = .{ 24, 24, 0, 0 };
 
-    return circle(p, ax + dx * t, ay + dy * t, half);
-}
-
-fn poly(p: P, pts: []const [2]f32, bevel: f32) f32 {
-    var d: f32 = 1e9;
-    var inside = false;
-    var j = pts.len - 1;
-
-    for (pts, 0..) |a, i| {
-        const b = pts[j];
-
-        d = @min(d, line(p, a[0], a[1], b[0], b[1], 0));
-
-        if ((a[1] > p.y) != (b[1] > p.y) and p.x < (b[0] - a[0]) * (p.y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
-
-        j = i;
+        for (paths(@fromBackingInt(@intCast(i)))) |line| {
+            for (line) |p| span.* = .{ @min(span[0], p[0]), @min(span[1], p[1]), @max(span[2], p[0]), @max(span[3], p[1]) };
+        }
     }
 
-    return (if (inside) -d else d) - bevel;
-}
+    break :blk out;
+};
 
-fn glyph(which: Icon, p: P) f32 {
-    switch (which) {
-        .play => return poly(p, &.{ .{ 42, 30 }, .{ 100, 64 }, .{ 42, 98 } }, 8),
-        .signal => {
-            var d = circle(p, 64, 96, 13);
-            const dx = p.x - 64;
-            const dy = p.y - 96;
-            const r = @sqrt(dx * dx + dy * dy);
-            const wedge = @abs(dx) * 0.7 + dy * 0.7;
+fn stroked(pixels: []u8, side: usize, scale: f32, half: f32, a: [2]f32, b: [2]f32) void {
+    const ax = a[0] * scale + 1;
+    const ay = a[1] * scale + 1;
+    const dx = (b[0] - a[0]) * scale;
+    const dy = (b[1] - a[1]) * scale;
+    const long = @max(dx * dx + dy * dy, 0.000001);
+    const reach = half + 1;
+    const limit: f32 = @floatFromInt(side);
+    const x0: usize = @intFromFloat(std.math.clamp(@floor(@min(ax, ax + dx) - reach), 0, limit));
+    const x1: usize = @intFromFloat(std.math.clamp(@ceil(@max(ax, ax + dx) + reach), 0, limit));
+    const y0: usize = @intFromFloat(std.math.clamp(@floor(@min(ay, ay + dy) - reach), 0, limit));
+    const y1: usize = @intFromFloat(std.math.clamp(@ceil(@max(ay, ay + dy) + reach), 0, limit));
 
-            for ([_]f32{ 38, 68 }) |ring| {
-                d = @min(d, @max(@abs(r - ring) - 8, wedge));
-            }
+    for (y0..y1) |y| {
+        for (x0..x1) |x| {
+            const px = @as(f32, @floatFromInt(x)) + 0.5 - ax;
+            const py = @as(f32, @floatFromInt(y)) + 0.5 - ay;
+            const t = std.math.clamp((px * dx + py * dy) / long, 0, 1);
+            const cover = std.math.clamp(half + 0.5 - std.math.hypot(px - dx * t, py - dy * t), 0, 1);
+            const at = (y * side + x) * 4 + 3;
 
-            return d;
-        },
-        .gear => {
-            const dx = p.x - 64;
-            const dy = p.y - 64;
-            var d = circle(p, 64, 64, 40);
-            var k: f32 = 0;
-
-            while (k < 8) : (k += 1) {
-                const a = k * std.math.pi / 4;
-                const q: P = .{ .x = dx * @cos(a) + dy * @sin(a), .y = -dx * @sin(a) + dy * @cos(a) };
-
-                d = @min(d, box(q, 30, -11, 56, 11, 5));
-            }
-
-            return @max(d, -circle(p, 64, 64, 18));
-        },
-        .exit => {
-            const frame = @max(box(p, 18, 18, 80, 110, 12), -box(p, 32, 32, 66, 96, 4));
-            const gap = @max(frame, -box(p, 56, 44, 100, 84, 0));
-            const shaft = line(p, 56, 64, 106, 64, 8);
-            const head = @min(line(p, 108, 64, 88, 44, 8), line(p, 108, 64, 88, 84, 8));
-
-            return @min(gap, @min(shaft, head));
-        },
-        .back => return @min(line(p, 40, 64, 76, 28, 11), line(p, 40, 64, 76, 100, 11)),
-        .chevron => return @min(line(p, 88, 64, 52, 28, 11), line(p, 88, 64, 52, 100, 11)),
-        .flag => {
-            const pole = line(p, 32, 20, 32, 112, 8);
-            const cloth = poly(p, &.{ .{ 40, 22 }, .{ 62, 18 }, .{ 82, 30 }, .{ 106, 24 }, .{ 106, 66 }, .{ 82, 74 }, .{ 62, 62 }, .{ 40, 68 } }, 3);
-
-            return @min(pole, cloth);
-        },
-        .join => {
-            const frame = @max(box(p, 48, 18, 110, 110, 12), -box(p, 62, 32, 96, 96, 4));
-            const gap = @max(frame, -box(p, 28, 44, 70, 84, 0));
-            const shaft = line(p, 18, 64, 74, 64, 8);
-            const head = @min(line(p, 76, 64, 56, 44, 8), line(p, 76, 64, 56, 84, 8));
-
-            return @min(gap, @min(shaft, head));
-        },
-        .pin => {
-            const head = circle(p, 64, 50, 34);
-            const tip = poly(p, &.{ .{ 35, 66 }, .{ 93, 66 }, .{ 64, 112 } }, 3);
-
-            return @max(@min(head, tip), -circle(p, 64, 50, 13));
-        },
-        .blaster => {
-            var d = box(p, 12, 44, 100, 68, 7);
-
-            d = @min(d, box(p, 94, 49, 120, 59, 3));
-            d = @min(d, poly(p, &.{ .{ 26, 66 }, .{ 46, 66 }, .{ 36, 98 }, .{ 18, 94 } }, 3));
-            d = @min(d, poly(p, &.{ .{ 62, 66 }, .{ 80, 66 }, .{ 90, 92 }, .{ 74, 96 } }, 3));
-            d = @min(d, box(p, 40, 30, 70, 40, 3));
-
-            return d;
-        },
-        .home => {
-            const roof = poly(p, &.{ .{ 64, 20 }, .{ 112, 62 }, .{ 16, 62 } }, 6);
-            const walls = box(p, 30, 58, 98, 108, 6);
-
-            return @max(@min(roof, walls), -box(p, 52, 76, 76, 116, 4));
-        },
-        .check => return @min(line(p, 28, 66, 52, 92, 11), line(p, 52, 92, 102, 38, 11)),
-        .rank => {
-            const shield = poly(p, &.{ .{ 22, 16 }, .{ 106, 16 }, .{ 106, 60 }, .{ 96, 84 }, .{ 64, 114 }, .{ 32, 84 }, .{ 22, 60 } }, 4);
-            const upper = @min(line(p, 42, 42, 64, 60, 8), line(p, 64, 60, 86, 42, 8));
-            const lower = @min(line(p, 42, 68, 64, 86, 8), line(p, 64, 86, 86, 68, 8));
-
-            return @max(shield, -@min(upper, lower));
-        },
-        .shield => return poly(p, &.{ .{ 16, 12 }, .{ 112, 12 }, .{ 112, 62 }, .{ 101, 88 }, .{ 64, 118 }, .{ 27, 88 }, .{ 16, 62 } }, 6),
-        .crosshair => {
-            var d = @abs(circle(p, 64, 64, 38)) - 8;
-
-            d = @min(d, line(p, 64, 10, 64, 38, 7));
-            d = @min(d, line(p, 64, 90, 64, 118, 7));
-            d = @min(d, line(p, 10, 64, 38, 64, 7));
-            d = @min(d, line(p, 90, 64, 118, 64, 7));
-
-            return @min(d, circle(p, 64, 64, 9));
-        },
-        .target => return @min(@min(@abs(circle(p, 64, 64, 48)) - 8, @abs(circle(p, 64, 64, 26)) - 8), circle(p, 64, 64, 9)),
-        .ratio => return @min(@min(circle(p, 38, 38, 15), circle(p, 90, 90, 15)), line(p, 96, 22, 32, 106, 8)),
-        .heart => {
-            const shape = @min(@min(circle(p, 44, 50, 27), circle(p, 84, 50, 27)), poly(p, &.{ .{ 20, 62 }, .{ 108, 62 }, .{ 64, 108 } }, 4));
-            const crack = @min(@min(line(p, 66, 26, 56, 56, 4), line(p, 56, 56, 72, 72, 4)), line(p, 72, 72, 62, 100, 4));
-
-            return @max(shape, -crack);
-        },
-        .clock => return @min(@min(@abs(circle(p, 64, 64, 46)) - 9, line(p, 64, 64, 64, 34, 7)), line(p, 64, 64, 86, 76, 7)),
-        .flame => {
-            const outer = @min(circle(p, 64, 82, 32), poly(p, &.{ .{ 33, 80 }, .{ 58, 10 }, .{ 76, 44 }, .{ 88, 30 }, .{ 95, 80 } }, 2));
-
-            return @max(outer, -@min(circle(p, 64, 92, 13), poly(p, &.{ .{ 52, 92 }, .{ 64, 60 }, .{ 76, 92 } }, 0)));
-        },
-        .star => return poly(p, &.{ .{ 64, 10 }, .{ 78, 49 }, .{ 119, 50 }, .{ 87, 75 }, .{ 98, 115 }, .{ 64, 92 }, .{ 30, 115 }, .{ 41, 75 }, .{ 9, 50 }, .{ 50, 49 } }, 3),
-        .trophy => {
-            const cup = @max(circle(p, 64, 30, 38), 14 - p.y);
-            const handles = @max(@min(@abs(circle(p, 30, 38, 15)) - 6, @abs(circle(p, 98, 38, 15)) - 6), -@abs(p.x - 64) + 26);
-            const stem = box(p, 56, 64, 72, 96, 2);
-            const base = box(p, 36, 94, 92, 114, 6);
-
-            return @min(@min(cup, handles), @min(stem, base));
-        },
-        .calendar => {
-            const frame = @max(box(p, 16, 26, 112, 112, 12), -box(p, 30, 54, 98, 98, 4));
-            const rings = @min(line(p, 42, 14, 42, 34, 7), line(p, 86, 14, 86, 34, 7));
-
-            return @min(@min(frame, rings), box(p, 40, 64, 60, 84, 3));
-        },
-        .refresh => {
-            const dx = p.x - 64;
-            const dy = p.y - 64;
-            const ring = @abs(@sqrt(dx * dx + dy * dy) - 40) - 9;
-            const gap = @max(4 - dx, dy);
-            const head = poly(p, &.{ .{ 60, 6 }, .{ 92, 24 }, .{ 60, 42 } }, 3);
-
-            return @min(@max(ring, -gap), head);
-        },
-        .person => {
-            const head = circle(p, 64, 38, 25);
-            const body_shape = @max(circle(p, 64, 118, 48), p.y - 112);
-
-            return @min(head, @max(body_shape, -circle(p, 64, 38, 33)));
-        },
-        .bars => return @min(@min(box(p, 16, 70, 42, 112, 4), box(p, 51, 44, 77, 112, 4)), box(p, 86, 16, 112, 112, 4)),
-        .hexagon => return poly(p, &.{ .{ 64, 10 }, .{ 113, 37 }, .{ 113, 91 }, .{ 64, 118 }, .{ 15, 91 }, .{ 15, 37 } }, 6),
+            pixels[at] = @max(pixels[at], @as(u8, @intFromFloat(cover * 255)));
+        }
     }
 }
 
-fn makeSheet() rl.Texture2D {
-    const w = cell * sheet_cols;
-    const h = cell * sheet_rows;
+fn inside(strokes: []const lucide.Stroke, x: f32, y: f32) bool {
+    var odd = false;
+
+    for (strokes) |line| {
+        for (line[1..], line[0 .. line.len - 1]) |a, b| {
+            if ((a[1] > y) != (b[1] > y) and x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) odd = !odd;
+        }
+    }
+
+    return odd;
+}
+
+fn raster(which: Icon, px: u32, weight: f32, x: u32, y: u32) void {
+    const side: usize = px + 2;
     const gpa = std.heap.page_allocator;
-    const pixels = gpa.alloc(u8, w * h * 4) catch return std.mem.zeroes(rl.Texture2D);
+    const pixels = gpa.alloc(u8, side * side * 4) catch return;
 
     defer gpa.free(pixels);
 
-    for (0..h) |y| {
-        for (0..w) |x| put(pixels, y * w + x, 0);
+    for (0..side * side) |i| put(pixels, i, 0);
+
+    const scale = @as(f32, @floatFromInt(px)) / 24;
+    const strokes = paths(which);
+
+    for (strokes) |line| {
+        for (line[1..], line[0 .. line.len - 1]) |a, b| stroked(pixels, side, scale, weight / 2, a, b);
     }
 
-    for (0..icon_count) |i| {
-        const which: Icon = @fromBackingInt(@intCast(i));
+    if (which == .hexagon) {
+        for (0..side) |py| {
+            for (0..side) |ix| {
+                const gx = (@as(f32, @floatFromInt(ix)) - 0.5) / scale;
+                const gy = (@as(f32, @floatFromInt(py)) - 0.5) / scale;
 
-        for (0..cell) |y| {
-            for (0..cell) |x| {
-                const d = glyph(which, .{ .x = @as(f32, @floatFromInt(x)) + 0.5, .y = @as(f32, @floatFromInt(y)) + 0.5 });
-                const at = (i / sheet_cols * cell + y) * w + (i % sheet_cols) * cell + x;
-
-                put(pixels, at, 0.5 - d);
+                if (inside(strokes, gx, gy)) pixels[(py * side + ix) * 4 + 3] = 255;
             }
         }
     }
 
-    return upload(pixels, w, h);
+    rl.UpdateTextureRec(atlas, .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .width = @floatFromInt(side), .height = @floatFromInt(side) }, pixels.ptr);
+}
+
+fn baked(which: Icon, px: u32, weight: u32) Art {
+    for (arts[0..art_count]) |a| {
+        if (a.which == which and a.px == px and a.weight == weight) return a;
+    }
+
+    const side = px + 2;
+
+    if (shelf_x + side > atlas_w) {
+        shelf_x = 0;
+        shelf_y += shelf_h;
+        shelf_h = 0;
+    }
+
+    if (art_count == art_slots or shelf_y + side > atlas_h) {
+        rlgl.rlDrawRenderBatchActive();
+        art_count = 0;
+        shelf_x = 0;
+        shelf_y = 0;
+        shelf_h = 0;
+    }
+
+    const a: Art = .{ .which = which, .px = px, .weight = weight, .x = shelf_x, .y = shelf_y };
+
+    raster(which, px, @as(f32, @floatFromInt(weight)) / 8, a.x, a.y);
+
+    arts[art_count] = a;
+    art_count += 1;
+    shelf_x += side;
+    shelf_h = @max(shelf_h, side);
+
+    return a;
+}
+
+fn makeAtlas() rl.Texture2D {
+    const gpa = std.heap.page_allocator;
+    const pixels = gpa.alloc(u8, atlas_w * atlas_h * 4) catch return std.mem.zeroes(rl.Texture2D);
+
+    defer gpa.free(pixels);
+
+    for (0..atlas_w * atlas_h) |i| put(pixels, i, 0);
+
+    const img: rl.Image = .{ .data = pixels.ptr, .width = atlas_w, .height = atlas_h, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+    const tex = rl.LoadTextureFromImage(img);
+
+    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_BILINEAR);
+    rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_CLAMP);
+
+    return tex;
+}
+
+pub fn strokeWidth(size: f32) f32 {
+    return std.math.clamp(size * 2.25 / 24, 1.5, @max(1.5, view().unit * 1.2));
+}
+
+pub fn iconInk(which: Icon, size: f32) rl.Rectangle {
+    const span = spans[@backingInt(which)];
+    const scale = size / 24;
+    const half = strokeWidth(size) / 2;
+
+    return .{ .x = span[0] * scale - half, .y = span[1] * scale - half, .width = (span[2] - span[0]) * scale + half * 2, .height = (span[3] - span[1]) * scale + half * 2 };
 }
 
 pub fn init() void {
@@ -388,7 +340,7 @@ pub fn init() void {
     heavy = load(display_data, 144, null);
     disc = makeCorner(false);
     hollow = makeCorner(true);
-    sheet = makeSheet();
+    atlas = makeAtlas();
 }
 
 pub fn displayFont(px: f32) rl.Font {
@@ -539,6 +491,12 @@ fn refreshInsets() void {
     inset_next = rl.GetTime() + 2;
 
     if (readInsets()) |in| insets = in;
+}
+
+pub fn sideInsets() [2]f32 {
+    refreshInsets();
+
+    return .{ insets[0], insets[2] };
 }
 
 pub fn bottomInset() f32 {
@@ -904,11 +862,60 @@ pub fn panel(r: rl.Rectangle, radius: f32, face: rl.Color, a: f32) void {
 }
 
 pub fn icon(which: Icon, cx: f32, cy: f32, size: f32, color: rl.Color) void {
-    const i: usize = @backingInt(which);
-    const sx: f32 = @floatFromInt(i % sheet_cols * cell);
-    const sy: f32 = @floatFromInt(i / sheet_cols * cell);
+    const want = @round(size);
 
-    piece(sheet, sx, sy, cell, cell, @round(cx - size / 2), @round(cy - size / 2), size, size, color);
+    if (want < 1 or color.a == 0) return;
+
+    const side = std.math.clamp(want, 8, icon_cap);
+    const weight = strokeWidth(want) * side / want;
+    const art = baked(which, @intFromFloat(side), @intFromFloat(@round(weight * 8)));
+
+    const ink = iconInk(which, want);
+    const x = @round(cx - ink.x - ink.width / 2);
+    const y = @round(cy - ink.y - ink.height / 2);
+
+    piece(atlas, @floatFromInt(art.x + 1), @floatFromInt(art.y + 1), side, side, x, y, want, want, color);
+}
+
+pub fn notchTop(r: rl.Rectangle, radius: f32, color: rl.Color) void {
+    const k = @round(radius);
+    const x0 = @round(r.x);
+    const y0 = @round(r.y);
+    const x2 = @round(r.x + r.width) - k;
+
+    piece(hollow, 0, 0, 128, 128, x0, y0, k, k, color);
+    piece(hollow, 128, 0, 128, 128, x2, y0, k, k, color);
+}
+
+fn bearings(font: rl.Font, str: [:0]const u8, size: f32) [2]f32 {
+    if (str.len == 0 or font.baseSize == 0) return .{ 0, 0 };
+
+    const scale = size / @as(f32, @floatFromInt(font.baseSize));
+    const first = rl.GetGlyphInfo(font, str[0]);
+    const at: usize = @intCast(rl.GetGlyphIndex(font, str[str.len - 1]));
+    const last = font.glyphs[at];
+    const drawn = font.recs[at].width;
+    const advance: f32 = if (last.advanceX != 0) @floatFromInt(last.advanceX) else drawn + @as(f32, @floatFromInt(last.offsetX));
+
+    return .{ @as(f32, @floatFromInt(first.offsetX)) * scale, @max(0, advance - @as(f32, @floatFromInt(last.offsetX)) - drawn) * scale };
+}
+
+pub fn inkWidth(font: rl.Font, str: [:0]const u8, size: f32) f32 {
+    const b = bearings(font, str, size);
+
+    return measure(font, str, size) - b[0] - b[1];
+}
+
+pub fn writeInk(font: rl.Font, str: [:0]const u8, x: f32, cy: f32, size: f32, color: rl.Color) void {
+    write(font, str, x - bearings(font, str, size)[0], cy, size, color);
+}
+
+pub fn writeInkRight(font: rl.Font, str: [:0]const u8, right: f32, cy: f32, size: f32, color: rl.Color) void {
+    writeInk(font, str, right - inkWidth(font, str, size), cy, size, color);
+}
+
+pub fn centerInk(font: rl.Font, str: [:0]const u8, cx: f32, cy: f32, size: f32, color: rl.Color) void {
+    writeInk(font, str, cx - inkWidth(font, str, size) / 2, cy, size, color);
 }
 
 pub fn measure(font: rl.Font, str: [:0]const u8, size: f32) f32 {
@@ -956,6 +963,12 @@ pub fn lines(cy: f32, title_size: f32, sub_size: f32, gap: f32) Lines {
 
 pub fn center(font: rl.Font, str: [:0]const u8, cx: f32, cy: f32, size: f32, color: rl.Color) void {
     write(font, str, cx - measure(font, str, size) / 2, cy, size, color);
+}
+
+pub fn fitInk(font: rl.Font, str: [:0]const u8, size: f32, max: f32) f32 {
+    const w = inkWidth(font, str, size);
+
+    return if (w > max) size * max / w else size;
 }
 
 pub fn fit(font: rl.Font, str: [:0]const u8, size: f32, max: f32) f32 {
@@ -1215,12 +1228,12 @@ pub fn headerTitle(v: View, x: f32, title: [:0]const u8, sub: [:0]const u8, e: R
     const mid = v.top + headerHeight(v) / 2 + e.dy;
 
     if (sub.len == 0) {
-        write(heavy, title, x, mid, titleSize(v), fade(cream, e.a));
+        writeInk(heavy, title, x, mid, titleSize(v), fade(cream, e.a));
     } else {
         const at = lines(mid, titleSize(v), subSize(v), v.sp(12));
 
-        write(heavy, title, x, at.title, titleSize(v), fade(cream, e.a));
-        write(body, sub, x, at.sub, subSize(v), fade(cream, 0.72 * e.a));
+        writeInk(heavy, title, x, at.title, titleSize(v), fade(cream, e.a));
+        writeInk(body, sub, x, at.sub, subSize(v), fade(cream, 0.72 * e.a));
     }
 }
 

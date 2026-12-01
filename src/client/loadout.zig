@@ -449,11 +449,11 @@ pub const Loadout = struct {
         const rule = kit.stroke(v) * 2;
         const size = theme.fit(theme.heavy, name, @round(@min(v.fs(60), band * 0.6)), car.center.width);
         const cap = theme.capHeight(theme.heavy, size);
-        const top = @round(car.center.y + (band - cap - v.sp(16) - rule) * 0.75);
+        const top = @round(car.center.y + (band - cap - kit.gap(v) - rule) * 0.75);
         const line_w = @round(theme.measure(theme.heavy, name, size) * 0.6);
 
-        theme.center(theme.heavy, name, cx, top + cap / 2, size, theme.fade(kit.cream, e));
-        kit.fill(.{ .x = cx - line_w / 2, .y = top + cap + v.sp(16), .width = line_w, .height = rule }, kit.red, e);
+        theme.centerInk(theme.heavy, name, cx, top + cap / 2, size, theme.fade(kit.cream, e));
+        kit.rounded(.{ .x = @round(cx - line_w / 2), .y = top + cap + kit.gap(v), .width = line_w, .height = rule }, rule / 2, kit.red, e);
 
         drawStats(lay, s, dy, e);
 
@@ -467,7 +467,7 @@ pub const Loadout = struct {
         const v = theme.view();
         const label_size = v.fs(20);
 
-        theme.write(theme.heavy, "SLOTS", lay.slots.x, lay.slots_label_y + dy, label_size, theme.fade(kit.muted, e));
+        theme.writeInk(theme.heavy, "SLOTS", lay.slots.x, lay.slots_label_y + dy, label_size, theme.fade(kit.muted, e));
 
         for (0..slot_count) |i| {
             const r = shift(slotRect(lay, i), dy);
@@ -477,26 +477,26 @@ pub const Loadout = struct {
             const key = std.fmt.bufPrintSentinel(&buf, "{d}", .{i + 1}, 0) catch "";
             const pop = if (l.flash > 0 and l.flash_slot == i) l.flash else 0;
             const box = theme.grow(r, pop * v.sp(6));
-            const inset = v.sp(12);
+            const inset = kit.gap(v);
             const corner_size = @round(@min(v.fs(24), box.height * 0.26));
             const corner_y = box.y + inset + theme.capHeight(theme.heavy, corner_size) / 2;
 
             kit.row(box, .normal, e);
 
             if (gl > 0.01) kit.row(box, .selected, gl * e);
-            if (pop > 0) kit.fill(box, kit.cream, pop * 0.3 * e);
+            if (pop > 0) kit.card(box, kit.cream, pop * 0.3 * e);
 
-            if (v.keyed() and !theme.pad_live) theme.write(theme.heavy, key, box.x + inset, corner_y, corner_size, theme.fade(kit.cream, (0.55 + gl * 0.45) * e));
+            if (v.keyed() and !theme.pad_live) theme.writeInk(theme.heavy, key, box.x + inset, corner_y, corner_size, theme.fade(kit.cream, (0.55 + gl * 0.45) * e));
 
             if (i == game_mod.knife_slot) {
                 const mt: [:0]const u8 = "MELEE";
                 const mt_size = @round(@min(v.fs(18), box.height * 0.22));
 
-                theme.writeRight(theme.body, mt, box.x + box.width - inset, corner_y, mt_size, theme.fade(kit.muted, e));
+                theme.writeInkRight(theme.body, mt, box.x + box.width - inset, corner_y, mt_size, theme.fade(kit.muted, e));
             }
 
             const hd = held orelse {
-                theme.center(theme.body, "Empty", box.x + box.width / 2, box.y + box.height / 2, v.fs(24), theme.fade(kit.faint, e));
+                theme.centerInk(theme.body, "Empty", box.x + box.width / 2, box.y + box.height / 2, v.fs(24), theme.fade(kit.faint, e));
 
                 continue;
             };
@@ -513,7 +513,7 @@ pub const Loadout = struct {
             var name_z: [48]u8 = undefined;
             const text = std.fmt.bufPrintSentinel(&name_z, "{s}", .{weapons.specs[hd.weapon].name}, 0) catch "";
 
-            theme.center(theme.body, text, box.x + box.width / 2, name_y, theme.fit(theme.body, text, name_size, box.width - inset * 2), theme.fade(theme.mix(kit.muted, kit.cream, gl), e));
+            theme.centerInk(theme.body, text, box.x + box.width / 2, name_y, theme.fitInk(theme.body, text, name_size, box.width - inset * 2), theme.fade(theme.mix(kit.muted, kit.cream, gl), e));
         }
     }
 };
@@ -559,17 +559,19 @@ fn statsFor(s: weapons.Spec, rarity: u8) Stats {
 
 fn header(r: rl.Rectangle, e: f32) void {
     const v = theme.view();
-    const art = v.sp(40);
+    const art = kit.titleIcon(v, theme.titleSize(v));
+    const mark = theme.iconInk(.blaster, art).width;
     const mid = r.y + r.height / 2;
-    const x = r.x + art + v.sp(16);
-    const size = theme.fit(theme.heavy, "LOADOUT", theme.titleSize(v), r.x + r.width - x);
+    const x = r.x + mark + kit.gap(v);
+    const size = theme.fitInk(theme.heavy, "LOADOUT", theme.titleSize(v), r.x + r.width - x);
 
-    theme.icon(.blaster, r.x + art / 2, mid, art, theme.fade(kit.cream, e));
-    theme.write(theme.heavy, "LOADOUT", x, mid, size, theme.fade(kit.cream, e));
+    theme.icon(.blaster, r.x + mark / 2, mid, art, theme.fade(kit.cream, e));
+    theme.writeInk(theme.heavy, "LOADOUT", x, mid, size, theme.fade(kit.cream, e));
 }
 
 fn drawTabs(active: usize, lay: Layout, dy: f32, e: f32) void {
     kit.panel(shift(lay.tabs, dy), e);
+    kit.divider(shift(lay.tabs, dy), .across, e);
 
     for (groups, 0..) |gr, i| {
         const r = shift(tabRect(lay, i), dy);
@@ -585,9 +587,9 @@ fn drawCount(lay: Layout, sel: usize, n: usize, dy: f32, e: f32) void {
     const right = lay.stats.x + lay.stats.width;
 
     if (embedded or lay.touch) {
-        theme.writeRight(theme.heavy, text, right, lay.label_y + dy, v.fs(20), theme.fade(kit.muted, e));
+        theme.writeInkRight(theme.heavy, text, right, lay.label_y + dy, v.fs(20), theme.fade(kit.muted, e));
     } else {
-        theme.writeRight(theme.heavy, text, right, lay.title.y + lay.title.height / 2 + dy, v.fs(32), theme.fade(kit.cream, e));
+        theme.writeInkRight(theme.heavy, text, right, lay.title.y + lay.title.height / 2 + dy, v.fs(32), theme.fade(kit.cream, e));
     }
 }
 
@@ -626,7 +628,7 @@ fn footer(lay: Layout, dy: f32, e: f32, pad: bool) void {
     const f = shift(lay.foot, dy);
     const h = kit.hintBarHeight(v);
 
-    kit.hintBar(.{ .x = f.x, .y = @round(f.y + (f.height - h) / 2), .width = @min(f.width, kit.hintBarWidth(v, items)), .height = h }, items, e);
+    kit.hintBar(.{ .x = f.x, .y = f.y + f.height - h, .width = @min(f.width, kit.hintBarWidth(v, items)), .height = h }, items, e);
 }
 
 const Layout = struct {
@@ -788,9 +790,9 @@ fn neighbour(icons: *const icons_mod.Icons, r: rl.Rectangle, w: u8, e: f32) void
     const cx = r.x + r.width / 2;
 
     backing(&side_backing, cx, art_y + iw / 4, r.width / 2 - v.sp(8), iw / 4 + between / 2, side_face, e);
-    theme.center(theme.heavy, name, cx, top + name_cap / 2, name_size, theme.fade(kit.cream, 0.85 * e));
+    theme.centerInk(theme.heavy, name, cx, top + name_cap / 2, name_size, theme.fade(kit.cream, 0.85 * e));
     rl.DrawTexturePro(tex, src, .{ .x = cx - iw / 2, .y = art_y, .width = iw, .height = iw / 2 }, v2(0, 0), 0, ui.fade(ui.white, (if (hot) @as(f32, 1) else 0.92) * e));
-    theme.center(theme.body, ptxt, cx, art_y + iw / 2 + between + power_cap / 2, power_size, theme.fade(kit.muted, e));
+    theme.centerInk(theme.body, ptxt, cx, art_y + iw / 2 + between + power_cap / 2, power_size, theme.fade(kit.muted, e));
 }
 
 fn backing(cache: *Backing, cx: f32, cy: f32, rx: f32, ry: f32, face: rl.Color, e: f32) void {

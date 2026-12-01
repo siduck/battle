@@ -254,6 +254,18 @@ def main(out, work):
         t = Tube(name, u, v, ppm, x1 - x0, y1 - y0)
         c = PAINT[name](t)
         a = ao[cy0:cy1, cx0:cx1].ravel()
+
+        if name != "sleeve":
+            grime = sp.smooth(0.85, 0.35, a) * sp.smooth(0.4, 0.75, sp.fbm(t.P, 70, 391, 2))
+            c = sp.mix(c, c * 0.72 + sp.DUST * 0.22, grime * 0.5)
+            rub = sp.smooth(0.6, 0.82, sp.fbm(t.P, 140, 392, 2)) * sp.smooth(0.2, 0.9, t.N[:, 1])
+            c = sp.mix(c, np.clip(c * 1.35 + 0.025, 0, 1), rub * 0.35)
+        else:
+            stretch = np.array((1.0, 2.4, 1.0), np.float32)
+            relief = sp.fbm(t.P * stretch, 30, 394, 2) - sp.fbm((t.P + np.array((0.0, 0.006, 0.0), np.float32)) * stretch, 30, 394, 2)
+            c = c * (1 + np.clip(relief * 1.4, -0.16, 0.16))[:, None]
+            dust = sp.smooth(0.25, 0.0, t.v) * sp.smooth(0.45, 0.8, sp.fbm(t.P, 30, 393, 2))
+            c = sp.mix(c, c * 0.85 + sp.DUST * 0.2, dust * 0.4)
         floor = 0.7 if name == "sleeve" else 0.64
         shade = floor + (1 - floor) * sp.smooth(0.1, 0.95, a)
         c = c * shade[:, None] * (0.93 + 0.14 * sp.smooth(-0.8, 0.9, t.N[:, 1]))[:, None]

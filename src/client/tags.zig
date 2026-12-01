@@ -2,11 +2,13 @@ const std = @import("std");
 const rl = @import("raylib");
 const shared = @import("shared");
 const theme = @import("theme.zig");
-const ui = @import("ui.zig");
+const assets = @import("assets.zig");
+const mips = @import("mips.zig");
 const net = @import("net.zig");
 const touch = @import("touch.zig");
 const driving = @import("driving.zig");
 const air = @import("air.zig");
+const soldier = @import("soldier.zig");
 const game_mod = @import("game.zig");
 
 const geom = shared.geom;
@@ -20,6 +22,11 @@ const fade_to: f32 = 60;
 const focus_range: f32 = 160;
 const checks_per_frame = 2;
 const none = std.math.maxInt(usize);
+const face_cell = 96;
+const face_edge = 4;
+const face_cols = 5;
+const hostile: rl.Color = .{ .r = 255, .g = 62, .b = 50, .a = 255 };
+const empty: rl.Color = .{ .r = 38, .g = 20, .b = 24, .a = 255 };
 
 const Spot = struct {
     anchor: Vec3,
@@ -45,6 +52,7 @@ const Tag = struct {
 
 var tags: [slots]Tag = @splat(.{});
 var cursor: usize = 0;
+var faces: ?rl.Texture2D = null;
 
 fn spotOf(g: *const Game, b: game_mod.Bot) Spot {
     const pos = b.body.pos;
@@ -115,6 +123,8 @@ fn underCross(g: *const Game, eye: Vec3, ahead: Vec3, spot: Spot, dist: f32) boo
 }
 
 pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
+    if (!net.active and g.racing) return;
+
     const eye: Vec3 = .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
     const target: Vec3 = .{ .x = cam.target.x, .y = cam.target.y, .z = cam.target.z };
     const ahead = target.sub(eye).normalize();
@@ -126,7 +136,8 @@ pub fn draw(g: *const Game, cam: rl.Camera3D, dt: f32) void {
 
     for (g.bots.items, 0..) |b, i| {
         if (i >= slots) break;
-        if (!b.alive() or !b.remote or net.slotName(i).len == 0) continue;
+        if (!b.alive() or b.remote != net.active) continue;
+        if (net.active and net.slotName(i).len == 0) continue;
 
         const spot = spotOf(g, b);
         const to = spot.anchor.sub(eye);
@@ -219,42 +230,82 @@ fn touches(r: rl.Rectangle, l: touch.Layout) bool {
     return if (l.bar) |bar| rl.CheckCollisionRecs(bar, r) else false;
 }
 
+fn portraits() rl.Texture2D {
+    if (faces) |t| return t;
+
+    var buf: [512]u8 = undefined;
+    const t = mips.load(assets.file(&buf, "ui/faces.png").ptr);
+
+    if (t.id != 0) {
+        rl.SetTextureFilter(t, rl.TEXTURE_FILTER_TRILINEAR);
+        rl.SetTextureWrap(t, rl.TEXTURE_WRAP_CLAMP);
+    }
+
+    faces = t;
+
+    return t;
+}
+
 fn paint(b: game_mod.Bot, slot: usize, at: rl.Vector2, t: Tag, blocked: ?touch.Layout) void {
     const v = theme.screenView();
+    const worn = soldier.lookOf(b, slot);
+    const raw = if (net.active) net.slotName(slot) else soldier.look_names[worn];
     var buf: [shared.net.name_len + 1]u8 = undefined;
-    const name = std.mem.printSentinel(&buf, "{s}", .{net.slotName(slot)}, 0) catch return;
-    const size = @round(std.math.lerp(v.fs(19), v.fs(23), t.focus));
-    const pad_x = v.unit * 2;
-    const pad_y = @round(v.unit * 1.5);
-    const bar_h = @max(3, v.unit);
+    const len = @min(raw.len, shared.net.name_len);
+
+    _ = std.ascii.upperString(buf[0..len], raw[0..len]);
+    buf[len] = 0;
+
+    const name = buf[0..len :0];
+    const size = @round(std.math.lerp(v.fs(19), v.fs(22), t.focus));
+    const line = @max(1, @floor(v.u));
     const cap = theme.capHeight(theme.heavy, size);
-    const width = @round(@max(theme.measure(theme.heavy, name, size) + pad_x * 2, v.sp(72)));
-    const height = pad_y * 2 + cap + v.unit + bar_h;
-    var r: rl.Rectangle = .{ .x = @round(at.x - width / 2), .y = @round(at.y - height), .width = width, .height = height };
+    const bar_h = @max(4, @round(size * 0.26));
+    const side = cap + @round(size * 0.34) + bar_h + line * 2;
+    const space = @max(3, @round(size * 0.26));
+    const column = @round(@max(theme.measure(theme.heavy, name, size), size * 3.4));
+    const width = side + space + column + line;
+    var r: rl.Rectangle = .{ .x = @round(at.x - width / 2), .y = @round(at.y - side), .width = width, .height = side };
     const clear = @max(28, 40 * @min(v.h / 900, v.w / 1500));
     const centre: rl.Rectangle = .{ .x = v.w / 2 - clear, .y = v.h / 2 - clear, .width = clear * 2, .height = clear * 2 };
 
-    if (rl.CheckCollisionRecs(r, centre)) r.y = @round(centre.y - height - v.unit);
+    if (rl.CheckCollisionRecs(r, centre)) r.y = @round(centre.y - side - v.unit);
 
     if (blocked) |l| {
         if (touches(r, l)) return;
     }
 
     const a = t.alpha;
-    const ring = @max(2, @round(v.unit / 2));
+    const shade = theme.fade(theme.night, a * 0.75);
+    const frame: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = side, .height = side };
+    const inner = theme.grow(frame, -line);
+    const sheet = portraits();
 
-    if (t.focus > 0.05) theme.round(theme.grow(r, ring), v.sp(8) + ring, theme.fade(theme.sun, a * t.focus));
+    theme.round(theme.offset(frame, line, line), side / 4, shade);
+    theme.round(frame, side / 4, theme.fade(hostile, a));
 
-    theme.round(r, v.sp(8), theme.fade(theme.night, a * std.math.lerp(0.66, 0.94, t.focus)));
+    if (sheet.id != 0) {
+        const src: rl.Rectangle = .{
+            .x = @floatFromInt(worn % face_cols * face_cell + face_edge),
+            .y = @floatFromInt(worn / face_cols * face_cell + face_edge),
+            .width = face_cell - face_edge * 2,
+            .height = face_cell - face_edge * 2,
+        };
 
-    const ink = if (net.slotBot(slot)) theme.mix(theme.mist, theme.cream, t.focus) else theme.cream;
+        rl.DrawTexturePro(sheet, src, inner, .{}, 0, theme.fade(rl.WHITE, @min(1, a * 1.6)));
+    }
 
-    theme.center(theme.heavy, name, r.x + width / 2, r.y + pad_y + cap / 2, size, theme.fade(ink, a));
+    const left = r.x + side + space;
+    const middle = r.y + cap / 2;
 
-    const track: rl.Rectangle = .{ .x = r.x + pad_x, .y = r.y + pad_y + cap + v.unit, .width = width - pad_x * 2, .height = bar_h };
+    theme.write(theme.heavy, name, left + line, middle + line, size, shade);
+    theme.write(theme.heavy, name, left, middle, size, theme.fade(theme.cream, a));
+
+    const track: rl.Rectangle = .{ .x = left + line, .y = r.y + side - bar_h - line, .width = column - line * 2, .height = bar_h };
     const frac = std.math.clamp(b.hp / @max(1, b.max_hp), 0, 1);
-    const hue = if (frac > 0.6) ui.green else if (frac > 0.3) theme.sun else theme.coral;
 
-    rl.DrawRectangleRec(track, theme.fade(theme.lifted, a));
-    rl.DrawRectangleRec(.{ .x = track.x, .y = track.y, .width = @round(track.width * frac), .height = track.height }, theme.fade(hue, a));
+    theme.round(theme.grow(track, line), bar_h / 2 + line, theme.fade(theme.night, a * 0.9));
+    theme.round(track, bar_h / 2, theme.fade(empty, a * 0.85));
+
+    if (frac > 0) theme.round(.{ .x = track.x, .y = track.y, .width = @max(bar_h, @round(track.width * frac)), .height = track.height }, bar_h / 2, theme.fade(hostile, a));
 }

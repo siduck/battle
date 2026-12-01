@@ -5,6 +5,7 @@ const shared = @import("shared");
 const gfx = @import("gfx.zig");
 const game_mod = @import("game.zig");
 const vehicleart = @import("vehicleart.zig");
+const brawlpose = @import("brawlpose.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -99,8 +100,10 @@ pub const Fx = struct {
             fire(fx, v, e);
         }
 
-        for (g.vehicles) |car| {
-            if (car.alive() and (car.boosting or car.boost_start > 0)) nitro(fx, v, g, car);
+        for (g.vehicles, 0..) |car, i| {
+            if (g.racing or !car.alive() or !(car.boosting or car.boost_start > 0)) continue;
+
+            if (!car.twoWheeled()) nitro(fx, v, g, car) else if (!g.racing or !brawlpose.attacking(i)) exhaust(fx, v, g, car);
         }
 
         for (g.tracers.items) |t| {
@@ -148,12 +151,35 @@ pub const Fx = struct {
             }
         }
 
+        if (g.racing) brawlpose.draw(fx.soft, v);
+
         rl.EndBlendMode();
         rlgl.rlDrawRenderBatchActive();
         rlgl.rlEnableDepthMask();
         rlgl.rlEnableBackfaceCulling();
     }
 };
+
+fn exhaust(fx: Fx, v: View, g: game_mod.Game, car: shared.vehicle.Vehicle) void {
+    if (!car.boosting) return;
+
+    const s = car.spec();
+    const basis = vehicleart.bodyBasis(car);
+    const pos = car.prev.lerp(car.pos, g.accumulator / shared.movement.dt);
+    const back = basis.z.neg();
+    const tip = pos.add(basis.x.scale(s.width * 0.18)).add(basis.y.scale(s.height * 0.34)).add(back.scale(s.length * 0.47));
+
+    for (0..6) |k| {
+        const fk: f32 = @floatFromInt(k);
+        const u = fk / 6;
+        const flick = 0.75 + 0.25 * @sin(g.time * 63 + fk * 2.3);
+        const at = tip.add(back.scale(u * 0.42 * flick));
+        const size = (0.11 - u * 0.08) * flick;
+
+        sprite(fx, v, at, size * 1.5, mix3(.{ 255, 150, 40 }, .{ 190, 40, 10 }, u), 0.5 * (1 - u));
+        sprite(fx, v, at, size * 0.7, mix3(.{ 190, 215, 255 }, .{ 255, 190, 80 }, @min(1, u * 2)), 0.9 * (1 - u));
+    }
+}
 
 fn nitro(fx: Fx, v: View, g: game_mod.Game, car: shared.vehicle.Vehicle) void {
     const s = car.spec();
@@ -247,13 +273,66 @@ fn sprite(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32) void {
     rlgl.rlSetTexture(0);
 }
 
+fn grounded(fx: Fx, v: View, at: Vec3, size: f32, col: [3]f32, alpha: f32, floor: f32) void {
+    const reach = size * 0.5 * v.up.y;
+
+    if (reach < 0.05 or at.y - reach >= floor) return sprite(fx, v, at, size, col, alpha);
+
+    if (alpha <= 0.003) return;
+
+    const rx = v.right.scale(size * 0.5);
+    const uy = v.up.scale(size * 0.5);
+    const cut = @min((floor - at.y) / reach, 0.6);
+    const low = at.add(uy.scale(cut));
+    const mid = at.add(uy.scale(@max(cut, 0)));
+    const top = at.add(uy);
+    const a: u8 = @intFromFloat(std.math.clamp(alpha, 0, 1) * 255);
+    const r: u8 = @intFromFloat(@min(255, col[0]));
+    const g: u8 = @intFromFloat(@min(255, col[1]));
+    const b: u8 = @intFromFloat(@min(255, col[2]));
+
+    rlgl.rlSetTexture(fx.soft.id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+
+    if (cut < 0) band(low, mid, rx, cut, 0, .{ r, g, b, 0 }, .{ r, g, b, a });
+
+    band(mid, top, rx, @max(cut, 0), 1, .{ r, g, b, if (cut < 0) a else 0 }, .{ r, g, b, a });
+    rlgl.rlEnd();
+    rlgl.rlSetTexture(0);
+}
+
+fn band(lo: Vec3, hi: Vec3, rx: Vec3, s0: f32, s1: f32, c0: [4]u8, c1: [4]u8) void {
+    const t0 = (1 - s0) * 0.5;
+    const t1 = (1 - s1) * 0.5;
+    const a = lo.sub(rx);
+    const b = lo.add(rx);
+    const c = hi.add(rx);
+    const d = hi.sub(rx);
+
+    rlgl.rlColor4ub(c0[0], c0[1], c0[2], c0[3]);
+    rlgl.rlTexCoord2f(0, t0);
+    rlgl.rlVertex3f(a.x, a.y, a.z);
+    rlgl.rlTexCoord2f(1, t0);
+    rlgl.rlVertex3f(b.x, b.y, b.z);
+    rlgl.rlColor4ub(c1[0], c1[1], c1[2], c1[3]);
+    rlgl.rlTexCoord2f(1, t1);
+    rlgl.rlVertex3f(c.x, c.y, c.z);
+    rlgl.rlTexCoord2f(0, t1);
+    rlgl.rlVertex3f(d.x, d.y, d.z);
+}
+
 fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
     const t = 1 - e.life / e.total;
     const seed = e.pos.x * 0.37 + e.pos.z * 0.61;
     const r = e.radius;
     const burn = @min(1, t / 0.55);
+    const floor = @max(shared.terrain.height(e.pos.x, e.pos.z) + 0.1, e.pos.y - 0.5);
 
-    if (t < 0.12) sprite(fx, v, e.pos.add(.{ .y = r * 0.2 }), r * (2.2 + t * 10), .{ 255, 244, 210 }, (1 - t / 0.12) * 0.9);
+    if (t < 0.12) {
+        const size = r * (2.2 + t * 10);
+
+        grounded(fx, v, e.pos.add(.{ .y = @max(r * 0.2, size * 0.22) }), size, .{ 255, 244, 210 }, (1 - t / 0.12) * 0.9, floor);
+    }
 
     if (burn < 1) {
         for (0..18) |k| {
@@ -266,7 +345,7 @@ fn fire(fx: Fx, v: View, e: game_mod.Explosion) void {
             const lt = @min(1, burn / life);
             const size = r * (0.55 + hash(seed, fk + 3.3) * 0.5) * (0.6 + lt * 0.9) * (1 - lt * lt * 0.7);
 
-            sprite(fx, v, at, size, ramp(lt), (1 - lt) * 0.95);
+            grounded(fx, v, .{ .x = at.x, .y = @max(at.y, floor + size * 0.22), .z = at.z }, size, ramp(lt), (1 - lt) * 0.95, floor);
         }
     }
 

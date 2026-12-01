@@ -64,6 +64,22 @@ fn worldHash() u64 {
         h.update(std.mem.asBytes(&b));
     }
 
+    const scan = if (shared.maps.current()) |d| d.scan else false;
+
+    if (scan) {
+        const half = terrain.half;
+
+        for (0..65) |i| {
+            for (0..65) |j| {
+                const x = -half + half * 2 * @as(f32, @floatFromInt(i)) / 64;
+                const z = -half + half * 2 * @as(f32, @floatFromInt(j)) / 64;
+                const y = @round(terrain.height(x, z) * 4);
+
+                h.update(std.mem.asBytes(&y));
+            }
+        }
+    }
+
     return h.final();
 }
 

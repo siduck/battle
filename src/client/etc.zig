@@ -48,14 +48,14 @@ fn filtered(texture: *allowzero rl.Texture2D) void {
     rl.SetTextureFilter(texture.*, rl.TEXTURE_FILTER_TRILINEAR);
 }
 
-const Header = struct {
+pub const Header = struct {
     width: u16,
     height: u16,
     mips: u8,
     alpha: bool,
 };
 
-fn header(data: []const u8) ?Header {
+pub fn header(data: []const u8) ?Header {
     if (data.len < 10 or !std.mem.eql(u8, data[0..4], "DFE2")) return null;
 
     return .{
@@ -66,7 +66,7 @@ fn header(data: []const u8) ?Header {
     };
 }
 
-fn level(data: []const u8, index: usize) ?[]const u8 {
+pub fn level(data: []const u8, index: usize) ?[]const u8 {
     var at: usize = 10;
 
     for (0..index + 1) |k| {

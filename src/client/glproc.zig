@@ -36,6 +36,14 @@ pub fn texImage3D(target: c_uint, level: c_int, internal: c_int, w: c_int, h: c_
     proc("glTexImage3D", fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint, ?*const anyopaque) callconv(.c) void)(target, level, internal, w, h, d, border, format, kind, data);
 }
 
+pub fn texStorage3D(target: c_uint, levels: c_int, internal: c_uint, w: c_int, h: c_int, d: c_int) void {
+    proc("glTexStorage3D", fn (c_uint, c_int, c_uint, c_int, c_int, c_int) callconv(.c) void)(target, levels, internal, w, h, d);
+}
+
+pub fn compressedTexSubImage3D(target: c_uint, level: c_int, layer: c_int, w: c_int, h: c_int, d: c_int, format: c_uint, size: c_int, data: ?*const anyopaque) void {
+    proc("glCompressedTexSubImage3D", fn (c_uint, c_int, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_int, ?*const anyopaque) callconv(.c) void)(target, level, 0, 0, layer, w, h, d, format, size, data);
+}
+
 pub fn generateMipmap(target: c_uint) void {
     proc("glGenerateMipmap", fn (c_uint) callconv(.c) void)(target);
 }

@@ -12,6 +12,9 @@ repo=$(cd "$here/../../../.." && pwd)
 "$gltfpack" -i "$work/lodsrc.glb" -o "$work/body.lod2.glb" -noq -kv -sv $lod2 -v | grep "^output: .*triangles"
 rm -rf "$dest"
 mkdir -p "$dest"
-cp "$work"/{body,wheelF,wheelR,body.lod1,body.lod2}.glb "$dest/"
-PYLIB=${PYLIB:-$HOME/.cache/battle/pylib} python3 "$repo/tools/etcpack.py" "$dest"
+cp "$work"/{body,wheelF,wheelR,body.lod1,body.lod2}.glb "$work"/body.{nrm,mat}.png "$dest/"
+export PYLIB=${PYLIB:-$HOME/.cache/battle/pylib}
+ETC_MAX=1024 python3 "$repo/tools/etcpack.py" "$dest"
+python3 "$here/pbrpack.py" "$dest"/body.{nrm,mat}.png
+python3 "$here/bikefix.py" "$dest"
 du -sh "$dest"

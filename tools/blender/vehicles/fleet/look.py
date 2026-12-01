@@ -249,6 +249,22 @@ def shrink_islands(ob, cfg, factor):
     bm.free()
 
 
+def back_faces(bm):
+    seen = {}
+    backs = []
+
+    for f in bm.faces:
+        key = tuple(sorted(tuple(round(c, 4) for c in v.co) for v in f.verts))
+        f.normal_update()
+
+        if any(f.normal.dot(n) < 0 for n in seen.get(key, [])):
+            backs.append(f)
+        else:
+            seen.setdefault(key, []).append(f.normal.copy())
+
+    return backs
+
+
 def weld(ob):
     me = ob.data
     n = np.empty(len(me.loops) * 3, np.float32)
@@ -258,7 +274,11 @@ def weld(ob):
     before = len(me.vertices)
     bm = bmesh.new()
     bm.from_mesh(me)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    backs = set(back_faces(bm))
+    behind = [v for v in bm.verts if v.link_faces and all(f in backs for f in v.link_faces)]
+    apart = set(behind)
+    bmesh.ops.remove_doubles(bm, verts=[v for v in bm.verts if v not in apart], dist=1e-5)
+    bmesh.ops.remove_doubles(bm, verts=[v for v in behind if v.is_valid], dist=1e-5)
     bm.to_mesh(me)
     bm.free()
     attr = me.attributes["keepn"]

@@ -2,6 +2,7 @@ const std = @import("std");
 
 pub var tick: ?*const fn () void = null;
 pub var optics_loaded = false;
+pub var grenade: [2]?rl.Model = .{ null, null };
 const rl = @import("raylib");
 const mesh = @import("mesh.zig");
 const shared = @import("shared");
@@ -59,7 +60,7 @@ const OpticInfo = struct {
 
 const optic_info = [_]OpticInfo{
     .{ .file = "Optic_Dot", .length = 0.026, .eye = 0.034 },
-    .{ .file = "Optic_Holo", .length = 0.06, .eye = 0.04 },
+    .{ .file = "Optic_Holo", .length = 0.06, .eye = 0.0337 },
     .{ .file = "Optic_Scope2", .length = 0.12, .eye = 0.034 },
     .{ .file = "Optic_Scope4", .length = 0.18, .eye = 0.036 },
     .{ .file = "Optic_Scope8", .length = 0.25, .eye = 0.0384 },
@@ -566,6 +567,9 @@ pub fn loadOptics(dir: []const u8) void {
     if (optics_loaded) return;
 
     optics_loaded = true;
+    grenade = .{ load(dir, "Grenade"), loadGlb(dir, "Grenade.lod1") };
+
+    for (grenade) |model| if (model) |m| mesh.dropCpu(m);
 
     for (optic_info, 0..) |info, i| {
         if (load(dir, info.file)) |m| {

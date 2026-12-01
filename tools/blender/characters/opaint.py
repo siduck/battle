@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageFilter
 
+import soften
 import swat3_paint as s3
 import swat_paint as sp
 
@@ -21,6 +22,7 @@ rgb, smooth, band, gauss, mix, fbm, vnoise, dashes, rect, panel = sp.rgb, sp.smo
 tone, bevel, stitch, line, nylon, hard, leather, webbing, molle, stable = s3.tone, s3.bevel, s3.stitch, s3.line, s3.nylon, s3.hard, s3.leather, s3.webbing, s3.molle, s3.stable
 KEY_A, KEY_B = s3.KEY_A, s3.KEY_B
 Texels, edges = s3.Texels, s3.edges
+BOUNDS = {}
 
 
 def paths(name):
@@ -111,16 +113,27 @@ def knit(t, color, seed, rib=0.0085, depth=0.2):
 
 def lens(t, deep, sky, glint, low, high, streaks=((-0.058, 0.015, 0.34), (-0.026, 0.0045, 0.32), (0.07, 0.007, 0.18))):
     x, y = t.x, t.y
+    a = np.arctan2(x, np.maximum(t.z, 1e-3)).astype(np.float32)
     f = np.clip((y - low) / (high - low), 0, 1)
-    c = mix(t.fill(deep), sky, smooth(0.0, 0.65, f))
-    c = mix(c, glint, gauss(f - 0.68, 0.2) * 0.75)
-    c = mix(c, deep * 1.4, smooth(0.84, 1.0, f))
-    horizon = f - 0.36 - 0.07 * np.sin(x * 38)
-    c = mix(c, deep, smooth(0.03, -0.05, horizon) * 0.55)
+    zero = np.zeros(t.n, np.float32)
+    q = np.stack((a, f * 0.3, zero), 1)
+    hz = 0.42 + 0.04 * np.sin(a * 2.3 + 0.6) + 0.035 * (vnoise(q, (9, 1, 1), 3) - 0.5)
+    top = mix(t.fill(sky * 0.8), np.clip(glint * 1.1, 0, 1), smooth(hz, 0.96, f))
+    cloud = smooth(0.5, 0.75, fbm(np.stack((a * 0.4, f * 0.25, zero), 1), (3, 5, 1), 9, 3))
+    top = mix(top, np.clip(glint * 1.2, 0, 1), cloud * smooth(hz + 0.1, 0.9, f) * 0.3)
+    skyline = smooth(0.55, 0.62, vnoise(q, (26, 1, 1), 5)) * 0.1 + smooth(0.5, 0.8, vnoise(q, (60, 1, 1), 6)) * 0.04
+    top = mix(top, deep * 1.25, (f < hz + skyline).astype(np.float32) * 0.9)
+    ground = mix(t.fill(deep * 0.8), deep * 1.6 + np.array((0.04, 0.03, 0.02), np.float32), smooth(0.0, hz, f))
+    c = mix(ground, top, smooth(hz - 0.012, hz + 0.012, f))
+    c = mix(c, np.clip(glint * 0.95, 0, 1), gauss(f - hz - 0.02, 0.035) * 0.35)
+    c = mix(c, deep * 1.2, smooth(0.88, 1.0, f) * 0.75)
+    c = mix(c, deep * 0.8, smooth(0.12, 0.0, f) * 0.6)
     skew = x * 0.9 + (y - (low + high) / 2) * 1.1
 
-    for pos, w, a in streaks:
-        c = mix(c, np.clip(glint * 1.5, 0, 1), (1 - smooth(w * 0.55, w, np.abs(skew - pos))) * a)
+    for pos, w, k in streaks:
+        c = mix(c, np.clip(glint * 1.5, 0, 1), (1 - smooth(w * 0.5, w, np.abs(skew - pos))) * min(k * 1.25, 1.0) * smooth(0.1, 0.35, f))
+
+    c = mix(c, np.clip(c * 1.2 + 0.03, 0, 1), smooth(0.7, 1.35, np.abs(a)) * 0.45)
 
     return mix(c, c * 0.55, smooth(0.085, 0.13, np.abs(x)) * 0.6)
 
@@ -202,26 +215,52 @@ def mask_groups(uniform, gear, hands):
 
 def finish(t, c, style):
     cloth_like = t.name.startswith(style.get("cloth", ("body_low",)))
-    key = np.maximum(t.facet @ KEY_A, (t.facet @ KEY_B) * 0.86)
+    limb = t.name.startswith("body_low")
+    flat = t.name.startswith(style.get("flat", ("visor", "bootlace")))
+    soft = t.FN * 0.35 + t.N * 0.65
+    facet = s3.damp(soft / np.maximum(np.linalg.norm(soft, axis=1), 1e-6)[:, None], s3.limb_axis(t), 0.4) if limb else t.facet
+    key = np.maximum(facet @ KEY_A, (facet @ KEY_B) * 0.86)
     amount = 0.56 if cloth_like else 0.38
     floor = 0.66 if cloth_like else 0.58
 
-    if t.name.startswith(style.get("flat", ("visor", "bootlace"))):
+    if limb:
+        floor = 0.72
+
+    if flat:
         amount = 0.12
 
     if t.name.startswith(style.get("bright", ("visor", "bootlace"))):
         floor = 0.8
 
-    light = 1 - amount * 0.5 + amount * smooth(-0.25, 1.0, key) + 0.05 * t.facet[:, 1]
+    light = 1 - amount * 0.5 + amount * smooth(-0.25, 1.0, key) + 0.05 * facet[:, 1]
     ao = smooth(0.06, 0.9, t.ao)
     contact = smooth(0.08, 0.95, t.contact)
-    shade = (floor + (1 - floor) * ao) * (0.76 + 0.24 * contact)
+
+    if not cloth_like and not flat:
+        ao = ao ** 1.6
+        floor -= 0.1
+
+    shade = (floor + (1 - floor) * ao) * (0.72 + 0.28 * contact)
     cool = np.array(style.get("cool", (0.9, 0.93, 1.08)), np.float32)
-    crisp = (t.FN - t.N) @ KEY_A + 0.7 * ((t.FN - t.N) @ KEY_B) + 0.5 * (t.FN[:, 1] - t.N[:, 1])
-    light = light * (1 + np.clip(crisp, -0.4, 0.4) * (0.62 if cloth_like else 0.3))
+    dn = t.FN - t.N
+
+    if limb:
+        axis = s3.limb_axis(t)
+        dn = dn - axis * ((dn * axis).sum(1) * 0.65)[:, None]
+
+    crisp = dn @ KEY_A + 0.7 * (dn @ KEY_B) + 0.5 * dn[:, 1]
+    light = light * (1 + np.clip(crisp, -0.4, 0.4) * (0.22 if limb else 0.62 if cloth_like else 0.3))
     c = c * (light * shade)[:, None] * mix(np.ones((t.n, 3), np.float32), np.broadcast_to(cool, (t.n, 3)), np.clip((1.04 - light * shade) * 1.2, 0, 1))
     warm = np.array(style.get("warm", (1.06, 1.0, 0.93)), np.float32)
     c = c * mix(np.ones((t.n, 3), np.float32), np.broadcast_to(warm, (t.n, 3)), smooth(0.55, 1.0, key))
+
+    if not cloth_like and not flat and not t.name.startswith(style.get("bright", ("visor",))):
+        rim = gauss(t.d, 0.0032) * smooth(-0.3, 0.7, t.up) * smooth(0.25, 0.7, ao)
+        c = mix(c, np.clip(c * 1.45 + 0.04, 0, 1), rim * 0.7)
+        c = c * (1 + 0.08 * np.clip(facet[:, 1], 0, 1))[:, None]
+
+    if limb:
+        c = c * (1 + 0.1 * np.clip(t.N[:, 1], 0, 1) - 0.06 * np.clip(-t.N[:, 1], 0, 1))[:, None]
 
     return np.clip(c * (0.93 + 0.13 * smooth(0.15, 1.75, t.y))[:, None], 0, 1)
 
@@ -271,6 +310,13 @@ def body(name, rules, group, lift_parts=(), lift=0.0, style=None, mean_gain=(1.0
     order = np.argsort(owner, kind="stable")
     covered, owner = covered[order], owner[order]
     starts = np.searchsorted(owner, np.arange(len(names) + 1))
+    BOUNDS.clear()
+
+    for k, part in enumerate(names):
+        corners = P[tris[face_part == k].ravel()]
+
+        if len(corners):
+            BOUNDS[part] = (corners.min(0), corners.max(0))
 
     for k, part in enumerate(names):
         pix = covered[starts[k] : starts[k + 1]]
@@ -305,6 +351,8 @@ def body(name, rules, group, lift_parts=(), lift=0.0, style=None, mean_gain=(1.0
 
     for lod in (name + ".lod1.glb", name + ".lod2.glb"):
         s3.strip_image(os.path.join(model, lod), os.path.join(out, lod))
+
+    soften.run(out, os.path.join(model, "parts.json"), 0.45, name)
 
     decoded = Image.open(io.BytesIO(data))
     sp.etc(decoded, os.path.join(out, name + ".m1.etc"), 1024)

@@ -182,9 +182,6 @@ for path in os.listdir(client):
 
 want("textures/ground.png", "ground")
 
-for i in range(int(re.search(r"mats: \[(\d+)\]rl\.Texture2D", source("gfx.zig")).group(1))):
-    want(f"textures/mat{i}.png", "ground")
-
 for folder, _, files in os.walk(assets):
     for file in sorted(files):
         if not file.endswith(".glb"):

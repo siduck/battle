@@ -11,6 +11,7 @@ const weapons = shared.weapons;
 const world = shared.world;
 const terrain = shared.terrain;
 const geom = shared.geom;
+const nav = shared.nav;
 const Vec3 = math.Vec3;
 const Addr = server.Addr;
 
@@ -24,6 +25,47 @@ const human_timeout: f64 = 20;
 const room_idle: f64 = 45;
 const history = 64;
 const bot_reaction: f32 = 0.45;
+const nav_budget: usize = 2500;
+const chase_count = 8;
+
+const Chase = struct { room: u16 = 0, slot: usize = net.max_slots, seen: u64 = 0, stepped: u64 = 0, field: nav.Field = .{} };
+
+var chases: [chase_count]Chase = @splat(.{});
+
+fn bounds() f32 {
+    return terrain.play - 4;
+}
+
+fn chaseFor(r: *Room, slot: usize) ?*nav.Field {
+    if (!nav.ready()) return null;
+
+    var pick: *Chase = &chases[0];
+
+    for (&chases) |*ch| {
+        if (ch.room == r.code and ch.slot == slot) {
+            pick = ch;
+
+            break;
+        }
+
+        if (ch.seen < pick.seen) pick = ch;
+    } else {
+        pick.room = r.code;
+        pick.slot = slot;
+        pick.field.valid = false;
+        pick.field.running = false;
+        pick.field.goal = null;
+    }
+
+    pick.seen = r.tick +% 1;
+
+    if (pick.stepped != r.tick +% 1) {
+        pick.stepped = r.tick +% 1;
+        pick.field.update(r.ents[slot].pos, nav_budget);
+    }
+
+    return &pick.field;
+}
 const event_ring = 64;
 const event_ticks = 12;
 
@@ -69,6 +111,7 @@ const Ent = struct {
     echo_at: f64 = 0,
     hit_ack: u16 = 0,
     grace: f32 = 0,
+    pin_until: f64 = 0,
     hist: [history]Sample = @splat(.{}),
     body: movement.Player = .{ .pos = .{} },
     goal: Vec3 = .{},
@@ -78,11 +121,16 @@ const Ent = struct {
     fire_cd: f32 = 1,
     seen: f32 = 0,
     stuck: f32 = 0,
+    mark: Vec3 = .{},
+    mark_t: f32 = 0,
+    detour_t: f32 = 0,
+    detour_dir: Vec3 = .{},
     mag: u16 = 0,
     reload: f32 = 0,
     ride: net.Ride = .{},
     ev_ack: u16 = 0,
     ev_known: bool = false,
+    scored: bool = false,
 
     fn center(e: Ent) Vec3 {
         return e.pos.add(.{ .y = movement.height / 2 });
@@ -109,6 +157,71 @@ const Room = struct {
     air: [net.max_air]?net.Ride = @splat(null),
     park_cursor: usize = 0,
     park_next: usize = 0,
+    minutes: u8 = net.default_minutes,
+    phase: net.Phase = .waiting,
+    round: u4 = 0,
+    phase_end: u64 = 0,
+
+    fn roundTicks(r: Room) u64 {
+        return @as(u64, net.matchMinutes(r.minutes)) * 60 * net.tick_hz;
+    }
+
+    fn clock(r: Room) net.Clock {
+        const left: u64 = switch (r.phase) {
+            .live, .results => r.phase_end -| r.tick,
+            else => r.roundTicks(),
+        };
+
+        return .{ .phase = r.phase, .minutes = r.minutes, .round = r.round, .left_ds = @intCast(@min(65535, (left * 10 + net.tick_hz - 1) / net.tick_hz)) };
+    }
+
+    fn startRound(r: *Room) void {
+        r.phase = .live;
+        r.phase_end = r.tick + r.roundTicks();
+        server.log("room {d}: round {d} started, {d} min", .{ r.code, r.round, r.minutes });
+    }
+
+    fn endRound(r: *Room) void {
+        r.phase = .results;
+        r.phase_end = r.tick + @as(u64, @intFromFloat(net.results_s * net.tick_hz));
+
+        for (&r.ents) |*e| {
+            if (!e.used or e.bot) continue;
+
+            reportStats(e.*);
+            e.scored = true;
+        }
+
+        server.log("room {d}: round {d} over", .{ r.code, r.round });
+    }
+
+    fn restartRound(r: *Room, now: f64) void {
+        r.round +%= 1;
+
+        for (&r.ents, 0..) |*e, i| {
+            if (!e.used) continue;
+
+            e.kills = 0;
+            e.deaths = 0;
+            e.headshots = 0;
+            e.streak = 0;
+            e.best_streak = 0;
+            e.attacker = net.none;
+            e.scored = false;
+            e.joined_at = now;
+            r.revive(i);
+            e.grace = 3;
+
+            if (e.bot) continue;
+
+            e.pos = r.spawnPoint(false);
+            e.warp +%= 1;
+            e.pin_until = now + 1;
+            r.resetHistory(i);
+        }
+
+        r.startRound();
+    }
 
     fn pushEvent(r: *Room, e: net.Event) void {
         const at = r.event_total % event_ring;
@@ -197,15 +310,22 @@ const Room = struct {
         return world.spawns[best];
     }
 
+    fn crowded(r: *Room, slot: usize, at: Vec3) bool {
+        for (r.ents, 0..) |o, i| {
+            if (i == slot or !o.used or !o.alive or !o.spawned) continue;
+
+            if (o.pos.distance(at) < 2) return true;
+        }
+
+        return false;
+    }
+
     fn addBot(r: *Room) void {
         const slot = r.free() orelse return;
         const at = r.spawnPoint(true);
         const weapon = botWeapon(r);
         var e: Ent = .{ .used = true, .bot = true, .spawned = true, .pos = at, .weapon = weapon };
-        var buf: [net.name_len]u8 = undefined;
-        const label = std.fmt.bufPrint(&buf, "Bot {d}", .{slot + 1}) catch "Bot";
-
-        e.name = net.nameOf(label);
+        e.name = net.nameOf(net.callsigns[slot]);
         e.body = movement.Player.spawn(at);
         e.mag = weapons.specs[weapon].mag;
         e.goal = at;
@@ -269,7 +389,7 @@ const Room = struct {
     fn damage(r: *Room, slot: usize, amount: f32, from: u8, head: bool) void {
         const e = &r.ents[slot];
 
-        if (!e.used or !e.alive or !e.spawned) return;
+        if (r.phase == .results or !e.used or !e.alive or !e.spawned) return;
 
         e.hp -= amount;
         e.since_hurt = 0;
@@ -367,7 +487,7 @@ const Room = struct {
             e.ev_ack = ev.seq;
             e.ev_known = true;
 
-            if (!ev.valid()) continue;
+            if (!ev.valid() or r.phase == .results) continue;
 
             var out = ev;
 
@@ -382,10 +502,21 @@ const Room = struct {
         if (e.ride.kind != net.RideKind.none) r.park(e.ride);
 
         if (!e.spawned) {
+            const taken = r.crowded(slot, in.pos);
+
             e.spawned = true;
             e.grace = 2;
             e.pos = in.pos;
+
+            if (taken) {
+                e.pos = r.spawnPoint(true);
+                e.warp +%= 1;
+                e.pin_until = now + 1;
+            }
+
             r.resetHistory(slot);
+
+            if (r.phase == .waiting) r.startRound();
         }
 
         const dt: f32 = @floatCast(@max(0.016, @min(1, now - e.input_at)));
@@ -401,7 +532,11 @@ const Room = struct {
             if (s.distance(in.pos) < 2.5) at_spawn = true;
         }
 
-        if (inside and (e.grace > 0 or at_spawn or moved < 150 * dt + 4)) {
+        const pinned = now < e.pin_until and moved > 3;
+
+        if (!pinned) e.pin_until = 0;
+
+        if (pinned) {} else if (inside and (e.grace > 0 or at_spawn or moved < 150 * dt + 4)) {
             e.pos = in.pos;
         } else if (e.alive) {
             e.warp +%= 1;
@@ -434,6 +569,8 @@ const Room = struct {
 
         if (e.name[0] == 0) e.name = net.nameOf("Player");
 
+        e.scored = r.phase == .results;
+
         for (r.ents, 0..) |o, i| {
             if (i != slot and o.used and std.mem.eql(u8, &o.name, &e.name)) {
                 var buf: [net.name_len]u8 = undefined;
@@ -463,6 +600,10 @@ const Room = struct {
 
         r.tick += 1;
 
+        if (r.phase != .waiting and r.tick >= r.phase_end) {
+            if (r.phase == .live) r.endRound() else r.restartRound(now);
+        }
+
         for (&r.ents, 0..) |*e, i| {
             if (!e.used) continue;
 
@@ -474,6 +615,8 @@ const Room = struct {
 
                 continue;
             }
+
+            if (r.phase == .results) continue;
 
             e.grace = @max(0, e.grace - dt);
             e.since_hurt += dt;
@@ -562,12 +705,53 @@ const Room = struct {
         }
 
         var input: movement.Input = .{};
+        const field = if (target) |t| chaseFor(r, t) else null;
+        const route = if (field) |f| f.toward(b.pos, 2) else null;
 
-        if (los) {
+        b.mark_t += dt;
+
+        if (b.pos.distance(b.mark) > 1.5) {
+            b.mark = b.pos;
+            b.mark_t = 0;
+        }
+
+        b.detour_t = @max(-5, b.detour_t - dt);
+
+        if (nav.ready() and b.mark_t > 2.5 and b.detour_t < -1.1 and !(los and dist < 24)) {
+            b.detour_t = 0.9;
+            b.detour_dir = nav.Field.detour(b.pos, r.rand()) orelse math.flatDir(b.yaw + std.math.pi);
+            input.jump = true;
+        }
+
+        if (nav.ready() and !los and (b.mark_t > 6 or (b.mark_t > 4 and field != null and field.?.valid and !field.?.reaches(b.pos)))) {
+            b.pos = r.spawnPoint(true);
+            b.body = movement.Player.spawn(b.pos);
+            b.mark = b.pos;
+            b.mark_t = 0;
+            b.warp +%= 1;
+            r.resetHistory(slot);
+        }
+
+        if (b.detour_t > 0) {
+            b.yaw = turnToward(b.yaw, std.math.atan2(b.detour_dir.x, b.detour_dir.z), dt * 8);
+            input.forward = 1;
+        } else if (los) {
             b.yaw = turnToward(b.yaw, std.math.atan2(dir.x, dir.z), dt * 6);
             b.pitch = std.math.asin(std.math.clamp(dir.y, -1, 1));
-            input.forward = if (dist > 24) 1 else if (dist < 9) -0.7 else 0;
+            input.forward = if (dist < 9) -0.7 else 0;
             input.right = b.strafe * 0.85;
+
+            if (dist > 24) {
+                const way = if (route) |w| w.normalize() else math.flatDir(b.yaw);
+                const fwd = math.flatDir(b.yaw);
+
+                input.forward = way.dot(fwd);
+                input.right = std.math.clamp(way.dot(fwd.cross(math.up)) + b.strafe * 0.4, -1, 1);
+            }
+        } else if (route) |w| {
+            b.yaw = turnToward(b.yaw, std.math.atan2(w.x, w.z), dt * 7);
+            b.pitch *= 0.9;
+            input.forward = 1;
         } else {
             if (b.retarget <= 0 or b.pos.distance(b.goal) < 2) {
                 b.goal = if (target) |t| r.ents[t].pos else if (world.spawns.len > 0) world.spawns[r.prng.random().uintLessThan(usize, world.spawns.len)] else b.pos;
@@ -648,7 +832,7 @@ const Room = struct {
     }
 
     fn snapshot(r: *Room, udp: c_int, now: f64) void {
-        var s: net.Snapshot = .{ .time = r.time() };
+        var s: net.Snapshot = .{ .time = r.time(), .clock = r.clock() };
 
         for (r.ents, 0..) |e, i| {
             if (!e.used or !e.spawned) continue;
@@ -804,6 +988,7 @@ fn joined(addr: Addr, r: *Room, slot: usize, nonce: u32) void {
     w.u8v(@intCast(slot));
     w.u8v(@backingInt(terrain.current));
     w.u32v(nonce);
+    r.clock().write(&w);
     server.sendTo(udp_fd, addr, w.bytes());
 }
 
@@ -830,7 +1015,7 @@ fn closeRoom(code: u16) void {
 }
 
 fn reportStats(e: Ent) void {
-    if (e.bot or e.acct == 0) return;
+    if (e.bot or e.acct == 0 or e.scored) return;
 
     const msg = sessionOf(e).encode(e.acct);
 
@@ -882,11 +1067,12 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const nonce = rd.u32v();
             const name = rd.name();
             const acct = rd.u32v();
+            const minutes = net.matchMinutes(rd.u8v());
 
             if (rooms[h.code] == null) {
                 const r = std.heap.page_allocator.create(Room) catch return refuse(addr, 0, .busy, nonce);
 
-                r.* = .{ .code = h.code, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to };
+                r.* = .{ .code = h.code, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to, .minutes = minutes };
                 rooms[h.code] = r;
             }
 
@@ -934,7 +1120,12 @@ pub fn worker(map: terrain.Map, udp: c_int, fd: c_int, fill: u8) void {
     terrain.current = map;
     terrain.configure();
     world.build(std.heap.page_allocator);
-    server.log("world {s} ready: {d} pieces, {d} spawns", .{ @tagName(map), world.pieces.len, world.spawns.len });
+
+    const nav_start = server.now();
+
+    while (!nav.ready()) nav.prepare(world.pieces, bounds());
+
+    server.log("world {s} ready: {d} pieces, {d} spawns, walk grid {d:.0} ms", .{ @tagName(map), world.pieces.len, world.spawns.len, (server.now() - nav_start) * 1000 });
 
     const tick: f64 = 1.0 / @as(f64, net.tick_hz);
     var next = server.now();
@@ -1070,4 +1261,173 @@ test "a second login of the same account replaces the old slot" {
     }
 
     try std.testing.expectEqual(@as(u32, 1), alphas);
+}
+
+fn testRoom(code: u16, minutes: u8) !*Room {
+    const r = try std.testing.allocator.create(Room);
+
+    r.* = .{ .code = code, .empty_since = 0, .prng = std.Random.DefaultPrng.init(code), .fill = 0, .minutes = minutes };
+    rooms[code] = r;
+
+    return r;
+}
+
+fn dropTestRoom(r: *Room) void {
+    rooms[r.code] = null;
+    std.testing.allocator.destroy(r);
+}
+
+fn enter(r: *Room, slot: usize, now: f64) void {
+    r.onInput(slot, r.ents[slot].addr, .{ .time = 1, .pos = .{ .y = 2 } }, now);
+}
+
+test "the clock waits for the first player, then the round expires into results and restarts fresh" {
+    const r = try testRoom(7, 10);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 21, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 22, 2, 0).?;
+
+    r.step(0);
+    r.step(0);
+
+    try std.testing.expectEqual(net.Phase.waiting, r.clock().phase);
+    try std.testing.expectEqual(@as(u16, 6000), r.clock().left_ds);
+
+    enter(r, a, 0);
+    enter(r, b, 0);
+
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+
+    r.damage(b, 500, @intCast(a), true);
+
+    try std.testing.expectEqual(@as(u32, 1), r.ents[a].kills);
+
+    const total = r.roundTicks();
+    var t: u64 = 0;
+
+    while (t < total - 1) : (t += 1) r.step(0);
+
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    try std.testing.expectEqual(@as(u16, 1), r.clock().left_ds);
+
+    r.step(0);
+
+    try std.testing.expectEqual(net.Phase.results, r.phase);
+    try std.testing.expectEqual(@as(u16, 150), r.clock().left_ds);
+    try std.testing.expect(r.ents[a].scored);
+
+    r.ents[b].alive = true;
+    r.ents[b].hp = max_hp;
+    r.damage(b, 500, @intCast(a), false);
+
+    try std.testing.expectEqual(@as(u32, 1), r.ents[a].kills);
+    try std.testing.expect(r.ents[b].alive);
+
+    var k: u32 = 0;
+
+    while (k < 15 * net.tick_hz) : (k += 1) r.step(5);
+
+    try std.testing.expectEqual(net.Phase.live, r.phase);
+    try std.testing.expectEqual(@as(u4, 1), r.round);
+    try std.testing.expectEqual(@as(u32, 0), r.ents[a].kills);
+    try std.testing.expectEqual(@as(u32, 0), r.ents[b].deaths);
+    try std.testing.expect(!r.ents[a].scored);
+    try std.testing.expectEqual(@as(f64, 5), r.ents[a].joined_at);
+    try std.testing.expectEqual(@as(u8, 1), r.ents[a].warp);
+    try std.testing.expectEqual(@as(u16, 6000), r.clock().left_ds);
+}
+
+test "a late joiner sees the room's remaining time" {
+    const r = try testRoom(8, 15);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 31, 1, 0).?;
+
+    enter(r, a, 0);
+
+    var t: u32 = 0;
+
+    while (t < 90 * net.tick_hz) : (t += 1) r.step(0);
+
+    const late = r.join(.{ .port = 2000, .addr = 0x0100007f }, net.nameOf("Late"), 32, 2, 0).?;
+    const k = r.clock();
+
+    try std.testing.expect(late != a);
+    try std.testing.expectEqual(net.Phase.live, k.phase);
+    try std.testing.expectEqual(@as(u8, 15), k.minutes);
+    try std.testing.expectEqual(@as(u16, (15 * 60 - 90) * 10), k.left_ds);
+
+    enter(r, late, 0);
+
+    try std.testing.expectEqual(@as(u16, (15 * 60 - 90) * 10), r.clock().left_ds);
+
+    r.phase_end = r.tick + 1;
+    r.step(0);
+
+    const during = r.join(.{ .port = 3000, .addr = 0x0100007f }, net.nameOf("Third"), 33, 3, 0).?;
+
+    try std.testing.expect(r.ents[during].scored);
+}
+
+test "create clamps the requested match length to 10, 15 or 20 minutes" {
+    const asks = [_]u8{ 0, 10, 14, 15, 19, 20, 60, 255 };
+    const want = [_]u8{ 10, 10, 15, 15, 20, 20, 20, 20 };
+
+    for (asks, want, 0..) |ask, expected, i| {
+        const code: u16 = @intCast(600 + i);
+        var w: net.Writer = .{};
+
+        w.start(.{ .kind = .create, .code = code });
+        w.u8v(0);
+        w.u32v(@intCast(i + 1));
+        w.name(net.nameOf("Maker"));
+        w.u32v(0);
+        w.u8v(ask);
+        onPacket(.{ .port = 4000, .addr = 0x0100007f }, w.bytes(), 0);
+
+        const r = rooms[code].?;
+
+        defer {
+            rooms[code] = null;
+            std.heap.page_allocator.destroy(r);
+        }
+
+        try std.testing.expectEqual(expected, r.minutes);
+        try std.testing.expectEqual(@as(u16, @as(u16, expected) * 600), r.clock().left_ds);
+    }
+}
+
+test "two players entering on the same spot are moved apart" {
+    var spots = [_]Vec3{ .{ .y = 2 }, .{ .x = 40, .y = 2 } };
+    const kept = world.spawns;
+
+    world.spawns = &spots;
+
+    defer world.spawns = kept;
+
+    const r = try testRoom(9, 10);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 41, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 42, 2, 0).?;
+
+    enter(r, a, 0);
+    enter(r, b, 0);
+
+    try std.testing.expect(r.ents[a].pos.distance(r.ents[b].pos) > 2);
+    try std.testing.expectEqual(@as(u8, 0), r.ents[a].warp);
+    try std.testing.expectEqual(@as(u8, 1), r.ents[b].warp);
+
+    r.onInput(b, r.ents[b].addr, .{ .time = 2, .pos = .{ .y = 2 } }, 0.1);
+
+    try std.testing.expect(r.ents[a].pos.distance(r.ents[b].pos) > 2);
+
+    r.onInput(b, r.ents[b].addr, .{ .time = 3, .pos = .{ .x = 40.5, .y = 2 } }, 0.2);
+
+    try std.testing.expectEqual(@as(f32, 40.5), r.ents[b].pos.x);
+    try std.testing.expectEqual(@as(f64, 0), r.ents[b].pin_until);
 }

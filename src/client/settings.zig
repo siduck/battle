@@ -5,7 +5,7 @@ const assets = @import("assets.zig");
 
 pub const Preset = enum { low, medium, high, custom };
 
-const tuning_level: u8 = 1;
+const tuning_level: u8 = 2;
 
 pub var master: f32 = 1;
 pub var sfx: f32 = 1;
@@ -18,13 +18,24 @@ pub var fov: f32 = 80;
 pub var tuning: u8 = tuning_level;
 pub var crosshair_style: u8 = 0;
 pub var crosshair_color: u8 = 0;
+pub var crosshair_size: f32 = 1;
 pub var show_fps = true;
 pub var god_mode = true;
 
 pub var stick_sens: f32 = 1;
 pub var aim_assist: f32 = 1;
-pub var deadzone: f32 = 0.12;
+pub var deadzone: f32 = -0.01;
+pub var move_deadzone: f32 = -0.01;
+pub var left_curve: f32 = 1;
+pub var right_curve: f32 = 1.8;
+pub var lt_deadzone: f32 = -0.01;
+pub var rt_deadzone: f32 = -0.01;
+pub var lt_curve: f32 = 1;
+pub var rt_curve: f32 = 1;
+pub var fire_point: f32 = -0.01;
+pub var progressive_aim = true;
 pub var vibration = true;
+pub var vibration_strength: f32 = 1;
 pub var head_bob = false;
 
 pub var preset: Preset = .high;
@@ -41,6 +52,17 @@ pub var touch_opacity: f32 = 1;
 pub var touch_look: f32 = 1;
 pub var touch_ads: f32 = 0.95;
 pub var touch_assist: f32 = 0.5;
+pub var touch_auto_gas = false;
+pub var gyro_mode: u8 = 0;
+pub var gyro_sens: f32 = 1;
+pub var gyro_invert = false;
+
+pub var minimap = true;
+pub var hints_seen: u8 = 0;
+
+pub const race_laps = [_]u8{ 1, 3, 5 };
+pub var best_lap: [2]f32 = @splat(0);
+pub var best_race: [2][race_laps.len]f32 = @splat(@splat(0));
 
 pub var player_name: [16]u8 = @splat(0);
 pub var known_name: [16]u8 = @splat(0);
@@ -132,12 +154,23 @@ pub fn reset() void {
     tuning = tuning_level;
     crosshair_style = 0;
     crosshair_color = 0;
+    crosshair_size = 1;
     show_fps = true;
     god_mode = true;
     stick_sens = 1;
     aim_assist = 1;
-    deadzone = 0.12;
+    deadzone = -0.01;
+    move_deadzone = -0.01;
+    left_curve = 1;
+    right_curve = 1.8;
+    lt_deadzone = -0.01;
+    rt_deadzone = -0.01;
+    lt_curve = 1;
+    rt_curve = 1;
+    fire_point = -0.01;
+    progressive_aim = true;
     vibration = true;
+    vibration_strength = 1;
     head_bob = false;
     msaa = true;
     vsync = true;
@@ -147,6 +180,11 @@ pub fn reset() void {
     touch_look = 1;
     touch_ads = 0.95;
     touch_assist = 0.5;
+    touch_auto_gas = false;
+    gyro_mode = 0;
+    gyro_sens = 1;
+    gyro_invert = false;
+    minimap = true;
     applyPreset(if (assets.mobile) .medium else .high);
 }
 
@@ -159,6 +197,10 @@ fn readPath() ?[:0]const u8 {
 }
 
 extern "c" fn _mkdir(path: [*:0]const u8) c_int;
+
+pub fn configPath() ?[:0]const u8 {
+    return writePath();
+}
 
 fn writePath() ?[:0]const u8 {
     if (assets.mobile) return "settings.ini";
@@ -197,7 +239,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [32 + character_count]Field {
+fn fields() [57 + character_count]Field {
     return .{
         .{ .name = "master", .ptr = .{ .f = &master } },
         .{ .name = "sfx", .ptr = .{ .f = &sfx } },
@@ -208,11 +250,22 @@ fn fields() [32 + character_count]Field {
         .{ .name = "fov", .ptr = .{ .f = &fov } },
         .{ .name = "crosshair_style", .ptr = .{ .u = &crosshair_style } },
         .{ .name = "crosshair_color", .ptr = .{ .u = &crosshair_color } },
+        .{ .name = "crosshair_size", .ptr = .{ .f = &crosshair_size } },
         .{ .name = "show_fps", .ptr = .{ .b = &show_fps } },
         .{ .name = "stick_sens", .ptr = .{ .f = &stick_sens } },
         .{ .name = "aim_assist", .ptr = .{ .f = &aim_assist } },
         .{ .name = "deadzone", .ptr = .{ .f = &deadzone } },
+        .{ .name = "move_deadzone", .ptr = .{ .f = &move_deadzone } },
+        .{ .name = "left_curve", .ptr = .{ .f = &left_curve } },
+        .{ .name = "right_curve", .ptr = .{ .f = &right_curve } },
+        .{ .name = "lt_deadzone", .ptr = .{ .f = &lt_deadzone } },
+        .{ .name = "rt_deadzone", .ptr = .{ .f = &rt_deadzone } },
+        .{ .name = "lt_curve", .ptr = .{ .f = &lt_curve } },
+        .{ .name = "rt_curve", .ptr = .{ .f = &rt_curve } },
+        .{ .name = "fire_point", .ptr = .{ .f = &fire_point } },
+        .{ .name = "progressive_aim", .ptr = .{ .b = &progressive_aim } },
         .{ .name = "vibration", .ptr = .{ .b = &vibration } },
+        .{ .name = "vibration_strength", .ptr = .{ .f = &vibration_strength } },
         .{ .name = "head_bob", .ptr = .{ .b = &head_bob } },
         .{ .name = "shadows", .ptr = .{ .u = &shadows } },
         .{ .name = "effects", .ptr = .{ .u = &effects } },
@@ -226,6 +279,20 @@ fn fields() [32 + character_count]Field {
         .{ .name = "touch_look", .ptr = .{ .f = &touch_look } },
         .{ .name = "touch_ads", .ptr = .{ .f = &touch_ads } },
         .{ .name = "touch_assist", .ptr = .{ .f = &touch_assist } },
+        .{ .name = "touch_auto_gas", .ptr = .{ .b = &touch_auto_gas } },
+        .{ .name = "gyro_mode", .ptr = .{ .u = &gyro_mode } },
+        .{ .name = "gyro_sens", .ptr = .{ .f = &gyro_sens } },
+        .{ .name = "gyro_invert", .ptr = .{ .b = &gyro_invert } },
+        .{ .name = "minimap", .ptr = .{ .b = &minimap } },
+        .{ .name = "hints_seen", .ptr = .{ .u = &hints_seen } },
+        .{ .name = "best_lap_car", .ptr = .{ .f = &best_lap[0] } },
+        .{ .name = "best_lap_bike", .ptr = .{ .f = &best_lap[1] } },
+        .{ .name = "best_race_car_1", .ptr = .{ .f = &best_race[0][0] } },
+        .{ .name = "best_race_car_3", .ptr = .{ .f = &best_race[0][1] } },
+        .{ .name = "best_race_car_5", .ptr = .{ .f = &best_race[0][2] } },
+        .{ .name = "best_race_bike_1", .ptr = .{ .f = &best_race[1][0] } },
+        .{ .name = "best_race_bike_3", .ptr = .{ .f = &best_race[1][1] } },
+        .{ .name = "best_race_bike_5", .ptr = .{ .f = &best_race[1][2] } },
         .{ .name = "name", .ptr = .{ .s = &player_name } },
         .{ .name = "known_name", .ptr = .{ .s = &known_name } },
         .{ .name = "known_level", .ptr = .{ .w = &known_level } },
@@ -303,19 +370,29 @@ pub fn load() void {
 
     shadows = @min(shadows, 2);
     effects = if (assets.mobile) 0 else @min(effects, 2);
+    left_curve = std.math.clamp(left_curve, 1, 3);
+    right_curve = std.math.clamp(right_curve, 1, 3);
+    lt_curve = std.math.clamp(lt_curve, 1, 3);
+    rt_curve = std.math.clamp(rt_curve, 1, 3);
+    vibration_strength = std.math.clamp(vibration_strength, 0, 1);
     crosshair_style = @min(crosshair_style, crosshair_styles.len - 1);
     crosshair_color = @min(crosshair_color, crosshair_colors.len - 1);
+    crosshair_size = std.math.clamp(crosshair_size, 0.6, 1.6);
     character = @min(character, character_count - 1);
 
     for (&colors) |*c| c.* &= 0xFFF;
 }
 
 fn retune() void {
-    if (fov == 74) fov = 80;
+    if (tuning < 1) {
+        if (fov == 74) fov = 80;
 
-    if (ads_sens == 0.75) ads_sens = 0.95;
+        if (ads_sens == 0.75) ads_sens = 0.95;
 
-    if (touch_ads == 0.8) touch_ads = 0.95;
+        if (touch_ads == 0.8) touch_ads = 0.95;
+    }
+
+    if (@abs(deadzone - 0.12) < 0.0005) deadzone = -0.01;
 
     tuning = tuning_level;
 }

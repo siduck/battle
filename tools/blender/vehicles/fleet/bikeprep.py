@@ -10,6 +10,10 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+
+import bikebake
+
 repo = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
 
 args = sys.argv[sys.argv.index("--") + 1 :]
@@ -30,9 +34,8 @@ error_scale = {k: float(v) for k, v in (kv.split(":") for kv in os.environ.get("
 permissive = [m for m in os.environ.get("PERMISSIVE", "").split(",") if m]
 uv_weight = float(os.environ.get("UV_WEIGHT", "1"))
 normal_weight = float(os.environ.get("NORMAL_WEIGHT", "0.5"))
-tex_size = int(os.environ.get("TEX", "1024"))
+bike = os.environ["BIKE"]
 cutout = [m for m in os.environ.get("CUTOUT", "").split(",") if m]
-relief = {k: tuple(float(x) for x in v.split("/")) for k, v in (kv.split(":") for kv in os.environ.get("RELIEF", "").split(",") if kv)}
 os.makedirs(out, exist_ok=True)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -86,76 +89,6 @@ for o in [o for o in parts if any(material_of(o).startswith(b) for b in brand)]:
     bpy.data.objects.remove(o)
 
 parts = [o for o in scene.objects if o.type == "MESH"]
-
-
-def base_only():
-    for m in bpy.data.materials:
-        if not m.use_nodes:
-            continue
-
-        tree = m.node_tree
-        base = set()
-        principled = [n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"]
-
-        if not principled:
-            continue
-
-        for b in principled:
-            stack = [l.from_node for l in b.inputs["Base Color"].links]
-
-            while stack:
-                n = stack.pop()
-
-                if n.type == "TEX_IMAGE":
-                    base.add(n)
-
-                for i in n.inputs:
-                    stack.extend(l.from_node for l in i.links)
-
-        for n in list(tree.nodes):
-            if (n.type == "TEX_IMAGE" and n not in base) or n.type == "NORMAL_MAP":
-                tree.nodes.remove(n)
-
-
-def normal_maps():
-    out = {}
-
-    for m in bpy.data.materials:
-        if not m.use_nodes:
-            continue
-
-        for n in m.node_tree.nodes:
-            if n.type != "NORMAL_MAP":
-                continue
-
-            for link in n.inputs["Color"].links:
-                if link.from_node.type == "TEX_IMAGE" and link.from_node.image:
-                    out[m.name] = link.from_node.image
-
-    return out
-
-
-def glow_maps():
-    out = {}
-
-    for m in bpy.data.materials:
-        if not m.use_nodes:
-            continue
-
-        for n in m.node_tree.nodes:
-            if n.type != "BSDF_PRINCIPLED":
-                continue
-
-            for link in n.inputs["Emission Color"].links:
-                if link.from_node.type == "TEX_IMAGE" and link.from_node.image and link.from_node.image.size[0] > 0:
-                    out[m.name] = link.from_node.image
-
-    return out
-
-
-normals = normal_maps()
-glows = glow_maps()
-base_only()
 
 
 def trace(mask):
@@ -385,7 +318,7 @@ def apply_cutout():
     for o in [o for o in parts if material_of(o) in cutout]:
         me = o.data
         mat = me.materials[0]
-        img = next(n.image for n in mat.node_tree.nodes if n.type == "TEX_IMAGE" and n.image)
+        img = bikebake.base_node(mat).image
         px = np.empty(img.size[0] * img.size[1] * img.channels, np.float32)
         img.pixels.foreach_get(px)
         alpha = px.reshape(img.size[1], img.size[0], img.channels)[:, :, 3]
@@ -746,10 +679,8 @@ clear_front = [float(v) for v in os.environ.get("CLEAR_FRONT", "").split(",") if
 
 def sample_colour(o, faces):
     m = o.data.materials[0] if o.data.materials else None
-    img = None
-
-    if m and m.use_nodes:
-        img = next((n.image for n in m.node_tree.nodes if n.type == "TEX_IMAGE" and n.image), None)
+    node = bikebake.base_node(m)
+    img = node.image if node else None
 
     if img is None or not faces or not o.data.uv_layers:
         print("SAMPLE skip", o.name, img is not None, len(faces), len(o.data.uv_layers))
@@ -1006,6 +937,11 @@ if ring_half > 0:
 
             print("RING FALLBACK", k)
 
+high = None
+
+if os.environ.get("HIGH", "1") != "0" and not bikebake.BIKES[bike].get("straight"):
+    high = bikebake.high_copy(scene, parts, int(os.environ.get("HIGH_LEVEL", "2")))
+
 fit_budget(budget)
 
 for o in [o for o in parts if len(o.data.polygons) == 0]:
@@ -1030,141 +966,25 @@ def join(objs, name):
     return ob
 
 
+bikebake.split_parts(bikebake.BIKES[bike], parts)
+bikebake.drop_badges(bikebake.BIKES[bike], parts)
+
+if bikebake.BIKES[bike].get("mirrors"):
+    parts.extend(bikebake.mirror_parts(scene, parts))
+
 low = join(parts, "full")
 
-for m in low.data.materials:
-    if m is None or not m.use_nodes:
-        continue
-
-    for node in list(m.node_tree.nodes):
-        if node.type == "UVMAP":
-            node.uv_map = "UVMap"
-
-        if node.type == "TEX_IMAGE" and not node.inputs["Vector"].links:
-            uvn = m.node_tree.nodes.new("ShaderNodeUVMap")
-            uvn.uv_map = "UVMap"
-            m.node_tree.links.new(uvn.outputs["UV"], node.inputs["Vector"])
-
-strip_px = 16
-min_share = float(os.environ.get("MIN_SHARE", "0.004"))
-
-
-def lin(c):
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-
-
-def srgb(c):
-    c = np.clip(c, 0, 1)
-
-    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
-
-
-def surface_of(m):
-    if m is None or not m.use_nodes:
-        return 0.0, 1.0
-
-    for n in m.node_tree.nodes:
-        if n.type == "BSDF_PRINCIPLED":
-            return tuple(1.0 * v.default_value if not v.links else fallback for v, fallback in ((n.inputs["Metallic"], 0.0), (n.inputs["Roughness"], 1.0)))
-
-    return 0.0, 1.0
-
-
-def painted(base, facing, metal, rough, alpha=1.0):
-    colour = np.tile(srgb(np.asarray(base, np.float32)), (len(facing), 1))
-    gloss = 1 - rough
-    metallic = metal > 0.5
-
-    if alpha < 0.99:
-        colour *= 0.45
-        sky = np.clip(facing[:, 2] * 0.8 + 0.2, 0, 1)[:, None]
-
-        return np.clip(colour + sky * np.array((0.16, 0.22, 0.28)), 0, 0.92)
-
-    if not metallic and gloss < 0.6:
-        return colour
-
-    if metallic:
-        colour *= min(1.0, 0.68 / max(float(colour.max()), 1e-4))
-
-    env = np.interp(facing[:, 2], (-1, -0.5, -0.12, 0.06, 0.2, 0.5, 1), (0.6, 0.36, 0.42, 0.72, 1.3, 0.8, 1.12))
-    key = np.abs(facing[:, 0]) * 0.55 - facing[:, 1] * 0.25 + facing[:, 2] * 0.8
-    glint = np.clip(key / math.sqrt(0.55**2 + 0.25**2 + 0.8**2), 0, 1) ** 14
-    amount = 0.4 + 0.6 * gloss if metallic else 0.25
-    colour *= (1 + (env - 1) * amount)[:, None]
-    colour += (glint * (0.34 if metallic else 0.18) * gloss)[:, None]
-
-    if metallic:
-        colour *= 1 + np.clip(facing[:, 2], -1, 1)[:, None] * np.array((-0.05, 0.0, 0.06)) * gloss
-
-    return np.clip(colour, 0, 0.92)
-
-
-def alpha_of(m):
-    if m is None or not m.use_nodes:
-        return 1.0
-
-    for n in m.node_tree.nodes:
-        if n.type == "BSDF_PRINCIPLED" and not n.inputs["Alpha"].links:
-            return n.inputs["Alpha"].default_value
-
-    return 1.0
-
-
-def image_of(m):
-    if m is None or not m.use_nodes:
-        return None
-
-    for n in m.node_tree.nodes:
-        if n.type == "TEX_IMAGE" and n.image and n.image.size[0] > 0:
-            return n.image
-
-    return None
-
-
-def factor_of(m):
-    if m is None or not m.use_nodes:
-        return np.ones(3, np.float32)
-
-    for n in m.node_tree.nodes:
-        if n.type == "BSDF_PRINCIPLED" and not n.inputs["Base Color"].links:
-            return np.array(n.inputs["Base Color"].default_value[:3], np.float32)
-
-    return np.ones(3, np.float32)
-
-
-def pixels_srgb(img):
-    px = np.empty(img.size[0] * img.size[1] * img.channels, np.float32)
-    img.pixels.foreach_get(px)
-    px = px.reshape(img.size[1], img.size[0], img.channels)[:, :, :3]
-
-    if img.colorspace_settings.name != "sRGB":
-        px = np.where(px <= 0.0031308, px * 12.92, 1.055 * np.power(np.clip(px, 0, 1), 1 / 2.4) - 0.055)
-
-    return (np.clip(px, 0, 1) * 255).astype(np.uint8)
-
+if bikebake.BIKES[bike].get("straight"):
+    front, rear = bikebake.straighten(low, os.path.join(here, f"bikestraight_{bike}.npz"), (front, rear))
+    size = points([low]).max(0) - points([low]).min(0)
 
 me = low.data
 nl = len(me.loops)
-uv = np.empty(nl * 2, np.float32)
-me.uv_layers["UVMap"].data.foreach_get("uv", uv)
-uv = uv.reshape(-1, 2)
-mi = np.empty(len(me.polygons), np.int32)
-me.polygons.foreach_get("material_index", mi)
 ls = np.empty(len(me.polygons), np.int32)
 me.polygons.foreach_get("loop_start", ls)
 lt = np.empty(len(me.polygons), np.int32)
 me.polygons.foreach_get("loop_total", lt)
-area = np.empty(len(me.polygons), np.float32)
-me.polygons.foreach_get("area", area)
 loop_face = np.repeat(np.arange(len(me.polygons)), lt)
-loop_mat = mi[loop_face]
-face_lo = np.minimum.reduceat(uv, ls, axis=0)
-face_hi = np.maximum.reduceat(uv, ls, axis=0)
-shift = np.floor(face_lo + 1e-4)
-fits = np.all(face_hi - shift <= 1 + 1e-4, axis=1)
-uv -= np.repeat(np.where(fits[:, None], shift, 0), lt, axis=0)
-colour = np.ones((nl, 4), np.float32)
 facing = np.empty(nl * 3, np.float32)
 me.corner_normals.foreach_get("vector", facing)
 facing = facing.reshape(-1, 3)
@@ -1177,167 +997,59 @@ if backwards.any():
     me.normals_split_custom_set(facing.tolist())
 
 print("NORMALS turned", int(backwards.sum()), "of", nl)
-total = float(area.sum())
-cells = []
-
-for i, m in enumerate(me.materials):
-    sel = loop_mat == i
-
-    if not sel.any():
-        continue
-
-    img = image_of(m)
-    share = float(area[mi == i].sum()) / total
-    tint = factor_of(m)
-
-    if img is None or share < min_share:
-        base = tint if img is None else tint * lin(pixels_srgb(img).reshape(-1, 3).mean(0) / 255)
-        metal, rough = surface_of(m) if img is None else (0.0, 1.0)
-        colour[sel, :3] = painted(base, facing[sel], metal, rough, alpha_of(m) if img is None else 1.0)
-        uv[sel] = -1
-        print("FLAT", m.name if m else None, np.round(base, 3), round(share, 4))
-        continue
-
-    u0 = math.floor(float(uv[sel, 0].min()) + 1e-4)
-    v0 = math.floor(float(uv[sel, 1].min()) + 1e-4)
-    rx = max(1, math.ceil(float(uv[sel, 0].max()) - 1e-4) - u0)
-    ry = max(1, math.ceil(float(uv[sel, 1].max()) - 1e-4) - v0)
-    colour[sel, :3] = srgb(tint)
-    cells.append((i, img, u0, v0, rx, ry, share))
-    print("CELL", m.name, img.name, img.size[0], "repeat", rx, ry, "share", round(share, 3))
-
-usable = tex_size - strip_px
-pad = 2
-atlas = np.ones((tex_size, tex_size, 3), np.float32)
+bikebake.paint_out(bikebake.BIKES[bike])
+bikebake.weld(low)
+bikebake.unwrap(low, bikebake.BIKES[bike])
 
 
-def treemap(items, x, y, w, h):
-    if len(items) == 1:
-        return [(items[0], x, y, w, h)]
+def take(value, name):
+    copy = low.copy()
+    copy.data = low.data.copy()
+    copy.name = name
+    scene.collection.objects.link(copy)
+    bm = bmesh.new()
+    bm.from_mesh(copy.data)
+    layer = bm.faces.layers.int.get("part")
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f[layer] != value], context="FACES")
+    bm.to_mesh(copy.data)
+    bm.free()
 
-    total = sum(c[6] for c in items)
-    best, acc = 1, items[0][6]
-
-    for k in range(1, len(items)):
-        if abs(acc - total / 2) <= abs(acc + items[k][6] - total / 2):
-            break
-
-        acc += items[k][6]
-        best = k + 1
-
-    first, rest = items[:best], items[best:]
-    part = sum(c[6] for c in first) / total
-
-    if w >= h:
-        cut = int(round(w * part))
-
-        return treemap(first, x, y, cut, h) + treemap(rest, x + cut, y, w - cut, h)
-
-    cut = int(round(h * part))
-
-    return treemap(first, x, y, w, cut) + treemap(rest, x, y + cut, w, h - cut)
+    return copy
 
 
-from PIL import Image
-
-
-def bleed(img, rgb):
-    px = np.empty(img.size[0] * img.size[1] * img.channels, np.float32)
-    img.pixels.foreach_get(px)
-    solid = px.reshape(img.size[1], img.size[0], img.channels)[:, :, 3] > 0.5
-    rgb = rgb.astype(np.float32)
-    rgb[~solid] = 0
-
-    for _ in range(24):
-        total = np.zeros_like(rgb)
-        count = np.zeros(solid.shape, np.float32)
-
-        for axis, step in ((0, 1), (0, -1), (1, 1), (1, -1)):
-            near = np.roll(solid, step, axis)
-            total += np.roll(rgb, step, axis) * near[..., None]
-            count += near
-
-        grow = ~solid & (count > 0)
-        rgb[grow] = total[grow] / count[grow, None]
-        solid = solid | grow
-
-    rgb[~solid] = rgb[solid].mean(0)
-
-    return rgb.astype(np.uint8)
-
-
-def carve(rgb, normal_img, gain, gamma, size=1024):
-    raw = np.empty(normal_img.size[0] * normal_img.size[1] * normal_img.channels, np.float32)
-    normal_img.pixels.foreach_get(raw)
-    n = (raw.reshape(normal_img.size[1], normal_img.size[0], normal_img.channels)[:, :, :3] * 255).astype(np.uint8)
-    n = np.asarray(Image.fromarray(n).resize((size, size), Image.BOX), np.float32) / 127.5 - 1
-    cavity = np.gradient(n[:, :, 0], axis=1) + np.gradient(n[:, :, 1], axis=0)
-    cavity = np.clip(cavity / max(float(np.percentile(np.abs(cavity), 98)), 1e-4), -1, 1)
-    wall = np.clip((1 - n[:, :, 2]) * 2.5, 0, 1)
-    shade = 1 + gain * (0.45 * cavity - 0.5 * wall)
-    small = np.asarray(Image.fromarray(rgb).resize((size, size), Image.LANCZOS), np.float32) / 255
-    out = np.clip(np.power(small, 1 / gamma) * shade[..., None], 0, 1)
-
-    return (out * 255 + 0.5).astype(np.uint8)
-
-
-layout = treemap(sorted(cells, key=lambda c: -c[6]), 0, 0, usable, tex_size) if cells else []
-
-for (i, img, u0, v0, rx, ry, share), cx, cy, cw, ch in layout:
-    source = pixels_srgb(img)
-    name = me.materials[i].name
-
-    if name in cutout:
-        source = bleed(img, source)
-
-    if name in relief:
-        source = carve(source, normals[name], *relief[name])
-
-    glow = glows.get(name)
-
-    if glow is not None:
-        light = Image.fromarray(pixels_srgb(glow)).resize((source.shape[1], source.shape[0]), Image.BOX)
-        source = (255 - (255 - source.astype(np.float32)) * (255 - np.asarray(light, np.float32)) / 255).astype(np.uint8)
-        print("GLOW", name, glow.name)
-
-    tile = np.tile(source, (ry, rx, 1))
-    fitted = np.asarray(Image.fromarray(tile).resize((cw, ch), Image.LANCZOS), np.float32) / 255
-    atlas[cy : cy + ch, cx : cx + cw] = fitted
-    sel = loop_mat == i
-    uv[sel, 0] = (cx + pad + (uv[sel, 0] - u0) / rx * (cw - 2 * pad)) / tex_size
-    uv[sel, 1] = (cy + pad + (uv[sel, 1] - v0) / ry * (ch - 2 * pad)) / tex_size
-    print("PLACE", me.materials[i].name, cx, cy, cw, ch)
-
-flat = uv[:, 0] < -0.5
-uv[flat] = ((usable + strip_px / 2) / tex_size, 0.5)
-me.uv_layers["UVMap"].data.foreach_set("uv", uv.ravel())
-col = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
-col.data.foreach_set("color", colour.ravel())
-me.color_attributes.active_color = col
-image = bpy.data.images.new("body_tex", tex_size, tex_size, alpha=False)
-image.colorspace_settings.name = "Non-Color"
-rgba = np.ones((tex_size, tex_size, 4), np.float32)
-rgba[:, :, :3] = atlas
-image.pixels.foreach_set(rgba.ravel())
-image.filepath_raw = os.path.join(out, "body_tex.png")
-image.file_format = "PNG"
-image.save()
-saved = bpy.data.images.load(os.path.join(out, "body_tex.png"))
-saved.colorspace_settings.name = "Non-Color"
-print("ATLAS", tex_size, "cells", len(cells))
-
+tracks = [(np.array(a[0], np.float64), float(a[1])) for a in (front, rear)]
+albedo = bikebake.bake(bike, scene, low, out, tracks, high)
+body_ob = take(0, "body")
+front_ob = take(1, "wheelF")
+rear_ob = take(2, "wheelR")
+image = bpy.data.images.load(albedo)
 body_mat = bpy.data.materials.new("body_mat")
 body_mat.use_nodes = True
 bsdf = [n for n in body_mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"][0]
 bsdf.inputs["Roughness"].default_value = 0.6
 tex = body_mat.node_tree.nodes.new("ShaderNodeTexImage")
-tex.image = saved
+tex.image = image
 body_mat.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-low.data.materials.clear()
-low.data.materials.append(body_mat)
 
-for p in low.data.polygons:
-    p.material_index = 0
+for ob in (low, body_ob, front_ob, rear_ob):
+    mesh = ob.data
+
+    for layer in [l.name for l in mesh.uv_layers if l.name != "Atlas"]:
+        mesh.uv_layers.remove(mesh.uv_layers[layer])
+
+    mesh.uv_layers["Atlas"].name = "UVMap"
+
+    for attr in [a.name for a in mesh.color_attributes]:
+        mesh.color_attributes.remove(mesh.color_attributes[attr])
+
+    col = mesh.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
+    col.data.foreach_set("color", np.ones(len(mesh.loops) * 4, np.float32))
+    mesh.color_attributes.active_color = col
+    mesh.materials.clear()
+    mesh.materials.append(body_mat)
+
+    for p in mesh.polygons:
+        p.material_index = 0
 
 
 def export(objs, path, images):
@@ -1357,7 +1069,7 @@ def export(objs, path, images):
         export_texcoords=True,
         export_materials="EXPORT" if images else "PLACEHOLDER",
         export_image_format="JPEG",
-        export_jpeg_quality=95,
+        export_jpeg_quality=92,
         export_vertex_color="ACTIVE",
     )
 
@@ -1368,26 +1080,6 @@ def tris(o):
 
 export([low], os.path.join(out, "lodsrc.glb"), False)
 full_tris = tris(low)
-
-
-def take(value, name):
-    copy = low.copy()
-    copy.data = low.data.copy()
-    copy.name = name
-    scene.collection.objects.link(copy)
-    bm = bmesh.new()
-    bm.from_mesh(copy.data)
-    layer = bm.faces.layers.int.get("part")
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if f[layer] != value], context="FACES")
-    bm.to_mesh(copy.data)
-    bm.free()
-
-    return copy
-
-
-body_ob = take(0, "body")
-front_ob = take(1, "wheelF")
-rear_ob = take(2, "wheelR")
 export([body_ob], os.path.join(out, "body.glb"), True)
 
 for ob, axle in ((front_ob, front), (rear_ob, rear)):

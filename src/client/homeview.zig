@@ -39,6 +39,8 @@ const slope: f32 = 0.26;
 const broad: f32 = 1.12;
 const lean_ratio: f32 = 0.45;
 
+const icon_d: f32 = 52;
+
 const order = [_]Choice{ .play, .online, .profile, .leaderboard, .settings, .loadout, .exit };
 
 pub fn step(sel: usize, by: i32) usize {
@@ -216,7 +218,6 @@ var name_buf: [40]u8 = undefined;
 
 const Who = struct {
     name: [:0]const u8,
-    level: u32,
     frac: ?f32 = null,
     rank: u32 = 0,
     note: [:0]const u8 = "",
@@ -230,15 +231,15 @@ fn who() Who {
     if (profile.signedIn() and known) {
         const prog = shared.profile.progress(c.totals.xp());
 
-        return .{ .name = name, .level = prog.level, .frac = prog.fraction(), .rank = c.rank };
+        return .{ .name = name, .frac = prog.fraction(), .rank = c.rank };
     }
 
     const note: [:0]const u8 = if (!profile.signedIn()) "Log in for stats" else if (profile.state == .failed) "Open profile for stats" else "Loading stats";
 
-    return .{ .name = name, .level = settings.level(net.nameText()), .note = note };
+    return .{ .name = name, .note = note };
 }
 
-fn badge(l: Layout, at: Point, level: u32, a: f32) void {
+fn badge(l: Layout, at: Point, rank: u32, a: f32) void {
     const rx = 33 * l.u;
     const ry = 37 * l.u;
     const hex = slant.rounded(&.{ .{ .x = at.x, .y = at.y - ry }, .{ .x = at.x + rx, .y = at.y - ry / 2 }, .{ .x = at.x + rx, .y = at.y + ry / 2 }, .{ .x = at.x, .y = at.y + ry }, .{ .x = at.x - rx, .y = at.y + ry / 2 }, .{ .x = at.x - rx, .y = at.y - ry / 2 } }, 6 * l.u);
@@ -246,8 +247,8 @@ fn badge(l: Layout, at: Point, level: u32, a: f32) void {
     slant.fill(hex, Paint.solid(faded(ink, a)));
     slant.stroke(hex, 4.5 * l.u, Paint.solid(faded(gold, a)));
 
-    var buf: [8]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&buf, "{d}", .{level}, 0) catch "";
+    var buf: [16]u8 = undefined;
+    const text = std.fmt.bufPrintSentinel(&buf, "{d}", .{rank}, 0) catch "";
     const size = theme.fit(theme.bold, text, sized(theme.bold, 27 * l.u), 46 * l.u);
 
     centred(theme.bold, text, at.x, at.y, size, faded(gold, a));
@@ -267,7 +268,7 @@ fn iconSlot(l: Layout, p: *Picker, which: Choice, glyph: theme.Icon, x: f32, a: 
 
     if (lit > 0.01) slant.fill(slant.slab(.{ .x = x - 36 * l.u, .y = l.top(26), .width = 72 * l.u, .height = 70 * l.u }, 17 * l.u, 8 * l.u), Paint.down(l.top(26), l.top(96), faded(red, a * lit), faded(ember, a * lit)));
 
-    theme.icon(glyph, x, l.top(61), @round(52 * l.u * (1 - 0.08 * feel.sunk)), faded(cream, a));
+    theme.icon(glyph, x, l.top(61), @round(icon_d * l.u * (1 - 0.08 * feel.sunk)), faded(cream, a));
 }
 
 fn topBar(l: Layout, p: *Picker) void {
@@ -297,16 +298,10 @@ fn topBar(l: Layout, p: *Picker) void {
     const w = who();
     const x = l.right(1075 + move);
     const room = 188 * l.u;
-    var rank_buf: [16]u8 = undefined;
-    const rank: [:0]const u8 = if (w.rank > 0) std.fmt.bufPrintSentinel(&rank_buf, "#{d}", .{w.rank}, 0) catch "" else "";
-    const small = sized(theme.bold, 18 * l.u);
-    const spare = if (rank.len > 0) theme.measure(theme.bold, rank, small) + 10 * l.u else 0;
-    const size = theme.fit(theme.bold, w.name, sized(theme.bold, 24 * l.u), room - spare);
+    const size = theme.fit(theme.bold, w.name, sized(theme.bold, 24 * l.u), room);
 
-    badge(l, .{ .x = l.right(1019 + move), .y = l.top(61) }, w.level, a);
+    badge(l, .{ .x = l.right(1019 + move), .y = l.top(61) }, w.rank, a);
     slant.italic(theme.bold, w.name, x, l.top(48), size, shear, faded(cream, a));
-
-    if (rank.len > 0) slant.italic(theme.bold, rank, x + theme.measure(theme.bold, w.name, size) + 10 * l.u, l.top(50), small, shear, faded(cream, 0.62 * a));
 
     if (w.frac) |frac| {
         const slot: rl.Rectangle = .{ .x = l.right(1072 + move), .y = l.top(74), .width = 186 * l.u, .height = 15 * l.u };
@@ -443,13 +438,13 @@ fn playButton(l: Layout, p: *Picker, r: rl.Rectangle, e: theme.Reveal) void {
     slant.wide(theme.bold, "OFFLINE VS BOTS", tx - 4 * l.u, mid + 27 * l.u, sized(theme.bold, 16 * l.u), broad, slope, faded(cream, 0.9 * e.a));
 }
 
-fn rowButton(l: Layout, p: *Picker, which: Choice, glyph: theme.Icon, size: f32, label: [:0]const u8, r: rl.Rectangle, reach: f32, e: theme.Reveal) void {
+fn rowButton(l: Layout, p: *Picker, which: Choice, glyph: theme.Icon, label: [:0]const u8, r: rl.Rectangle, reach: f32, e: theme.Reveal) void {
     const feel = p.touch(which, .{ .x = r.x, .y = r.y - reach, .width = r.width, .height = r.height + reach * 2 });
     const s = shape(r, feel, l, e);
     const mid = s.r.y + s.r.height / 2;
 
     darkFace(l, s, feel.lit, e.a);
-    theme.icon(glyph, s.r.x + 113 * l.u, mid, @round(size * l.u), faded(cream, e.a));
+    theme.icon(glyph, s.r.x + 113 * l.u, mid, @round(icon_d * l.u), faded(cream, e.a));
     slant.wide(theme.bold, label, s.r.x + 192 * l.u, mid, sized(theme.bold, 31 * l.u), broad, slope, faded(cream, e.a));
 }
 
@@ -458,16 +453,16 @@ fn column(l: Layout, p: *Picker) void {
     const width = l.right(1464) - x;
     const play_y: f32 = if (l.touch) 372 else 382;
     const play_h: f32 = if (l.touch) 108 else 98;
-    const row_y: f32 = if (l.touch) 496 else 497;
     const row_h: f32 = if (l.touch) 96 else 86;
     const pitch: f32 = if (l.touch) 108 else 101;
+    const row_y = play_y + play_h + pitch - row_h;
 
     playButton(l, p, .{ .x = x, .y = l.mid(play_y), .width = width, .height = play_h * l.u }, theme.reveal(1.5));
 
-    for ([_]Choice{ .online, .profile, .leaderboard, .settings }, [_]theme.Icon{ .signal, .person, .bars, .gear }, [_]f32{ 62, 60, 58, 62 }, [_][:0]const u8{ "ONLINE", "PROFILE", "LEADERBOARD", "SETTINGS" }, 0..) |which, glyph, size, label, i| {
+    for ([_]Choice{ .online, .profile, .leaderboard, .settings }, [_]theme.Icon{ .signal, .person, .bars, .gear }, [_][:0]const u8{ "ONLINE", "PROFILE", "LEADERBOARD", "SETTINGS" }, 0..) |which, glyph, label, i| {
         const fi: f32 = @floatFromInt(i);
 
-        rowButton(l, p, which, glyph, size, label, .{ .x = x, .y = l.mid(row_y + pitch * fi), .width = width, .height = row_h * l.u }, (pitch - row_h) / 2 * l.u, theme.reveal(2 + fi * 0.5));
+        rowButton(l, p, which, glyph, label, .{ .x = x, .y = l.mid(row_y + pitch * fi), .width = width, .height = row_h * l.u }, (pitch - row_h) / 2 * l.u, theme.reveal(2 + fi * 0.5));
     }
 }
 

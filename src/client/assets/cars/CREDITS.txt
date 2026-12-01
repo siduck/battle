@@ -1,27 +1,28 @@
-All cars are prepared for Dronefire with tools/blender/vehicles/fleet (mid.py, msimp.py, prep.py, look.py):
-reduced from the original sources with meshoptimizer (seam-aware attribute simplification), wheels split,
-brands and badges painted out, materials baked into one painted texture, LODs.
+All cars are prepared for Dronefire with tools/blender/vehicles/fleet (detail.py, mid.py, msimp.py, prep.py, look.py):
+sources over the triangle ceiling reduced with meshoptimizer (seam-aware attribute simplification), wheels split,
+brands and badges painted out, materials baked into one painted texture, LODs. Swift GT, Marauder, Volt Roadster,
+Apex One and Cheetah ship uncut, with normal and material maps (detail.py).
 
-"Swift GT" (swift) is based on "McLaren F1 1993 By Alex.Ka." by Alex.Ka.
-(https://sketchfab.com/Alex.Ka.), CC-BY-NC-4.0.
-"Marauder" (marauder) is based on "Fictional supercar - V12 Goblin" by ollitei (https://sketchfab.com/ollitei)
-(https://sketchfab.com/3d-models/fictional-supercar-v12-goblin-0a20e49ad5774d778567cb5c3f345786), CC-BY-4.0. Repainted deep green.
-"Volt Roadster" (volt) is based on "2010 | Porsche 918 Spyder Concept Study updated" by kevin
-(https://sketchfab.com/sohyalebret), CC-BY-4.0.
-"Trekker SUV" (trekker) is based on "Cadillac XT6 Luxury 2023 (free)" by 3dShowroom (https://sketchfab.com/3dshowroom)
-(https://sketchfab.com/3d-models/cadillac-xt6-luxury-2023-free-b6a0be0c32e343b4812ec47660142824), CC-BY-4.0.
+"Swift GT" (swift) is based on "Saba V12 '95 - Low poly model" by DanielZhabotinsky (https://sketchfab.com/DanielZhabotinsky)
+(https://sketchfab.com/3d-models/saba-v12-95-low-poly-model-3ab977050c334c13b6abb5de078b4957), CC-BY-4.0. Badges and tyre
+lettering removed, neutral plates, textures baked to one atlas (tools/blender/vehicles/fleet/detail.py).
+"Marauder" (marauder) is based on "Exterminator '00 - Low poly model" by DanielZhabotinsky (https://sketchfab.com/DanielZhabotinsky)
+(https://sketchfab.com/3d-models/exterminator-00-low-poly-model-857f048c4bbb40b4be4fb0b765a52116), CC-BY-4.0. Badges and tyre
+lettering removed, neutral plates, repainted deep green.
+"Volt Roadster" (volt) is based on "Fiat Barchetta" by ngon_3d (Ricy, https://sketchfab.com/ngon_3d)
+(https://sketchfab.com/3d-models/fiat-barchetta-1f4a33656cca442885dc708c38bb3332), CC-BY-4.0. Badges and lettering removed,
+repainted blue.
 "Arrow GT" (arrow) is based on "Mclaren W1" by Ricy (https://sketchfab.com/ngon_3d)
-(https://sketchfab.com/3d-models/mclaren-w1-b4183ce6d52a4a8796b82481f2fc8119), CC-BY-4.0.
-"Apex One" (apex) is based on "Mercedes Amg One" by 3dblender_1 (https://sketchfab.com/3dblender_1)
-(https://sketchfab.com/3d-models/mercedes-amg-one-77b02e5a555d4819b490f67eeb348d22), CC-BY-4.0.
-"Behemoth" (behemoth) is based on "Karlmann King" by Lexyc16 (https://sketchfab.com/Lexyc16)
-(https://sketchfab.com/3d-models/karlmann-king-2fc7c5a5c3814663a0a75cd03a9a0bcf), CC-BY-4.0.
+(https://sketchfab.com/3d-models/mclaren-w1-b4183ce6d52a4a8796b82481f2fc8119), CC-BY-4.0. Badges removed, reduced with
+meshoptimizer, interior baked into the glass, maps baked from a subdivided copy, repainted with gaps, carbon and a door
+number (tools/blender/vehicles/fleet/arrowbake.py, arrowpaint.py).
+"Apex One" (apex) is based on "Koenigsegg One:1" by OneSteven (https://sketchfab.com/OneSteven)
+(https://sketchfab.com/3d-models/koenigsegg-one1-b4e5a4c5fa5d4d45acd6715d3325254f), CC-BY-4.0. Repainted white.
 "Vista SUV" (vista) is based on "Range Rover Evoque" by minghauLoh (https://sketchfab.com/minghau)
 (https://sketchfab.com/3d-models/range-rover-evoque-e0bb09118ab84fe0a0530bd0df2fd74a), CC-BY-4.0.
-"Surge EV" (surge) is based on "Rimac Nevera" by 3dblender_1 (https://sketchfab.com/3dblenderlol)
-(https://sketchfab.com/3d-models/rimac-nevera-a56cbbb94174426c8011031ca6ca24ac), CC-BY-4.0.
-"Cheetah" (cheetah) is based on "Generic Supercar "Cheetah"" by mk2design (https://sketchfab.com/mk2design)
-(https://sketchfab.com/3d-models/generic-supercar-cheetah-f5420af7b30c4e8c874be33cc58724f2), CC-BY-4.0.
+"Cheetah" (cheetah) is based on "Cheetah '84 - Low poly Model" by DanielZhabotinsky (https://sketchfab.com/DanielZhabotinsky)
+(https://sketchfab.com/3d-models/cheetah-84-low-poly-model-c967ab4abbc54ae4b7933fd81a86c99c), CC-BY-4.0. Badges and tyre
+lettering removed, neutral plates.
 "Prism GT" (prism) is based on "BENTLEY CAR MODEL | CAR MODEL | CAR" by Render_Vendor (https://sketchfab.com/Render_Vendor)
 (https://sketchfab.com/3d-models/bentley-car-model-car-model-car-e18f4334187d4604b386a31a4fd7a5e8), CC-BY-4.0.
 "Hatch GT" (hatch) is based on "(FREE) 1995 Fiat Punto GT" by Karol Miklas (https://sketchfab.com/karolmiklas)
@@ -35,7 +36,7 @@ brands and badges painted out, materials baked into one painted texture, LODs.
 Brand lettering and badges removed, LODs made with gltfpack.
 "Scrambler" (scrambler) is based on "Motorcycle Bonda" by TraianDumbrava (https://sketchfab.com/TraianDumbrava)
 (https://sketchfab.com/3d-models/motorcycle-bonda-290e77e5a7f44a47aa76910e59dfc806), CC-BY-4.0. Simplified with meshoptimizer.
-All bikes: one atlas texture of the original textures, wheels split for spin and steer (tools/blender/vehicles/fleet/bikeprep.py).
+All bikes: original materials baked onto one atlas with normal and roughness/metal/occlusion maps, painted material detail added, wheels split for spin and steer (tools/blender/vehicles/fleet/bikeprep.py, bikebake.py).
 "Iron Cruiser" (cruiser) is based on "Harley Davidson Iron 883 2018" by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez)
 (https://sketchfab.com/3d-models/harley-davidson-iron-883-2018-94c9d48a23a1407190e973001da63e50), CC-BY-4.0.
 "Strike 750" (sport) is based on "Suzuki GSXR 750" by Silyboy (https://sketchfab.com/kaleemullah550)
