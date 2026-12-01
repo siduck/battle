@@ -8,13 +8,8 @@ permissions:
   contents: write
 
 jobs:
-  macos:
-    if: contains(github.event.head_commit.message, 'stable-release')
-    uses: ./.github/workflows/macos.yml
-
   release:
     if: contains(github.event.head_commit.message, 'stable-release')
-    needs: macos
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -92,13 +87,9 @@ jobs:
           ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes alpine@144.24.200.37 < zig-out/server/battle-server
           rm -f ~/.ssh/deploy
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: dronefire-macos-arm64
-
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$(date -u +%Y.%m.%d)-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" dronefire.apk dronefire-linux-x86_64.tar.gz dronefire-windows-x86_64.zip dronefire-macos-arm64.dmg --title "Dronefire $tag" --notes "$(git log -1 --pretty=%s)" --target "$GITHUB_SHA"
+          gh release create "$tag" dronefire.apk dronefire-linux-x86_64.tar.gz dronefire-windows-x86_64.zip --title "Dronefire $tag" --notes "$(git log -1 --pretty=%s)" --target "$GITHUB_SHA"
