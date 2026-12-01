@@ -778,7 +778,9 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const soft = 1 - mu;
     const surface = if (h.offroad_top) |k| (if (v.paved) @as(f32, 1) else k) else 1 - soft * 0.5;
     const boost_top: f32 = if (v.racing) rush.tune(v.rush.tier).top else 1.35;
-    const boost_push: f32 = if (v.racing) rush.tune(v.rush.tier).push else 1.6;
+    const ease = math.clamp01(v.rush.since / 0.35);
+    const swell: f32 = if (v.racing and v.rush.tier == .shock) ease * ease * (3 - 2 * ease) else 1;
+    const boost_push: f32 = (if (v.racing) rush.tune(v.rush.tier).push else 1.6) * swell;
     const top = (if (v.boosting) h.top * boost_top else h.top) * surface;
     const before = v.speed;
     var long_accel: f32 = 0;

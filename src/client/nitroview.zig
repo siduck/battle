@@ -1,6 +1,7 @@
 const std = @import("std");
 const nitro = @import("nitro.zig");
 const rl = @import("raylib");
+const rlgl = @import("rlgl");
 const shared = @import("shared");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
@@ -28,6 +29,9 @@ var clock: f32 = 0;
 
 pub fn reset() void {
     notes = @splat(.{});
+    racing = false;
+    smear_level = 0;
+    speed_level = 0;
     flash_age = 9;
     fill_age = 9;
     knock_age = 9;
@@ -103,47 +107,26 @@ fn point(x: f32, y: f32) rl.Vector2 {
 fn streaks(g: Game, v: theme.View) void {
     const car = g.vehicles[race.player_slot];
     const s = car.rush;
-    const air = s.air != .none and !car.grounded;
 
-    if (flash_age < 0.22 and flash_tier == .shock) {
-        const k = 1 - flash_age / 0.22;
-
-        rl.DrawRectangleRec(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, rgb(255, 214, 255, 0.3 * k * k));
-    }
-
-    const tint = nitro.shockPulse() * 0.42 + (if (s.tier == .shock and !s.wrecked()) @as(f32, 0.14) else 0);
-
-    if (tint > 0.01) {
-        const side = v.w * 0.2;
-        const top = v.h * 0.16;
-        const edge = rgb(236, 52, 214, tint);
-        const clear = rgb(236, 52, 214, 0);
-
-        rl.DrawRectangleGradientH(0, 0, @intFromFloat(side), @intFromFloat(v.h), edge, clear);
-        rl.DrawRectangleGradientH(@intFromFloat(v.w - side), 0, @intFromFloat(side + 1), @intFromFloat(v.h), clear, edge);
-        rl.DrawRectangleGradientV(0, 0, @intFromFloat(v.w), @intFromFloat(top), rgb(236, 52, 214, tint * 0.7), clear);
-    }
-
-    if (s.tier == .off or s.wrecked()) return;
+    if (s.wrecked() or (s.tier == .off and speed_level < 0.1)) return;
 
     const count: usize = switch (s.tier) {
-        .off => 0,
-        .yellow => 18,
-        .blue => 28,
-        .orange => 34,
-        .shock => 72,
+        .off => 14,
+        .yellow => 10,
+        .blue => 14,
+        .orange => 16,
+        .shock => 44,
     };
     const strength: f32 = switch (s.tier) {
-        .off => 0,
-        .yellow => 0.32,
-        .blue => 0.45,
-        .orange => 0.5,
-        .shock => 0.95,
+        .off => 0.16 * speed_level,
+        .yellow => 0.2,
+        .blue => 0.26,
+        .orange => 0.28,
+        .shock => 0.6 * smear_level,
     };
-    const surge = (1 + 1.4 * @exp(-s.since * 4)) * std.math.clamp(s.since / 0.12, 0, 1);
-    const cx = v.w / 2;
-    const cy = v.h * (if (air) @as(f32, 0.5) else 0.44);
-    const reach = @sqrt(cx * cx + cy * cy);
+    const surge: f32 = if (s.tier == .off) 1 else (1 + 0.8 * @exp(-s.since * 4)) * std.math.clamp(s.since / 0.12, 0, 1);
+    const cx = focus_x * v.w;
+    const cy = focus_y * v.h;
     const total: f32 = @floatFromInt(count);
 
     for (0..count) |i| {
@@ -153,14 +136,20 @@ fn streaks(g: Game, v: theme.View) void {
         const seed1 = @sin(fi * 78.233) * 24634.6345;
         const r1 = seed1 - @floor(seed1);
         const ang = (fi + r0) / total * std.math.tau;
-        const phase = @mod(clock * (1.5 + r0 * 1.8) + r1 * 7, 1);
-        const start = reach * (0.5 + phase * 0.46);
-        const len = reach * (0.08 + 0.16 * r1) * @min(surge, 1.6);
-        const wide = v.sp(2 + r0 * 4) * (if (s.tier == .shock) @as(f32, 1.5) else 1);
         const dx = @cos(ang);
         const dy = @sin(ang);
+
+        if (dy < -0.45) continue;
+
+        const tx = if (dx > 0.001) (v.w - cx) / dx else if (dx < -0.001) -cx / dx else 1e9;
+        const ty = if (dy > 0.001) (v.h - cy) / dy else if (dy < -0.001) -cy / dy else 1e9;
+        const edge = @min(tx, ty);
+        const phase = @mod(clock * (1.6 + r0 * 1.6) + r1 * 7, 1);
+        const start = edge * (0.6 + phase * 0.36);
+        const len = edge * (0.07 + 0.08 * r1) * @min(surge, 1.4);
+        const wide = v.sp(0.8 + r0 * 1.2);
         const a = @min(1, (1 - phase) * phase * 3.4) * strength * @min(surge, 1.3);
-        const color = if (r1 > 0.62) pale(s.tier, a) else if (s.tier == .shock and r1 < 0.26) rgb(90, 130, 255, a) else hue(s.tier, a);
+        const color = if (s.tier == .off) rgb(255, 250, 244, a) else if (s.tier == .shock) (if (r1 > 0.55) rgb(255, 214, 246, a) else rgb(255, 92, 196, a)) else if (r1 > 0.62) pale(s.tier, a) else hue(s.tier, a);
         const tip = point(cx + dx * start, cy + dy * start);
         const end = cx + dx * (start + len);
         const end_y = cy + dy * (start + len);
@@ -168,6 +157,426 @@ fn streaks(g: Game, v: theme.View) void {
         rl.DrawTriangle(tip, point(end - dy * wide, end_y + dx * wide), point(end + dy * wide, end_y - dx * wide), color);
         rl.DrawTriangle(tip, point(end + dy * wide, end_y - dx * wide), point(end - dy * wide, end_y + dx * wide), color);
     }
+}
+
+var smear_level: f32 = 0;
+var smear_since: f32 = 9;
+var speed_level: f32 = 0;
+var focus_x: f32 = 0.5;
+var focus_y: f32 = 0.42;
+
+const Pass = struct { shader: rl.Shader, aim: c_int, fringe: c_int };
+const Flare = struct { shader: rl.Shader, sun: c_int };
+
+const Kind = enum { plain, smear, shock };
+
+var passes: [3][2]?Pass = @splat(@splat(null));
+var flare_state: ?Flare = null;
+
+const flare_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\in vec2 vertexTexCoord;
+    \\in vec4 vertexColor;
+    \\uniform mat4 mvp;
+    \\out vec2 sp;
+    \\out vec4 tint;
+    \\void main() {
+    \\    sp = vertexTexCoord;
+    \\    tint = vertexColor;
+    \\    gl_Position = mvp * vec4(vertexPosition, 1.0);
+    \\}
+;
+
+const pass_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\in vec2 vertexTexCoord;
+    \\in vec4 vertexColor;
+    \\uniform mat4 mvp;
+    \\uniform vec2 aim;
+    \\out vec2 t0;
+    \\out vec2 t1;
+    \\out vec3 gain;
+    \\out vec3 lift;
+    \\out vec4 haze;
+    \\void main() {
+    \\    vec2 pull = (aim - vertexTexCoord) * vertexPosition.z;
+    \\    t0 = vertexTexCoord + pull;
+    \\    t1 = vertexTexCoord + pull * 1.16;
+    \\    gain = 1.0 + vec3(0.42, 0.27, 0.1) * vertexColor.r;
+    \\    lift = vec3(0.145, 0.04, 0.18) * vertexColor.g;
+    \\    haze = vec4(vec3(1.0, 0.97, 0.92) * vertexColor.a, 1.0 - vertexColor.a);
+    \\    gl_Position = mvp * vec4(vertexPosition.xy, 0.0, 1.0);
+    \\}
+;
+
+fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
+    const head =
+        \\#version 330
+        \\in highp vec2 t0;
+        \\in highp vec2 t1;
+        \\in vec3 gain;
+        \\in vec3 lift;
+        \\in vec4 haze;
+        \\out vec4 finalColor;
+        \\uniform sampler2D texture0;
+        \\uniform float fringe;
+        \\void main() {
+        \\    vec4 a = texture(texture0, t0);
+        \\
+    ;
+    const read = if (kind == .plain)
+        \\    vec3 c = a.rgb * a.a;
+        \\
+    else
+        \\    vec3 b = texture(texture0, t1).rgb;
+        \\    vec3 c = mix(a.rgb, b, 0.45) * a.a;
+        \\
+    ;
+    const split = if (kind == .shock)
+        \\    c.r = mix(c.r, b.r, fringe);
+        \\    c.b = mix(c.b, a.b, fringe);
+        \\    c = c * gain + lift;
+        \\
+    else
+        "";
+    const tone = if (graded)
+        \\    c = (c * 1.508 - dot(c, vec3(0.074, 0.2489, 0.0251))) * vec3(1.035, 1.0, 0.9475);
+        \\    c = c * (0.7 + c * (0.9 - 0.6 * c));
+        \\
+    else
+        "";
+    const tail = if (kind == .shock)
+        \\    finalColor = vec4(clamp(c, 0.0, 1.0) * haze.a + haze.rgb, 1.0);
+        \\}
+    else
+        \\    finalColor = vec4(c, 1.0);
+        \\}
+    ;
+
+    return head ++ read ++ split ++ tone ++ tail;
+}
+
+fn passer(kind: Kind, graded: bool) Pass {
+    const slot = &passes[@intFromEnum(kind)][@intFromBool(graded)];
+
+    if (slot.*) |p| return p;
+
+    const sh = switch (kind) {
+        inline else => |k| switch (graded) {
+            inline else => |g| @import("gfx.zig").mediumShader(pass_vs, comptime passSource(k, g)),
+        },
+    };
+
+    slot.* = .{ .shader = sh, .aim = rl.GetShaderLocation(sh, "aim"), .fringe = rl.GetShaderLocation(sh, "fringe") };
+
+    return slot.*.?;
+}
+
+const flare_fs =
+    \\#version 330
+    \\in vec2 sp;
+    \\in vec4 tint;
+    \\out vec4 finalColor;
+    \\uniform sampler2D texture0;
+    \\uniform vec4 sun;
+    \\void main() {
+    \\    vec2 at = vec2(sun.x, 1.0 - sun.y);
+    \\    vec2 o = vec2(sun.z, 0.0);
+    \\    vec2 q = vec2(0.0, sun.z);
+    \\    vec3 s = texture(texture0, at).rgb + texture(texture0, at + o).rgb + texture(texture0, at - o).rgb + texture(texture0, at + q).rgb;
+    \\    float seen = smoothstep(2.6, 3.6, dot(s, vec3(0.3333)));
+    \\    vec2 u = sp * 2.0 - 1.0;
+    \\    float r = length(u);
+    \\    float a = exp(-r * r * 4.0) * (1.0 - smoothstep(0.85, 1.0, r)) + sun.w * exp(-(r - 0.82) * (r - 0.82) * 300.0);
+    \\    finalColor = vec4(tint.rgb * a * tint.a * seen, 1.0);
+    \\}
+;
+
+fn flarer() Flare {
+    if (flare_state) |s| return s;
+
+    const sh = @import("gfx.zig").shader(flare_vs, flare_fs);
+
+    flare_state = .{ .shader = sh, .sun = rl.GetShaderLocation(sh, "sun") };
+
+    return flare_state.?;
+}
+
+pub fn feed(t: Tier, since: f32, fill: f32, speed: f32, racing_now: bool, dt: f32) void {
+    const want: f32 = if (t == .shock) @import("nitrofx.zig").ebbing(fill) * smoothstep(0, 0.25, since) else 0;
+    const rate: f32 = if (want > smear_level) 12 else 5;
+    const fast: f32 = if (racing_now and nitro.skip & 16384 == 0) smoothstep(90, 200, speed * race_dial) else 0;
+
+    racing = racing_now;
+    smear_level += (want - smear_level) * @min(1, dt * rate);
+    speed_level += (fast - speed_level) * @min(1, dt * 4);
+    smear_since = if (t == .shock) since else smear_since + dt;
+
+    if (smear_level < 0.004) smear_level = 0;
+    if (speed_level < 0.004) speed_level = 0;
+}
+
+const race_dial: f32 = 3.6 * 1.6;
+
+pub var racing = false;
+
+fn smearing() bool {
+    return smear_level > 0 or speed_level > 0;
+}
+
+const tall: f32 = 0.8;
+
+fn carBox(g: *const Game, cam: rl.Camera3D, w: f32, h: f32) [4]f32 {
+    const car = g.vehicles[race.player_slot];
+
+    if (car.rush.wrecked()) return .{ -2, -2, -2, -2 };
+
+    const s = car.spec();
+    const alpha = g.accumulator / shared.movement.dt;
+    const pos = car.prev.lerp(car.pos, alpha);
+    const fwd = car.forward().scale(s.length * 0.5 + 0.35);
+    const side = car.right().scale(s.width * 0.5 + 0.2);
+    var lo = [2]f32{ 1, 1 };
+    var hi = [2]f32{ 0, 0 };
+
+    for ([_]f32{ -1, 1 }) |a| {
+        for ([_]f32{ -1, 1 }) |b| {
+            for ([_]f32{ -0.2, s.height + 0.3 }) |up| {
+                const p = pos.add(fwd.scale(a)).add(side.scale(b)).add(.{ .y = up });
+                const at = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
+
+                lo = .{ @min(lo[0], at.x / w), @min(lo[1], at.y / h) };
+                hi = .{ @max(hi[0], at.x / w), @max(hi[1], at.y / h) };
+            }
+        }
+    }
+
+    return .{ lo[0], lo[1], hi[0], hi[1] };
+}
+
+fn quad(x: f32, y: f32, half: f32, w: f32, h: f32, col: [4]u8) void {
+    rlgl.rlColor4ub(col[0], col[1], col[2], col[3]);
+    rlgl.rlTexCoord2f(0, 0);
+    rlgl.rlVertex2f((x - half) * w, y * h - half * w);
+    rlgl.rlTexCoord2f(0, 1);
+    rlgl.rlVertex2f((x - half) * w, y * h + half * w);
+    rlgl.rlTexCoord2f(1, 1);
+    rlgl.rlVertex2f((x + half) * w, y * h + half * w);
+    rlgl.rlTexCoord2f(1, 0);
+    rlgl.rlVertex2f((x + half) * w, y * h - half * w);
+}
+
+fn flare(scene: rl.Texture2D, cam: rl.Camera3D, sun: shared.math.Vec3, w: f32, h: f32) void {
+    const look = shared.math.Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
+
+    if (look.normalize().dot(sun) < 0.3 or nitro.skip & 32768 != 0) return;
+
+    const far = rl.Vector3{ .x = cam.position.x + sun.x * 500, .y = cam.position.y + sun.y * 500, .z = cam.position.z + sun.z * 500 };
+    const at = rl.GetWorldToScreen(far, cam);
+    const x = at.x / w;
+    const y = at.y / h;
+
+    if (x < -0.1 or x > 1.1 or y < -0.1 or y > 1.1) return;
+
+    const edge = std.math.clamp(@min(@min(x, 1 - x), @min(y, 1 - y)) * 6 + 0.4, 0, 1);
+    const fl = flarer();
+    const values = [4]f32{ std.math.clamp(x, 0.01, 0.99), std.math.clamp(y, 0.01, 0.99), 0.006, 0 };
+    const ghosts = [_]struct { t: f32, size: f32, col: [4]u8 }{
+        .{ .t = 0, .size = 0.2, .col = .{ 255, 236, 200, 110 } },
+        .{ .t = 0.45, .size = 0.025, .col = .{ 255, 170, 90, 60 } },
+        .{ .t = 0.8, .size = 0.05, .col = .{ 150, 255, 170, 40 } },
+        .{ .t = 1.25, .size = 0.035, .col = .{ 120, 170, 255, 50 } },
+        .{ .t = 1.6, .size = 0.09, .col = .{ 210, 140, 255, 30 } },
+    };
+
+    rl.SetShaderValue(fl.shader, fl.sun, &values, rl.SHADER_UNIFORM_VEC4);
+    rl.BeginShaderMode(fl.shader);
+    rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+    rlgl.rlSetTexture(scene.id);
+    rlgl.rlBegin(rlgl.RL_QUADS);
+
+    for (ghosts) |gh| {
+        const a: u8 = @intFromFloat(@as(f32, @floatFromInt(gh.col[3])) * edge);
+
+        quad(x + (0.5 - x) * 2 * gh.t, y + (0.5 - y) * 2 * gh.t, gh.size, w, h, .{ gh.col[0], gh.col[1], gh.col[2], a });
+    }
+
+    rlgl.rlEnd();
+    rlgl.rlSetTexture(0);
+    rl.EndBlendMode();
+    rl.EndShaderMode();
+}
+
+const grid_x = 32;
+const grid_y = 18;
+const smear_inner: f32 = 0.08;
+const smear_outer: f32 = 0.55;
+const smear_pull: f32 = 0.21;
+
+const Node = struct { x: f32, y: f32, spread: f32, reach: f32, side: f32, rim: f32, haze: f32 };
+
+const Field = struct { focus: [2]f32, box: [4]f32, level: f32, shock: f32, haze: f32, fringe: f32 };
+
+fn node(f: Field, x: f32, y: f32) Node {
+    const d = std.math.hypot(x - f.focus[0], (y - f.focus[1]) * tall);
+    const mid = [2]f32{ (f.box[0] + f.box[2]) * 0.5, (f.box[1] + f.box[3]) * 0.5 };
+    const half = [2]f32{ @max((f.box[2] - f.box[0]) * 0.62, 0.01), @max((f.box[3] - f.box[1]) * 0.62, 0.01) };
+    const keep = smoothstep(1.0, 1.8, std.math.hypot((x - mid[0]) / half[0], (y - mid[1]) / half[1]));
+    const u = @max(0, (d - smear_inner) / (smear_outer - smear_inner));
+    const reach = f.level * @min(if (u < 1) u * u else 2 * u - 1, 1.25) * keep * smear_pull;
+    const spread = reach / @max(d, 0.05);
+    const side = smoothstep(0.16, 0.5, @abs(x - 0.5)) * keep * f.shock;
+
+    return .{
+        .x = x,
+        .y = y,
+        .spread = spread,
+        .reach = reach,
+        .side = side,
+        .rim = smoothstep(0.42, 0.75, d) * f.shock,
+        .haze = std.math.clamp(f.haze * (0.35 + 0.65 * smoothstep(0, 0.5, d)), 0, 0.8),
+    };
+}
+
+fn kindOf(nodes: [4]Node, hazy: bool) Kind {
+    var tinted = hazy;
+    var moved = false;
+
+    for (nodes) |n| {
+        if (n.rim > 0.01 or n.side > 0.025) tinted = true;
+        if (n.reach > 0.002) moved = true;
+    }
+
+    return if (tinted) .shock else if (moved) .smear else .plain;
+}
+
+fn corner(n: Node, w: f32, h: f32) void {
+    rlgl.rlColor4ub(@intFromFloat(@min(n.side, 1) * 255), @intFromFloat(@min(n.rim, 1) * 255), 0, @intFromFloat(n.haze * 255));
+    rlgl.rlTexCoord2f(n.x, 1 - n.y);
+    rlgl.rlVertex3f(n.x * w, n.y * h, n.spread);
+}
+
+fn flat(x: f32, y: f32) Node {
+    return .{ .x = x, .y = y, .spread = 0, .reach = 0, .side = 0, .rim = 0, .haze = 0 };
+}
+
+fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32) void {
+    var nodes: [grid_y + 1][grid_x + 1]Node = undefined;
+    var kinds: [grid_y][grid_x]Kind = @splat(@splat(.plain));
+    const moving = f.level > 0 or f.shock > 0 or f.haze > 0;
+
+    if (moving) {
+        for (&nodes, 0..) |*row, j| {
+            for (row, 0..) |*n, i| n.* = node(f, @as(f32, @floatFromInt(i)) / grid_x, @as(f32, @floatFromInt(j)) / grid_y);
+        }
+
+        for (&kinds, 0..) |*row, j| {
+            for (row, 0..) |*k, i| k.* = kindOf(.{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }, f.haze > 0.003);
+        }
+    }
+
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlDisableColorBlend();
+
+    for ([_]Kind{ .plain, .smear, .shock }) |kind| {
+        const p = passer(kind, graded);
+
+        const aim = [2]f32{ f.focus[0], 1 - f.focus[1] };
+
+        rl.SetShaderValue(p.shader, p.aim, &aim, rl.SHADER_UNIFORM_VEC2);
+
+        if (kind == .shock) rl.SetShaderValue(p.shader, p.fringe, &f.fringe, rl.SHADER_UNIFORM_FLOAT);
+
+        rl.BeginShaderMode(p.shader);
+        rlgl.rlSetTexture(scene.id);
+        rlgl.rlBegin(rlgl.RL_QUADS);
+
+        for (0..grid_y) |j| {
+            var i: usize = 0;
+
+            while (i < grid_x) : (i += 1) {
+                if (kinds[j][i] != kind) continue;
+
+                _ = rlgl.rlCheckRenderBatchLimit(4);
+
+                if (kind != .plain) {
+                    for ([_]Node{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }) |n| corner(n, w, h);
+
+                    continue;
+                }
+
+                const first = i;
+
+                while (i + 1 < grid_x and kinds[j][i + 1] == .plain) i += 1;
+
+                const left = @as(f32, @floatFromInt(first)) / grid_x;
+                const right = @as(f32, @floatFromInt(i + 1)) / grid_x;
+                const top = @as(f32, @floatFromInt(j)) / grid_y;
+                const low = @as(f32, @floatFromInt(j + 1)) / grid_y;
+
+                for ([_]Node{ flat(left, top), flat(left, low), flat(right, low), flat(right, top) }) |n| corner(n, w, h);
+            }
+        }
+
+        rlgl.rlEnd();
+        rlgl.rlSetTexture(0);
+        rl.EndShaderMode();
+    }
+
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlEnableColorBlend();
+}
+
+pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3) bool {
+    if (!g.racing) {
+        racing = false;
+
+        return false;
+    }
+
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+    const active = nitro.skip & 8192 == 0;
+
+    if (active) {
+        const ahead = rl.Vector3{ .x = cam.position.x + (cam.target.x - cam.position.x) * 400, .y = cam.position.y + (cam.target.y - cam.position.y) * 400, .z = cam.position.z + (cam.target.z - cam.position.z) * 400 };
+        const vp = rl.GetWorldToScreen(ahead, cam);
+
+        focus_x = std.math.clamp(vp.x / w, 0.3, 0.7);
+        focus_y = std.math.clamp(vp.y / h, 0.25, 0.6);
+
+        const punch = nitro.shockPulse();
+        const since = smear_since;
+        const level = if (nitro.skip & 16384 != 0) 0 else @max(smear_level * (0.72 + 0.28 * punch), speed_level * 0.85);
+        const shock = if (nitro.skip & 16384 != 0) 0 else smear_level * (0.15 + 0.85 * punch);
+        const fringe = if (since < 0.45 and shock > 0) smoothstep(0, 0.15, since) * (1 - since / 0.45) else 0;
+        const field = Field{
+            .focus = .{ focus_x, focus_y },
+            .box = if (level > 0) carBox(g, cam, w, h) else .{ -2, -2, -2, -2 },
+            .level = level,
+            .shock = shock,
+            .haze = if (nitro.skip & 16384 != 0) 0 else smoothstep(0, 0.2, since) * (1 - smoothstep(0.3, 0.9, since)) * 0.2 * smear_level,
+            .fringe = fringe,
+        };
+
+        screen(scene, field, shared.terrain.current == .t6 and nitro.skip & 65536 == 0, w, h);
+    } else {
+        const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(scene.width), .height = @floatFromInt(-scene.height) };
+
+        rl.DrawTexturePro(scene, src, .{ .x = 0, .y = 0, .width = w, .height = h }, .{}, 0, rl.WHITE);
+    }
+
+    flare(scene, cam, sun, w, h);
+
+    return true;
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) f32 {
+    const t = std.math.clamp((x - a) / (b - a), 0, 1);
+
+    return t * t * (3 - 2 * t);
 }
 
 var sheet: ?rl.Texture2D = null;
@@ -298,7 +707,8 @@ pub fn gauge(g: Game, left: rl.Rectangle, right: rl.Rectangle) void {
     bar(tx, ty, tw, th, theme.fade(kit.dusk, 0.72));
     bar(tx, ty + th, tw, px, rgb(255, 255, 255, 0.1));
 
-    const body = if (lit) rgb(46, 176, 245, 1) else if (active or full) hue(tone, 1) else rgb(214, 166, 74, 1);
+    const charging = s.tier == .yellow and s.tap_full and s.since < rush.tap_window;
+    const body = if (charging) theme.mix(pale(.shock, 1), hue(.shock, 1), s.since / rush.tap_window) else if (lit) rgb(46, 176, 245, 1) else if (active or full) hue(tone, 1) else rgb(214, 166, 74, 1);
 
     if (fill > 0.002) {
         rl.DrawRectangleGradientH(@intFromFloat(tx), @intFromFloat(ty), @intFromFloat(@round(end - tx)), @intFromFloat(th), theme.mix(body, kit.navy, 0.42), body);

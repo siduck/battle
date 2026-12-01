@@ -1,6 +1,7 @@
 const std = @import("std");
 const brawl = @import("brawl.zig");
 const nitro = @import("nitro.zig");
+const nitroview = @import("nitroview.zig");
 const builtin = @import("builtin");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
@@ -1048,7 +1049,7 @@ fn scopeBox(width: c_int, height: c_int) void {
 }
 
 fn sceneTarget() ?rl.RenderTexture2D {
-    if (sceneScale() >= 0.99 and shared.terrain.current != .prism) return null;
+    if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing) return null;
 
     const w: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenWidth())) * sceneScale()));
     const h: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenHeight())) * sceneScale()));
@@ -1505,6 +1506,8 @@ fn session(ui_dir: []const u8) bool {
     }
 
     if (shared.maps.current()) |d| renderer.applyPalette(d.palette);
+
+    if (shared.terrain.current == .t6) renderer.exposure = 1.0;
 
     var props_buf: [1024]u8 = undefined;
     const props_dir = assets.dir(&props_buf, "props");
@@ -2173,7 +2176,7 @@ fn session(ui_dir: []const u8) bool {
             const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rt.texture.width), .height = @floatFromInt(-rt.texture.height) };
             const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
 
-            if (render.skip & 512 == 0) rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
+            if (render.skip & 512 == 0 and !nitroview.blit(rt.texture, cam, &game, renderer.sun_dir)) rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
 
             if (shared.terrain.current == .prism) prism_glow.composite();
         } else {

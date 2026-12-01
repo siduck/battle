@@ -257,7 +257,7 @@ fn drain(g: *Game) void {
                 if (mine) {
                     nitroview.activated(e.tier);
 
-                    if (e.tier == .shock) kick = 1 else if (e.tier != .yellow) kick = @max(kick, 0.5);
+                    if (e.tier != .yellow and e.tier != .shock) kick = @max(kick, 0.5);
 
                     switch (e.tier) {
                         .off => {},
@@ -343,12 +343,12 @@ pub fn update(g: *Game, dt: f32) void {
         .yellow => 1.04,
         .blue => 1.06,
         .orange => 1.08,
-        .shock => 1.1,
+        .shock => 0.97,
     };
 
     punch_view = if (tier == .shock) punch(s.since) else @max(0, punch_view - dt * 2);
 
-    const back = settled + punch_view * 0.22;
+    const back = settled + punch_view * 0.2;
     const flying = s.air != .none and !v.grounded;
     const air: f32 = if (flying) -0.16 else 0;
     const height = v.pos.y;
@@ -364,7 +364,7 @@ pub fn update(g: *Game, dt: f32) void {
         .yellow => -10,
         .blue => -8,
         .orange => -4.6,
-        .shock => -8.5,
+        .shock => -6,
     };
 
     pull_view += (back * (1 + air) - pull_view) * @min(1, dt * (if (back < pull_view) @as(f32, 3) else @as(f32, 9)));
@@ -374,7 +374,7 @@ pub fn update(g: *Game, dt: f32) void {
         .yellow => 0.34,
         .blue => 0.38,
         .orange => 0.4,
-        .shock => 0.5,
+        .shock => 0.4,
     };
 
     lift_view += (lift - lift_view) * @min(1, dt * 6);
@@ -382,19 +382,26 @@ pub fn update(g: *Game, dt: f32) void {
     kick = @max(0, kick - dt * 2.4);
     jolt = @max(0, jolt - dt * 2.2);
 
+    nitroview.feed(tier, s.since, v.nitro, v.speed, g.racing, dt);
     nitrofx.update(g, dt);
     nitroview.update(dt);
 }
 
 pub fn fov() f32 {
-    return fov_view + punch_view * 10.4 + @sin(kick * std.math.pi) * (if (punch_view > 0) @as(f32, 0) else 4);
+    return fov_view + punch_view * 12 + @sin(kick * std.math.pi) * (if (punch_view > 0) @as(f32, 0) else 4);
 }
 
 pub fn punch(since: f32) f32 {
-    const rise = std.math.clamp(since / 0.12, 0, 1);
-    const fall = std.math.clamp((since - 0.6) / 1.0, 0, 1);
+    const rise = std.math.clamp(since / 0.3, 0, 1);
+    const fall = std.math.clamp((since - 0.5) / 0.8, 0, 1);
 
     return rise * rise * (3 - 2 * rise) * (1 - fall * fall * (3 - 2 * fall));
+}
+
+fn smoothstep01(x: f32) f32 {
+    const t = std.math.clamp(x, 0, 1);
+
+    return t * t * (3 - 2 * t);
 }
 
 pub fn shockPulse() f32 {
@@ -415,7 +422,7 @@ pub fn shake(v: vehicle.Vehicle) f32 {
         .yellow => 0.025,
         .blue => 0.045,
         .orange => 0.065,
-        .shock => 0.13,
+        .shock => 0.13 * smoothstep01(v.rush.since / 0.3),
     };
 
     const slam = kick * kick * 0.85;
