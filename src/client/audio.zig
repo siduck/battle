@@ -189,10 +189,11 @@ const reports = [_]Report{
     .{ .weapon = "Chatter", .near = .gun_chatter, .far = .lmg_far },
     .{ .weapon = "Anchor", .near = .gun_anchor, .far = .lmg_far },
     .{ .weapon = "Spinner", .near = .gun_spinner, .far = .spinner_far },
-    .{ .weapon = "Boomer", .near = .gun_boomer, .far = .rocket_far },
+    .{ .weapon = "Bazooka", .near = .gun_boomer, .far = .rocket_far },
     .{ .weapon = "Edge", .near = .swing_edge, .far = .swing_edge },
     .{ .weapon = "Machete", .near = .swing_machete, .far = .swing_machete },
     .{ .weapon = "Scimitar", .near = .swing_scimitar, .far = .swing_scimitar },
+    .{ .weapon = "Static", .near = .gun_whip, .far = .smg_far },
 };
 
 const weapon_reports: [weapons.count]Report = blk: {
@@ -225,6 +226,8 @@ var loader: ?std.Thread = null;
 var banks: [clip_count]Bank = @splat(.{});
 var engine: ?rl.Music = null;
 var tank_engine: ?rl.Music = null;
+var wind: ?rl.Music = null;
+var wind_bytes: ?[]u8 = null;
 var listener: Listener = .{};
 var rng = std.Random.DefaultPrng.init(0x5f3759df);
 var last_variant: usize = 0;
@@ -366,6 +369,7 @@ fn load() void {
     hornSound();
     engine = loadLoop(&buf, "sounds/engine.ogg");
     tank_engine = loadLoop(&buf, "sounds/tank_engine.ogg");
+    wind = windLoop();
     rl.AttachAudioMixedProcessor(limiter);
     ready.store(true, .release);
 }
@@ -430,6 +434,88 @@ fn math01(v: f32) f32 {
     return std.math.clamp(v, 0, 1);
 }
 
+fn windLoop() ?rl.Music {
+    const rate = 22050;
+    const frames = rate * 2;
+    const head = 44;
+    const size = head + frames * 2;
+    const bytes = std.heap.page_allocator.alloc(u8, size) catch return null;
+    const shaped = std.heap.page_allocator.alloc(f32, frames) catch {
+        std.heap.page_allocator.free(bytes);
+
+        return null;
+    };
+    defer std.heap.page_allocator.free(shaped);
+
+    var lo: f32 = 0;
+    var lo2: f32 = 0;
+    var floor: f32 = 0;
+    var peak: f32 = 0.001;
+
+    for (0..2) |pass| {
+        var seed: u32 = 0x9e3779b9;
+
+        for (shaped) |*out| {
+            seed = seed *% 1664525 +% 1013904223;
+
+            const white = @as(f32, @floatFromInt(seed >> 9)) / 4194304.0 - 1;
+
+            lo += (white - lo) * 0.2;
+            lo2 += (lo - lo2) * 0.2;
+            floor += (lo2 - floor) * 0.015;
+
+            if (pass == 1) {
+                out.* = lo2 - floor;
+                peak = @max(peak, @abs(out.*));
+            }
+        }
+    }
+
+    @memcpy(bytes[0..4], "RIFF");
+    std.mem.writeInt(u32, bytes[4..8], size - 8, .little);
+    @memcpy(bytes[8..16], "WAVEfmt ");
+    std.mem.writeInt(u32, bytes[16..20], 16, .little);
+    std.mem.writeInt(u16, bytes[20..22], 1, .little);
+    std.mem.writeInt(u16, bytes[22..24], 1, .little);
+    std.mem.writeInt(u32, bytes[24..28], rate, .little);
+    std.mem.writeInt(u32, bytes[28..32], rate * 2, .little);
+    std.mem.writeInt(u16, bytes[32..34], 2, .little);
+    std.mem.writeInt(u16, bytes[34..36], 16, .little);
+    @memcpy(bytes[36..40], "data");
+    std.mem.writeInt(u32, bytes[40..44], frames * 2, .little);
+
+    for (shaped, 0..) |v, n| std.mem.writeInt(i16, bytes[head + n * 2 ..][0..2], @intFromFloat(v / peak * 0.8 * 32767), .little);
+
+    var m = rl.LoadMusicStreamFromMemory(".wav", bytes.ptr, @intCast(size));
+
+    if (m.frameCount == 0) {
+        std.heap.page_allocator.free(bytes);
+
+        return null;
+    }
+
+    m.looping = true;
+    wind_bytes = bytes;
+
+    return m;
+}
+
+fn breeze(level: f32, volume: f32) void {
+    const m = wind orelse return;
+
+    if (level < 0.01) {
+        if (rl.IsMusicStreamPlaying(m)) rl.PauseMusicStream(m);
+
+        return;
+    }
+
+    if (!rl.IsMusicStreamPlaying(m)) rl.PlayMusicStream(m);
+
+    rl.SetMusicPitch(m, 0.75 + level * 0.6);
+    rl.SetMusicVolume(m, level * level * 0.4 * volume);
+    rl.UpdateMusicStream(m);
+}
+
 fn honk(g: *const Game, dt: f32) void {
     for (g.vehicles, 0..) |v, i| {
         mem.horn_cd[i] = @max(0, mem.horn_cd[i] - dt);
@@ -474,6 +560,12 @@ pub fn deinit() void {
 
     if (tank_engine) |m| rl.UnloadMusicStream(m);
 
+    if (wind) |m| rl.UnloadMusicStream(m);
+
+    if (wind_bytes) |b| std.heap.page_allocator.free(b);
+
+    wind = null;
+    wind_bytes = null;
     rl.DetachAudioMixedProcessor(limiter);
     rl.CloseAudioDevice();
     ready.store(false, .release);
@@ -803,7 +895,33 @@ fn onStone(p: Vec3) bool {
     return terrain.roadDistance(p.x, p.z) < terrain.road_half - 0.5;
 }
 
-pub fn update(g: *const Game, dt: f32, fire_pressed: bool) void {
+var audio_held = false;
+
+pub fn hold(on: bool) void {
+    if (on == audio_held) return;
+
+    audio_held = on;
+
+    if (!ready.load(.acquire)) return;
+
+    for (&banks) |*bank| {
+        for (bank.sounds[0..bank.count]) |s| {
+            if (on) {
+                if (rl.IsSoundPlaying(s)) rl.PauseSound(s);
+            } else rl.ResumeSound(s);
+        }
+    }
+
+    for ([_]?rl.Music{ engine, tank_engine, wind }) |loop_stream| {
+        const m = loop_stream orelse continue;
+
+        if (on) {
+            if (rl.IsMusicStreamPlaying(m)) rl.PauseMusicStream(m);
+        } else rl.ResumeMusicStream(m);
+    }
+}
+
+pub fn update(g: *const Game, dt: f32) void {
     if (!ready.load(.acquire)) {
         reloadSounds(g);
         mem.slot = g.arsenal.active;
@@ -818,7 +936,7 @@ pub fn update(g: *const Game, dt: f32, fire_pressed: bool) void {
 
     listener = .{ .pos = v.eye, .right = v.right };
 
-    player(g, fire_pressed);
+    player(g);
     motor(spinning(g));
     bots(g);
     blasts(g);
@@ -1019,7 +1137,7 @@ fn fightReload() void {
     mem.fight_reload = t;
 }
 
-fn player(g: *const Game, fire_pressed: bool) void {
+fn player(g: *const Game) void {
     const a = g.arsenal;
     const held = a.current();
     const fired = g.shots -% mem.shots;
@@ -1031,8 +1149,6 @@ fn player(g: *const Game, fire_pressed: bool) void {
 
         while (k < shots) : (k += 1) shot(c, 1);
     }
-
-    if (weapons.specs[held.weapon].fire != .melee and fire_pressed and held.mag == 0 and held.reserve == 0) near(.dry, 0.9, 0.05);
 
     const reloading = a.reloading > 0;
 
@@ -1217,6 +1333,7 @@ fn vehicles(g: *const Game, dt: f32) void {
         const vol = settings.volume(.sfx);
 
         loop(&tank_engine, &engine, 1.3 + k * 1.1, 0.6 * vol);
+        breeze(0, vol);
 
         return;
     }
@@ -1257,8 +1374,11 @@ fn vehicles(g: *const Game, dt: f32) void {
     mem.boosting = v.boosting;
 
     const vol = settings.volume(.sfx);
+    const over: f32 = if (g.racing) math01((speed / @max(v.topSpeed(), 1) - 1) / 0.48) * 0.2 else 0;
 
-    if (v.twoWheeled()) loop(&engine, &tank_engine, 1.15 + frac * 1.25, 0.45 * vol) else loop(&engine, &tank_engine, 0.7 + frac * 1.0, 0.5 * vol);
+    if (v.twoWheeled()) loop(&engine, &tank_engine, 1.15 + frac * 1.25 + over, 0.45 * vol) else loop(&engine, &tank_engine, 0.7 + frac * 1.0 + over, 0.5 * vol);
+
+    breeze(if (g.racing) @import("nitroview.zig").feel else 0, vol);
 }
 
 fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {
@@ -1276,6 +1396,8 @@ fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {
 }
 
 pub fn reset() void {
+    hold(false);
+
     if (ready.load(.acquire)) stopLoops();
     mem = .{};
 }
@@ -1286,6 +1408,10 @@ fn stopLoops() void {
     }
 
     if (tank_engine) |m| {
+        if (rl.IsMusicStreamPlaying(m)) rl.StopMusicStream(m);
+    }
+
+    if (wind) |m| {
         if (rl.IsMusicStreamPlaying(m)) rl.StopMusicStream(m);
     }
 }

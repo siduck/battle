@@ -10,6 +10,7 @@ const game_mod = @import("game.zig");
 const audio = @import("audio.zig");
 const theme = @import("theme.zig");
 const backdrop = @import("backdrop.zig");
+const diorama = @import("diorama.zig");
 const menustage = @import("menustage.zig");
 const homeview = @import("homeview.zig");
 const leaderboard_data = @import("leaderboard.zig");
@@ -27,6 +28,7 @@ const rumble = @import("rumble.zig");
 const kit = @import("kit.zig");
 const records = @import("records.zig");
 const frame = @import("frame.zig");
+const keyrepeat = @import("keyrepeat.zig");
 const slant = @import("slant.zig");
 const sart = @import("settingsart.zig");
 const hud = @import("hud.zig");
@@ -253,6 +255,7 @@ const Input = struct {
     ok: bool = false,
     back: bool = false,
     erase: bool = false,
+    erase_down: bool = false,
     digit: ?u8 = null,
     enter: bool = false,
     start: bool = false,
@@ -260,6 +263,16 @@ const Input = struct {
 };
 
 var cool: f32 = 0;
+var erase_rep: keyrepeat.Repeat = .{};
+var erase_hold = false;
+
+fn erases(in: Input, dt: f32, touched: bool) u32 {
+    if (!theme.pointer.down) erase_hold = false;
+
+    if (touched) erase_hold = true;
+
+    return erase_rep.tick(in.erase or in.erase_down or erase_hold, dt);
+}
 var name_draw: [32]u8 = undefined;
 
 fn previewRumble(dt: f32) void {
@@ -301,6 +314,7 @@ fn readInput(dt: f32, typing: bool) Input {
     if (rl.IsKeyPressed(rl.KEY_ENTER) or rl.IsKeyPressed(rl.KEY_KP_ENTER)) in.enter = true;
     if (rl.IsKeyPressed(rl.KEY_ESCAPE) or rl.IsKeyPressed(rl.KEY_BACK)) in.back = true;
     if (rl.IsKeyPressed(rl.KEY_BACKSPACE) or rl.IsKeyPressed(rl.KEY_DELETE)) in.erase = true;
+    if (rl.IsKeyDown(rl.KEY_BACKSPACE) or rl.IsKeyDown(rl.KEY_DELETE)) in.erase_down = true;
 
     var k: u8 = 0;
 
@@ -319,6 +333,7 @@ fn readInput(dt: f32, typing: bool) Input {
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_DOWN) or rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_RIGHT)) in.ok = true;
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) in.back = true;
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) in.erase = true;
+        if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_LEFT)) in.erase_down = true;
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_MIDDLE_RIGHT)) in.start = true;
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_RIGHT_FACE_UP)) in.shift = true;
 
@@ -381,6 +396,10 @@ fn pageScale(v: View) f32 {
 }
 
 fn pageHead(v: View, title: [:0]const u8, sub: [:0]const u8) bool {
+    return pageHeadTint(v, title, sub, theme.mix(kit.cream, kit.muted, 0.5));
+}
+
+fn pageHeadTint(v: View, title: [:0]const u8, sub: [:0]const u8, tint: rl.Color) bool {
     const c = frame.chrome();
     const e = theme.reveal(0);
 
@@ -389,7 +408,7 @@ fn pageHead(v: View, title: [:0]const u8, sub: [:0]const u8) bool {
 
     const click = frame.back(c, e);
 
-    frame.heading(c, c.titleX(), title, sub, c.card.x + c.card.width - c.titleX() - 40 * c.s, e);
+    frame.headingTint(c, c.titleX(), title, sub, c.card.x + c.card.width - c.titleX() - 40 * c.s, tint, e);
 
     return click;
 }
@@ -410,33 +429,82 @@ fn leanCard(r: rl.Rectangle, s: f32, lean: f32, chosen: bool, a: f32) void {
     frame.outline(path, (if (chosen) @as(f32, 3.5) else 1.5) * s, theme.fade(if (chosen) kit.red else kit.line, a));
 }
 
+const Grid = struct {
+    u: f32,
+    s: f32,
+
+    fn of() Grid {
+        const s = frame.chrome().s;
+
+        return .{ .u = @max(1, @round(8 * s)), .s = s };
+    }
+
+    fn n(g: Grid, k: f32) f32 {
+        return g.u * k;
+    }
+};
+
+const gap_u: f32 = 3;
+const lean_u: f32 = 2;
+const pad_u: f32 = 2;
+const head_u: f32 = 13;
+const icon_u: f32 = 12;
+const title_cap: f32 = 21;
+const note_cap: f32 = 13;
+const row_u: f32 = 9;
+
+fn footU(v: View) f32 {
+    return if (v.keyed()) 7 else 5;
+}
+
+fn rowHeight(g: Grid) f32 {
+    return @max(g.n(row_u), @ceil(kit.reach(theme.view()) / g.u) * g.u);
+}
+
 const Row = struct {
     x: f32,
     y: f32,
     width: f32,
     height: f32,
-    s: f32,
+    cw: f32,
+    g: Grid,
 };
 
-fn cardRow(v: View, count: usize, reserve: f32) Row {
-    const s = pageScale(v) * @as(f32, if (v.touch) 1.18 else 1);
-    const page = frame.chrome().card;
-    const k = pageScale(v);
-    const n: f32 = @floatFromInt(count);
-    const gap = 34 * s;
-    const width = @round(@as(f32, if (count == 2) 430 else 360) * s * n + gap * (n - 1));
-    const top = page.y + 150 * k;
-    const space = page.y + page.height - @as(f32, if (v.keyed()) 82 else 44) * k - top;
-    const height = @round(@min(420 * s, space - reserve));
+fn notesWidth(g: Grid) f32 {
+    var most: f32 = 0;
 
-    return .{ .x = @round(page.x + (page.width - width) / 2), .y = @round(top + @max(0, space - height - reserve) / 2), .width = width, .height = height, .s = s };
+    inline for (.{ difficulty_options, online_options, length_options, mode_options }) |set| {
+        for (set) |o| most = @max(most, frame.width(theme.body, o.note, note_cap * g.s));
+    }
+
+    return most;
+}
+
+fn cardWidth(g: Grid, page: rl.Rectangle) f32 {
+    const need = @ceil((notesWidth(g) + g.n(3 * pad_u)) / g.u / 3) * 3;
+    const wide = @floor((page.width * 0.62 - g.n(2 * gap_u)) / 3 / g.u / 3) * 3;
+    const tall = @floor(page.height * 0.4 * 0.75 / g.u / 3) * 3;
+
+    return g.n(@min(@max(27, need), @min(wide, tall)));
+}
+
+fn cardRow(v: View, count: usize, extra: f32) Row {
+    const g = Grid.of();
+    const page = frame.chrome().card;
+    const n: f32 = @floatFromInt(count);
+    const cw = cardWidth(g, page);
+    const height = cw / 3 * 4;
+    const width = cw * n + (g.n(gap_u) - g.n(lean_u)) * (n - 1);
+    const top = page.y + g.n(head_u);
+    const space = page.y + page.height - g.n(footU(v)) - top;
+
+    return .{ .x = @round(page.x + (page.width - width) / 2), .y = top + @floor((space - height - extra) / 2), .width = width, .height = height, .cw = cw, .g = g };
 }
 
 fn cards(options: []const Option, sel: *usize, row: Row) bool {
-    const s = row.s;
-    const gap = 34 * s;
-    const n: f32 = @floatFromInt(options.len);
-    const cw = (row.width - gap * (n - 1)) / n;
+    const g = row.g;
+    const gap = g.n(gap_u) - g.n(lean_u);
+    const cw = row.cw;
     var chosen = false;
 
     for (options, 0..) |o, i| {
@@ -444,10 +512,9 @@ fn cards(options: []const Option, sel: *usize, row: Row) bool {
         const r = e.move(.{ .x = row.x + (cw + gap) * @as(f32, @floatFromInt(i)), .y = row.y, .width = cw, .height = row.height });
         const key = theme.tag("card", i + options.len * 8);
         const cx = r.x + r.width / 2;
-        const lean = 34 * s;
-        const room = r.width - lean - 36 * s;
-        const art_s = @round(@min(r.height * 0.28, 108 * s));
-        const top = @round(r.y + (r.height - art_s - 112 * s) / 2);
+        const lean = g.n(lean_u);
+        const room = r.width - lean - g.n(2 * pad_u);
+        const top = r.y + (r.height - g.n(20.4)) / 2;
 
         if (theme.pointer.moved and theme.pointer.over(r)) sel.* = i;
 
@@ -456,10 +523,10 @@ fn cards(options: []const Option, sel: *usize, row: Row) bool {
             chosen = true;
         }
 
-        leanCard(r, s, lean, i == sel.*, e.a);
-        art(o.art, cx, top + art_s / 2, art_s, e.a);
-        frame.centred(theme.body, o.name, cx, top + art_s + 54 * s, 30 * s, room, theme.fade(kit.cream, e.a));
-        frame.centred(theme.body, o.note, cx, top + art_s + 102 * s, 19 * s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), e.a));
+        leanCard(r, g.s, lean, i == sel.*, e.a);
+        art(o.art, cx, top + g.n(6), g.n(icon_u), e.a);
+        frame.centred(theme.body, o.name, cx, top + g.n(16), title_cap * g.s, room, theme.fade(kit.cream, e.a));
+        frame.centred(theme.body, o.note, cx, top + g.n(19.6), note_cap * g.s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), e.a));
     }
 
     return chosen;
@@ -885,35 +952,16 @@ fn routePreview(l: Setup, map: Map) void {
     mapselect.picture(map, l.thumb, @round(6 * l.s), kit.navy, theme.reveal(1).a);
 }
 
-var who_buf: [64]u8 = undefined;
-
-fn nameRow(r: rl.Rectangle, s: f32, a: f32) bool {
-    const click = theme.press(theme.tag("who", 0), r);
-    const inset = 12 * s;
-    const name = std.fmt.bufPrintSentinel(&who_buf, "{s}", .{net.nameText()}, 0) catch "";
-    const bw = frame.width(theme.bold, "Change", 17 * s) + 56 * s;
-    const button: rl.Rectangle = .{ .x = r.x + r.width - inset - bw, .y = r.y + inset, .width = bw, .height = r.height - inset * 2 };
-    const x = r.x + 26 * s;
-    const after = x + frame.width(theme.body, "Playing as", 17 * s) + 10 * s;
+fn botsRow(r: rl.Rectangle, g: Grid, focused: bool, drag: *bool, count: u8, a: f32) u8 {
+    const s = g.s;
+    const x = r.x + g.n(pad_u);
+    const right = r.x + r.width - g.n(pad_u);
     const mid = r.y + r.height / 2;
-
-    frame.framed(r, 10 * s, 1.5 * s, theme.fade(kit.line, a), theme.fade(theme.mix(kit.navy, kit.cream, 0.045), a));
-    frame.text(theme.body, "Playing as", x, mid, 17 * s, r.width, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), a));
-    frame.text(theme.body, name, after, mid, 20 * s, button.x - after - 16 * s, theme.fade(kit.cream, a));
-    frame.button(button, s, "Change", .{ .edge = theme.mix(kit.line, kit.cream, 0.35), .hover = kit.hovering(r) }, a);
-
-    return click;
-}
-
-fn botsRow(r: rl.Rectangle, s: f32, focused: bool, drag: *bool, count: u8, a: f32) u8 {
-    const x = r.x + 26 * s;
-    const right = r.x + r.width - 26 * s;
-    const mid = r.y + r.height / 2;
-    const value_w = frame.width(theme.bold, "Off", 20 * s) + 24 * s;
-    const track_w = @round(r.width * 0.55);
+    const value_w = @ceil((frame.width(theme.bold, "Off", 20 * s) + g.n(2)) / g.u) * g.u;
+    const track_w = @floor(r.width * 0.55 / g.u) * g.u;
     const h = @round(8 * s);
     const track: rl.Rectangle = .{ .x = right - value_w - track_w, .y = @round(mid - h / 2), .width = track_w, .height = h };
-    const reach: rl.Rectangle = .{ .x = track.x - 24 * s, .y = r.y, .width = track.width + 48 * s, .height = r.height };
+    const reach: rl.Rectangle = .{ .x = track.x - g.n(2), .y = r.y, .width = track.width + g.n(4), .height = r.height };
     const most: f32 = @floatFromInt(net_shared.max_room_bots);
     var next = count;
 
@@ -929,7 +977,7 @@ fn botsRow(r: rl.Rectangle, s: f32, focused: bool, drag: *bool, count: u8, a: f3
 
     const inner = if (focused) theme.mix(kit.navy, kit.red, 0.14) else theme.mix(kit.navy, kit.cream, if (kit.hovering(r)) 0.08 else 0.045);
 
-    frame.framed(r, 10 * s, (if (focused) @as(f32, 3.5) else 1.5) * s, theme.fade(if (focused) kit.red else kit.line, a), theme.fade(inner, a));
+    frame.framed(r, g.u, (if (focused) @as(f32, 3.5) else 1.5) * s, theme.fade(if (focused) kit.red else kit.line, a), theme.fade(inner, a));
 
     var buf: [8]u8 = undefined;
     const text: [:0]const u8 = if (next == 0) "Off" else std.fmt.bufPrintSentinel(&buf, "{d}", .{next}, 0) catch "";
@@ -1040,15 +1088,14 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
     const intro = theme.reveal(0);
     var press: ?usize = null;
 
-    back.* = pageHead(v, "ACCOUNT", "");
+    const tint = if (err != null) theme.mix(kit.red, kit.cream, 0.35) else theme.mix(kit.cream, kit.muted, 0.5);
+
+    back.* = pageHeadTint(v, "ACCOUNT", if (compact) "" else note, tint);
 
     const field_x = if (compact) @round(frame.title(c.titleX(), c.middle(), c.s, "ACCOUNT", 0) + 14 * c.s) else kx;
     const note_x = if (compact) field_x + 4 * s else c.titleX();
-    const tint = if (err != null) theme.mix(kit.red, kit.cream, 0.35) else theme.mix(kit.cream, kit.muted, 0.5);
 
     if (note.len > 0 and compact) frame.text(theme.body, note, note_x, page.y + 113 * s, 16 * s, left + inner - note_x, theme.fade(tint, intro.a));
-
-    if (note.len > 0 and !compact) frame.subline(c, note, note_x, left + inner - note_x, tint, intro);
 
     const field_w = if (compact) page.x + page.width - 140 * c.s - field_x else span;
     const field: rl.Rectangle = .{ .x = field_x, .y = if (compact) @round(c.middle() - field_h / 2) else below + lift, .width = field_w, .height = field_h };
@@ -1123,30 +1170,28 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
 }
 
 fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]const u8, back: *bool) ?usize {
-    const beside = v.cramped();
-    const s = pageScale(v);
+    const g = Grid.of();
+    const s = g.s;
     const page = frame.chrome().card;
-    const gap = @round(13 * s);
+    const beside = v.cramped() or page.width > page.height * 1.6;
+    const gap = g.u;
     const mid_x = page.x + page.width / 2;
-    const top = @round(page.y + (if (beside) @as(f32, 112) else 134) * s);
-    const space = page.y + page.height - @as(f32, if (v.keyed()) 76 else 52) * s - top;
-    const label_h = @round(42 * s);
-    const under = @round(54 * s);
-    const square = @round(96 * s);
-    const room = if (beside) space else space - label_h - square - under;
-    const kh = @floor(@min(@max(78 * s, kit.reach(v)), (room - gap * 3) / 4));
-    const kw = @round(kh * 1.45);
-    const grid_w = kw * 3 + gap * 2;
-    const grid_h = kh * 4 + gap * 3;
-    const bw = if (beside) @round(112 * s) else square;
-    const bh = if (beside) @round(@min(bw * 1.2, grid_h * 0.5)) else square;
-    const code_w = bw * 3 + gap * 2;
-    const between = @round(@min(150 * s, page.width - grid_w - code_w - 80 * s));
-    const lead = @floor(@max(0, space - (if (beside) grid_h else label_h + bh + under + grid_h)) / 2);
-    const bx = @round(mid_x - (if (beside) code_w + between + grid_w else code_w) / 2);
-    const kx = if (beside) bx + code_w + between else @round(mid_x - grid_w / 2);
-    const ky = if (beside) top + lead else top + lead + label_h + bh + under;
-    const by = if (beside) ky + @floor((grid_h - bh) / 2) else top + lead + label_h;
+    const top = page.y + g.n(head_u);
+    const space = page.y + page.height - g.n(footU(v)) - top;
+    const space_u = @floor(space / g.u);
+    const fit_u = if (beside) (space_u - 3) / 4 else (space_u - 3 * gap_u - 3 - 3) / 5;
+    const key_u = @max(@ceil(kit.reach(v) / g.u), @min(12, @floor(fit_u)));
+    const k = g.n(key_u);
+    const grid_w = k * 3 + gap * 2;
+    const grid_h = k * 4 + gap * 3;
+    const label_h = g.n(3);
+    const between = g.n(6);
+    const stack_h = label_h + k + g.n(gap_u) + grid_h;
+    const lead = @floor((space - (if (beside) grid_h else stack_h)) / 2);
+    const bx = @round(if (beside) mid_x - (grid_w + between + grid_w) / 2 else mid_x - grid_w / 2);
+    const kx = if (beside) bx + grid_w + between else bx;
+    const ky = if (beside) top + lead else top + lead + label_h + k + g.n(gap_u);
+    const by = if (beside) ky + @floor((grid_h - k) / 2) else top + lead + label_h;
     const quiet = theme.mix(kit.cream, kit.muted, 0.5);
     var press: ?usize = null;
 
@@ -1154,29 +1199,29 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
 
     const e = theme.reveal(1);
 
-    frame.centred(theme.body, "Room code", bx + code_w / 2, by - 26 * s + e.dy, 17 * s, code_w, theme.fade(quiet, e.a));
+    frame.centred(theme.body, "Room code", bx + grid_w / 2, by - g.n(2) + e.dy, 17 * s, grid_w, theme.fade(quiet, e.a));
 
     for (0..3) |i| {
         const in = theme.reveal(1.4 + @as(f32, @floatFromInt(i)) * 0.5);
-        const r = in.move(.{ .x = bx + (bw + gap) * @as(f32, @floatFromInt(i)), .y = by, .width = bw, .height = bh });
+        const r = in.move(.{ .x = bx + (k + gap) * @as(f32, @floatFromInt(i)), .y = by, .width = k, .height = k });
         const on = i == typed;
 
-        frame.framed(r, 11 * s, (if (on) @as(f32, 3.5) else 1.5) * s, theme.fade(if (on) kit.red else kit.line, in.a), theme.fade(theme.mix(kit.navy, kit.cream, 0.045), in.a));
+        frame.framed(r, g.u, (if (on) @as(f32, 3.5) else 1.5) * s, theme.fade(if (on) kit.red else kit.line, in.a), theme.fade(theme.mix(kit.navy, kit.cream, 0.045), in.a));
 
         if (i < typed) {
             var one = [2:0]u8{ '0' + digits[i], 0 };
 
-            frame.centred(theme.body, one[0..1 :0], r.x + bw / 2, r.y + bh / 2, 40 * s, bw, theme.fade(kit.cream, in.a));
+            frame.centred(theme.body, one[0..1 :0], r.x + k / 2, r.y + k / 2, k * 0.4, k, theme.fade(kit.cream, in.a));
         }
     }
 
-    if (err) |msg| frame.centred(theme.body, msg, bx + code_w / 2, by + bh + 27 * s, 17 * s, if (beside) code_w + between else page.width * 0.7, theme.fade(theme.mix(kit.red, kit.cream, 0.35), theme.reveal(0).a));
+    if (err) |msg| frame.centred(theme.body, msg, bx + grid_w / 2, by + k + g.n(2), 17 * s, if (beside) grid_w + between else page.width * 0.7, theme.fade(theme.mix(kit.red, kit.cream, 0.35), theme.reveal(0).a));
 
     for (keypad, 0..) |label, i| {
         const col: f32 = @floatFromInt(i % 3);
         const row: f32 = @floatFromInt(i / 3);
         const in = theme.reveal(1.6 + row * 0.6 + col * 0.15);
-        const r: rl.Rectangle = .{ .x = kx + (kw + gap) * col, .y = ky + (kh + gap) * row, .width = kw, .height = kh };
+        const r: rl.Rectangle = .{ .x = kx + (k + gap) * col, .y = ky + (k + gap) * row, .width = k, .height = k };
         const join = i == 11;
         const off = join and typed < 3;
         const touch_box = theme.grow(r, gap / 2);
@@ -1190,7 +1235,7 @@ fn joinScreen(v: View, digits: [3]u8, typed: usize, focus: *usize, err: ?[:0]con
             }
         }
 
-        const cap = kh * @as(f32, if (label.len > 1) 0.27 else 0.31);
+        const cap = k * @as(f32, if (label.len > 1) 0.27 else 0.31);
 
         keyFace(in.move(r), s, label, cap, .{ .primary = join, .focused = i == focus.* and v.keyed(), .off = off, .hover = !off and kit.hovering(touch_box) }, in.a);
     }
@@ -1234,6 +1279,22 @@ fn slantButton(key: u32, r: rl.Rectangle, s: f32, label: [:0]const u8, primary: 
     return theme.press(key, kit.hit(r));
 }
 
+fn roomButton(key: u32, r: rl.Rectangle, s: f32, cut: f32, label: [:0]const u8, a: f32) bool {
+    const hover = kit.hovering(kit.hit(r));
+    const color = theme.fade(kit.cream, a);
+    const cap = 23 * s;
+    const cy = r.y + r.height / 2;
+    const mark = 48 * s;
+    const room = r.width - mark - 60 * s;
+    const x = r.x + (r.width - mark - @min(frame.width(theme.bold, label, cap), room)) / 2;
+
+    frame.cut(r, cut, theme.fade(theme.mix(kit.red, kit.cream, if (hover) 0.12 else 0), a));
+    theme.iconWeighted(.play, x + 15 * s, cy, @round(36 * s), 3.8 * s, color);
+    frame.text(theme.bold, label, x + mark, cy, cap, room, color);
+
+    return theme.press(key, kit.hit(r));
+}
+
 fn cutOff() bool {
     return net.status == .timeout and netblock.blocked;
 }
@@ -1244,14 +1305,23 @@ fn connecting(v: View, joining: bool) Connect {
     const blocked = cutOff();
     const label: [:0]const u8 = if (blocked) "INTERNET IS BLOCKED" else if (net.status == .timeout) "SERVER NOT REACHABLE" else if (net.status == .rejected) "COULD NOT JOIN" else if (joining) "JOINING ROOM" else "CREATING ROOM";
     const note: [:0]const u8 = if (blocked) netblock.note else if (net.status == .rejected) reasonText(net.reason) else if (net.status == .timeout) "Check the connection and try again" else "Talking to the server";
-    const s = pageScale(v);
+    const g = Grid.of();
+    const s = g.s;
     const c = frame.chrome();
     const page = c.card;
     const cx = page.x + page.width / 2;
-    const mid = page.y + page.height / 2 + e.dy;
-    const room = page.width - 120 * s;
-    const bh = 76 * s;
-    const by = mid + 72 * s;
+    const top = page.y + g.n(head_u);
+    const space = page.y + page.height - g.n(footU(v)) - top;
+    const bh = rowHeight(g);
+    const title_cap_px = 40 * s;
+    const sub_cap = 19 * s;
+    const note_off = g.n(17.5) + (title_cap_px + sub_cap) / 2 + theme.gapAfter(label, title_cap_px / theme.capRatio(theme.body));
+    const block = note_off + sub_cap / 2 + g.n(3) + bh;
+    const y0 = top + @floor((space - block) / 2) + e.dy;
+    const room = page.width - g.n(12);
+    const bw = g.n(24);
+    const between = g.n(2);
+    const by = y0 + block - bh;
     var out: Connect = .none;
 
     kit.fill(.{ .x = 0, .y = 0, .width = v.w, .height = v.h }, kit.dusk, 1);
@@ -1260,18 +1330,15 @@ fn connecting(v: View, joining: bool) Connect {
     if (frame.back(c, e)) out = .cancel;
 
     if (failed) {
-        theme.iconWeighted(.signal, cx, mid - 160 * s, @round(100 * s), 8.5 * s, theme.fade(kit.red, e.a));
+        theme.iconWeighted(.signal, cx, y0 + g.n(6), g.n(16.8), g.n(16.8) * 0.085, theme.fade(kit.red, e.a));
     } else {
-        mapselect.spinner(cx, mid - 160 * s, 50 * s, e.a);
+        mapselect.spinner(cx, y0 + g.n(6), g.n(6), e.a);
     }
 
-    slantText(theme.body, label, cx - @min(slantWidth(theme.body, label, 46 * s), room) / 2, mid - 48 * s, 46 * s, room, theme.fade(kit.cream, e.a));
-    frame.centred(theme.body, note, cx, mid + 14 * s, 19 * s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), e.a));
+    slantText(theme.body, label, cx - @min(slantWidth(theme.body, label, 40 * s), room) / 2, y0 + g.n(17.5), title_cap_px, room, theme.fade(kit.cream, e.a));
+    frame.centred(theme.body, note, cx, y0 + note_off, sub_cap, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.5), e.a));
 
     if (failed) {
-        const bw = 310 * s;
-        const between = 20 * s;
-
         if (slantButton(theme.tag("connect", 0), .{ .x = cx - bw - between / 2, .y = by, .width = bw, .height = bh }, s, if (blocked) "OPEN SETTINGS" else "RETRY", true, if (blocked) null else .rotate, e.a)) out = if (blocked) .settings else .retry;
         if (slantButton(theme.tag("connect", 1), .{ .x = cx + between / 2, .y = by, .width = bw, .height = bh }, s, "BACK", false, null, e.a)) out = .cancel;
 
@@ -1279,7 +1346,7 @@ fn connecting(v: View, joining: bool) Connect {
 
         typeHints(v, &.{ .{ .key = "Enter", .label = main }, .{ .key = "Esc", .label = "Back" } }, &.{ .{ .key = "A", .label = main }, .{ .key = "B", .label = "Back" } });
     } else {
-        if (slantButton(theme.tag("connect", 2), .{ .x = cx - 270 * s, .y = by, .width = 540 * s, .height = bh }, s, "CANCEL", false, null, e.a)) out = .cancel;
+        if (slantButton(theme.tag("connect", 2), .{ .x = cx - bw / 2, .y = by, .width = bw, .height = bh }, s, "CANCEL", false, null, e.a)) out = .cancel;
 
         typeHints(v, &.{.{ .key = "Esc", .label = "Cancel" }}, &.{.{ .key = "B", .label = "Cancel" }});
     }
@@ -1303,24 +1370,32 @@ fn roomClock(buf: []u8) [:0]const u8 {
 
 fn codeScreen(v: View, joining: bool) Code {
     var out: Code = .none;
-    const s = pageScale(v);
+    const g = Grid.of();
+    const s = g.s;
     const page = frame.chrome().card;
     const close = pageHead(v, if (joining) "ROOM FOUND" else "ROOM READY", if (joining) "The match is already running, jump in" else "Share this code with your friends");
     const e = theme.reveal(1);
-    const gap = 34 * s;
-    const left_w = @round(@min(760 * s, (page.width - 120 * s - gap) * 0.61));
-    const rw = @round(@min(480 * s, page.width - 120 * s - gap - left_w));
-    const ph = @round(left_w * 0.5 + 86 * s);
+    const gap = g.n(gap_u);
+    const cell_w = g.n(14);
+    const bh = rowHeight(g);
+    const left_w = g.n(64);
+    const rw = cell_w * 3 + g.u * 2 + g.n(2 * pad_u);
+    const pad = g.n(pad_u);
+    const label_h = (note_cap + 4) * s;
+    const inner = g.n(1.5);
+    const code_h = pad + label_h + inner + cell_w + inner + label_h + pad;
+    const ph = code_h + gap + bh;
+    const top = page.y + g.n(head_u);
+    const space = page.y + page.height - g.n(footU(v)) - top;
     const x = @round(page.x + (page.width - left_w - gap - rw) / 2);
-    const lowest: f32 = if (v.keyed()) 72 else 30;
-    const y = @round(page.y + 150 * s + @max(0, page.height - (150 + lowest) * s - ph) / 2);
+    const y = top + @floor((space - ph) / 2);
     const map_r = e.move(.{ .x = x, .y = y, .width = left_w, .height = ph });
     const right = x + left_w + gap;
-    const code_h = @round(ph - 172 * s);
     const code_r = e.move(.{ .x = right, .y = y, .width = rw, .height = code_h });
-    const shot: rl.Rectangle = .{ .x = map_r.x, .y = map_r.y, .width = left_w, .height = @round(left_w * 0.5) };
+    const strip = pad * 2 + title_cap * s;
+    const shot: rl.Rectangle = .{ .x = map_r.x, .y = map_r.y, .width = left_w, .height = ph - strip };
     const face = theme.mix(kit.navy, kit.cream, 0.05);
-    const by = 12 * s;
+    const by = g.u;
 
     const edge = theme.fade(theme.mix(kit.navy, kit.line, 0.95), e.a);
 
@@ -1331,41 +1406,37 @@ fn codeScreen(v: View, joining: bool) Code {
 
         mapselect.photo(m, shot, .{ by, by, 0, 0 }, false, e.a);
 
-        if (shared.maps.get(m)) |d| slantText(theme.body, d.name, map_r.x + 26 * s, shot.y + shot.height + 43 * s, 26 * s, left_w - 52 * s, theme.fade(kit.cream, e.a));
+        if (shared.maps.get(m)) |d| slantText(theme.body, d.name, map_r.x + g.n(pad_u), shot.y + shot.height + strip / 2, title_cap * s, left_w - g.n(2 * pad_u), theme.fade(kit.cream, e.a));
     }
 
     frame.outline(frame.chamfer(frame.box(map_r), @splat(by)), 1.5 * s, edge);
     frame.framed(code_r, by, 1.5 * s, edge, theme.fade(face, e.a));
 
     const mid = right + rw / 2;
-    const between = 14 * s;
-    const tw = @round((rw - 48 * s - between * 2) / 3);
-    const th = @round(code_h - 110 * s);
     var buf: [8]u8 = undefined;
     const room = std.fmt.bufPrintSentinel(&buf, "{d:0>3}", .{net.code}, 0) catch "---";
 
-    frame.centred(theme.body, "Room code", mid, code_r.y + 46 * s, 19 * s, rw, theme.fade(kit.cream, e.a));
+    frame.centred(theme.body, "Room code", mid, code_r.y + pad + label_h / 2, label_h, rw, theme.fade(kit.cream, e.a));
 
     for (0..3) |i| {
         const in = theme.reveal(2 + @as(f32, @floatFromInt(i)));
-        const cell = in.move(.{ .x = right + 24 * s + (tw + between) * @as(f32, @floatFromInt(i)), .y = y + 86 * s, .width = tw, .height = th });
+        const cell = in.move(.{ .x = right + pad + (cell_w + g.u) * @as(f32, @floatFromInt(i)), .y = y + pad + label_h + inner, .width = cell_w, .height = cell_w });
         var one = [2:0]u8{ room[@min(i, room.len - 1)], 0 };
 
-        frame.cut(cell, 9 * s, theme.fade(theme.mix(kit.navy, kit.cream, 0.1), in.a));
-        frame.centred(theme.bold, one[0..1 :0], cell.x + tw / 2, cell.y + th / 2, 58 * s, tw, theme.fade(kit.cream, in.a));
+        frame.cut(cell, g.u, theme.fade(theme.mix(kit.navy, kit.cream, 0.1), in.a));
+        frame.centred(theme.bold, one[0..1 :0], cell.x + cell_w / 2, cell.y + cell_w / 2, cell_w * 0.5, cell_w, theme.fade(kit.cream, in.a));
     }
 
     var info_buf: [48]u8 = undefined;
     const info = roomClock(&info_buf);
     const info_in = theme.reveal(2.5);
     const urgent = net.clockKnown() and net.clock.phase == .live and net.timeLeft() <= 30;
-    const bh = 84 * s;
 
-    frame.centred(theme.body, info, mid, y + (code_h + ph - bh) / 2 + info_in.dy, 19 * s, rw, theme.fade(if (urgent) kit.red else theme.mix(kit.cream, kit.muted, 0.5), info_in.a));
+    frame.centred(theme.body, info, mid, y + pad + label_h + inner + cell_w + inner + label_h / 2 + info_in.dy, label_h, rw - g.n(2 * pad_u), theme.fade(if (urgent) kit.red else theme.mix(kit.cream, kit.muted, 0.5), info_in.a));
 
     const start = theme.reveal(3);
 
-    _ = slantButton(theme.tag("start", 0), start.move(.{ .x = right, .y = y + ph - bh, .width = rw, .height = bh }), s, if (joining) "JOIN MATCH" else "START MATCH", true, .play, start.a);
+    _ = roomButton(theme.tag("start", 0), start.move(.{ .x = right, .y = y + code_h + gap, .width = rw, .height = bh }), s, by, if (joining) "JOIN MATCH" else "START MATCH", start.a);
 
     const back = kit.hit(frame.chrome().back);
 
@@ -1530,6 +1601,8 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
         if (screen == .code) net.map = @backingInt(Map.coast);
 
+        if (std.c.getenv("DF_NETSTATE")) |state| net.status = std.meta.stringToEnum(@TypeOf(net.status), std.mem.sliceTo(state, 0)) orelse .idle;
+
         if (screen == .profile) {
             profileview.open();
             profile.fetch();
@@ -1635,15 +1708,24 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     switch (c) {
                         .play => next = .mode,
                         .online => {
-                            next = .name;
                             name_return = .online;
-                            entry.load();
+
+                            if (profile.signedIn()) {
+                                next = .online;
+                            } else {
+                                next = .name;
+                                entry.load();
+                            }
                         },
                         .settings => menu.show(),
-                        .profile => {
+                        .profile => if (profile.signedIn()) {
                             next = .profile;
                             profileview.open();
                             profile.fetch();
+                        } else {
+                            next = .name;
+                            name_return = .home;
+                            entry.load();
                         },
                         .leaderboard => {
                             next = .leaderboard;
@@ -1719,31 +1801,24 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 if (in.dx != 0) online_sel = @intCast(@mod(@as(i32, @intCast(online_sel)) + in.dx, @as(i32, online_options.len)));
 
                 const back = pageHead(v, "ONLINE", "One player creates a room, the others join with its code");
-                const s = pageScale(v);
-                const gap = 26 * s;
-                const chip_h = @round(@max(76 * s, kit.reach(v)));
-                const notice_h = if (err != null) 56 * s + gap else 0;
-                const row = cardRow(v, online_options.len, notice_h + gap + chip_h);
+                const g = Grid.of();
+                const gap = g.n(gap_u);
+                const notice_h = if (err != null) g.n(7) + gap else 0;
+                const row = cardRow(v, online_options.len, notice_h);
                 const click = cards(&online_options, &online_sel, row);
-                const ce = theme.reveal(2);
-                const chip_r: rl.Rectangle = .{ .x = row.x, .y = row.y + row.height + notice_h + gap, .width = row.width, .height = chip_h };
 
                 if (err) |msg| {
                     const a = theme.reveal(0).a;
                     const y = row.y + row.height + gap;
 
-                    frame.framed(.{ .x = row.x, .y = y, .width = row.width, .height = notice_h - gap }, 10 * s, 2 * s, theme.fade(kit.red, a), theme.fade(theme.mix(kit.navy, kit.red, 0.14), a));
-                    frame.centred(theme.bold, msg, row.x + row.width / 2, y + (notice_h - gap) / 2, 18 * s, row.width - 40 * s, theme.fade(kit.cream, a));
+                    frame.framed(.{ .x = row.x, .y = y, .width = row.width, .height = notice_h - gap }, g.u, 2 * g.s, theme.fade(kit.red, a), theme.fade(theme.mix(kit.navy, kit.red, 0.14), a));
+                    frame.centred(theme.bold, msg, row.x + row.width / 2, y + (notice_h - gap) / 2, 18 * g.s, row.width - g.n(4), theme.fade(kit.cream, a));
                 }
-
-                const change = nameRow(ce.move(chip_r), row.s, ce.a);
 
                 pageHints(v);
 
-                if (in.back or back or change) {
-                    next = .name;
-                    name_return = .online;
-                    entry.load();
+                if (in.back or back) {
+                    next = .home;
                 } else if (click or in.ok) {
                     audio.ui(.toast);
                     err = null;
@@ -1766,9 +1841,9 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 if (!bots_focus and in.dx != 0) length_sel = @intCast(@mod(@as(i32, @intCast(length_sel)) + in.dx, @as(i32, length_options.len)));
 
                 const back = pageHead(v, "MATCH LENGTH", "When the clock runs out, a new round starts in the same room");
-                const s = pageScale(v);
-                const gap = 26 * s;
-                const bots_h = @round(@max(76 * s, kit.reach(v)));
+                const g = Grid.of();
+                const gap = g.n(gap_u);
+                const bots_h = rowHeight(g);
                 const row = cardRow(v, length_options.len, gap + bots_h);
                 var shown: usize = if (bots_focus) length_options.len else length_sel;
                 const click = cards(&length_options, &shown, row);
@@ -1784,7 +1859,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
 
                 if (bots_focus) count = std.math.clamp(count + in.dx, 0, bots_max);
 
-                count = botsRow(be.move(.{ .x = row.x, .y = row.y + row.height + gap, .width = row.width, .height = bots_h }), row.s, bots_focus, &bots_drag, @intCast(count), be.a);
+                count = botsRow(be.move(.{ .x = row.x, .y = row.y + row.height + gap, .width = row.width, .height = bots_h }), g, bots_focus, &bots_drag, @intCast(count), be.a);
 
                 if (count != settings.room_bots) {
                     audio.ui(.toast);
@@ -1820,7 +1895,11 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         if (ch < 127) entry.typed(@intCast(ch));
                     }
 
-                    if (in.erase) entry.erase();
+                    const touched = if (press) |i| keyboard[i].action == .erase else false;
+
+                    if (touched) press = null;
+
+                    for (0..erases(in, dt, touched)) |_| entry.erase();
 
                     if (in.shift) entry.shift();
 
@@ -1863,13 +1942,14 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     next = .online;
                 } else {
                     var add: ?u8 = in.digit;
-                    var del = in.erase;
                     var go = in.ok and typed == 3 and in.digit == null and press == null;
+
+                    var touched = false;
 
                     if (press) |p| {
                         if (p < 9) add = @intCast(p + 1);
                         if (p == 10) add = 0;
-                        if (p == 9) del = true;
+                        if (p == 9) touched = true;
                         if (p == 11) go = typed == 3;
                     }
 
@@ -1884,7 +1964,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         }
                     }
 
-                    if (del and typed > 0) typed -= 1;
+                    typed -= @min(typed, erases(in, dt, touched));
 
                     if (go) {
                         const room = @as(u16, digits[0]) * 100 + @as(u16, digits[1]) * 10 + digits[2];
@@ -1909,6 +1989,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     net.status = .idle;
                     entry.load();
                     entry.select(1);
+                    name_return = .online;
                     next = .name;
                 } else if (net.status == .rejected and joining) {
                     err = reasonText(net.reason);

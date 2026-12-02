@@ -33,6 +33,8 @@ var loads: [8]u32 = undefined;
 var load_count: usize = 0;
 var taps: [8]Span = undefined;
 var tap_count: usize = 0;
+var holds: [8]Span = undefined;
+var hold_count: usize = 0;
 var trigger: sniper.Trigger = .{};
 var cam: ?[5]f32 = null;
 var bot: ?[3]f32 = null;
@@ -82,6 +84,10 @@ fn parsePlan(text: []const u8) void {
             'A' => if (aim_count < aims.len) {
                 aims[aim_count] = span(rest);
                 aim_count += 1;
+            },
+            'H' => if (hold_count < holds.len) {
+                holds[hold_count] = span(rest);
+                hold_count += 1;
             },
             'T' => if (tap_count < taps.len) {
                 taps[tap_count] = span(rest);
@@ -151,6 +157,11 @@ pub fn drive(g: *Game, c: *Controls) void {
         }
     }
 
+    if (inside(holds[0..hold_count], f) != null) {
+        c.fire_down = true;
+        c.fire_pressed = true;
+    }
+
     if (inside(aims[0..aim_count], f) != null) c.aim = true;
 
     const gun = touch_mod.sniperGun(g, true);
@@ -214,7 +225,7 @@ fn pinBot(g: *Game) void {
             continue;
         };
 
-        if (kept or d.weapon != comptime shared.weapons.indexOf("Boomer")) {
+        if (kept or d.weapon != comptime shared.weapons.indexOf("Bazooka")) {
             d.active = false;
 
             continue;

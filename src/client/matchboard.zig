@@ -55,9 +55,9 @@ fn rows(t: Table, list: []const Row, r: rl.Rectangle, top: f32, s: f32) void {
     for (0..t.columns) |col| {
         const x = left + (w + between) * @as(f32, @floatFromInt(col));
 
-        frame.text(theme.bold, "PLAYER", x + 24 * s, top - 15 * s, 13 * s, w / 2, kit.muted);
-        frame.centred(theme.bold, "KILLS", x + w - 150 * s, top - 15 * s, 13 * s, 80 * s, kit.muted);
-        frame.centred(theme.bold, "DEATHS", x + w - 58 * s, top - 15 * s, 13 * s, 80 * s, kit.muted);
+        frame.text(theme.bold, "PLAYER", x + 24 * s, top - 2 * frame.unit() - 6.5 * s, 13 * s, w / 2, kit.muted);
+        frame.centred(theme.bold, "KILLS", x + w - 150 * s, top - 2 * frame.unit() - 6.5 * s, 13 * s, 80 * s, kit.muted);
+        frame.centred(theme.bold, "DEATHS", x + w - 58 * s, top - 2 * frame.unit() - 6.5 * s, 13 * s, 80 * s, kit.muted);
     }
 
     for (list, 0..) |entry, i| {
@@ -106,31 +106,38 @@ pub fn board(list: []const Row, under: f32) rl.Rectangle {
 }
 
 pub fn roundOver(list: []const Row, o: Result) void {
-    const v = theme.screenView();
     const inset = theme.safeInsets();
+    const v = theme.screenView();
     const s = frame.scale();
-    const head = 202 * s;
-    const foot = (if (o.key != null) @as(f32, 78) else 60) * s;
+    const u = frame.unit();
+    const title = 34 * s;
+    const banner_h = 60 * s;
+    const chip = 36 * s;
+    const head = frame.padY() + title + frame.headGap() + banner_h + 3 * u + 13 * s + 2 * u;
+    const foot = if (o.key != null) frame.footGap() + chip + frame.footPad(s, true) else frame.footPad(s, true);
     const t = Table.fit(list.len, v.h - inset[1] - inset[3] - 20 * s - head - foot, s);
     const r = frame.middle(t.width(s), head + t.height() + foot);
-    const right = r.x + r.width - 40 * s;
+    const left = r.x + 5 * u;
+    const right = r.x + r.width - 5 * u;
+    const title_cy = r.y + frame.padY() + title / 2;
 
     frame.dim(0.9);
     frame.dialog(r, s, 1);
 
-    const title_end = frame.title(r.x + 47 * s, r.y + 52 * s, s, "ROUND OVER", 1);
+    const title_end = frame.title(left + u, title_cy, s, "ROUND OVER", 1);
     const next_w = @min(frame.width(theme.bold, o.next, 19 * s), right - title_end);
-    const next_y = r.y + @as(f32, if (o.room.len > 0) 49 else 58) * s;
-
-    frame.text(theme.bold, o.next, right - next_w, next_y, 19 * s, next_w + s, kit.cream);
 
     if (o.room.len > 0) {
         const room_w = @min(frame.width(theme.body, o.room, 14 * s), right - title_end);
+        const top = title_cy - (33 * s + u) / 2 + @max(0, 27 * s + u - (title_cy - (33 * s + u) / 2 - r.y));
 
-        frame.text(theme.body, o.room, right - room_w, r.y + 75 * s, 14 * s, room_w + s, kit.muted);
+        frame.text(theme.bold, o.next, right - next_w, top + 9.5 * s, 19 * s, next_w + s, kit.cream);
+        frame.text(theme.body, o.room, right - room_w, top + 19 * s + u + 7 * s, 14 * s, room_w + s, kit.muted);
+    } else {
+        frame.text(theme.bold, o.next, right - next_w, title_cy, 19 * s, next_w + s, kit.cream);
     }
 
-    const banner: rl.Rectangle = .{ .x = r.x + 36 * s, .y = r.y + 98 * s, .width = r.width - 72 * s, .height = 60 * s };
+    const banner: rl.Rectangle = .{ .x = left, .y = r.y + frame.padY() + title + frame.headGap(), .width = right - left, .height = banner_h };
     const path = frame.chamfer(frame.leaning(banner, 16 * s), @splat(8 * s));
     const cy = banner.y + banner.height / 2;
 
@@ -144,20 +151,25 @@ pub fn roundOver(list: []const Row, o: Result) void {
     frame.text(theme.bold, o.score, banner.x + banner.width - 36 * s - score_w, cy, 18 * s, score_w + s, kit.cream);
     rows(t, list, r, r.y + head, s);
 
-    if (o.key) |key| frame.hints(r.x + r.width / 2, r.y + r.height - 34 * s, r.width - 260 * s, s, &.{.{ .key = key, .label = "Menu" }}, 1);
+    if (o.key) |key| frame.hints(r.x + r.width / 2, r.y + r.height - frame.footPad(s, true) - chip / 2, r.width - 260 * s, s, &.{.{ .key = key, .label = "Menu" }}, 1);
 }
 
 pub fn lost(note: [:0]const u8) void {
     const s = frame.scale();
-    const r = frame.middle(700 * s, 330 * s);
+    const u = frame.unit();
+    const ring = 40 * s;
+    const head = 38 * s;
+    const line = 17 * s;
+    const air = frame.padY() + u;
+    const r = frame.middle(700 * s, air + 2 * ring + frame.headGap() + head + theme.gapAfter("CONNECTION LOST", head / theme.capRatio(theme.body)) + line + air);
     const cx = r.x + r.width / 2;
     const title: [:0]const u8 = "CONNECTION LOST";
-    const room = r.width - 100 * s;
-    const wide = @min(frame.slantedWidth(theme.body, title, 38 * s), room);
+    const room = r.width - 10 * u;
+    const wide = @min(frame.slantedWidth(theme.body, title, head), room);
 
     frame.dim(1);
     frame.dialog(r, s, 1);
-    mapselect.spinner(cx, r.y + 104 * s, 40 * s, 1);
-    frame.slanted(theme.body, title, cx - wide / 2, r.y + 192 * s, 38 * s, room, kit.cream);
-    frame.centred(theme.body, note, cx, r.y + 244 * s, 17 * s, room, theme.mix(kit.cream, kit.muted, 0.5));
+    mapselect.spinner(cx, r.y + air + ring, ring, 1);
+    frame.slanted(theme.body, title, cx - wide / 2, r.y + air + 2 * ring + frame.headGap() + head / 2, head, room, kit.cream);
+    frame.centred(theme.body, note, cx, r.y + air + 2 * ring + frame.headGap() + head + theme.gapAfter("CONNECTION LOST", head / theme.capRatio(theme.body)) + line / 2, line, room, theme.mix(kit.cream, kit.muted, 0.5));
 }

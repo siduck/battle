@@ -435,8 +435,13 @@ pub const Menu = struct {
         theme.iconWeighted(it.icon, row.x + 49 * s, cy, @round(44 * s), 3.3 * s, cream);
 
         if (it.note) |note| {
-            frame.text(theme.bold, it.label, x, cy - 14 * s, 20 * s, room, cream);
-            frame.text(theme.body, note, x, cy + 17 * s, 15.3 * s, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.35), e));
+            const a = 20 * s;
+            const b = 15.3 * s;
+            const gap = theme.gapAfter(it.label, a / theme.capRatio(theme.bold));
+            const top = cy - (a + gap + b) / 2;
+
+            frame.text(theme.bold, it.label, x, top + a / 2, a, room, cream);
+            frame.text(theme.body, note, x, top + a + gap + b / 2, b, room, theme.fade(theme.mix(kit.cream, kit.muted, 0.35), e));
         } else {
             frame.text(theme.bold, it.label, x, cy, 20 * s, room, cream);
         }
@@ -785,11 +790,34 @@ fn sliderTrack(l: Layout, i: usize) rl.Rectangle {
 
 pub var race_pause = false;
 
-const slot_total = 7;
+const slot_total = 8;
 const resume_slot = 6;
+
+pub const PauseHead = struct {
+    title_cy: f32,
+    how_cy: f32,
+    rule_y: f32,
+    top: f32,
+};
+
+pub fn pauseHead(s: f32, u: f32) PauseHead {
+    _ = u;
+
+    const h = frame.head(s, "PAUSED", 34 * s, 15 * s);
+
+    return .{ .title_cy = h.title_cy, .how_cy = h.note_cy, .rule_y = h.rule_y, .top = h.content };
+}
+
+fn pauseRoom() f32 {
+    const v = theme.screenView();
+    const inset = theme.safeInsets();
+
+    return v.h - inset[1] - inset[3] - 20 * frame.scale();
+}
 
 pub const PauseLayout = struct {
     s: f32,
+    u: f32,
     card: rl.Rectangle,
     slots: [slot_total]rl.Rectangle,
     controls: ?rl.Rectangle,
@@ -798,20 +826,23 @@ pub const PauseLayout = struct {
 pub fn pauseLayout() PauseLayout {
     const v = theme.view();
     const s = frame.scale();
-    const tall = 56 * s;
-    const top = 142 * s;
-    const foot = 68 * s;
+    const u = frame.unit();
+    const top = pauseHead(s, u).top;
+    const foot = frame.footPad(s, true);
     var slots: [slot_total]rl.Rectangle = @splat(.{ .x = 0, .y = 0, .width = 0, .height = 0 });
 
     if (v.touch and !theme.pad_live) {
         const combat = [_][2]?usize{ .{ resume_slot, null }, .{ 0, 1 }, .{ 2, 3 } };
-        const racing = [_][2]?usize{ .{ resume_slot, null }, .{ 0, 1 }, .{ 4, 5 }, .{ 2, 3 } };
+        const racing = [_][2]?usize{ .{ resume_slot, null }, .{ 0, 1 }, .{ 4, 5 }, .{ 7, null }, .{ 2, 3 } };
         const grid: []const [2]?usize = if (race_pause) &racing else &combat;
-        const pitch = @max(76 * s, @ceil(kit.reach(v)) + 2);
-        const w = 290 * s;
-        const between = 30 * s;
-        const high = top + pitch * @as(f32, @floatFromInt(grid.len - 1)) + tall + foot;
-        const card = frame.middle(780 * s, high);
+        const rows_n: f32 = @floatFromInt(grid.len);
+        const fit = @floor((pauseRoom() - top - foot - frame.rowGap() * (rows_n - 1)) / rows_n);
+        const tall_touch = @max(@min(frame.rowHeight(), @max(36, fit)), @ceil(kit.reach(v)));
+        const pitch = tall_touch + frame.rowGap();
+        const w = frame.slimWidth(s, &.{ .{ .label = "RESTART" }, .{ .label = "SETTINGS" }, .{ .label = "MAIN MENU" }, .{ .label = "EXIT GAME" }, .{ .label = "HOOD VIEW" }, .{ .label = "LOADOUT" } }) + 2 * u;
+        const between = frame.slimGap(s);
+        const high = top + pitch * @as(f32, @floatFromInt(grid.len - 1)) + tall_touch + foot;
+        const card = frame.middle(2 * w + between + 10 * u, high);
         const cx = card.x + card.width / 2;
 
         for (grid, 0..) |pair, row| {
@@ -819,36 +850,40 @@ pub fn pauseLayout() PauseLayout {
             const left = pair[0].?;
 
             if (pair[1]) |right| {
-                slots[left] = .{ .x = cx - between / 2 - w, .y = y, .width = w, .height = tall };
-                slots[right] = .{ .x = cx + between / 2, .y = y, .width = w, .height = tall };
+                const both = frame.slimRow(2, cx, y, s, w, tall_touch);
+
+                slots[left] = both[0];
+                slots[right] = both[1];
             } else {
-                slots[left] = .{ .x = cx - 180 * s, .y = y, .width = 360 * s, .height = tall };
+                slots[left] = frame.slimRow(1, cx, y, s, 2 * w + between, tall_touch)[0];
             }
         }
 
-        return .{ .s = s, .card = card, .slots = slots, .controls = null };
+        return .{ .s = s, .u = u, .card = card, .slots = slots, .controls = null };
     }
 
     const combat = [_]usize{ resume_slot, 0, 1, 2, 3 };
-    const racing = [_]usize{ resume_slot, 0, 4, 5, 1, 2, 3 };
+    const racing = [_]usize{ resume_slot, 0, 4, 5, 7, 1, 2, 3 };
     const order: []const usize = if (race_pause) &racing else &combat;
-    const between: f32 = (if (race_pause) @as(f32, 10) else 14) * s;
+    const between = frame.rowGap();
+    const tall = frame.fitRow(pauseRoom() - top - foot, order.len, between, frame.rowHeight(), 36);
     const pitch = tall + between;
     const column = 340 * s;
     const high = pitch * @as(f32, @floatFromInt(order.len)) - between;
     const card = frame.middle((if (race_pause) @as(f32, 1440) else 1200) * s, top + high + foot);
 
     for (order, 0..) |slot, row| {
-        slots[slot] = .{ .x = card.x + 40 * s, .y = card.y + top + pitch * @as(f32, @floatFromInt(row)), .width = column, .height = tall };
+        slots[slot] = .{ .x = card.x + 5 * u, .y = card.y + top + pitch * @as(f32, @floatFromInt(row)), .width = column, .height = tall };
     }
 
-    const from = card.x + 40 * s + column + 40 * s;
+    const from = card.x + 5 * u + column + 5 * u;
 
     return .{
         .s = s,
+        .u = u,
         .card = card,
         .slots = slots,
-        .controls = .{ .x = from, .y = card.y + top, .width = card.x + card.width - 36 * s - from, .height = high },
+        .controls = .{ .x = from, .y = card.y + top, .width = card.x + card.width - 5 * u - from, .height = high },
     };
 }
 
@@ -865,11 +900,17 @@ pub fn raceExtraRect(i: usize) rl.Rectangle {
     return pauseSlot(4 + i);
 }
 
+pub fn raceLoadoutRect() rl.Rectangle {
+    return pauseSlot(7);
+}
+
 pub fn onPauseList(p: rl.Vector2) bool {
     var low: rl.Vector2 = .{ .x = std.math.floatMax(f32), .y = std.math.floatMax(f32) };
     var high: rl.Vector2 = .{ .x = 0, .y = 0 };
 
-    for (0..resume_slot) |i| {
+    for (0..slot_total) |i| {
+        if (i == resume_slot) continue;
+
         const r = pauseSlot(i);
 
         if (r.width <= 0) continue;
@@ -1010,8 +1051,8 @@ pub const Confirm = struct {
 
         frame.dim(e);
         frame.dialog(p, s, e);
-        _ = frame.title(p.x + 47 * s, p.y + 55 * s, s, title, e);
-        frame.rule(p.x + 39 * s, p.x + p.width - 34 * s, p.y + 96 * s, s, e);
+        _ = frame.title(l.left + frame.unit(), l.title_cy + lift, s, title, e);
+        frame.rule(l.left, l.right, l.rule_y + lift, s, e);
 
         frame.slim(shift(l.stay, lift), s, "CANCEL", .{ .icon = .close, .focus = !c.yes, .hover = kit.hovering(kit.hit(l.stay)) }, e);
         frame.slim(shift(l.leave, lift), s, accept, .{ .icon = .exit, .primary = true, .focus = c.yes, .hover = kit.hovering(kit.hit(l.leave)) }, e);
@@ -1022,7 +1063,7 @@ pub const Confirm = struct {
         const buttons = [_]kit.Hint{ .{ .key = "D-pad", .label = "Choose" }, .{ .key = "A", .label = "Select" }, .{ .key = "B", .label = "Cancel" } };
         const items: []const kit.Hint = if (pad) &buttons else &keys;
 
-        frame.hints(p.x + p.width / 2, p.y + p.height - 36 * s, p.width - 250 * s, s, items, e);
+        frame.hints(p.x + p.width / 2, l.hint_cy + lift, p.width - 250 * s, s, items, e);
     }
 };
 
@@ -1031,22 +1072,39 @@ const ConfirmLayout = struct {
     panel: rl.Rectangle,
     stay: rl.Rectangle,
     leave: rl.Rectangle,
+    left: f32,
+    right: f32,
+    title_cy: f32,
+    rule_y: f32,
+    hint_cy: f32,
 };
 
 fn confirmLayout() ConfirmLayout {
     const v = theme.view();
     const s = frame.scale();
-    const bw = 250 * s;
-    const bh = 56 * s;
-    const between = 30 * s;
-    const panel = frame.middle(700 * s, (if (v.keyed()) @as(f32, 276) else 238) * s);
+    const u = frame.unit();
+    const bw = frame.slimWidth(s, &.{ .{ .label = "CANCEL" }, .{ .label = "LEAVE" }, .{ .label = "QUIT" } });
+    const bh = frame.rowHeight();
+    const chip = 36 * s;
+    const head = 34 * s;
+    const hd = frame.head(s, "LEAVE MATCH?", head, 0);
+    const rule_y = hd.rule_y;
+    const row = hd.content;
+    const hint_top = row + bh + frame.footGap();
+    const high = if (v.keyed()) hint_top + chip + frame.padY() else row + bh + frame.padY();
+    const panel = frame.middle(700 * s, high);
     const cx = panel.x + panel.width / 2;
-    const row = panel.y + 130 * s;
+    const pair = frame.slimRow(2, cx, panel.y + row, s, bw, bh);
 
     return .{
         .s = s,
         .panel = panel,
-        .stay = .{ .x = cx - between / 2 - bw, .y = row, .width = bw, .height = bh },
-        .leave = .{ .x = cx + between / 2, .y = row, .width = bw, .height = bh },
+        .stay = pair[0],
+        .leave = pair[1],
+        .left = panel.x + 5 * u,
+        .right = panel.x + panel.width - 5 * u,
+        .title_cy = panel.y + hd.title_cy,
+        .rule_y = panel.y + rule_y,
+        .hint_cy = panel.y + hint_top + chip / 2,
     };
 }

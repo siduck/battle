@@ -15,6 +15,7 @@ const minimap = @import("minimap.zig");
 const records = @import("records.zig");
 const frame = @import("frame.zig");
 const net = @import("net.zig");
+const startlights = @import("startlights.zig");
 
 const weapons = shared.weapons;
 const race_rules = shared.race;
@@ -50,7 +51,15 @@ pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool
     font_ref = font;
     left_edge = null;
 
-    if (!playing) return pause(g, pad, .none);
+    if (!playing) {
+        pause(g, pad, .none);
+
+        if (!touch.shown and !asking and !menu.showing and !net.dialogUp() and !@import("air.zig").flying() and !@import("driving.zig").driver()) {
+            inventoryRow(g, font, icons, u, w, h, &buf);
+        }
+
+        return;
+    }
     if (net.dialogUp()) return;
 
     if (scopeFilled(&g)) {
@@ -211,9 +220,11 @@ fn raceHud(g: Game, icons: *const icons_mod.Icons, playing: bool, pad: bool) voi
         const top = if (touch.shown) @max(v.sp(8), @round(beside.y - lap_h / 2)) else v.top;
         const place: rl.Rectangle = .{ .x = left, .y = top, .width = pos_w * 2 + pad_x * 2 - v.sp(16), .height = lap_h };
 
-        theme.round(place, v.sp(12), theme.fade(kit.navy, 0.66));
-        raceStat(v, place.x + pad_x, place.y + lap_h / 2, "POS", pos, label_w, big, kit.yellow);
-        raceStat(v, place.x + pad_x + pos_w, place.y + lap_h / 2, "LAP", lap, label_w, big, kit.cream);
+        startlights.hud_alpha = startlights.calm(state);
+
+        theme.round(place, v.sp(12), theme.fade(kit.navy, 0.66 * startlights.hud_alpha));
+        raceStat(v, place.x + pad_x, place.y + lap_h / 2, "POS", pos, label_w, big, theme.fade(kit.yellow, startlights.hud_alpha));
+        raceStat(v, place.x + pad_x + pos_w, place.y + lap_h / 2, "LAP", lap, label_w, big, theme.fade(kit.cream, startlights.hud_alpha));
 
         const time_w = label_w + v.up(theme.measure(theme.heavy, "00:00.000", big)) + v.sp(20);
         const clock_w = time_w * 2 + pad_x * 2 - v.sp(20);
@@ -244,15 +255,7 @@ fn raceHud(g: Game, icons: *const icons_mod.Icons, playing: bool, pad: bool) voi
             theme.center(theme.heavy, "WRONG WAY", v.cx(), r.y + r.height / 2, v.fs(30), kit.cream);
         }
 
-        if (state.phase == .countdown) {
-            var count_buf: [8]u8 = undefined;
-            const count = print(&count_buf, "{d}", .{@max(1, @as(u32, @intFromFloat(@ceil(state.countdown))))});
-
-            theme.center(theme.heavy, count, v.cx(), v.h * 0.27, v.fs(150), kit.cream);
-            theme.center(theme.body, "GET READY", v.cx(), v.h * 0.27 + v.fs(96), v.fs(26), kit.cream);
-        } else if (state.go_timer > 0) {
-            theme.center(theme.heavy, "GO", v.cx(), v.h * 0.27, v.fs(150), kit.cream);
-        }
+        startlights.hud(state, v);
 
         brawlview.drawHud(g, icons, place.x, place.y + place.height + v.sp(8), place.width);
     }
@@ -278,10 +281,26 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
     const state = &g.race;
     const s = frame.scale();
     const recorded = records.kept(shared.terrain.current);
-    const head: f32 = if (recorded) 192 else 134;
-    const r = frame.middle(1080 * s, (head + 11 * 40 + 96) * s);
-    const left = r.x + 36 * s;
-    const wide = r.width - 72 * s;
+    const u = frame.unit();
+    const keyed = v.keyed() or pad;
+    const pad_keys: []const frame.SlimItem = &.{ .{ .label = "RESTART", .key = "A" }, .{ .label = "CHANGE RIDE", .key = "Y" }, .{ .label = "MAIN MENU", .key = "B" } };
+    const board_keys: []const frame.SlimItem = &.{ .{ .label = "RESTART", .key = "Enter" }, .{ .label = "CHANGE RIDE", .key = "C" }, .{ .label = "MAIN MENU", .key = "Esc" } };
+    const bare: []const frame.SlimItem = &.{ .{ .label = "RESTART" }, .{ .label = "CHANGE RIDE" }, .{ .label = "MAIN MENU" } };
+    const bw = frame.slimWidth(s, if (pad) pad_keys else if (keyed) board_keys else bare);
+    const hd = frame.head(s, "RACE RESULTS", 34 * s, 0);
+    const button_h = frame.rowHeight();
+    const rule_y = hd.rule_y;
+    const start = hd.content;
+    const labels_h: f32 = 13 * s + 2 * u;
+    const record_h: f32 = if (recorded) 48 * s + 3 * u else 0;
+    const foot_h = frame.footGap() + button_h + frame.footPad(s, true);
+    const v_room = v.h - theme.safeInsets()[1] - theme.safeInsets()[3] - 20 * s;
+    const row_h = @min(40 * s, @max(28, @floor((v_room - start - record_h - labels_h - foot_h) / 11)));
+    const labels_y = if (recorded) start + record_h else start;
+    const rows_top = labels_y + labels_h;
+    const r = frame.middle(@max(1080 * s, 3 * bw + 2 * frame.slimGap(s) + 28 * u), rows_top + 11 * row_h + foot_h);
+    const left = r.x + 5 * u;
+    const wide = r.width - 10 * u;
     const right = left + wide;
     const cream = kit.cream;
     var action: RaceAction = .none;
@@ -299,11 +318,12 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
     results_seen = now;
     const ready = now - results_since > 0.6;
     const finished = print(&total_buf, "Finished {d} of 11", .{place});
-    const title_end = frame.title(r.x + 47 * s, r.y + 55 * s, s, "RACE RESULTS", 1);
+    const title_cy = r.y + hd.title_cy;
+    const title_end = frame.title(left + u, title_cy, s, "RACE RESULTS", 1);
     const finished_w = @min(frame.width(theme.bold, finished, 18 * s), right - title_end);
 
-    frame.text(theme.bold, finished, right - finished_w, r.y + 60 * s, 18 * s, finished_w + s, cream);
-    frame.rule(r.x + 39 * s, r.x + r.width - 34 * s, r.y + 90 * s, s, 1);
+    frame.text(theme.bold, finished, right - finished_w, title_cy, 18 * s, finished_w + s, cream);
+    frame.rule(left, right, r.y + rule_y, s, 1);
 
     if (recorded) {
         const kind = g.vehicles[player].kind;
@@ -314,11 +334,11 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
             .{ .label = "Best lap", .value = raceTime(&saved_lap, records.lap(kind)), .beaten = records.lap_beaten },
             .{ .label = print(&race_label, "Best {d} lap race", .{state.config.laps}), .value = raceTime(&saved_time, records.time(kind, state.config.laps)), .beaten = records.time_beaten },
         };
-        const between = 20 * s;
+        const between = 2 * u;
         const half = (wide - between) / 2;
 
         for (entries, 0..) |entry, i| {
-            const box: rl.Rectangle = .{ .x = left + (half + between) * @as(f32, @floatFromInt(i)), .y = r.y + 108 * s, .width = half, .height = 48 * s };
+            const box: rl.Rectangle = .{ .x = left + (half + between) * @as(f32, @floatFromInt(i)), .y = r.y + start, .width = half, .height = 48 * s };
             const mid = box.y + box.height / 2;
             const value_w = frame.width(theme.bold, entry.value, 18 * s);
             const value_x = box.x + box.width - 20 * s - value_w;
@@ -339,11 +359,10 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
     const col_name = left + 96 * s;
     const col_best = left + wide * 0.56;
     const col_total = left + wide * 0.78;
-    const rows_y = r.y + head * s;
-    const row_h = 40 * s;
+    const rows_y = r.y + rows_top;
 
     for ([_][:0]const u8{ "POS", "RACER", "BEST LAP", "TOTAL" }, [_]f32{ col_pos, col_name, col_best, col_total }) |label, x| {
-        frame.text(theme.bold, label, x, rows_y - 15 * s, 13 * s, wide * 0.2, kit.muted);
+        frame.text(theme.bold, label, x, rows_y - 2 * u - 6.5 * s, 13 * s, wide * 0.2, kit.muted);
     }
 
     var order: [race_rules.racer_count]usize = undefined;
@@ -381,21 +400,17 @@ pub fn raceResults(g: Game, font: rl.Font, pad: bool) RaceAction {
         frame.text(theme.bold, total, col_total, mid, 17 * s, right - col_total - 16 * s, ink);
     }
 
-    const button_w = 260 * s;
-    const button_h = 56 * s;
-    const between = 26 * s;
-    const button_y = r.y + r.height - 22 * s - button_h;
-    const first = r.x + (r.width - button_w * 3 - between * 2) / 2;
+    const button_y = r.y + r.height - frame.footPad(s, true) - button_h;
+    const row = frame.slimRow(3, r.x + r.width / 2, button_y, s, bw, button_h);
     const labels = [_][:0]const u8{ "RESTART", "CHANGE RIDE", "MAIN MENU" };
     const marks = [_]theme.Icon{ .refresh, .car, .home };
     const actions = [_]RaceAction{ .restart, .setup, .menu };
 
     for (labels, marks, actions, 0..) |label, mark, act, i| {
-        const rect: rl.Rectangle = .{ .x = first + (button_w + between) * @as(f32, @floatFromInt(i)), .y = button_y, .width = button_w, .height = button_h };
+        const rect = row[i];
         const e = theme.reveal(@floatFromInt(i));
         const reach = kit.hit(e.move(rect));
         const click = theme.press(theme.tag("raceresult", i), reach);
-        const keyed = v.keyed() or pad;
         const hint: [:0]const u8 = if (pad) ([_][:0]const u8{ "A", "Y", "B" })[i] else ([_][:0]const u8{ "Enter", "C", "Esc" })[i];
 
         frame.slim(e.move(rect), s, label, .{ .icon = mark, .key = if (keyed) hint else "", .primary = i == 0, .hover = kit.hovering(reach) }, e.a);
@@ -786,24 +801,46 @@ fn math01(v: f32) f32 {
     return @min(1, @max(0, v));
 }
 
-fn inventory(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
+fn inventoryRect(i: u8, u: f32, w: f32, h: f32) rl.Rectangle {
     const right = w - 36 * u;
     const slot_w = 84 * u;
     const slot_h = 42 * u;
     const gap = 4 * u;
-    const row_y = h - 36 * u - slot_h;
     const row_x = right - slot_w * 5 - gap * 4;
+
+    return .{ .x = row_x + @as(f32, @floatFromInt(i)) * (slot_w + gap), .y = h - 36 * u - slot_h, .width = slot_w, .height = slot_h };
+}
+
+pub fn slotAt(p: rl.Vector2) ?u8 {
+    if (touch.shown or asking or menu.showing or net.dialogUp() or @import("air.zig").flying() or @import("driving.zig").driver()) return null;
+
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+    const u = @min(h / 900, w / 1500);
     var i: u8 = 0;
 
     while (i <= game_mod.knife_slot) : (i += 1) {
-        const x = row_x + @as(f32, @floatFromInt(i)) * (slot_w + gap);
-        const key = print(buf, "{d}", .{i + 1});
-
-        slotCard(g, icons, u, i, .{ .x = x, .y = row_y, .width = slot_w, .height = slot_h }, false);
-        if (!theme.pad_live) ui.caps(font, key, x + 6 * u, row_y + 3 * u, 11 * u, ui.fade(kit.cream, if (i == g.arsenal.active) @as(f32, 0.85) else @as(f32, 0.4)));
+        if (rl.CheckCollisionPointRec(p, inventoryRect(i, u, w, h))) return i;
     }
 
-    ammo(g, font, u, right, row_y - 10 * u, buf);
+    return null;
+}
+
+fn inventory(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
+    inventoryRow(g, font, icons, u, w, h, buf);
+    ammo(g, font, u, w - 36 * u, inventoryRect(0, u, w, h).y - 10 * u, buf);
+}
+
+fn inventoryRow(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
+    var i: u8 = 0;
+
+    while (i <= game_mod.knife_slot) : (i += 1) {
+        const rect = inventoryRect(i, u, w, h);
+        const key = print(buf, "{d}", .{i + 1});
+
+        slotCard(g, icons, u, i, rect, false);
+        if (!theme.pad_live) ui.caps(font, key, rect.x + 6 * u, rect.y + 3 * u, 11 * u, ui.fade(kit.cream, if (i == g.arsenal.active) @as(f32, 0.85) else @as(f32, 0.4)));
+    }
 }
 
 fn slotCard(g: Game, icons: *const icons_mod.Icons, u: f32, i: u8, rect: rl.Rectangle, touching: bool) void {
@@ -834,7 +871,7 @@ fn compactWidth(g: Game, font: rl.Font, u: f32, buf: []u8) f32 {
 
     if (spec.mag == 0) return ui.capsWidth(font, print(buf, "{s}", .{spec.name}), 14 * u) + 12 * u;
 
-    const reserve = ui.width(font, print(buf, "{d}", .{cur.reserve}), 22 * u);
+    const reserve = ui.width(font, print(buf, "{d}", .{spec.mag}), 22 * u);
     const mag = ui.width(theme.heavy, print(buf, "{d}", .{cur.mag}), 48 * u);
 
     return reserve + mag + 20 * u;
@@ -854,7 +891,7 @@ fn ammoCompact(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8)
         return;
     }
 
-    const reserve = print(buf, "{d}", .{cur.reserve});
+    const reserve = print(buf, "{d}", .{spec.mag});
     const rw = ui.width(font, reserve, 22 * u);
 
     ui.text(font, reserve, right - rw, middle - 6 * u, 22 * u, ui.fade(kit.cream, 0.55));
@@ -877,7 +914,7 @@ fn ammoWidth(g: Game, font: rl.Font, u: f32, buf: []u8) f32 {
 
     if (spec.mag == 0) return name_w;
 
-    const rv = print(buf, "{d}", .{cur.reserve});
+    const rv = print(buf, "{d}", .{spec.mag});
     const rvw = ui.width(font, rv, 22 * u);
     const mg = print(buf, "{d}", .{cur.mag});
     const mgw = ui.width(font, mg, 48 * u);
@@ -894,7 +931,7 @@ fn ammo(g: Game, font: rl.Font, u: f32, right: f32, base: f32, buf: []u8) void {
     ui.card(right - card_w - 14 * u, base - 84 * u, card_w + 28 * u, card_h, 0.85);
 
     if (spec.mag > 0) {
-        const reserve = print(buf, "{d}", .{cur.reserve});
+        const reserve = print(buf, "{d}", .{spec.mag});
         const rsize = 22 * u;
         const rw = ui.width(font, reserve, rsize);
 
@@ -939,10 +976,9 @@ fn ammoCue(g: Game, cx: f32, cy: f32, u: f32, pad: bool) void {
     if (g.dead > 0 or a.reloading > 0 or g.scoped() or !lowAmmo(held)) return;
 
     const v = theme.screenView();
-    const can = held.reserve > 0;
-    const key: [:0]const u8 = if (!can or touch.shown) "" else if (pad) "X" else "R";
-    const label: [:0]const u8 = if (!can) (if (held.mag == 0) "NO AMMO" else "LOW AMMO") else if (touch.shown) "TAP RELOAD" else "RELOAD";
-    const note: [:0]const u8 = if (can and held.mag > 0) "low ammo" else "";
+    const key: [:0]const u8 = if (touch.shown) "" else if (pad) "X" else "R";
+    const label: [:0]const u8 = if (touch.shown) "TAP RELOAD" else "RELOAD";
+    const note: [:0]const u8 = if (held.mag > 0) "low ammo" else "";
     const size = v.fs(18);
     const high = v.sp(32);
     const inset = v.sp(8);
@@ -962,7 +998,7 @@ fn ammoCue(g: Game, cx: f32, cy: f32, u: f32, pad: bool) void {
         x = r.x + inset / 2 + key_w + inset;
     }
 
-    theme.write(theme.heavy, label, x, mid, size, if (held.mag == 0 and !can) kit.red else kit.yellow);
+    theme.write(theme.heavy, label, x, mid, size, if (held.mag == 0) kit.red else kit.yellow);
 
     if (note.len > 0) theme.write(theme.body, note, x + label_w + v.sp(12), mid, size, kit.muted);
 }
@@ -1178,11 +1214,12 @@ fn pause(g: Game, pad: bool, ride: Ride) void {
 
     frame.dialog(r, s, 1);
 
-    const title_end = frame.title(r.x + 47 * s, r.y + 52 * s, s, "PAUSED", 1);
+    const pause_head = menu.pauseHead(s, l.u);
+    const title_end = frame.title(r.x + 6 * l.u, r.y + pause_head.title_cy, s, "PAUSED", 1);
 
-    frame.text(theme.body, how, r.x + 47 * s, r.y + 91 * s, 15 * s, r.width / 2, theme.mix(kit.cream, kit.muted, 0.5));
-    frame.rule(r.x + 39 * s, r.x + r.width - 34 * s, r.y + 112 * s, s, 1);
-    matchLine(g, title_end, r.x + r.width - 40 * s, r.y + 62 * s, s);
+    frame.text(theme.body, how, r.x + 6 * l.u, r.y + pause_head.how_cy, 15 * s, r.width / 2, theme.mix(kit.cream, kit.muted, 0.5));
+    frame.rule(r.x + 5 * l.u, r.x + r.width - 5 * l.u, r.y + pause_head.rule_y, s, 1);
+    matchLine(g, title_end, r.x + r.width - 5 * l.u, r.y + pause_head.title_cy, s);
     menu.drawResume();
 
     const area = l.controls orelse return;
@@ -1287,6 +1324,62 @@ fn speedLines(w: f32, h: f32, u: f32, k: f32) void {
 }
 
 const race_dial: f32 = 1.6;
+const dial_room: f32 = 1.48;
+
+var dial_speed: f32 = 0;
+var dial_value: u32 = 0;
+
+fn tierInk(t: shared.rush.Tier) rl.Color {
+    return switch (t) {
+        .off => kit.red,
+        .yellow => ui.rgba(255, 196, 36, 255),
+        .blue => ui.rgba(40, 196, 255, 255),
+        .orange => ui.rgba(255, 112, 22, 255),
+        .shock => ui.rgba(232, 44, 240, 255),
+    };
+}
+
+fn raceSpeed(v: shared.vehicle.Vehicle) void {
+    const view = theme.view();
+    const dt = @min(rl.GetFrameTime(), 0.1);
+    const kmh = @abs(v.speed) * 3.6 * race_dial;
+
+    dial_speed += (kmh - dial_speed) * @min(1, dt * (if (kmh > dial_speed) @as(f32, 14) else 10));
+
+    if (@abs(dial_speed - @as(f32, @floatFromInt(dial_value))) >= 0.75) dial_value = @intFromFloat(@round(dial_speed));
+
+    var buf: [16]u8 = undefined;
+    const num = print(&buf, "{d}", .{dial_value});
+    const big = view.fs(46);
+    const small = view.fs(16);
+    const pad = view.sp(16);
+    const gap = view.sp(8);
+    const cap = theme.capHeight(theme.heavy, big);
+    const unit_cap = theme.capHeight(theme.body, small);
+    const num_w = theme.inkWidth(theme.heavy, "888", big);
+    const unit_w = theme.inkWidth(theme.body, "KM/H", small);
+    const bar_h = view.sp(6);
+    const width = @max(view.sp(208), pad * 2 + num_w + gap + unit_w);
+    const height = pad * 2 + cap + view.sp(12) + bar_h;
+    const floor = if (touch.shown) view.h - theme.bottomInset() - view.sp(12) else view.h - 94 * @min(view.h / 900, view.w / 1500);
+    const r: rl.Rectangle = .{ .x = @round(view.cx() + view.w * (if (touch.shown) @as(f32, 0.2) else 0.15)), .y = @round(floor - height), .width = width, .height = height };
+    const mid = r.y + pad + cap / 2;
+    const num_right = r.x + pad + num_w;
+    const bar: rl.Rectangle = .{ .x = r.x + pad, .y = r.y + pad + cap + view.sp(12), .width = r.width - pad * 2, .height = bar_h };
+    const room = @max(v.topSpeed(), 1) * 3.6 * race_dial * dial_room;
+    const fill = math01(dial_speed / room);
+    const tick = @round(bar.x + bar.width / dial_room);
+    const line = @max(1, @round(view.sp(4) / 2));
+
+    theme.round(r, view.sp(12), theme.fade(kit.navy, 0.66));
+    theme.writeInkRight(theme.heavy, num, num_right, mid, big, kit.cream);
+    theme.writeInk(theme.body, "KM/H", num_right + gap, mid + cap / 2 - unit_cap / 2, small, theme.fade(kit.muted, 0.9));
+    rl.DrawRectangleRec(bar, theme.fade(kit.cream, 0.14));
+
+    if (fill > 0) rl.DrawRectangleRec(.{ .x = bar.x, .y = bar.y, .width = @round(bar.width * fill), .height = bar.height }, if (v.rush.wrecked()) kit.red else tierInk(v.rush.tier));
+
+    rl.DrawRectangleRec(.{ .x = tick, .y = bar.y - line * 2, .width = line, .height = bar.height + line * 4 }, theme.fade(kit.cream, 0.5));
+}
 
 pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
     const driving = @import("driving.zig");
@@ -1297,11 +1390,18 @@ pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
     var buf: [64]u8 = undefined;
 
     if (driving.current(&g)) |v| {
+        if (g.racing) {
+            raceSpeed(v);
+
+            if (!touch.shown) driveKeys(font, u, w, h, pad, driving.driver(), rideOf(g));
+
+            return;
+        }
+
         const s = v.spec();
-        const x = if (touch.shown) w / 2 - 160 * u else if (g.racing) 54 * u else 40 * u;
-        const floor = h - theme.bottomInset();
-        const base = if (!touch.shown) h - 118 * u else if (g.racing) floor - 36 * u else dockBase(w, h, u) - 74 * u;
-        const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6 * (if (g.racing) race_dial else 1)))});
+        const x = if (touch.shown) w / 2 - 160 * u else 40 * u;
+        const base = if (!touch.shown) h - 118 * u else dockBase(w, h, u) - 74 * u;
+        const kmh = print(&buf, "{d}", .{@as(u32, @intFromFloat(@abs(v.speed) * 3.6))});
         const size = 40 * u;
         const nw = ui.width(font, kmh, size);
         const bar_x = x + @max(nw, 60 * u) + 16 * u;
@@ -1315,20 +1415,18 @@ pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
         const seg_w = (bar_w - gap * (segs - 1)) / segs;
         var i: f32 = 0;
 
-        if (touch.shown or g.racing) ui.card(x - 14 * u, base - 44 * u, @max(nw, 60 * u) + bar_w + 82 * u, 68 * u, 0.85);
+        if (touch.shown) ui.card(x - 14 * u, base - 44 * u, @max(nw, 60 * u) + bar_w + 82 * u, 68 * u, 0.85);
 
         ui.text(font, kmh, x, base - size, size, kit.cream);
         ui.text(font, "KM/H", x, base + 2 * u, 13 * u, ui.fade(kit.cream, 0.6));
 
-        if (!g.racing) {
-            while (i < segs) : (i += 1) {
-                const sx = bar_x + i * (seg_w + gap);
-                const fill = math01(frac * segs - i);
+        while (i < segs) : (i += 1) {
+            const sx = bar_x + i * (seg_w + gap);
+            const fill = math01(frac * segs - i);
 
-                rl.DrawRectangleRec(.{ .x = sx, .y = bar_y, .width = seg_w, .height = bar_h }, ui.fade(ui.ink, 0.45));
+            rl.DrawRectangleRec(.{ .x = sx, .y = bar_y, .width = seg_w, .height = bar_h }, ui.fade(ui.ink, 0.45));
 
-                if (fill > 0) rl.DrawRectangleRec(.{ .x = sx, .y = bar_y, .width = seg_w * fill, .height = bar_h }, if (low) ui.red else ui.rgba(255, 196, 90, 255));
-            }
+            if (fill > 0) rl.DrawRectangleRec(.{ .x = sx, .y = bar_y, .width = seg_w * fill, .height = bar_h }, if (low) ui.red else ui.rgba(255, 196, 90, 255));
         }
 
         ui.text(font, s.name, bar_x, bar_y - 24 * u, 18 * u, ui.fade(kit.cream, 0.85));
@@ -1337,12 +1435,6 @@ pub fn vehicleStatus(g: Game, font: rl.Font, pad: bool) void {
         const nh = 6 * u;
         const glow = if (v.boosting) 0.5 + 0.5 * @sin(@as(f32, @floatCast(rl.GetTime())) * 30) else 0;
         const blue = ui.rgba(90, 190, 255, 255);
-
-        if (g.racing) {
-            if (!touch.shown) driveKeys(font, u, w, h, pad, driving.driver(), rideOf(g));
-
-            return;
-        }
 
         rl.DrawRectangleRounded(.{ .x = bar_x, .y = ny, .width = bar_w, .height = nh }, 1, 6, ui.fade(ui.ink, 0.45));
 

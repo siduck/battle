@@ -1328,7 +1328,10 @@ fn applyOthers(g: *Game, dt: f32) void {
             seen_deaths[i] = now_e.deaths;
             feedKill(now_e.attacker, s);
 
-            if (now_e.attacker == slot) g.feed.spawn(.{ .kind = .eliminated, .name = names[s], .life = game_mod.eliminated_life });
+            if (now_e.attacker == slot) {
+                g.feed.spawn(.{ .kind = .eliminated, .name = names[s], .life = game_mod.eliminated_life });
+                g.confirmKill();
+            }
         }
 
         b.active = true;
@@ -1621,7 +1624,7 @@ pub fn drive(g: *Game, controls: *game_mod.Controls) void {
         placeNear(g);
 
         if (drive_mode == .rocket) {
-            g.gunEquip("Boomer");
+            g.gunEquip("Bazooka");
             g.arsenal.held().reserve = 12;
         }
 
@@ -1736,6 +1739,7 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) v
     board_dialog = null;
 
     if (std.c.getenv("DF_LOSTVIEW") != null) drawLost();
+    if (std.c.getenv("DF_ROUNDVIEW") != null) drawRoundPreview();
 
     if ((!active and !local) or paused) return;
 
@@ -1844,6 +1848,18 @@ fn drawBoard(under: f32) void {
     var list: [net.max_slots]matchboard.Row = undefined;
 
     board_dialog = matchboard.board(boardRows(order[0..n], &text, &list), under);
+}
+
+fn drawRoundPreview() void {
+    const rows = [_]matchboard.Row{
+        .{ .name = "You", .kills = 14, .deaths = 3, .you = true },
+        .{ .name = "Falcon", .kills = 11, .deaths = 5, .you = false },
+        .{ .name = "Moss", .kills = 8, .deaths = 7, .you = false },
+        .{ .name = "Ridge", .kills = 4, .deaths = 9, .you = false },
+    };
+    const key: ?[:0]const u8 = if (theme.screenView().keyed()) "Esc" else null;
+
+    matchboard.roundOver(&rows, .{ .winner = "YOU WIN", .score = "14 kills", .next = "Next round 0:12", .room = "ROOM 042   38 MS", .key = key });
 }
 
 fn drawLost() void {

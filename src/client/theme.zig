@@ -997,9 +997,38 @@ pub fn typeLead(v: View, t: Type) f32 {
     return @round(typeSize(v, t) * ratio);
 }
 
-pub fn gapBelow(v: View, upper_size: f32) f32 {
-    return @round(upper_size * 0.25 + v.fs(10));
+pub fn layoutScale() f32 {
+    const v = screenView();
+    const inset = safeInsets();
+
+    return @min(v.w / 1614, (v.h - inset[1] - inset[3]) / 766);
 }
+
+pub fn layoutUnit() f32 {
+    return @max(1, @round(8 * layoutScale()));
+}
+
+pub fn gapBelow(v: View, upper_size: f32) f32 {
+    _ = v;
+
+    _ = upper_size;
+
+    return @round(0.75 * layoutUnit());
+}
+
+pub fn hasDescender(str: []const u8) bool {
+    return std.mem.indexOfAny(u8, str, "gjpqy,;()Q") != null;
+}
+
+pub fn gapAfter(str: []const u8, upper_size: f32) f32 {
+    return @round(0.75 * layoutUnit()) + if (hasDescender(str)) @round(upper_size * 0.2) else 0;
+}
+
+pub fn gapValue() f32 {
+    return @round(0.5 * layoutUnit());
+}
+
+pub const line_height = 1.3;
 
 pub fn pairGap(v: View) f32 {
     return gapBelow(v, typeSize(v, .label));

@@ -1,5 +1,6 @@
 const std = @import("std");
 const brawl = @import("brawl.zig");
+const brawlview = @import("brawlview.zig");
 const nitro = @import("nitro.zig");
 const nitroview = @import("nitroview.zig");
 const builtin = @import("builtin");
@@ -11,7 +12,9 @@ const models_mod = @import("models.zig");
 const render = @import("render.zig");
 const track = @import("track.zig");
 const hud = @import("hud.zig");
+const aimdebug = @import("aimdebug.zig");
 const hints = @import("hints.zig");
+const freeze = @import("freeze.zig");
 const records = @import("records.zig");
 const rumble = @import("rumble.zig");
 const padshape = @import("padshape.zig");
@@ -55,6 +58,8 @@ const kit_ui = @import("kit.zig");
 const walkcam = @import("walkcam.zig");
 const menuscene = @import("menuscene.zig");
 const cliprec = @import("cliprec.zig");
+const keyrepeat = @import("keyrepeat.zig");
+const adslog = @import("adslog.zig");
 const tags = @import("tags.zig");
 const race = @import("race.zig");
 
@@ -117,6 +122,7 @@ const DoubleTap = struct {
 };
 
 var throttle_tap: DoubleTap = .{};
+var mouse_aim: keyrepeat.Hold = .{};
 
 const Pad = struct {
     back_held: f32 = 0,
@@ -725,6 +731,39 @@ var bot_sum: f32 = 0;
 
 fn pausePressed(r: rl.Rectangle) bool {
     return rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and rl.CheckCollisionPointRec(rl.GetMousePosition(), r);
+}
+
+var slot_wanted = false;
+var replaced_weapon: ?u8 = null;
+var slot_frames: u32 = 0;
+var combat_slot: ?u8 = null;
+
+fn combatSlotWanted(playing_now: bool) bool {
+    if (combat_slot != null) return true;
+
+    if (playing_now or !rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) return false;
+
+    combat_slot = hud.slotAt(rl.GetMousePosition());
+
+    return combat_slot != null;
+}
+
+fn raceLoadoutWanted(pad: ?c_int) bool {
+    if (rl.IsKeyPressed(rl.KEY_B)) return true;
+
+    if (slot_wanted) {
+        slot_wanted = false;
+
+        return true;
+    }
+
+    if (brawlview.gun_on and pausePressed(brawlview.gun_rect)) return true;
+
+    if (pad) |id| {
+        if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_THUMB)) return true;
+    }
+
+    return pausePressed(menu_mod.raceLoadoutRect());
 }
 
 fn raceRestartWanted(pad: ?c_int) bool {
@@ -1691,7 +1730,9 @@ fn session(ui_dir: []const u8) bool {
 
     ads_test = std.c.getenv("DF_ADS") != null;
     fire_test = std.c.getenv("DF_FIRETEST") != null;
+    aimdebug.setup();
 
+    if (std.c.getenv("DF_TOEIN")) |t| render.toe_in = t[0] != '0';
     if (std.c.getenv("DF_VMYAW")) |t| render.yaw_side = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.yaw_side;
     if (std.c.getenv("DF_VMROLL")) |t| render.roll_side = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.roll_side;
     if (std.c.getenv("DF_PREACH")) |t| render.pistol_reach = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch render.pistol_reach;
@@ -1766,6 +1807,17 @@ fn session(ui_dir: []const u8) bool {
         loadout.tab = std.fmt.parseInt(usize, std.mem.sliceTo(tab, 0), 10) catch loadout.tab;
     }
     var confirm: menu_mod.Confirm = .{};
+    var freeze_gate: freeze.Gate = .{};
+    var loop_frames: u32 = 0;
+    var pause_plan = [3]f64{ 0, 0, 0 };
+    var pause_log_at: f64 = 0;
+
+    if (std.c.getenv("DF_PAUSEPLAN")) |plan| {
+        var it = std.mem.splitScalar(u8, std.mem.sliceTo(plan, 0), ',');
+
+        for (&pause_plan) |*v| v.* = std.fmt.parseFloat(f64, it.next() orelse "0") catch 0;
+    }
+    const test_run = std.c.getenv("DF_TEST") != null;
 
     if (std.c.getenv("DF_CONFIRM")) |what| {
         playing = false;
@@ -1858,7 +1910,19 @@ fn session(ui_dir: []const u8) bool {
             pad_name[pad_name_len] = 0;
         }
 
+        loop_frames +%= 1;
+
+        if (playing and !net.active and !bench.active and !test_run and loop_frames > 8 and freeze.wasAway(rl.GetFrameTime())) {
+            playing = false;
+            rl.EnableCursor();
+        }
+
         if (assets.mobile and playing and !rl.IsWindowFocused()) playing = false;
+
+        if (!assets.mobile and playing and !net.active and !test_run and !rl.IsWindowFocused()) {
+            playing = false;
+            rl.EnableCursor();
+        }
 
         if (!assets.mobile and touch_mod.active() and rl.IsCursorHidden()) rl.EnableCursor();
 
@@ -1891,7 +1955,40 @@ fn session(ui_dir: []const u8) bool {
 
         const loadout_busy = loadout_was_open or loadout.open;
 
+        if (std.c.getenv("DF_SLOTCLICK")) |at| {
+            slot_frames += 1;
+
+            if (slot_frames == (std.fmt.parseInt(u32, std.mem.sliceTo(at, 0), 10) catch 30)) {
+                if (game.racing) {
+                    playing = false;
+                    slot_wanted = true;
+                    rl.EnableCursor();
+                } else {
+                    combat_slot = if (std.c.getenv("DF_SLOTNUM")) |n| std.fmt.parseInt(u8, std.mem.sliceTo(n, 0), 10) catch 2 else 2;
+                }
+            }
+
+            if (std.c.getenv("DF_PIEPICK")) |name| {
+                const base = std.fmt.parseInt(u32, std.mem.sliceTo(at, 0), 10) catch 30;
+
+                if (slot_frames == base + 20 and loadout.open) {
+                    for (shared.weapons.specs, 0..) |spec, i| {
+                        if (std.mem.eql(u8, spec.name, std.mem.sliceTo(name, 0))) loadout.equip(&game, @intCast(i));
+                    }
+                }
+
+                if (slot_frames == base + 35 and loadout.open) loadout.close();
+            }
+        }
+
         if (loadout_was_open and !loadout.open and loadout.from_game) {
+            if (game.racing) {
+                brawl.dropReplaced(&game, replaced_weapon);
+                brawl.syncLoadout(&game, true);
+            }
+
+            replaced_weapon = null;
+
             playing = true;
             skip_click = true;
             settle = 3;
@@ -1906,17 +2003,25 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (!game.racing and !loadout_busy and !menu_was_open and !menu.open and loadout.wantsOpen(!playing, pad.id)) {
+        } else if (!game.racing and !loadout_busy and !menu_was_open and !menu.open and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing))) {
             const from_game = playing;
 
             playing = false;
             rl.EnableCursor();
             loadout.show(&game, from_game);
-        } else if (game.racing and !showing_results and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(0))) {
+
+            if (combat_slot) |picked| loadout.focusSlot(&game, picked);
+
+            combat_slot = null;
+        } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(0))) {
             driving.camera = if (driving.camera == .chase) .hood else .chase;
-        } else if (game.racing and !showing_results and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(1))) {
+        } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and raceLoadoutWanted(pad.id)) {
+            replaced_weapon = brawl.focusGun(&game);
+            rl.EnableCursor();
+            loadout.show(&game, true);
+        } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(1))) {
             driving.horn_pulse = 0.4;
-        } else if (game.racing and !showing_results and !menu_was_open and !menu.open and !playing and confirm.what == null and raceRestartWanted(pad.id)) {
+        } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and raceRestartWanted(pad.id)) {
             game.startRace(race.config);
             playing = true;
             settle = 3;
@@ -1940,9 +2045,36 @@ fn session(ui_dir: []const u8) bool {
 
         const paused = !playing and !menu.open and !menu_was_open and !loadout_busy and !loadout.open and !confirm_was and confirm.what == null;
 
+        if (pause_plan[1] > 0) {
+            const t = rl.GetTime();
+            const want_pause = t >= pause_plan[0] and t < pause_plan[0] + pause_plan[1];
+
+            if (want_pause == playing) playing = !want_pause;
+
+            if (t >= pause_log_at) {
+                pause_log_at = t + 1;
+                const b0 = game.bots.items[0];
+                const b1 = game.bots.items[1];
+                const r0 = game.race.racers[0];
+
+                std.debug.print("PZ t={d:.1} paused={} time={d:.3} left={d:.3} p=({d:.3},{d:.3}) hp={d:.1} mag={d} reload={d:.3} b0=({d:.3},{d:.3},{d:.1}) b1=({d:.3},{d:.3},{d:.1}) cd={d:.3} total={d:.3} lap={d:.3}\n", .{ t, !playing, game.time, game.match_left, game.player.pos.x, game.player.pos.z, game.hp, game.arsenal.current().mag, game.arsenal.reloading, b0.body.pos.x, b0.body.pos.z, b0.hp, b1.body.pos.x, b1.body.pos.z, b1.hp, game.race.countdown, r0.total, r0.current_lap });
+            }
+        }
+
+        const frozen_now = freeze.frozen(.{
+            .online = net.active,
+            .benching = bench.active,
+            .playing = playing,
+            .menu_open = menu.open or menu_was_open,
+            .loadout_open = loadout_busy or loadout.open,
+            .confirm_open = confirm_was or confirm.what != null,
+            .unfocused = !test_run and !rl.IsWindowFocused(),
+        });
+        const resumed_now = freeze_gate.step(frozen_now);
+
         if (!paused) resume_armed = false;
 
-        if (paused and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) resume_armed = !menu_mod.onPauseList(rl.GetMousePosition());
+        if (paused and rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) resume_armed = !menu_mod.onPauseList(rl.GetMousePosition()) and hud.slotAt(rl.GetMousePosition()) == null;
 
         const tapped = resume_armed and rl.IsMouseButtonReleased(rl.MOUSE_BUTTON_LEFT);
 
@@ -1970,7 +2102,11 @@ fn session(ui_dir: []const u8) bool {
 
         theme.pad_live = pad.active and pad.id != null;
 
-        var controls = merge(readKeyboard(captured, game.zooming()), pad_frame.controls);
+        const rmb = captured and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT);
+        const wheel_zoom = game.zooming() or (rmb and game.hasScope() and game.magnified());
+        var controls = merge(readKeyboard(captured, wheel_zoom), pad_frame.controls);
+
+        if (mouse_aim.tick(rmb, frame_dt)) controls.aim = true;
 
         if (ads_test) controls.aim = true;
 
@@ -2007,8 +2143,7 @@ fn session(ui_dir: []const u8) bool {
         if (playing and pad.id != null and !round_over) {
             const look = pad_frame.look;
             const move_mag = @min(1, @sqrt(controls.forward * controls.forward + controls.right * controls.right));
-            const raw_slow = if (settings.aim_assist > 0.01) game.aimAssist(frame_dt, look.raw, move_mag, pad_frame.aim_started, 0.45) else 1;
-            const slow = 1 - (1 - raw_slow) * settings.aim_assist;
+            const slow = if (settings.aim_assist > 0.01 and pad.active) game.aimAssist(.{ .dt = frame_dt, .yaw = 0, .pitch = 0, .look = look.raw, .look_yaw = -look.x, .look_pitch = -look.y * flip, .move = move_mag, .aim_started = pad_frame.aim_started, .strength = settings.aim_assist, .follow = 0.45 }) else 1;
 
             if (look.raw > 0.97) pad.edge_time += frame_dt else pad.edge_time = 0;
 
@@ -2037,6 +2172,16 @@ fn session(ui_dir: []const u8) bool {
                 rl.EnableCursor();
             }
 
+            if (tap.open_slot) |picked| {
+                if (!loadout.open and !game.racing) combat_slot = picked;
+            }
+
+            if (tap.loadout and game.racing and !loadout.open) {
+                playing = false;
+                slot_wanted = true;
+                rl.EnableCursor();
+            }
+
             controls = merge(controls, tap.controls);
 
             var slow: f32 = 1;
@@ -2044,9 +2189,9 @@ fn session(ui_dir: []const u8) bool {
             const walking = @sqrt(controls.forward * controls.forward + controls.right * controls.right);
 
             if (settings.touch_assist > 0.01 and !driving.driver() and !air.flying()) {
-                const raw = game.aimAssist(frame_dt, if (swipe > 0 or controls.fire_down) 1 else 0, walking, false, 0.22 * settings.touch_assist);
+                const unit = if (swipe > 0) 1 / swipe else 0;
 
-                slow = 1 - (1 - raw) * 0.6 * settings.touch_assist;
+                slow = game.aimAssist(.{ .dt = frame_dt, .yaw = 0, .pitch = 0, .look = if (swipe > 0 or controls.fire_down) 1 else 0, .look_yaw = -tap.look_x * unit, .look_pitch = -tap.look_y * flip * unit, .move = walking, .strength = settings.touch_assist, .follow = 0.22, .slow_scale = 0.6 });
             }
 
             const ads_k = 1 + (settings.touch_ads - 1) * game.ads;
@@ -2060,13 +2205,13 @@ fn session(ui_dir: []const u8) bool {
 
         net.drive(&game, &controls);
 
-        if (round_over) controls = .{};
+        if (round_over or frozen_now) controls = .{};
 
         if (hints.update(&game, playing and !showing_results and !round_over and !menu.open, pad.id, frame_dt)) controls.camera = false;
 
         const sim_start = rl.GetTime();
 
-        const sim_dt: f32 = if (bench.screen) 0 else if (bench.active) bench.step else frame_dt;
+        const sim_dt: f32 = if (frozen_now) 0 else if (bench.screen) 0 else if (bench.active) bench.step else freeze.dtAfter(frame_dt, resumed_now);
 
         if (bench.active and !game.racing) {
             bench.place(&game);
@@ -2087,7 +2232,10 @@ fn session(ui_dir: []const u8) bool {
         const view = game.view();
 
         game.update(step_dt, controls, view);
-        net.frame(&game, frame_dt);
+        adslog.frame(&game, rmb, controls.aim, captured, frame_dt);
+        if (frozen_now and net.local and !net.active and !game.racing) net.localSync(&game, false);
+
+        net.frame(&game, sim_dt);
         records.watch(&game);
         const sim_took: f32 = @floatCast(rl.GetTime() - sim_start);
 
@@ -2103,7 +2251,9 @@ fn session(ui_dir: []const u8) bool {
             render.clean_shot = std.c.getenv("DF_NOHUD") != null;
         }
 
-        audio.update(&game, frame_dt, controls.fire_pressed);
+        audio.hold(frozen_now);
+
+        if (!frozen_now) audio.update(&game, frame_dt);
 
         const feeling = playing and !showing_results;
         const in_hand = pad.id != null and (pad.active or !feeling);
@@ -2198,6 +2348,7 @@ fn session(ui_dir: []const u8) bool {
             if (!showing_results and uncovered) hud.vehicleStatus(game, font, pad.active and pad.id != null);
             if (uncovered) air.hud(game, font, cam);
             if (render.skip & (128 | 262144) == 0 and !bench.screen) hud.draw(game, font, &icons, playing, pad.active and pad.id != null);
+            if (aimdebug.on) aimdebug.draw(cam);
             net.draw(game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active), !playing or bench.screen);
             if (uncovered and net.board_dialog == null and !hud.scopeFilled(&game)) hints.draw(&game, pad.active and pad.id != null);
 
@@ -2226,6 +2377,7 @@ fn session(ui_dir: []const u8) bool {
                     menu_mod.pauseButton(0, .refresh, "RESTART", if (pad.active and pad.id != null) "LB" else "L", menu.t);
                     menu_mod.pauseButton(4, .target, if (driving.camera == .chase) "HOOD VIEW" else "CHASE VIEW", "C", menu.t);
                     menu_mod.pauseButton(5, .signal, "HORN", "H", menu.t);
+                    menu_mod.pauseButton(7, .blaster, "LOADOUT", if (pad.active and pad.id != null) "L3" else "B", menu.t);
                 }
             } else {
                 loadout.drawButton(pad.active and pad.id != null, menu.t);

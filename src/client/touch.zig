@@ -13,6 +13,7 @@ const kit = @import("kit.zig");
 const net = @import("net.zig");
 const brawl = @import("brawl.zig");
 const brawlview = @import("brawlview.zig");
+const slotzones = @import("slotzones.zig");
 const sniper = @import("sniper.zig");
 
 const Controls = game_mod.Controls;
@@ -73,6 +74,7 @@ const Role = union(enum) {
     look,
     board,
     slot: u8,
+    gun: slotzones.Hit,
     button: Button,
     spent,
 };
@@ -128,6 +130,8 @@ pub const Result = struct {
     look_x: f32 = 0,
     look_y: f32 = 0,
     pause: bool = false,
+    loadout: bool = false,
+    open_slot: ?u8 = null,
 };
 
 var forced: ?bool = null;
@@ -170,7 +174,7 @@ pub fn context(g: *const game_mod.Game, usable: bool) void {
     if (state.armed()) {
         state.aims = !shared.weapons.isMelee(spec);
         state.guards = shared.weapons.isMelee(spec);
-        state.reloads = spec.mag > 0 and held.reserve > 0;
+        state.reloads = spec.mag > 0;
         state.nades = g.arsenal.grenades > 0;
     }
 
@@ -936,6 +940,12 @@ pub const Touch = struct {
         if (state.pads() and p.y > h * 0.45 and (p.x < w * 0.3 or p.x > w * 0.7)) return .{ .button = if (p.x < w / 2) .steer_l else .steer_r };
 
         if (state.mode == .race) {
+            if (brawlview.gun_on) {
+                const part = slotzones.hit(brawlview.gun_zones, p.x, p.y, brawlview.gun_chevrons);
+
+                if (part != .none) return .{ .gun = part };
+            }
+
             for (brawlview.cells[0..brawlview.cell_count], 0..) |r, i| {
                 const grown: rl.Rectangle = .{ .x = r.x, .y = r.y - r.height * 0.5, .width = r.width, .height = r.height * 2 };
 
@@ -994,7 +1004,7 @@ pub const Touch = struct {
 
                 switch (finger.role) {
                     .move => t.knob = p,
-                    .board, .slot, .spent => {},
+                    .board, .slot, .gun, .spent => {},
                     .look => {
                         out.look_x += dx;
                         out.look_y += dy;
@@ -1050,7 +1060,17 @@ pub const Touch = struct {
                 },
                 .look, .spent => {},
                 .board => net.board_open = !net.board_open,
-                .slot => |index| out.controls.select = index,
+                .slot => |index| if (state.mode == .foot) {
+                    out.open_slot = index;
+                } else {
+                    out.controls.select = index;
+                },
+                .gun => |part| switch (part) {
+                    .open => out.loadout = true,
+                    .prev => out.controls.cycle = -1,
+                    .next => out.controls.cycle = 1,
+                    .none => {},
+                },
                 .button => |b| switch (b) {
                     .fire, .fire2 => if (state.mode == .race and state.bike) {
                         out.controls.strike[0] = true;
@@ -1113,7 +1133,7 @@ pub const Touch = struct {
 
             switch (finger.role) {
                 .move => t.moving = true,
-                .look, .board, .slot, .spent => {},
+                .look, .board, .slot, .gun, .spent => {},
                 .button => |b| {
                     t.press[@backingInt(b)] = 1;
 

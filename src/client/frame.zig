@@ -161,10 +161,7 @@ pub fn dialog(r: rl.Rectangle, s: f32, a: f32) void {
 }
 
 pub fn scale() f32 {
-    const v = theme.screenView();
-    const inset = theme.safeInsets();
-
-    return @min(v.w / 1614, (v.h - inset[1] - inset[3]) / 766);
+    return theme.layoutScale();
 }
 
 pub fn dim(a: f32) void {
@@ -177,7 +174,10 @@ pub fn middle(w: f32, h: f32) rl.Rectangle {
     const v = theme.screenView();
     const inset = theme.safeInsets();
 
-    return .{ .x = @round(inset[0] + (v.w - inset[0] - inset[2] - w) / 2), .y = @round(inset[1] + (v.h - inset[1] - inset[3] - h) / 2), .width = @round(w), .height = @round(h) };
+    const mid = (v.w - w) / 2;
+    const x = std.math.clamp(mid, inset[0], @max(inset[0], v.w - inset[2] - w));
+
+    return .{ .x = @round(x), .y = @round(inset[1] + (v.h - inset[1] - inset[3] - h) / 2), .width = @round(w), .height = @round(h) };
 }
 
 pub fn slantedWidth(font: rl.Font, str: [:0]const u8, cap: f32) f32 {
@@ -259,6 +259,100 @@ pub fn slim(r: rl.Rectangle, s: f32, label: [:0]const u8, o: Slim, a: f32) void 
     }
 }
 
+pub fn unit() f32 {
+    return theme.layoutUnit();
+}
+
+pub fn padY() f32 {
+    return 4 * unit();
+}
+
+pub fn padX() f32 {
+    return 5 * unit();
+}
+
+pub fn headGap() f32 {
+    return 3 * unit();
+}
+
+pub fn footGap() f32 {
+    return 3 * unit();
+}
+
+pub fn rowGap() f32 {
+    return 2 * unit();
+}
+
+pub fn rowHeight() f32 {
+    return 8 * unit();
+}
+
+pub fn footPad(s: f32, under_slashes: bool) f32 {
+    return if (under_slashes) @max(padY(), @round(46 * s + unit())) else padY();
+}
+
+pub fn fitRow(room: f32, count: usize, between: f32, want: f32, least: f32) f32 {
+    const n: f32 = @floatFromInt(count);
+
+    return std.math.clamp(@floor((room - between * (n - 1)) / n), least, want);
+}
+
+pub const Head = struct {
+    title_cy: f32,
+    note_cy: f32,
+    rule_y: f32,
+    content: f32,
+};
+
+pub fn head(s: f32, title_str: []const u8, title_cap: f32, note_cap: f32) Head {
+    const top = padY();
+    const title_size = title_cap / theme.capRatio(theme.body);
+    const between = theme.gapAfter(title_str, title_size);
+    const bottom = if (note_cap > 0) top + title_cap + between + note_cap else top + title_cap;
+    const line_y = bottom + 2 * unit();
+
+    return .{
+        .title_cy = top + title_cap / 2,
+        .note_cy = top + title_cap + between + note_cap / 2,
+        .rule_y = line_y,
+        .content = line_y + 3 * s + headGap(),
+    };
+}
+
+pub const SlimItem = struct {
+    label: [:0]const u8,
+    icon: bool = true,
+    key: [:0]const u8 = "",
+};
+
+pub fn slimWidth(s: f32, items: []const SlimItem) f32 {
+    var longest: f32 = 0;
+
+    for (items) |item| {
+        const mark: f32 = if (item.icon) 42 * s else 0;
+        const side: f32 = if (item.key.len > 0) keyWidth(item.key, s) + 14 * s else 0;
+
+        longest = @max(longest, mark + slantedWidth(theme.bold, item.label, 18 * s) + side);
+    }
+
+    return @round(longest + 6 * unit() + 16 * s);
+}
+
+pub fn slimGap(s: f32) f32 {
+    return @round(2 * unit() - 16 * s);
+}
+
+pub fn slimRow(comptime n: usize, cx: f32, y: f32, s: f32, w: f32, h: f32) [n]rl.Rectangle {
+    const between = slimGap(s);
+    const total = w * n + between * (n - 1);
+    const x0 = @round(cx - total / 2);
+    var out: [n]rl.Rectangle = undefined;
+
+    for (&out, 0..) |*r, i| r.* = .{ .x = x0 + (w + between) * @as(f32, @floatFromInt(i)), .y = y, .width = w, .height = h };
+
+    return out;
+}
+
 pub fn back(c: Chrome, e: theme.Reveal) bool {
     const reach = kit.hit(c.back);
     const click = theme.press(theme.tag("back", 0), reach);
@@ -268,14 +362,34 @@ pub fn back(c: Chrome, e: theme.Reveal) bool {
     return click;
 }
 
-pub fn subline(c: Chrome, str: [:0]const u8, x: f32, room: f32, color: rl.Color, e: theme.Reveal) void {
-    text(theme.body, str, x, c.middle() + 40 * c.s + e.dy, 16 * c.s, room, fade(color, e.a));
+pub const HeadLines = struct {
+    title: f32,
+    sub: f32,
+};
+
+pub fn headLines(c: Chrome, name: []const u8, with_sub: bool) HeadLines {
+    if (!with_sub) return .{ .title = c.middle(), .sub = c.middle() };
+
+    const a = 34 * c.s;
+    const b = 16 * c.s;
+    const gap = theme.gapAfter(name, a / theme.capRatio(theme.body));
+    const top = @round(c.middle() - (a + gap + b) / 2);
+
+    return .{ .title = top + a / 2, .sub = top + a + gap + b / 2 };
+}
+
+pub fn subline(c: Chrome, name: []const u8, str: [:0]const u8, x: f32, room: f32, color: rl.Color, e: theme.Reveal) void {
+    text(theme.body, str, x, headLines(c, name, true).sub + e.dy, 16 * c.s, room, fade(color, e.a));
+}
+
+pub fn headingTint(c: Chrome, x: f32, name: [:0]const u8, sub: [:0]const u8, room: f32, tint: rl.Color, e: theme.Reveal) void {
+    _ = title(x, headLines(c, name, sub.len > 0).title + e.dy, c.s, name, e.a);
+
+    if (sub.len > 0) subline(c, name, sub, x, room, tint, e);
 }
 
 pub fn heading(c: Chrome, x: f32, name: [:0]const u8, sub: [:0]const u8, room: f32, e: theme.Reveal) void {
-    _ = title(x, c.middle() + e.dy, c.s, name, e.a);
-
-    if (sub.len > 0) subline(c, sub, x, room, mix(kit.cream, kit.muted, 0.5), e);
+    headingTint(c, x, name, sub, room, mix(kit.cream, kit.muted, 0.5), e);
 }
 
 pub fn footer(c: Chrome, items: []const theme.Hint, a: f32) void {

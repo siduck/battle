@@ -60,12 +60,12 @@ pub fn lead(v: View, t: Type) f32 {
     return theme.typeLead(v, t);
 }
 
-pub fn pairGap(v: View, upper: Type) f32 {
-    return theme.gapBelow(v, size(v, upper));
+pub fn pairGap(v: View, upper: Type, str: []const u8) f32 {
+    return theme.gapAfter(str, size(v, upper));
 }
 
-pub fn pairHeight(v: View, upper: Type, lower: Type) f32 {
-    return cap(v, upper) + pairGap(v, upper) + cap(v, lower);
+pub fn pairHeight(v: View, upper: Type, lower: Type, str: []const u8) f32 {
+    return cap(v, upper) + pairGap(v, upper, str) + cap(v, lower);
 }
 
 pub fn write(t: Type, str: [:0]const u8, x: f32, cy: f32, room: f32, color: rl.Color, a: f32) void {
@@ -96,10 +96,10 @@ pub const Pair = struct {
     height: f32,
 };
 
-pub fn pairAt(v: View, cy: f32, upper: Type, lower: Type) Pair {
+pub fn pairAt(v: View, cy: f32, upper: Type, lower: Type, str: []const u8) Pair {
     const a = cap(v, upper);
     const b = cap(v, lower);
-    const between = pairGap(v, upper);
+    const between = pairGap(v, upper, str);
     const top = @round(cy - (a + between + b) / 2);
 
     return .{ .upper = top + a / 2, .lower = top + a + between + b / 2, .height = a + between + b };
@@ -110,7 +110,7 @@ pub fn heading(x: f32, cy: f32, room: f32, upper: Type, title: [:0]const u8, low
 
     if (note.len == 0) return write(upper, title, x, cy, room, cream, a);
 
-    const at = pairAt(v, cy, upper, lower);
+    const at = pairAt(v, cy, upper, lower, title);
 
     write(upper, title, x, at.upper, room, cream, a);
     write(lower, note, x, at.lower, room, muted, a);
@@ -121,7 +121,7 @@ pub fn headingCenter(cx: f32, cy: f32, room: f32, upper: Type, title: [:0]const 
 
     if (note.len == 0) return writeCenter(upper, title, cx, cy, room, cream, a);
 
-    const at = pairAt(v, cy, upper, lower);
+    const at = pairAt(v, cy, upper, lower, title);
 
     writeCenter(upper, title, cx, at.upper, room, cream, a);
     writeCenter(lower, note, cx, at.lower, room, muted, a);
@@ -378,14 +378,14 @@ pub fn dialog(r: rl.Rectangle, a: f32) void {
     rounded(r, dialogRadius(theme.view()), navy, a);
 }
 
-pub fn dialogHeadHeight(v: View, note: [:0]const u8) f32 {
-    return if (note.len == 0) cap(v, .section) else pairHeight(v, .section, .body);
+pub fn dialogHeadHeight(v: View, title: [:0]const u8, note: [:0]const u8) f32 {
+    return if (note.len == 0) cap(v, .section) else pairHeight(v, .section, .body, title);
 }
 
 pub fn dialogHead(x: f32, y: f32, room: f32, title: [:0]const u8, note: [:0]const u8, a: f32) void {
     const v = theme.view();
 
-    heading(x, y + dialogHeadHeight(v, note) / 2, room, .section, title, .body, note, a);
+    heading(x, y + dialogHeadHeight(v, title, note) / 2, room, .section, title, .body, note, a);
 }
 
 pub fn back(v: View, e: theme.Reveal) bool {
@@ -436,7 +436,7 @@ pub fn empty(r: rl.Rectangle, icon: ?theme.Icon, title: [:0]const u8, note: [:0]
     const v = theme.view();
     const art: f32 = if (icon != null) v.sp(32) else 0;
     const above: f32 = if (icon != null) art + group(v) else 0;
-    const text_h = if (note.len > 0) pairHeight(v, .label, .body) else cap(v, .label);
+    const text_h = if (note.len > 0) pairHeight(v, .label, .body, title) else cap(v, .label);
     const top = @round(r.y + (r.height - above - text_h) / 2);
     const cx = r.x + r.width / 2;
 
@@ -713,7 +713,7 @@ fn slot(art: f32) f32 {
 }
 
 pub fn statHeight(v: View) f32 {
-    return pad(v) * 2 + slot(v.sp(32)) + group(v) + pairHeight(v, .title, .body);
+    return pad(v) * 2 + slot(v.sp(32)) + group(v) + pairHeight(v, .title, .body, "0");
 }
 
 pub fn stat(r: rl.Rectangle, s: Stat, a: f32) void {
@@ -723,8 +723,8 @@ pub fn stat(r: rl.Rectangle, s: Stat, a: f32) void {
     const art: f32 = if (s.icon != null) @round(@min(v.sp(32), r.height * 0.26)) else 0;
     const mark: f32 = if (s.icon != null) slot(art) else 0;
     const above: f32 = if (s.icon != null) mark + group(v) else 0;
-    const value: Type = if (r.height - above - pairHeight(v, .title, .body) < pad(v) * 2) .section else .title;
-    const text_h = pairHeight(v, value, .body);
+    const value: Type = if (r.height - above - pairHeight(v, .title, .body, s.value) < pad(v) * 2) .section else .title;
+    const text_h = pairHeight(v, value, .body, s.value);
     const top = @round(r.y + (r.height - above - text_h) / 2);
 
     panel(r, a);

@@ -31,6 +31,7 @@ const list = [_]Entry{
     .{ .map = .lab, .name = "Research Lab" },
     .{ .map = .scifi, .name = "Spaceport" },
     .{ .map = .t6, .name = "Club Circuit" },
+    .{ .map = .speedway, .name = "Sunline Speedway" },
 };
 
 pub const seed: u64 = 4242;

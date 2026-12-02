@@ -382,7 +382,7 @@ fn frame(s: *Session, w: f32, h: f32, dt: f32) bool {
     }
 
     const v = theme.view();
-    const text_h = kit.pairHeight(v, .section, .body);
+    const text_h = kit.pairHeight(v, .section, .body, title);
     const text_top = @round(h * 0.3 - kit.cap(v, .section) / 2);
 
     kit.headingCenter(w / 2, text_top + text_h / 2, w - kit.pad(v) * 2, .section, title, .body, note, 1);

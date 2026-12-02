@@ -8,6 +8,7 @@ const occlude = @import("occlude.zig");
 const assets = @import("assets.zig");
 const matlib = @import("matlib.zig");
 const etc = @import("etc.zig");
+const kick = @import("kick.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -23,6 +24,41 @@ const vm_places = [_][3]f64{
     .{ 0.9, 0.16, -0.08 },
     .{ 0.82, 0.24, -0.14 },
 };
+
+const VmFrustum = struct { tan_half: f64, size: f64, sx: f64, sy: f64 };
+
+fn vmFrustum(aspect: f64) VmFrustum {
+    const base: f64 = std.math.degreesToRadians(54.0);
+    const hfov = 2 * std.math.atan(@tan(base / 2) * (16.0 / 9.0));
+    const fovy = if (aspect < 16.0 / 9.0) 2 * std.math.atan(@tan(hfov / 2) / aspect) else base;
+    const wide = std.math.clamp((aspect - 16.0 / 9.0) / (20.0 / 9.0 - 16.0 / 9.0), 0, 1);
+    const hip: f64 = wide * std.math.clamp(vm_hip, 0, 1);
+    const place = vm_places[@min(vm_place, vm_places.len - 1)];
+
+    return .{ .tan_half = @tan(fovy / 2), .size = 1 + (place[0] - 1) * hip, .sx = place[1] * hip, .sy = place[2] * hip };
+}
+
+fn screenAspect() f64 {
+    const w: f64 = @floatFromInt(@max(1, rl.GetRenderWidth()));
+    const h: f64 = @floatFromInt(@max(1, rl.GetRenderHeight()));
+
+    return w / h;
+}
+
+pub fn vmLens() kick.Lens {
+    const aspect = screenAspect();
+    const f = vmFrustum(aspect);
+
+    return .{ .kx = @floatCast(f.size / (f.tan_half * aspect)), .ky = @floatCast(f.size / f.tan_half), .sx = @floatCast(f.sx), .sy = @floatCast(f.sy) };
+}
+
+pub fn sceneLens(fovy_deg: f32) kick.Lens {
+    const aspect: f32 = @floatCast(screenAspect());
+    const t = @tan(fovy_deg * std.math.pi / 360);
+
+    return .{ .kx = 1 / (t * aspect), .ky = 1 / t };
+}
+
 pub const far_plane: f32 = 800;
 
 pub var shadow_res: c_int = if (assets.mobile) 1024 else 2048;
@@ -661,9 +697,11 @@ const sky_fs = "#version 330\nin vec3 dir;\nout vec4 finalColor;\nuniform vec3 s
     \\    col += vec3(1.0, 0.92, 0.75) * (smoothstep(0.9985, 0.9992, s) * 6.0 + s8 * s8 * s8 * 0.35 + s4 * (0.08 + 0.12 * haze));
     \\    if (d.y > 0.0) {
     \\        vec2 p = d.xz / (d.y + 0.12) * 0.9 + vec2(time * 0.006, time * 0.002);
-    \\        float n = fbm(p * 1.6);
-    \\        float cover = smoothstep(0.56 - 0.05 * haze, 0.66 + 0.06 * haze, n) * smoothstep(0.0, 0.18, d.y);
-    \\        float shade = smoothstep(0.52, 0.85, fbm(p * 1.6 + vec2(0.06, 0.04)));
+    \\        vec2 q = p * 1.6;
+    \\        q += (fbm(vec2(q.x * 0.31 - q.y * 0.23, q.x * 0.23 + q.y * 0.31) + 3.7) - 0.5) * 1.3;
+    \\        float n = fbm(q);
+    \\        float cover = smoothstep(0.53 - 0.05 * haze, 0.69 + 0.06 * haze, n) * smoothstep(0.0, 0.18, d.y);
+    \\        float shade = smoothstep(0.5, 0.88, fbm(q + vec2(0.06, 0.04)));
     \\        vec3 cloud = mix(vec3(1.0, 1.0, 1.02), vec3(0.74, 0.80, 0.92), shade * 0.8);
     \\        cloud += vec3(1.0, 0.9, 0.7) * s8 * 0.4;
     \\        col = mix(col, cloud, cover);
@@ -860,6 +898,8 @@ pub fn viewProjectionGl() rlgl.Matrix {
     return asMat(rlgl.Matrix, rm.MatrixMultiply(asMat(rm.Matrix, rlgl.rlGetMatrixModelview()), asMat(rm.Matrix, rlgl.rlGetMatrixProjection())));
 }
 pub var clock: ?f32 = null;
+pub var sky_rate: f32 = 1;
+pub var sway_boost: f32 = 1;
 
 
 
@@ -897,6 +937,7 @@ var bones_loc: [2]c_int = .{ -1, -1 };
 var cull_eye: Vec3 = .{};
 var cull_planes: [5]Vec3 = @splat(.{});
 var cull_on = false;
+var cull_axes: [3]Vec3 = @splat(.{});
 
 fn setFrustum(cam: rl.Camera3D) void {
     const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
@@ -912,6 +953,7 @@ fn setFrustum(cam: rl.Camera3D) void {
 
     pixel_angle = 2 * @tan(cam.fovy * std.math.pi / 360) / h / 0.85;
     cull_eye = eye;
+    cull_axes = .{ f, right, up };
     cull_planes = .{
         f.scale(hz).sub(right).normalize(),
         f.scale(hz).add(right).normalize(),
@@ -920,6 +962,21 @@ fn setFrustum(cam: rl.Camera3D) void {
         f,
     };
     cull_on = true;
+}
+
+pub fn cullExtents(left: f32, right: f32, bottom: f32, top: f32) void {
+    const f = cull_axes[0];
+    const r = cull_axes[1];
+    const u = cull_axes[2];
+    const m: f32 = 1.08;
+
+    cull_planes = .{
+        f.scale(-left * m).add(r).normalize(),
+        f.scale(right * m).sub(r).normalize(),
+        f.scale(-bottom * m).add(u).normalize(),
+        f.scale(top * m).sub(u).normalize(),
+        f,
+    };
 }
 
 pub fn sphereVisible(c: Vec3, radius: f32) bool {
@@ -1076,7 +1133,11 @@ fn makeClouds() c_uint {
     rlgl.rlTextureParameters(id, rlgl.RL_TEXTURE_WRAP_S, rlgl.RL_TEXTURE_WRAP_REPEAT);
     rlgl.rlTextureParameters(id, rlgl.RL_TEXTURE_WRAP_T, rlgl.RL_TEXTURE_WRAP_REPEAT);
     rlgl.rlTextureParameters(id, rlgl.RL_TEXTURE_MAG_FILTER, rlgl.RL_TEXTURE_FILTER_LINEAR);
-    rlgl.rlTextureParameters(id, rlgl.RL_TEXTURE_MIN_FILTER, rlgl.RL_TEXTURE_FILTER_LINEAR);
+
+    var levels: c_int = 1;
+
+    rlgl.rlGenTextureMipmaps(id, @intCast(size), @intCast(size), rl.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE, &levels);
+    rlgl.rlTextureParameters(id, rlgl.RL_TEXTURE_MIN_FILTER, rlgl.RL_TEXTURE_FILTER_MIP_LINEAR);
 
     return id;
 }
@@ -1685,7 +1746,9 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.sky, r.sky_locs.grade_tint, &r.grade_tint, rl.SHADER_UNIFORM_VEC3);
         rl.SetShaderValue(r.sky, r.sky_locs.grade_sat, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.sky, r.sky_locs.sun_dir, &sun, rl.SHADER_UNIFORM_VEC3);
-        rl.SetShaderValue(r.sky, r.sky_locs.time, &time, rl.SHADER_UNIFORM_FLOAT);
+        const sky_time = time * sky_rate;
+
+        rl.SetShaderValue(r.sky, r.sky_locs.time, &sky_time, rl.SHADER_UNIFORM_FLOAT);
 
         const post_on: f32 = if (r.in_post) 1 else 0;
 
@@ -1985,7 +2048,9 @@ pub const Renderer = struct {
             mat_id_loc = rl.GetShaderLocation(r.lit_inst, "matId");
         }
 
-        rl.SetShaderValue(r.lit_inst, sway_loc, &amount, rl.SHADER_UNIFORM_FLOAT);
+        const boosted = amount * sway_boost;
+
+        rl.SetShaderValue(r.lit_inst, sway_loc, &boosted, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, sway_time_loc, &t, rl.SHADER_UNIFORM_FLOAT);
     }
 
@@ -2323,17 +2388,11 @@ pub const Renderer = struct {
         const h: f64 = @floatFromInt(@max(1, rlgl.rlGetFramebufferHeight()));
         const scene = rlgl.rlGetMatrixProjection();
         const aspect: f64 = if (scene.m0 > 0.0001) scene.m5 / scene.m0 else w / h;
-        const base: f64 = std.math.degreesToRadians(54.0);
-        const hfov = 2 * std.math.atan(@tan(base / 2) * (16.0 / 9.0));
-        const fovy = if (aspect < 16.0 / 9.0) 2 * std.math.atan(@tan(hfov / 2) / aspect) else base;
+        const f = vmFrustum(aspect);
         const near: f64 = @max(0.02, vm_near);
-        const wide = std.math.clamp((aspect - 16.0 / 9.0) / (20.0 / 9.0 - 16.0 / 9.0), 0, 1);
-        const hip: f64 = wide * std.math.clamp(vm_hip, 0, 1);
-        const place = vm_places[@min(vm_place, vm_places.len - 1)];
-        const size = 1 + (place[0] - 1) * hip;
-        const sx = place[1] * hip;
-        const sy = place[2] * hip;
-        const top = near * @tan(fovy / 2) / size;
+        const sx = f.sx;
+        const sy = f.sy;
+        const top = near * f.tan_half / f.size;
         const right = top * aspect;
 
         rlgl.rlMatrixMode(rlgl.RL_PROJECTION);
@@ -2413,6 +2472,8 @@ pub const Renderer = struct {
     }
 };
 
+pub var haze_tint: [3]f32 = .{ 1, 1, 1 };
+
 fn hazeColor(r: *const Renderer, cam: rl.Camera3D) [3]f32 {
     const delta = Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
     const span = delta.length();
@@ -2428,7 +2489,7 @@ fn hazeColor(r: *const Renderer, cam: rl.Camera3D) [3]f32 {
         const base = r.fog_color[i] + (blue[i] - r.fog_color[i]) * k;
         const tint = cool[i] + (warm[i] - cool[i]) * s * s;
 
-        c.* = base * (1 + (tint - 1) * r.haze);
+        c.* = base * (1 + (tint - 1) * r.haze) * haze_tint[i];
     }
 
     return out;
