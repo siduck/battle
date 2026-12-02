@@ -22,6 +22,7 @@ const all = struct {
     pub const lab = @import("lab.zig");
     pub const scifi = @import("scifi.zig");
     pub const t6 = @import("t6.zig");
+    pub const speedway = @import("speedway.zig");
 };
 
 pub fn get(m: terrain.Map) ?*const Def {
