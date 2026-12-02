@@ -345,7 +345,7 @@ pub fn update(g: *Game, dt: f32) void {
         .yellow => 1.04,
         .blue => 1.06,
         .orange => 1.08,
-        .shock => 0.86,
+        .shock => 0.79,
     };
 
     punch_view = if (tier == .shock) punch(s.since + g.accumulator) else @max(0, punch_view - dt * 2);

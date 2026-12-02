@@ -3,6 +3,7 @@ const brawl = @import("brawl.zig");
 const brawlview = @import("brawlview.zig");
 const nitro = @import("nitro.zig");
 const nitroview = @import("nitroview.zig");
+const nitrofx = @import("nitrofx.zig");
 const builtin = @import("builtin");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
@@ -2303,6 +2304,7 @@ fn session(ui_dir: []const u8) bool {
             const scene_start = rl.GetTime();
 
             gputime.mark(0);
+            nitrofx.pass = if (game.racing and nitro.skip & 8192 == 0 and render.skip & 512 == 0 and !(driving.camera == .hood and driving.place == 0) and driving.seat != null and !game.vehicles[driving.seat.?].rush.wrecked()) .world else .all;
             rl.BeginTextureMode(rt);
             renderer.begin(cam, game.time);
             if (boxed) scopeBox(rt.texture.width, rt.texture.height);
@@ -2327,6 +2329,22 @@ fn session(ui_dir: []const u8) bool {
             const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
 
             if (render.skip & 512 == 0 and !nitroview.blit(rt.texture, cam, &game, renderer.sun_dir)) rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
+
+            if (nitrofx.pass == .world) {
+                const hero_rt = nitroview.heroTarget(rt.texture.width, rt.texture.height);
+
+                nitrofx.pass = .hero;
+                rl.BeginTextureMode(hero_rt);
+                rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 0 });
+                renderer.keep_color = true;
+                renderer.begin(cam, game.time);
+                render.hero(&renderer, &cars, game, now);
+                renderer.end();
+                renderer.keep_color = false;
+                rl.EndTextureMode();
+                nitroview.heroComposite(shared.terrain.current == .t6 and nitro.skip & 65536 == 0);
+                nitrofx.pass = .all;
+            }
 
             if (shared.terrain.current == .prism) prism_glow.composite();
         } else {

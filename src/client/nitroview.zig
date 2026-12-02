@@ -286,6 +286,73 @@ const pass_vs =
     \\}
 ;
 
+const hero_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\in vec2 vertexTexCoord;
+    \\uniform mat4 mvp;
+    \\out vec2 uv;
+    \\void main() {
+    \\    uv = vertexTexCoord;
+    \\    gl_Position = mvp * vec4(vertexPosition, 1.0);
+    \\}
+;
+
+const hero_fs =
+    \\#version 330
+    \\in vec2 uv;
+    \\out vec4 finalColor;
+    \\uniform sampler2D texture0;
+    \\uniform float graded;
+    \\void main() {
+    \\    vec4 a = texture(texture0, uv);
+    \\    vec3 c = a.rgb;
+    \\    vec3 g = (c * 1.508 - dot(c, vec3(0.074, 0.2489, 0.0251))) * vec3(1.035, 1.0, 0.9475);
+    \\    g = g * (0.7 + g * (0.9 - 0.6 * g));
+    \\    finalColor = vec4(mix(c, max(g, 0.0), graded * a.a), a.a);
+    \\}
+;
+
+var hero_rt: ?rl.RenderTexture2D = null;
+var hero_shader: ?rl.Shader = null;
+var hero_graded: c_int = -1;
+
+pub fn heroTarget(w: c_int, h: c_int) rl.RenderTexture2D {
+    if (hero_rt) |rt| {
+        if (rt.texture.width == w and rt.texture.height == h) return rt;
+
+        rl.UnloadRenderTexture(rt);
+    }
+
+    const rt = rl.LoadRenderTexture(w, h);
+
+    rl.SetTextureFilter(rt.texture, rl.TEXTURE_FILTER_BILINEAR);
+    hero_rt = rt;
+
+    return rt;
+}
+
+pub fn heroComposite(graded: bool) void {
+    const rt = hero_rt orelse return;
+
+    if (hero_shader == null) {
+        hero_shader = @import("gfx.zig").mediumShader(hero_vs, hero_fs);
+        hero_graded = rl.GetShaderLocation(hero_shader.?, "graded");
+    }
+
+    const sh = hero_shader.?;
+    const on: f32 = if (graded) 1 else 0;
+    const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rt.texture.width), .height = @floatFromInt(-rt.texture.height) };
+    const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
+
+    rl.SetShaderValue(sh, hero_graded, &on, rl.SHADER_UNIFORM_FLOAT);
+    rl.BeginShaderMode(sh);
+    rl.BeginBlendMode(rl.BLEND_ALPHA_PREMULTIPLY);
+    rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
+    rl.EndBlendMode();
+    rl.EndShaderMode();
+}
+
 fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
     const head =
         \\#version 330
@@ -314,7 +381,7 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\    float tr = fld.r;
         \\    float tb = fld.b;
         \\    float ta = fld.a;
-        \\    highp float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        \\    highp vec2 dd = t1 - uv;
         \\
     else
         "";
@@ -323,23 +390,32 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\    float r = length(dv);
         \\    float hull = (1.0 - smoothstep(0.985, 1.0, r)) * dome.w * keep;
         \\    highp vec2 o = (dome.xy - uv) * hull * bowl.w * (0.34 * (1.0 - r * r) + 0.2 * smoothstep(0.72, 0.99, r));
-        \\    vec4 a = texture(texture0, t0 + o + pv * (n - 0.5) * 0.5);
+        \\    vec4 a = texture(texture0, t0 + o);
         \\    vec3 b = a.rgb;
         \\    vec3 c = mix(a.rgb, b, 0.5) * a.a;
         \\
     else if (kind != .plain)
-        \\    vec4 a = texture(texture0, t0 + pv * (n - 0.5) * 0.5);
-        \\    vec3 b = texture(texture0, t1 + pv * (fract(n + 0.5) - 0.5) * 0.5).rgb;
-        \\    vec3 c = mix(a.rgb, b, 0.5) * a.a;
-        \\
-    ++ (if (kind == .shock)
-        \\    if (ef.w > 0.5) {
-        \\        vec3 m = texture(texture0, mix(t0, t1, 0.5) + pv * (fract(n * 2.7 + 0.3) - 0.5) * 0.5).rgb;
-        \\        c = (a.rgb * 0.27 + m * 0.46 + b * 0.27) * a.a;
+        \\    vec4 a0 = texture(texture0, uv);
+        \\    vec3 na = a0.rgb;
+        \\    vec3 fa = vec3(0.0);
+        \\    float wn = 1.0;
+        \\    float wf = 0.0;
+        \\    for (int i = 1; i < 12; i++) {
+        \\        float k = float(i) / 11.0;
+        \\        float w = 1.0 - 0.5 * k;
+        \\        vec3 t = texture(texture0, uv + dd * k).rgb * w;
+        \\        if (k < 0.5) {
+        \\            na += t;
+        \\            wn += w;
+        \\        } else {
+        \\            fa += t;
+        \\            wf += w;
+        \\        }
         \\    }
+        \\    vec4 a = vec4(na / wn, a0.a);
+        \\    vec3 b = fa / wf;
+        \\    vec3 c = (na + fa) / (wn + wf) * a0.a;
         \\
-    else
-        "")
     else
         \\    vec4 a = texture(texture0, uv);
         \\    vec3 c = a.rgb * a.a;
@@ -350,13 +426,15 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\    c.r = mix(c.r, b.r, split);
         \\    c.b = mix(c.b, a.b, split);
         \\    float ew = look.y * tr * tr;
-        \\    c = c * (1.0 - vec3(0.0, 0.14, 0.06) * ew) + vec3(0.2, 0.07, 0.15) * ew * (1.0 - c * 0.5);
+        \\    c = c * (1.0 - vec3(0.0, 0.14, 0.06) * ew) + vec3(0.2, 0.08, 0.15) * ew * (1.0 - c * 0.5);
+        \\    float sky = (1.0 - smoothstep(0.0, 0.42, p.y)) * look.y;
+        \\    c = c * (1.0 - vec3(0.06, 0.1, -0.06) * sky) + vec3(0.07, 0.02, 0.12) * sky;
         \\    float road = clamp((p.y - fo.y - 0.02) * 3.6, 0.0, 1.0) * clamp(1.9 - abs(p.x - fo.x) * 3.1, 0.0, 1.0) * keep;
         \\    c = c * (1.0 + vec3(0.06, -0.04, 0.12) * look.z * road) + vec3(0.1, 0.05, 0.12) * look.z * road;
         \\    highp vec2 cell = gl_FragCoord.xy / look.w;
         \\    vec2 q = fract(vec2(cell.x + cell.y, cell.y - cell.x) * 0.7071) - 0.5;
-        \\    float dots = (1.0 - smoothstep(0.14, 0.24, length(q))) * tb;
-        \\    c += (vec3(1.0, 0.76, 0.95) - c) * dots * 0.16;
+        \\    float dots = (1.0 - smoothstep(0.14, 0.24, length(q))) * tb * (1.0 - road);
+        \\    c += (vec3(1.0, 0.76, 0.95) - c) * dots * 0.045;
         \\
     else
         "";
@@ -567,7 +645,7 @@ const grid_x = 32;
 const grid_y = 18;
 const smear_inner: f32 = 0.08;
 const smear_outer: f32 = 0.55;
-const smear_pull: f32 = 0.22;
+const smear_pull: f32 = 0.15;
 const calm_inner: f32 = 0.36;
 const calm_outer: f32 = 0.72;
 
@@ -587,9 +665,9 @@ fn node(f: Field, x: f32, y: f32) Node {
     const u = @max(0, (d - inner) / (outside - inner));
     const ground = 1 - 0.65 * (1 - f.share) * smoothstep(f.focus[1] - 0.02, f.focus[1] + 0.12, y);
     const below = smoothstep(f.focus[1] - 0.01, f.focus[1] + 0.08, y);
-    const flank = smoothstep(0.26, 0.46, @abs(x - f.focus[0])) * (1 - smoothstep(f.focus[1] - 0.25, f.focus[1] - 0.45, y));
-    const depth = @max(0.15 + 0.15 * smoothstep(f.focus[1] - 0.12, f.focus[1] - 0.02, y) + 0.7 * below, flank);
-    const reach = f.level * @min(0.5 * f.share * smoothstep(0.01, 0.06, d) * below + (if (u < 1) 0.12 * u + 0.88 * u * u else 2 * u - 1), 1.25) * keep * ground * depth * smear_pull;
+    const flank = smoothstep(0.2, 0.4, @abs(x - f.focus[0])) * (1 - smoothstep(f.focus[1] - 0.25, f.focus[1] - 0.45, y)) * (0.45 + 0.55 * smoothstep(f.focus[1], f.focus[1] + 0.12, y));
+    const depth = @max(0.07 + 0.08 * smoothstep(f.focus[1] - 0.12, f.focus[1] - 0.02, y) + 0.85 * below, flank);
+    const reach = f.level * @min(0.3 * f.share * smoothstep(0.01, 0.06, d) * below + (if (u < 1) 0.12 * u + 0.88 * u * u else 2 * u - 1), 1.25) * ground * depth * smear_pull;
     const outer = smoothstep(0.12, 0.66, d);
     const rim = smoothstep(0.2, 0.78, d);
     const band = smoothstep(f.front - 0.34, f.front - 0.04, d) * (1 - smoothstep(f.front + 0.02, f.front + 0.16, d));
@@ -600,7 +678,7 @@ fn node(f: Field, x: f32, y: f32) Node {
         .spread = reach / @max(d, 0.05),
         .reach = reach,
         .edge = outer * (0.3 + 0.7 * outer) * (0.35 + 0.65 * keep) * f.edge,
-        .dots = f.dots * (0.45 + 0.55 * rim) * keep,
+        .dots = f.dots * (0.45 + 0.55 * rim),
         .haze = std.math.clamp(f.haze * band * (0.4 + 0.6 * outer), 0, 0.7),
         .keep = keep,
         .d = d,
@@ -744,7 +822,10 @@ pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.m
     const active = nitro.skip & 8192 == 0;
 
     if (active) {
-        const ahead = rl.Vector3{ .x = cam.position.x + (cam.target.x - cam.position.x) * 400, .y = cam.position.y + (cam.target.y - cam.position.y) * 400, .z = cam.position.z + (cam.target.z - cam.position.z) * 400 };
+        const lx = cam.target.x - cam.position.x;
+        const lz = cam.target.z - cam.position.z;
+        const span = @max(@sqrt(lx * lx + lz * lz), 0.001);
+        const ahead = rl.Vector3{ .x = cam.position.x + lx / span * 400, .y = cam.position.y, .z = cam.position.z + lz / span * 400 };
         const vp = rl.GetWorldToScreen(ahead, cam);
 
         focus_x = std.math.clamp(vp.x / w, 0.3, 0.7);
