@@ -34,6 +34,8 @@ pub const Art = struct {
     bolt: ?gunmag.Mag = null,
     back: f32 = 0,
     irons: ?Irons = null,
+    hand: ?Vec3 = null,
+    muzzle: ?Vec3 = null,
 };
 
 pub const Irons = struct {
@@ -246,6 +248,30 @@ fn fitOptic(body: rl.Model, box: rl.BoundingBox, spec: weapons.Spec, rail_at: ?f
     return .{ .kind = kind, .y = base - 0.002, .z = z, .scale = scale, .eye = base - 0.002 + info.eye * scale };
 }
 
+fn muzzleOf(body: rl.Model, box: rl.BoundingBox) ?Vec3 {
+    const slice = @max(0.012, (box.max.z - box.min.z) * 0.025);
+    var lo: Vec3 = .{ .x = 1e9, .y = 1e9 };
+    var hi: Vec3 = .{ .x = -1e9, .y = -1e9 };
+
+    for (body.meshes[0..@intCast(body.meshCount)]) |m| {
+        if (m.vertices == null) return null;
+
+        const v = m.vertices[0..@intCast(m.vertexCount * 3)];
+        var i: usize = 0;
+
+        while (i < v.len) : (i += 3) {
+            if (v[i + 2] > box.min.z + slice) continue;
+
+            lo = .{ .x = @min(lo.x, v[i]), .y = @min(lo.y, v[i + 1]) };
+            hi = .{ .x = @max(hi.x, v[i]), .y = @max(hi.y, v[i + 1]) };
+        }
+    }
+
+    if (hi.x < lo.x) return null;
+
+    return .{ .x = (lo.x + hi.x) * 0.5, .y = (lo.y + hi.y) * 0.5, .z = box.min.z };
+}
+
 fn fallbackOptic(box: rl.BoundingBox, spec: weapons.Spec) Mount {
     const len = box.max.z - box.min.z;
     const kind = opticKind(spec.look.optic);
@@ -268,6 +294,7 @@ const Plan = struct {
     sight: ?[2]f32 = null,
     back: f32 = 0,
     irons: ?Irons = null,
+    hand: ?Vec3 = null,
 };
 
 const plans = [_]Plan{
@@ -290,7 +317,7 @@ const plans = [_]Plan{
     .{ .weapon = "Chatter", .file = "Mid_Chatter" },
     .{ .weapon = "Anchor", .file = "Mid_Anchor" },
     .{ .weapon = "Spinner", .file = "Mid_Spinner", .length = 0.9, .lift = -0.15, .ahead = 0.22 },
-    .{ .weapon = "Boomer", .file = "Mid_Boomer" },
+    .{ .weapon = "Bazooka", .file = "Mid_Boomer" },
     .{ .weapon = "Edge", .file = "Bayonet" },
     .{ .weapon = "Farsight", .file = "Mid_Farsight", .rail = 0.584, .axis = -0.0264 },
     .{ .weapon = "Wheelgun", .file = "Mid_Nagant", .lift = 0.00005, .irons = .{ .rear = .{ .x = 0.0004, .y = 0.056, .z = -0.06 }, .front = .{ .x = -0.0014, .y = 0.056, .z = -0.193 }, .relief = 0.24 } },
@@ -298,6 +325,7 @@ const plans = [_]Plan{
     .{ .weapon = "Hush", .file = "Mid_Hush", .lift = 0.00342, .irons = .{ .rear = .{ .x = -0.0093, .y = 0.0923, .z = -0.606 }, .front = .{ .x = -0.0093, .y = 0.0923, .z = -0.9295 }, .relief = 0.4 } },
     .{ .weapon = "Ranger", .file = "Mid_Ranger", .sight = .{ 0.08, -0.43 } },
     .{ .weapon = "Breacher", .file = "Mid_Breacher", .sight = .{ 0.08, -0.4 } },
+    .{ .weapon = "Static", .file = "Mid_Static", .length = 0.5, .sight = .{ 0.1245, -0.07 }, .hand = .{ .y = -0.04, .z = -0.19 } },
 };
 
 const blades = [_]Plan{
@@ -597,6 +625,7 @@ fn loadPlan(dir: []const u8, arts: *[weapons.count]Art, plan: Plan) void {
     arts[index] = .{ .body = model, .top = shape.top, .bottom = shape.bottom, .lods = if (mid) loadLods(dir, plan.file, shape) else .{ null, null } };
     arts[index].back = plan.back;
     arts[index].irons = plan.irons;
+    arts[index].hand = plan.hand;
     arts[index].mag = gunmag.split(model, dir, plan.file, index);
 
     if (arts[index].mag == null and weapons.singleShot(spec)) arts[index].bolt = gunmag.bolt(model, dir, plan.file, index);
@@ -650,6 +679,8 @@ fn finishArt(arts: *[weapons.count]Art, wi: usize) void {
         if (!skip and !spec.look.irons and art.box != null) art.optic = fitOptic(body, art.box.?, spec, railOf(spec.name)) orelse fallbackOptic(art.box.?, spec);
 
         if (!skip and art.box != null) vmhands.measure(wi, body, art.box.?, spec, art.mag);
+
+        if (!skip and art.box != null) art.muzzle = muzzleOf(body, art.box.?);
 
         if (art.optic) |*o| {
             if (sightOf(spec.name)) |at| seat(o, at);

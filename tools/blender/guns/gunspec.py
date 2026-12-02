@@ -31,5 +31,6 @@ GUNS = {
     "G41": {"file": "Mid_Anchor", "face": "-X", "drop": [box(x=(0.76, 0.97), z=(0.0, 0.42)), rule(box=((0.27, 0.39), (0.56, 1.0), (0.8, 1.0)), tris=(1, 250))], "mag": [box(x=(0.25, 0.45), y=(0.55, 1.0), z=(0.2, 0.7))]},
     "G42": {"file": "Mid_Chatter", "face": "-Y", "drop": [rule(obj="handle_minimi")], "mag": [rule(obj="mag_"), rule(obj="bullet")], "bolt": [rule(obj="bolt_")]},
     "G47": {"file": "Mid_Spinner", "face": "-Y", "paint": [("A", (0.0, 0.065), (0.9, 1.01)), ("B", (0.0, 0.065), (0.9, 1.01))]},
-    "G51": {"file": "Mid_Boomer", "face": "+X", "drop": [box(y=(0.5, 1.0))], "mag": [rule(mat="Grenade")]},
+    "V98": {"file": "Mid_Static", "face": "-Y", "drop": [rule(obj="belt")], "paint": [("A", (0.29, 0.45), (0.895, 0.952)), ("B", (0.29, 0.45), (0.895, 0.952))]},
+    "G51": {"file": "Mid_Boomer", "face": "-Y", "mag": [rule(mat="RPG7Rocket")]},
 }

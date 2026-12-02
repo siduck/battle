@@ -1,3 +1,5 @@
+const std = @import("std");
+
 pub const Class = enum { pistol, smg, rifle, dmr, sniper, shotgun, lmg, launcher, special, melee };
 
 pub const Fire = enum { hitscan, rocket, grenade, melee };
@@ -64,6 +66,20 @@ pub fn bodyHit(s: Spec, base: f32, dist: f32) f32 {
     const falloff: f32 = if (dist > s.range * 0.5) 0.7 else 1;
 
     return base * falloff;
+}
+
+pub const Zone = enum { legs, torso, head };
+
+pub fn lethal(s: Spec, zone: Zone) bool {
+    return zone == .head or (s.class == .sniper and zone == .torso);
+}
+
+pub fn zoneHit(s: Spec, base: f32, dist: f32, zone: Zone, health: f32) f32 {
+    const amount = bodyHit(s, base, dist);
+
+    if (amount <= 0 or !lethal(s, zone)) return amount;
+
+    return @max(amount, health);
 }
 
 fn blade(name: [:0]const u8, damage: f32, interval: f32, range: f32, knockback: f32, length: f32) Spec {
@@ -169,7 +185,7 @@ const raw_specs = [_]Spec{
     },
     lmg("Anchor", 27, 0.12, 60, 3.4, 0.024, .{ .body = 0.22, .height = 0.04, .barrel = 0.26, .stock = 0.15, .mag = .box, .optic = .scope2, .guard = true }),
 
-    .{ .name = "Boomer", .class = .launcher, .fire = .rocket, .damage = 120, .interval = 0.9, .mag = 1, .reserve = 12, .reload = 1.3, .spread = 0, .ads_spread = 0, .recoil = 0.065, .splash = 4, .speed = 125, .knockback = 13, .look = .{ .body = 0.36, .barrel = 0.06, .mag = .none } },
+    .{ .name = "Bazooka", .class = .launcher, .fire = .rocket, .damage = 120, .interval = 0.9, .mag = 1, .reserve = 12, .reload = 1.3, .spread = 0, .ads_spread = 0, .recoil = 0.065, .splash = 4, .speed = 125, .knockback = 13, .look = .{ .body = 0.36, .barrel = 0.06, .mag = .none } },
 
 
     blade("Scimitar", 52, 0.5, 2.8, 5, 0.95),
@@ -192,6 +208,13 @@ const raw_specs = [_]Spec{
     dmr("Hush", 34, 0.16, 20, 0.012, .{ .body = 0.17, .barrel = 0.2, .stock = 0.15, .optic = .scope4, .mag = .curved, .irons = true }),
     sniper("Ranger", 98, 0.95, 6, 2.3, 0.05, .{ .body = 0.2, .barrel = 0.38, .stock = 0.17, .optic = .scope8 }),
     shotgun("Breacher", 8, 10, 0.4, 7, 2.5, 0.08, .{ .body = 0.14, .barrel = 0.28, .stock = 0.13, .mag = .tube }),
+    blk: {
+        var s = smg("Static", 10, 0.042, 30, 0.034, 0.0035, .{ .body = 0.12, .height = 0.034, .barrel = 0.04, .stock = 0.05, .optic = .dot });
+
+        s.range = 55;
+
+        break :blk s;
+    },
 };
 
 pub const count = specs.len;
@@ -211,6 +234,14 @@ pub fn spreadFor(s: Spec, ads: f32, moving: f32, grounded: bool) f32 {
 }
 
 const hitch: f32 = 0.05;
+
+pub fn canReload(full: u16, rounds: u16) bool {
+    return full > 0 and rounds < full;
+}
+
+pub fn reloaded(full: u16) u16 {
+    return full;
+}
 
 pub fn cool(left: f32, dt: f32) f32 {
     if (left <= 0) return 0;
@@ -302,4 +333,86 @@ pub fn splashFalloff(distance: f32, radius: f32) f32 {
     if (distance >= radius) return 0;
 
     return 1 - (distance / radius) * 0.7;
+}
+
+const sniper_test_health = [_]f32{ 70, 100, 135 };
+
+test "every sniper kills a full health target with one torso or head hit at any range" {
+    var found: usize = 0;
+
+    for (specs) |s| {
+        if (s.class != .sniper) continue;
+
+        found += 1;
+
+        for ([_]f32{ 0.5, 10, s.range * 0.5, s.range * 0.5 + 1, s.range }) |dist| {
+            for (sniper_test_health) |health| {
+                for ([_]Rarity{ .common, .legendary }) |rarity| {
+                    const base = gunDamage(s, rarity, 1);
+
+                    try std.testing.expect(zoneHit(s, base, dist, .torso, health) >= health);
+                    try std.testing.expect(zoneHit(s, base, dist, .head, health) >= health);
+                    try std.testing.expectEqual(bodyHit(s, base, dist), zoneHit(s, base, dist, .legs, health));
+                }
+            }
+        }
+
+        try std.testing.expectEqual(@as(f32, 0), zoneHit(s, gunDamage(s, .common, 1), s.range + 1, .torso, 100));
+    }
+
+    try std.testing.expect(found >= 3);
+}
+
+test "a sniper leg hit keeps its plain falloff damage" {
+    const ranger = specs[comptime indexOf("Ranger")];
+
+    try std.testing.expectEqual(@as(f32, 98), zoneHit(ranger, gunDamage(ranger, .common, 1), 100, .legs, 100));
+    try std.testing.expectApproxEqAbs(@as(f32, 68.6), zoneHit(ranger, gunDamage(ranger, .common, 1), 600, .legs, 100), 0.01);
+}
+
+test "non snipers keep their body damage and only headshots kill outright" {
+    for (specs) |s| {
+        if (s.class == .sniper) continue;
+
+        for ([_]f32{ 1, s.range * 0.5 + 1, s.range }) |dist| {
+            const base = gunDamage(s, .common, 1);
+
+            try std.testing.expectEqual(bodyHit(s, base, dist), zoneHit(s, base, dist, .torso, 1000));
+            try std.testing.expectEqual(bodyHit(s, base, dist), zoneHit(s, base, dist, .legs, 1000));
+
+            if (bodyHit(s, base, dist) > 0) try std.testing.expectEqual(@as(f32, 1000), zoneHit(s, base, dist, .head, 1000));
+        }
+
+        try std.testing.expect(!lethal(s, .torso));
+        try std.testing.expect(!lethal(s, .legs));
+    }
+}
+
+test "a magazine empties and reloads forever whatever the old reserve was" {
+    for (specs) |s| {
+        if (s.mag == 0) continue;
+
+        var rounds = s.mag;
+        var reloads: u32 = 0;
+        var shots: u32 = 0;
+
+        while (reloads < 100) {
+            if (rounds == 0) {
+                try std.testing.expect(canReload(s.mag, rounds));
+
+                rounds = reloaded(s.mag);
+                reloads += 1;
+
+                try std.testing.expectEqual(s.mag, rounds);
+
+                continue;
+            }
+
+            rounds -= 1;
+            shots += 1;
+        }
+
+        try std.testing.expectEqual(@as(u32, 100) * s.mag, shots);
+        try std.testing.expect(!canReload(s.mag, s.mag));
+    }
 }
