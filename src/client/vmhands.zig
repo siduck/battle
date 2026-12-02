@@ -272,6 +272,7 @@ const fixed = [_]Fixed{
     .{ .name = "Chatter", .hold = .{ .grip = .{ .x = 0.005, .y = -0.006, .z = -0.305 }, .rake = 0.45, .fore = .{ .x = 0.005, .y = -0.022, .z = -0.580 } } },
     .{ .name = "Spinner", .hold = .{ .grip = .{ .x = -0.015, .y = 0.035, .z = -0.235 }, .rake = 0.25, .fore = .{ .x = -0.014, .y = 0.025, .z = -0.560 }, .vertical = true, .fore_rake = 0 } },
     .{ .name = "Farsight", .hold = .{ .grip = .{ .y = 0.004, .z = -0.29 }, .rake = 0.1, .fore = .{ .y = 0.004, .z = -0.66 } } },
+    .{ .name = "Static", .hold = .{ .grip = .{ .x = 0, .y = 0, .z = -0.17 }, .rake = 0.12, .fore = .{ .x = 0, .y = 0.006, .z = -0.325 } } },
 };
 
 const Foregrip = struct { name: []const u8, at: Vec3, rake: f32 };

@@ -841,7 +841,19 @@ def review(arm_ob, tag, work):
         rk.clay(os.path.join(rev, f"{tag}_{nm}.png"), az, el, (0, 0, 0.92), 2.0, (560, 1000), "RANDOM")
 
 
-def assemble(arm_ob, rig_bones, name, work, out, lods, tiny, far, keep1=("gcuff",), keep2=("lod2_mitt",), drop0=("lod2_mitt",), lift_parts=(), lift=0.0, keep_culled=()):
+def boost_uvs(body, boost):
+    names = body["pids"].split(",")
+    ids = body.data.attributes["pid"].data
+    uv = body.data.uv_layers[0].data
+
+    for prefix, k in boost:
+        loops = [li for p in body.data.polygons if names[ids[p.index].value].startswith(prefix) for li in p.loop_indices]
+
+        for li in loops:
+            uv[li].uv = uv[li].uv * k
+
+
+def assemble(arm_ob, rig_bones, name, work, out, lods, tiny, far, keep1=("gcuff",), keep2=("lod2_mitt",), drop0=("lod2_mitt",), lift_parts=(), lift=0.0, keep_culled=(), uv_boost=(), margin=0.004):
     weigh(arm_ob, rig_bones)
 
     for o in PARTS:
@@ -875,7 +887,15 @@ def assemble(arm_ob, rig_bones, name, work, out, lods, tiny, far, keep1=("gcuff"
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
     bpy.ops.uv.average_islands_scale()
-    bpy.ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=0.004, shape_method="CONCAVE")
+
+    if uv_boost:
+        bpy.ops.object.mode_set(mode="OBJECT")
+        boost_uvs(body, uv_boost)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.select_all(action="SELECT")
+
+    bpy.ops.uv.pack_islands(rotate=True, margin_method="FRACTION", margin=margin, shape_method="CONCAVE")
     bpy.ops.object.mode_set(mode="OBJECT")
     m = bpy.data.materials.new(name)
     m.use_nodes = True

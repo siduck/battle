@@ -1013,8 +1013,6 @@ pub fn chestAt(rig: *const Rig, time: f32) rl.Vector3 {
 pub fn drawReady(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count]gunart.Art, look: usize, colors: u16, pos: Vec3, yaw: f32, time: f32, stance: ride.Ready, weapon: u8, grip: Vec3, aim: Vec3) void {
     if (!rig.ok or !rig.sit.ok or rig.pose.len != rig.tier.len) return;
 
-    const basis = Basis.yawed(yaw);
-
     sample(rig, .idle, time, rig.pose);
     ride.ready(&rig.sit, rig.model.skeleton.bindPose[0..rig.pose.len], rig.pose, stance);
 
@@ -1025,9 +1023,17 @@ pub fn drawReady(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count
     tmp.keyframePoses = @ptrCast(&rig.pose_ptr);
     rl.UpdateModelAnimationEx(rig.model, tmp, 0, tmp, 0, 0);
 
+    drawReadyAt(r, rig, arts, look, 0, true, colors, pos, yaw, weapon, grip, aim);
+}
+
+pub fn drawReadyAt(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count]gunart.Art, look: usize, level: usize, armed: bool, colors: u16, pos: Vec3, yaw: f32, weapon: u8, grip: Vec3, aim: Vec3) void {
+    if (!rig.ok or !rig.sit.ok or rig.pose.len != rig.tier.len) return;
+
+    const basis = Basis.yawed(yaw);
+
     const dressed = dress(r, rig, look, colors);
 
-    r.drawModel(rig.wear(look, 0, rig.model.boneMatrices), mesh.transform(pos, basis, scale));
+    r.drawModel(rig.wear(look, level, rig.model.boneMatrices), mesh.transform(pos, basis, scale));
 
     if (dressed) undress(r);
 
@@ -1040,7 +1046,7 @@ pub fn drawReady(r: *gfx.Renderer, rig: *Rig, arts: *const [shared.weapons.count
     const point = toWorld(basis, aim).normalize();
     const art = arts[weapon];
 
-    if (art.bare orelse art.body) |gun| r.drawModel(gun, mesh.transform(at.sub(point.scale(render.gripDepth(arts, weapon))), Basis.facing(point), 1));
+    if (armed) if (art.bare orelse art.body) |gun| r.drawModel(gun, mesh.transform(at.sub(point.scale(render.gripDepth(arts, weapon))), Basis.facing(point), 1));
 }
 
 const Quat = rl.Quaternion;
