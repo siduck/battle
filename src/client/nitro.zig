@@ -31,6 +31,7 @@ const rival_reach: f32 = 6.5;
 var queued: u8 = 0;
 var sent = false;
 var pull_view: f32 = 1;
+var rise_view: f32 = 0;
 var lift_view: f32 = 0;
 var fov_view: f32 = 0;
 var air_view: f32 = 0;
@@ -59,6 +60,7 @@ pub fn start(g: *Game) void {
     trick_latch = false;
     shock_latch = false;
     pull_view = 1;
+    rise_view = 0;
     lift_view = 0;
     fov_view = 0;
     air_view = 0;
@@ -343,12 +345,12 @@ pub fn update(g: *Game, dt: f32) void {
         .yellow => 1.04,
         .blue => 1.06,
         .orange => 1.08,
-        .shock => 0.97,
+        .shock => 0.86,
     };
 
-    punch_view = if (tier == .shock) punch(s.since) else @max(0, punch_view - dt * 2);
+    punch_view = if (tier == .shock) punch(s.since + g.accumulator) else @max(0, punch_view - dt * 2);
 
-    const back = settled + punch_view * 0.2;
+    const back = settled + punch_view * 0.22;
     const flying = s.air != .none and !v.grounded;
     const air: f32 = if (flying) -0.16 else 0;
     const height = v.pos.y;
@@ -357,28 +359,29 @@ pub fn update(g: *Game, dt: f32) void {
 
     height_view = height;
 
-    lag_y += (height - lag_y) * @min(1, dt * (if (flying) @as(f32, 2.4) else 7));
-    air_view += ((if (flying) @as(f32, 1) else 0) - air_view) * @min(1, dt * (if (flying) @as(f32, 3) else 6));
+    lag_y += (height - lag_y) * ease(dt, if (flying) 2.4 else 7);
+    air_view += ((if (flying) @as(f32, 1) else 0) - air_view) * ease(dt, if (flying) 3 else 6);
     const wide: f32 = switch (tier) {
         .off => 0,
         .yellow => -10,
         .blue => -8,
         .orange => -4.6,
-        .shock => -6,
+        .shock => -8,
     };
 
-    pull_view += (back * (1 + air) - pull_view) * @min(1, dt * (if (back < pull_view) @as(f32, 3) else @as(f32, 9)));
+    pull_view += (back * (1 + air) - pull_view) * ease(dt, if (tier == .shock) 12 else if (back < pull_view) 3 else 9);
+    rise_view += ((if (tier == .shock and !flying) @as(f32, 0.3) else 0) - rise_view) * ease(dt, if (tier == .shock) 12 else 4);
 
     const lift: f32 = switch (tier) {
         .off => 0,
         .yellow => 0.34,
         .blue => 0.38,
         .orange => 0.4,
-        .shock => 0.4,
+        .shock => 0,
     };
 
-    lift_view += (lift - lift_view) * @min(1, dt * 6);
-    fov_view += (wide - fov_view) * @min(1, dt * 5);
+    lift_view += (lift - lift_view) * ease(dt, 6);
+    fov_view += (wide - fov_view) * ease(dt, 5);
     kick = @max(0, kick - dt * 2.4);
     jolt = @max(0, jolt - dt * 2.2);
 
@@ -387,25 +390,31 @@ pub fn update(g: *Game, dt: f32) void {
     nitroview.update(dt);
 }
 
+fn ease(dt: f32, rate: f32) f32 {
+    return 1 - @exp(-dt * rate);
+}
+
 pub fn fov() f32 {
-    return fov_view + punch_view * 12 + @sin(kick * std.math.pi) * (if (punch_view > 0) @as(f32, 0) else 4);
+    return fov_view + punch_view * 13 + @sin(kick * std.math.pi) * (if (punch_view > 0) @as(f32, 0) else 4);
+}
+
+pub fn snapping() bool {
+    return punch_view > 0.01;
 }
 
 pub fn punch(since: f32) f32 {
-    const rise = std.math.clamp(since / 0.3, 0, 1);
-    const fall = std.math.clamp((since - 0.5) / 0.8, 0, 1);
+    const rise = std.math.clamp(since / 0.035, 0, 1);
+    const fall = std.math.clamp((since - 0.45) / 0.8, 0, 1);
 
     return rise * rise * (3 - 2 * rise) * (1 - fall * fall * (3 - 2 * fall));
 }
 
-fn smoothstep01(x: f32) f32 {
-    const t = std.math.clamp(x, 0, 1);
-
-    return t * t * (3 - 2 * t);
-}
-
 pub fn shockPulse() f32 {
     return punch_view;
+}
+
+pub fn raise() f32 {
+    return rise_view;
 }
 
 pub fn pull() f32 {
@@ -422,12 +431,13 @@ pub fn shake(v: vehicle.Vehicle) f32 {
         .yellow => 0.025,
         .blue => 0.045,
         .orange => 0.065,
-        .shock => 0.13 * smoothstep01(v.rush.since / 0.3),
+        .shock => 0.07,
     };
+    const fade = @exp(-v.rush.since * 10);
 
     const slam = kick * kick * 0.85;
 
-    return @max(base + slam, jolt * 0.75);
+    return @max(base * fade + slam, jolt * 0.75);
 }
 
 pub fn timeScale(dt: f32) f32 {
@@ -511,6 +521,21 @@ pub fn capture(g: *const Game) void {
     const pixels: [*]const u8 = @ptrCast(image.data.?);
 
     _ = std.c.fwrite(pixels, 1, @intCast(image.width * image.height * 3), file);
+
+    const index = std.fmt.bufPrintSentinel(&buf, "{s}/frames.txt", .{std.mem.sliceTo(dir, 0)}, 0) catch return;
+    const log = std.c.fopen(index.ptr, "a") orelse return;
+    defer _ = std.c.fclose(log);
+
+    const car = g.vehicles[race.player_slot];
+    const me = car.rush;
+    const at = car.prev.lerp(car.pos, g.accumulator / shared.movement.dt);
+    const off = driving.last_eye.sub(at);
+    const fwd = car.forward();
+    const side = car.right();
+    var line: [160]u8 = undefined;
+    const row = std.fmt.bufPrint(&line, "{d} {d:.3} {s} {d:.3} {d:.4} {d:.4} {d:.4} {d:.3} {d:.3}\n", .{ record_frame - 1, t, @tagName(me.tier), me.since, -off.dot(fwd), off.dot(side), off.y, @import("render.zig").base_fov + driving.fov_extra, car.speed }) catch return;
+
+    _ = std.c.fwrite(row.ptr, 1, row.len, log);
 }
 
 var script_spec: ?[]const u8 = null;

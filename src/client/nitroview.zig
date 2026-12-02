@@ -31,7 +31,11 @@ pub fn reset() void {
     notes = @splat(.{});
     racing = false;
     smear_level = 0;
+    burst_level = 0;
     speed_level = 0;
+    feel = 0;
+    calm_feel = 0;
+    cruise = 0;
     flash_age = 9;
     fill_age = 9;
     knock_age = 9;
@@ -111,18 +115,18 @@ fn streaks(g: Game, v: theme.View) void {
     if (s.wrecked() or (s.tier == .off and speed_level < 0.1)) return;
 
     const count: usize = switch (s.tier) {
-        .off => 14,
+        .off => 22,
         .yellow => 10,
         .blue => 14,
         .orange => 16,
-        .shock => 44,
+        .shock => 40,
     };
     const strength: f32 = switch (s.tier) {
-        .off => 0.16 * speed_level,
+        .off => 0.22 * speed_level,
         .yellow => 0.2,
         .blue => 0.26,
         .orange => 0.28,
-        .shock => 0.6 * smear_level,
+        .shock => 0.75 * smear_level,
     };
     const surge: f32 = if (s.tier == .off) 1 else (1 + 0.8 * @exp(-s.since * 4)) * std.math.clamp(s.since / 0.12, 0, 1);
     const cx = focus_x * v.w;
@@ -139,15 +143,16 @@ fn streaks(g: Game, v: theme.View) void {
         const dx = @cos(ang);
         const dy = @sin(ang);
 
-        if (dy < -0.45) continue;
+        if (dy < (if (s.tier == .shock) @as(f32, -0.92) else -0.45)) continue;
 
         const tx = if (dx > 0.001) (v.w - cx) / dx else if (dx < -0.001) -cx / dx else 1e9;
         const ty = if (dy > 0.001) (v.h - cy) / dy else if (dy < -0.001) -cy / dy else 1e9;
         const edge = @min(tx, ty);
         const phase = @mod(clock * (1.6 + r0 * 1.6) + r1 * 7, 1);
-        const start = edge * (0.6 + phase * 0.36);
-        const len = edge * (0.07 + 0.08 * r1) * @min(surge, 1.4);
-        const wide = v.sp(0.8 + r0 * 1.2);
+        const start = edge * (0.68 + phase * 0.3);
+        const shock: f32 = if (s.tier == .shock) 1 else 0;
+        const len = edge * (0.07 + 0.08 * r1 + shock * 0.06) * @min(surge, 1.4);
+        const wide = v.sp((0.8 + r0 * 1.2) * (1 + shock * (0.5 + phase)));
         const a = @min(1, (1 - phase) * phase * 3.4) * strength * @min(surge, 1.3);
         const color = if (s.tier == .off) rgb(255, 250, 244, a) else if (s.tier == .shock) (if (r1 > 0.55) rgb(255, 214, 246, a) else rgb(255, 92, 196, a)) else if (r1 > 0.62) pale(s.tier, a) else hue(s.tier, a);
         const tip = point(cx + dx * start, cy + dy * start);
@@ -157,20 +162,88 @@ fn streaks(g: Game, v: theme.View) void {
         rl.DrawTriangle(tip, point(end - dy * wide, end_y + dx * wide), point(end + dy * wide, end_y - dx * wide), color);
         rl.DrawTriangle(tip, point(end + dy * wide, end_y - dx * wide), point(end - dy * wide, end_y + dx * wide), color);
     }
+
+    if (s.tier != .shock) return;
+
+    for ([_]f32{ 2.5, 2.66, 2.36, 0.62, 0.47 }, 0..) |ang, i| {
+        const fi: f32 = @floatFromInt(i);
+        const dx = @cos(ang);
+        const dy = @sin(ang);
+        const tx = if (dx > 0) (v.w - cx) / dx else -cx / dx;
+        const edge = @min(tx, (v.h - cy) / dy);
+        const phase = @mod(clock * (0.9 + fi * 0.23) + fi * 0.37, 1);
+        const start = edge * (0.45 + phase * 0.4);
+        const len = edge * (0.22 + 0.06 * fi / 4);
+        const a = @min(1, (1 - phase) * phase * 4) * strength * @min(surge, 1.3);
+        const wide = v.sp(1.1 + 0.4 * phase);
+        const tip = point(cx + dx * start, cy + dy * start);
+        const end = cx + dx * (start + len);
+        const end_y = cy + dy * (start + len);
+
+        rl.DrawTriangle(tip, point(end - dy * wide * 2.4, end_y + dx * wide * 2.4), point(end + dy * wide * 2.4, end_y - dx * wide * 2.4), rgb(255, 170, 90, a * 0.35));
+        rl.DrawTriangle(tip, point(end + dy * wide * 2.4, end_y - dx * wide * 2.4), point(end - dy * wide * 2.4, end_y + dx * wide * 2.4), rgb(255, 170, 90, a * 0.35));
+        rl.DrawTriangle(tip, point(end - dy * wide, end_y + dx * wide), point(end + dy * wide, end_y - dx * wide), rgb(255, 236, 190, a));
+        rl.DrawTriangle(tip, point(end + dy * wide, end_y - dx * wide), point(end - dy * wide, end_y + dx * wide), rgb(255, 236, 190, a));
+    }
+}
+
+fn rays(g: Game, v: theme.View) void {
+    const car = g.vehicles[race.player_slot];
+
+    if (car.rush.wrecked() or car.rush.tier != .shock or smear_since > 0.5) return;
+
+    const t = smear_since;
+    const env = smoothstep(0.1, 0.18, t) * (1 - smoothstep(0.32, 0.5, t)) * burst_level;
+
+    if (env <= 0.01) return;
+
+    const cx = focus_x * v.w;
+    const cy = focus_y * v.h;
+    const count = 8;
+
+    for (0..count) |i| {
+        const fi: f32 = @floatFromInt(i);
+        const seed = @sin(fi * 41.17 + 3.1) * 15731.743;
+        const r0 = seed - @floor(seed);
+        const ang = std.math.pi * (1.06 + 0.88 * (fi + 0.2 + r0 * 0.6) / count);
+        const dx = @cos(ang);
+        const dy = @sin(ang);
+        const tx = if (dx > 0.001) (v.w - cx) / dx else if (dx < -0.001) -cx / dx else 1e9;
+        const ty = if (dy < -0.001) -cy / dy else 1e9;
+        const edge = @min(tx, ty);
+        const start = edge * (0.58 + 0.2 * smoothstep(0.1, 0.5, t) + 0.05 * r0);
+        const len = edge * (0.2 + 0.1 * r0);
+        const wide = v.sp(1.0 + r0 * 1.6);
+        const a = env * (0.45 + 0.3 * r0);
+        const color = if (i % 3 == 1) rgb(255, 150, 226, a) else rgb(255, 246, 255, a);
+        const tip = point(cx + dx * start, cy + dy * start);
+        const mid = start + len * 0.55;
+        const end = start + len;
+        const left = point(cx + dx * mid - dy * wide, cy + dy * mid + dx * wide);
+        const right = point(cx + dx * mid + dy * wide, cy + dy * mid - dx * wide);
+        const tail = point(cx + dx * end, cy + dy * end);
+
+        rl.DrawTriangle(tip, left, right, color);
+        rl.DrawTriangle(tip, right, left, color);
+        rl.DrawTriangle(tail, right, left, color);
+        rl.DrawTriangle(tail, left, right, color);
+    }
 }
 
 var smear_level: f32 = 0;
+var burst_level: f32 = 0;
 var smear_since: f32 = 9;
 var speed_level: f32 = 0;
+var calm_cap: f32 = 0.4;
 var focus_x: f32 = 0.5;
 var focus_y: f32 = 0.42;
 
-const Pass = struct { shader: rl.Shader, aim: c_int, fringe: c_int };
+const Pass = struct { shader: rl.Shader, aim: c_int, look: c_int, dome: c_int, bowl: c_int, pace: c_int, fo: c_int, bx: c_int, lv: c_int, ef: c_int };
 const Flare = struct { shader: rl.Shader, sun: c_int };
 
-const Kind = enum { plain, smear, shock };
+const Kind = enum { plain, smear, shock, dome };
 
-var passes: [3][2]?Pass = @splat(@splat(null));
+var passes: [4][2]?Pass = @splat(@splat(null));
 var flare_state: ?Flare = null;
 
 const flare_vs =
@@ -195,18 +268,20 @@ const pass_vs =
     \\in vec4 vertexColor;
     \\uniform mat4 mvp;
     \\uniform vec2 aim;
-    \\out vec2 t0;
-    \\out vec2 t1;
-    \\out vec3 gain;
-    \\out vec3 lift;
-    \\out vec4 haze;
+    \\uniform vec4 look;
+    \\uniform float pace;
+    \\out vec2 uv;
+    \\out vec4 fld;
+    \\out highp vec2 pv;
+    \\out highp vec2 t0;
+    \\out highp vec2 t1;
     \\void main() {
+    \\    uv = vertexTexCoord;
+    \\    fld = vertexColor;
     \\    vec2 pull = (aim - vertexTexCoord) * vertexPosition.z;
-    \\    t0 = vertexTexCoord + pull;
-    \\    t1 = vertexTexCoord + pull * 1.16;
-    \\    gain = 1.0 + vec3(0.42, 0.27, 0.1) * vertexColor.r;
-    \\    lift = vec3(0.145, 0.04, 0.18) * vertexColor.g;
-    \\    haze = vec4(vec3(1.0, 0.97, 0.92) * vertexColor.a, 1.0 - vertexColor.a);
+    \\    pv = pull * pace;
+    \\    t0 = vertexTexCoord + pull * (1.0 - pace * 0.5);
+    \\    t1 = vertexTexCoord + pull * (1.12 + pace * 0.1) - (aim - vertexTexCoord) * look.x * vertexColor.r * 0.022;
     \\    gl_Position = mvp * vec4(vertexPosition.xy, 0.0, 1.0);
     \\}
 ;
@@ -214,30 +289,88 @@ const pass_vs =
 fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
     const head =
         \\#version 330
+        \\in highp vec2 uv;
+        \\in vec4 fld;
+        \\in highp vec2 pv;
         \\in highp vec2 t0;
         \\in highp vec2 t1;
-        \\in vec3 gain;
-        \\in vec3 lift;
-        \\in vec4 haze;
         \\out vec4 finalColor;
         \\uniform sampler2D texture0;
-        \\uniform float fringe;
+        \\uniform highp vec2 aim;
+        \\uniform highp vec4 look;
+        \\uniform vec4 dome;
+        \\uniform vec4 bowl;
+        \\uniform highp float pace;
+        \\uniform vec4 fo;
+        \\uniform vec4 bx;
+        \\uniform vec4 lv;
+        \\uniform vec4 ef;
         \\void main() {
-        \\    vec4 a = texture(texture0, t0);
         \\
     ;
-    const read = if (kind == .plain)
-        \\    vec3 c = a.rgb * a.a;
+    const field = if (kind != .plain)
+        \\    highp vec2 p = vec2(uv.x, 1.0 - uv.y);
+        \\    float keep = fld.g;
+        \\    float tr = fld.r;
+        \\    float tb = fld.b;
+        \\    float ta = fld.a;
+        \\    highp float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         \\
     else
-        \\    vec3 b = texture(texture0, t1).rgb;
-        \\    vec3 c = mix(a.rgb, b, 0.45) * a.a;
+        "";
+    const bend = if (kind == .dome)
+        \\    highp vec2 dv = (uv - dome.xy) / vec2(dome.z, uv.y > dome.y ? bowl.x : bowl.y);
+        \\    float r = length(dv);
+        \\    float hull = (1.0 - smoothstep(0.985, 1.0, r)) * dome.w * keep;
+        \\    highp vec2 o = (dome.xy - uv) * hull * bowl.w * (0.34 * (1.0 - r * r) + 0.2 * smoothstep(0.72, 0.99, r));
+        \\    vec4 a = texture(texture0, t0 + o + pv * (n - 0.5) * 0.5);
+        \\    vec3 b = a.rgb;
+        \\    vec3 c = mix(a.rgb, b, 0.5) * a.a;
+        \\
+    else if (kind != .plain)
+        \\    vec4 a = texture(texture0, t0 + pv * (n - 0.5) * 0.5);
+        \\    vec3 b = texture(texture0, t1 + pv * (fract(n + 0.5) - 0.5) * 0.5).rgb;
+        \\    vec3 c = mix(a.rgb, b, 0.5) * a.a;
+        \\
+    ++ (if (kind == .shock)
+        \\    if (ef.w > 0.5) {
+        \\        vec3 m = texture(texture0, mix(t0, t1, 0.5) + pv * (fract(n * 2.7 + 0.3) - 0.5) * 0.5).rgb;
+        \\        c = (a.rgb * 0.27 + m * 0.46 + b * 0.27) * a.a;
+        \\    }
+        \\
+    else
+        "")
+    else
+        \\    vec4 a = texture(texture0, uv);
+        \\    vec3 c = a.rgb * a.a;
         \\
     ;
-    const split = if (kind == .shock)
-        \\    c.r = mix(c.r, b.r, fringe);
-        \\    c.b = mix(c.b, a.b, fringe);
-        \\    c = c * gain + lift;
+    const split = if (kind == .shock or kind == .dome)
+        \\    float split = min(1.0, look.x * tr * 0.9);
+        \\    c.r = mix(c.r, b.r, split);
+        \\    c.b = mix(c.b, a.b, split);
+        \\    float ew = look.y * tr * tr;
+        \\    c = c * (1.0 - vec3(0.0, 0.14, 0.06) * ew) + vec3(0.2, 0.07, 0.15) * ew * (1.0 - c * 0.5);
+        \\    float road = clamp((p.y - fo.y - 0.02) * 3.6, 0.0, 1.0) * clamp(1.9 - abs(p.x - fo.x) * 3.1, 0.0, 1.0) * keep;
+        \\    c = c * (1.0 + vec3(0.06, -0.04, 0.12) * look.z * road) + vec3(0.1, 0.05, 0.12) * look.z * road;
+        \\    highp vec2 cell = gl_FragCoord.xy / look.w;
+        \\    vec2 q = fract(vec2(cell.x + cell.y, cell.y - cell.x) * 0.7071) - 0.5;
+        \\    float dots = (1.0 - smoothstep(0.14, 0.24, length(q))) * tb;
+        \\    c += (vec3(1.0, 0.76, 0.95) - c) * dots * 0.16;
+        \\
+    else
+        "";
+    const glass = if (kind == .dome)
+        \\    float q1 = (r - 1.0) * dome.z * 95.0;
+        \\    highp float r2 = length(vec2(dv.x, (uv.y - dome.y) / bowl.z));
+        \\    float q2 = (r2 - 1.0) * dome.z * 240.0;
+        \\    float back = uv.y > dome.y ? exp(-q2 * q2) * (1.0 - smoothstep(0.9, 1.0, r)) : 0.0;
+        \\    float inside = (1.0 - smoothstep(0.985, 1.0, r)) * (0.3 + 0.7 * keep);
+        \\    float mist = inside * (0.4 + 0.42 * smoothstep(0.1, 1.0, r)) * (0.7 + 0.3 * smoothstep(-0.2, 0.6, (uv.y - dome.y) / bowl.x));
+        \\    float glass = exp(-q1 * q1) * 0.75 + back * 0.32;
+        \\    float lens = smoothstep(0.86, 0.95, r) * (1.0 - smoothstep(0.95, 0.985, r)) * hull;
+        \\    c *= 1.0 - lens * vec3(0.3, 0.26, 0.18);
+        \\    c = mix(c, vec3(0.95, 0.96, 1.0), dome.w * clamp(keep * glass + mist, 0.0, 1.0));
         \\
     else
         "";
@@ -247,15 +380,22 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\
     else
         "";
-    const tail = if (kind == .shock)
-        \\    finalColor = vec4(clamp(c, 0.0, 1.0) * haze.a + haze.rgb, 1.0);
+    const punch = if (kind == .shock or kind == .dome)
+        \\    float vivid = look.x * (0.3 + 0.7 * tr);
+            \\    c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.0 + 0.2 * vivid);
+        \\    c = c * (1.0 + 0.07 * look.x) + vec3(0.07, 0.03, -0.01) * c * c * look.x;
+        \\
+    else
+        "";
+    const tail = if (kind == .shock or kind == .dome)
+        \\    finalColor = vec4(mix(clamp(c, 0.0, 1.0), vec3(0.95, 0.96, 1.0), ta), 1.0);
         \\}
     else
         \\    finalColor = vec4(c, 1.0);
         \\}
     ;
 
-    return head ++ read ++ split ++ tone ++ tail;
+    return head ++ field ++ bend ++ split ++ glass ++ tone ++ punch ++ tail;
 }
 
 fn passer(kind: Kind, graded: bool) Pass {
@@ -269,7 +409,7 @@ fn passer(kind: Kind, graded: bool) Pass {
         },
     };
 
-    slot.* = .{ .shader = sh, .aim = rl.GetShaderLocation(sh, "aim"), .fringe = rl.GetShaderLocation(sh, "fringe") };
+    slot.* = .{ .shader = sh, .aim = rl.GetShaderLocation(sh, "aim"), .look = rl.GetShaderLocation(sh, "look"), .dome = rl.GetShaderLocation(sh, "dome"), .bowl = rl.GetShaderLocation(sh, "bowl"), .pace = rl.GetShaderLocation(sh, "pace"), .fo = rl.GetShaderLocation(sh, "fo"), .bx = rl.GetShaderLocation(sh, "bx"), .lv = rl.GetShaderLocation(sh, "lv"), .ef = rl.GetShaderLocation(sh, "ef") };
 
     return slot.*.?;
 }
@@ -307,20 +447,34 @@ fn flarer() Flare {
 pub fn feed(t: Tier, since: f32, fill: f32, speed: f32, racing_now: bool, dt: f32) void {
     const want: f32 = if (t == .shock) @import("nitrofx.zig").ebbing(fill) * smoothstep(0, 0.25, since) else 0;
     const rate: f32 = if (want > smear_level) 12 else 5;
-    const fast: f32 = if (racing_now and nitro.skip & 16384 == 0) smoothstep(90, 200, speed * race_dial) else 0;
+    const pace = @abs(speed) / shared.vehicle.racing_handling.top;
+    const rise = smoothstep(0.4, 1.0, pace);
+    const over = std.math.clamp((pace - 1) / 0.48, 0, 1);
+
+    cruise = if (racing_now and pace > 0.93) @min(1, cruise + dt / cruise_build) else @max(0, cruise - dt * 0.4);
+    calm_feel += ((if (racing_now) rise * 0.8 + smoothstep(0, 1, cruise) * 0.2 else 0) - calm_feel) * @min(1, dt * 3);
+    feel = if (racing_now) @min(1, calm_feel * 0.75 + over * 0.4) else 0;
+
+    const fast: f32 = if (racing_now and nitro.skip & 16384 == 0) @min(1.2, rise * 0.75 + smoothstep(0, 1, cruise) * 0.2 + over * 0.45) else 0;
 
     racing = racing_now;
     smear_level += (want - smear_level) * @min(1, dt * rate);
+    burst_level += ((if (t == .shock) @import("nitrofx.zig").ebbing(fill) else 0) - burst_level) * @min(1, dt * 30);
     speed_level += (fast - speed_level) * @min(1, dt * 4);
+    calm_cap += ((if (t == .yellow or t == .blue or t == .orange) @as(f32, 0.65) else 0.4) - calm_cap) * @min(1, dt * 4);
     smear_since = if (t == .shock) since else smear_since + dt;
 
     if (smear_level < 0.004) smear_level = 0;
+    if (burst_level < 0.004) burst_level = 0;
     if (speed_level < 0.004) speed_level = 0;
 }
 
-const race_dial: f32 = 3.6 * 1.6;
+const cruise_build: f32 = 8;
 
 pub var racing = false;
+pub var feel: f32 = 0;
+pub var calm_feel: f32 = 0;
+var cruise: f32 = 0;
 
 fn smearing() bool {
     return smear_level > 0 or speed_level > 0;
@@ -336,14 +490,14 @@ fn carBox(g: *const Game, cam: rl.Camera3D, w: f32, h: f32) [4]f32 {
     const s = car.spec();
     const alpha = g.accumulator / shared.movement.dt;
     const pos = car.prev.lerp(car.pos, alpha);
-    const fwd = car.forward().scale(s.length * 0.5 + 0.35);
-    const side = car.right().scale(s.width * 0.5 + 0.2);
+    const fwd = car.forward().scale(s.length * 0.5 + 0.05);
+    const side = car.right().scale(s.width * 0.5 + 0.08);
     var lo = [2]f32{ 1, 1 };
     var hi = [2]f32{ 0, 0 };
 
     for ([_]f32{ -1, 1 }) |a| {
         for ([_]f32{ -1, 1 }) |b| {
-            for ([_]f32{ -0.2, s.height + 0.3 }) |up| {
+            for ([_]f32{ 0.0, s.height + 0.05 }) |up| {
                 const p = pos.add(fwd.scale(a)).add(side.scale(b)).add(.{ .y = up });
                 const at = rl.GetWorldToScreen(.{ .x = p.x, .y = p.y, .z = p.z }, cam);
 
@@ -413,59 +567,84 @@ const grid_x = 32;
 const grid_y = 18;
 const smear_inner: f32 = 0.08;
 const smear_outer: f32 = 0.55;
-const smear_pull: f32 = 0.21;
+const smear_pull: f32 = 0.22;
+const calm_inner: f32 = 0.36;
+const calm_outer: f32 = 0.72;
 
-const Node = struct { x: f32, y: f32, spread: f32, reach: f32, side: f32, rim: f32, haze: f32 };
+const Node = struct { x: f32, y: f32, spread: f32, reach: f32, edge: f32, dots: f32, haze: f32, keep: f32, d: f32 };
 
-const Field = struct { focus: [2]f32, box: [4]f32, level: f32, shock: f32, haze: f32, fringe: f32 };
+const Field = struct { focus: [2]f32, box: [4]f32, level: f32, share: f32, edge: f32, haze: f32, front: f32, dots: f32, look: [4]f32, dome: [4]f32, bowl: [4]f32, pace: f32, outer: bool };
 
 fn node(f: Field, x: f32, y: f32) Node {
     const d = std.math.hypot(x - f.focus[0], (y - f.focus[1]) * tall);
     const mid = [2]f32{ (f.box[0] + f.box[2]) * 0.5, (f.box[1] + f.box[3]) * 0.5 };
     const half = [2]f32{ @max((f.box[2] - f.box[0]) * 0.62, 0.01), @max((f.box[3] - f.box[1]) * 0.62, 0.01) };
-    const keep = smoothstep(1.0, 1.8, std.math.hypot((x - mid[0]) / half[0], (y - mid[1]) / half[1]));
-    const u = @max(0, (d - smear_inner) / (smear_outer - smear_inner));
-    const reach = f.level * @min(if (u < 1) u * u else 2 * u - 1, 1.25) * keep * smear_pull;
-    const spread = reach / @max(d, 0.05);
-    const side = smoothstep(0.16, 0.5, @abs(x - 0.5)) * keep * f.shock;
+    const body = smoothstep(0.95, 1.12, std.math.hypot((x - mid[0]) / (half[0] * 0.95), (y - mid[1]) / (half[1] * 0.95)));
+    const plume = (1 - smoothstep(0.55, 0.8, @abs(x - mid[0]) / half[0])) * smoothstep(mid[1], f.box[3], y);
+    const keep = @min(body, 1 - plume);
+    const inner = calm_inner + (smear_inner - calm_inner) * f.share;
+    const outside = calm_outer + (smear_outer - calm_outer) * f.share;
+    const u = @max(0, (d - inner) / (outside - inner));
+    const ground = 1 - 0.65 * (1 - f.share) * smoothstep(f.focus[1] - 0.02, f.focus[1] + 0.12, y);
+    const below = smoothstep(f.focus[1] - 0.01, f.focus[1] + 0.08, y);
+    const flank = smoothstep(0.26, 0.46, @abs(x - f.focus[0])) * (1 - smoothstep(f.focus[1] - 0.25, f.focus[1] - 0.45, y));
+    const depth = @max(0.15 + 0.15 * smoothstep(f.focus[1] - 0.12, f.focus[1] - 0.02, y) + 0.7 * below, flank);
+    const reach = f.level * @min(0.5 * f.share * smoothstep(0.01, 0.06, d) * below + (if (u < 1) 0.12 * u + 0.88 * u * u else 2 * u - 1), 1.25) * keep * ground * depth * smear_pull;
+    const outer = smoothstep(0.12, 0.66, d);
+    const rim = smoothstep(0.2, 0.78, d);
+    const band = smoothstep(f.front - 0.34, f.front - 0.04, d) * (1 - smoothstep(f.front + 0.02, f.front + 0.16, d));
 
     return .{
         .x = x,
         .y = y,
-        .spread = spread,
+        .spread = reach / @max(d, 0.05),
         .reach = reach,
-        .side = side,
-        .rim = smoothstep(0.42, 0.75, d) * f.shock,
-        .haze = std.math.clamp(f.haze * (0.35 + 0.65 * smoothstep(0, 0.5, d)), 0, 0.8),
+        .edge = outer * (0.3 + 0.7 * outer) * (0.35 + 0.65 * keep) * f.edge,
+        .dots = f.dots * (0.45 + 0.55 * rim) * keep,
+        .haze = std.math.clamp(f.haze * band * (0.4 + 0.6 * outer), 0, 0.7),
+        .keep = keep,
+        .d = d,
     };
 }
 
-fn kindOf(nodes: [4]Node, hazy: bool) Kind {
-    var tinted = hazy;
+fn kindOf(nodes: [4]Node, round: bool) Kind {
+    if (round) return .dome;
+
+    var tinted = false;
     var moved = false;
 
     for (nodes) |n| {
-        if (n.rim > 0.01 or n.side > 0.025) tinted = true;
+        if (n.edge > 0.01 or n.dots > 0.01 or n.haze > 0.003) tinted = true;
         if (n.reach > 0.002) moved = true;
     }
 
     return if (tinted) .shock else if (moved) .smear else .plain;
 }
 
+fn covered(f: Field, i: usize, j: usize) bool {
+    const x0 = @as(f32, @floatFromInt(i)) / grid_x;
+    const x1 = @as(f32, @floatFromInt(i + 1)) / grid_x;
+    const y0 = 1 - @as(f32, @floatFromInt(j + 1)) / grid_y;
+    const y1 = 1 - @as(f32, @floatFromInt(j)) / grid_y;
+    const pad: f32 = 0.02;
+
+    return x1 > f.dome[0] - f.dome[2] - pad and x0 < f.dome[0] + f.dome[2] + pad and y1 > f.dome[1] - f.bowl[1] - pad and y0 < f.dome[1] + f.bowl[0] + pad;
+}
+
 fn corner(n: Node, w: f32, h: f32) void {
-    rlgl.rlColor4ub(@intFromFloat(@min(n.side, 1) * 255), @intFromFloat(@min(n.rim, 1) * 255), 0, @intFromFloat(n.haze * 255));
+    rlgl.rlColor4ub(@intFromFloat(@min(n.edge, 1) * 255), @intFromFloat(std.math.clamp(n.keep, 0, 1) * 255), @intFromFloat(@min(n.dots, 1) * 255), @intFromFloat(n.haze * 255));
     rlgl.rlTexCoord2f(n.x, 1 - n.y);
     rlgl.rlVertex3f(n.x * w, n.y * h, n.spread);
 }
 
 fn flat(x: f32, y: f32) Node {
-    return .{ .x = x, .y = y, .spread = 0, .reach = 0, .side = 0, .rim = 0, .haze = 0 };
+    return .{ .x = x, .y = y, .spread = 0, .reach = 0, .edge = 0, .dots = 0, .haze = 0, .keep = 1, .d = 0 };
 }
 
 fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32) void {
     var nodes: [grid_y + 1][grid_x + 1]Node = undefined;
     var kinds: [grid_y][grid_x]Kind = @splat(@splat(.plain));
-    const moving = f.level > 0 or f.shock > 0 or f.haze > 0;
+    const moving = f.level > 0 or f.edge > 0 or f.haze > 0 or f.dots > 0 or f.dome[3] > 0;
 
     if (moving) {
         for (&nodes, 0..) |*row, j| {
@@ -473,21 +652,45 @@ fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32) void {
         }
 
         for (&kinds, 0..) |*row, j| {
-            for (row, 0..) |*k, i| k.* = kindOf(.{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }, f.haze > 0.003);
+            for (row, 0..) |*k, i| k.* = kindOf(.{ nodes[j][i], nodes[j + 1][i], nodes[j + 1][i + 1], nodes[j][i + 1] }, f.dome[3] > 0.003 and covered(f, i, j));
         }
     }
 
     rlgl.rlDrawRenderBatchActive();
     rlgl.rlDisableColorBlend();
 
-    for ([_]Kind{ .plain, .smear, .shock }) |kind| {
+    for ([_]Kind{ .plain, .smear, .shock, .dome }) |kind| {
         const p = passer(kind, graded);
 
         const aim = [2]f32{ f.focus[0], 1 - f.focus[1] };
 
         rl.SetShaderValue(p.shader, p.aim, &aim, rl.SHADER_UNIFORM_VEC2);
 
-        if (kind == .shock) rl.SetShaderValue(p.shader, p.fringe, &f.fringe, rl.SHADER_UNIFORM_FLOAT);
+        const look = if (kind == .shock or kind == .dome) f.look else [4]f32{ 0, 0, 0, f.look[3] };
+        const pace: f32 = if (kind != .plain) f.pace else 0;
+
+        rl.SetShaderValue(p.shader, p.look, &look, rl.SHADER_UNIFORM_VEC4);
+        rl.SetShaderValue(p.shader, p.pace, &pace, rl.SHADER_UNIFORM_FLOAT);
+
+        if (kind != .plain) {
+            const inner = calm_inner + (smear_inner - calm_inner) * f.share;
+            const outside = calm_outer + (smear_outer - calm_outer) * f.share;
+            const mid = [2]f32{ (f.box[0] + f.box[2]) * 0.5, (f.box[1] + f.box[3]) * 0.5 };
+            const fo = [4]f32{ f.focus[0], f.focus[1], inner, outside - inner };
+            const bx = [4]f32{ mid[0], mid[1], @max((f.box[2] - f.box[0]) * 0.62, 0.01), @max((f.box[3] - f.box[1]) * 0.62, 0.01) };
+            const lv = [4]f32{ f.level, 0.65 * (1 - f.share), f.front, smear_pull };
+            const ef = [4]f32{ f.edge, f.dots, f.haze, if (kind == .shock and f.outer) 1 else 0 };
+
+            rl.SetShaderValue(p.shader, p.fo, &fo, rl.SHADER_UNIFORM_VEC4);
+            rl.SetShaderValue(p.shader, p.bx, &bx, rl.SHADER_UNIFORM_VEC4);
+            rl.SetShaderValue(p.shader, p.lv, &lv, rl.SHADER_UNIFORM_VEC4);
+            rl.SetShaderValue(p.shader, p.ef, &ef, rl.SHADER_UNIFORM_VEC4);
+        }
+
+        if (kind == .dome) {
+            rl.SetShaderValue(p.shader, p.dome, &f.dome, rl.SHADER_UNIFORM_VEC4);
+            rl.SetShaderValue(p.shader, p.bowl, &f.bowl, rl.SHADER_UNIFORM_VEC4);
+        }
 
         rl.BeginShaderMode(p.shader);
         rlgl.rlSetTexture(scene.id);
@@ -549,16 +752,30 @@ pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.m
 
         const punch = nitro.shockPulse();
         const since = smear_since;
-        const level = if (nitro.skip & 16384 != 0) 0 else @max(smear_level * (0.72 + 0.28 * punch), speed_level * 0.85);
-        const shock = if (nitro.skip & 16384 != 0) 0 else smear_level * (0.15 + 0.85 * punch);
-        const fringe = if (since < 0.45 and shock > 0) smoothstep(0, 0.15, since) * (1 - since / 0.45) else 0;
+        const smear_on = nitro.skip & 16384 == 0;
+        const grade_on = nitro.skip & 131072 == 0;
+        const live = burst_level;
+        const peak = smoothstep(0.05, 0.3, since) * (1 - 0.35 * smoothstep(0.7, 1.7, since));
+        const strong = smear_level * (0.85 + 0.15 * punch) * (1 + 0.3 * peak);
+        const calm = speed_level * 0.85 * calm_cap;
+        const level = if (smear_on) @max(strong, calm) else 0;
+        const grade = if (grade_on) live * smoothstep(0.18, 0.4, since) * (1 - 0.32 * smoothstep(0.6, 1.6, since)) else 0;
+        const dome = if (nitro.skip & 262144 == 0 and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
+        const shell = bubble(g, cam, w, h, since, dome);
         const field = Field{
             .focus = .{ focus_x, focus_y },
-            .box = if (level > 0) carBox(g, cam, w, h) else .{ -2, -2, -2, -2 },
+            .box = if (level > 0 or grade > 0 or dome > 0) carBox(g, cam, w, h) else .{ -2, -2, -2, -2 },
             .level = level,
-            .shock = shock,
-            .haze = if (nitro.skip & 16384 != 0) 0 else smoothstep(0, 0.2, since) * (1 - smoothstep(0.3, 0.9, since)) * 0.2 * smear_level,
-            .fringe = fringe,
+            .share = if (strong >= calm) smoothstep(0, 0.6, smear_level) else 0,
+            .edge = if (grade_on) live * smoothstep(0.06, 0.25, since) * (1 - 0.3 * smoothstep(0.8, 1.7, since)) else 0,
+            .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 1.1 else 0,
+            .front = 0.1 + 0.75 * smoothstep(0.1, 0.36, since),
+            .dots = if (nitro.skip & 524288 == 0) live * smoothstep(0.25, 0.45, since) * (1 - 0.6 * smoothstep(0.7, 1.4, since)) else 0,
+            .look = .{ if (grade_on) live * smoothstep(0.08, 0.3, since) * (1 - 0.4 * smoothstep(0.9, 1.6, since)) else 0, grade, grade * 0.6 * smoothstep(0.4, 0.8, since), @max(w * 0.0062, 5) },
+            .dome = shell[0],
+            .bowl = shell[1],
+            .pace = if (nitro.skip & 268435456 == 0) live * smoothstep(0.03, 0.2, since) else 0,
+            .outer = false,
         };
 
         screen(scene, field, shared.terrain.current == .t6 and nitro.skip & 65536 == 0, w, h);
@@ -571,6 +788,38 @@ pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.m
     flare(scene, cam, sun, w, h);
 
     return true;
+}
+
+fn bubble(g: *const Game, cam: rl.Camera3D, w: f32, h: f32, since: f32, strength: f32) [2][4]f32 {
+    const car = g.vehicles[race.player_slot];
+
+    if (strength <= 0 or car.rush.wrecked()) return .{ .{ 0, 0, 1, 0 }, .{ 1, 1, 1, 0 } };
+
+    const alpha = g.accumulator / shared.movement.dt;
+    const pos = car.prev.lerp(car.pos, alpha);
+    const radius = 3 + 70 * @max(0, since - 0.03) + 900 * std.math.pow(f32, @max(0, since - 0.09), 2);
+    const head = car.forward();
+    const run = @max(std.math.hypot(head.x, head.z), 0.001);
+    const ahead = radius + car.spec().length * 0.5 + 1.0;
+    const cx = pos.x + head.x / run * ahead;
+    const cz = pos.z + head.z / run * ahead;
+    const centre = rl.Vector3{ .x = cx, .y = shared.terrain.height(cx, cz), .z = cz };
+    const lx = cam.target.x - cam.position.x;
+    const lz = cam.target.z - cam.position.z;
+    const ll = @max(std.math.hypot(lx, lz), 0.001);
+    const fx = lx / ll * radius;
+    const fz = lz / ll * radius;
+    const c = rl.GetWorldToScreen(centre, cam);
+    const top = rl.GetWorldToScreen(.{ .x = centre.x, .y = centre.y + radius, .z = centre.z }, cam);
+    const side = rl.GetWorldToScreen(.{ .x = centre.x - fz, .y = centre.y, .z = centre.z + fx }, cam);
+    const front = rl.GetWorldToScreen(.{ .x = centre.x - fx, .y = centre.y, .z = centre.z - fz }, cam);
+    const back = rl.GetWorldToScreen(.{ .x = centre.x + fx, .y = centre.y, .z = centre.z + fz }, cam);
+    const bend: f32 = if (nitro.skip & 16777216 == 0) 1 else 0;
+
+    return .{
+        .{ c.x / w, 1 - c.y / h, @max(@abs(side.x - c.x) / w, 0.001), strength },
+        .{ @max((c.y - top.y) / h, 0.001), @max((front.y - c.y) / h, 0.001), @max((c.y - back.y) / h, 0.0005), bend },
+    };
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) f32 {
@@ -856,6 +1105,8 @@ pub fn under(g: Game) void {
     const v = theme.view();
 
     if (g.race.phase == .results or nitro.skip & 64 != 0) return;
+
+    if (nitro.skip & 2097152 == 0) rays(g, v);
 
     streaks(g, v);
     calls(v);
