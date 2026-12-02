@@ -10,6 +10,7 @@ const menustage = @import("menustage.zig");
 const settings = @import("settings.zig");
 const kit = @import("kit.zig");
 const portrait = @import("portrait.zig");
+const frame = @import("frame.zig");
 
 const Point = slant.Point;
 const Paint = slant.Paint;
@@ -281,16 +282,27 @@ fn account(l: Layout, p: *Picker, a: f32) void {
 
     const lit = @max(feel.sunk, if (over) @as(f32, 1) else 0);
 
-    if (lit > 0.01) slant.fill(slant.slab(.{ .x = l.left(262), .y = l.top(6), .width = 428 * l.u, .height = 97 * l.u }, 22 * l.u, 8 * l.u), Paint.solid(faded(cream, 0.07 * a * lit)));
+    if (lit > 0.01 and profile.signedIn()) slant.fill(slant.slab(.{ .x = l.left(262), .y = l.top(6), .width = 428 * l.u, .height = 97 * l.u }, 22 * l.u, 8 * l.u), Paint.solid(faded(cream, 0.07 * a * lit)));
 
     const side = @round(95 * l.u);
     const spot: rl.Rectangle = .{ .x = @round(l.left(270)), .y = @round(l.top(7)), .width = side, .height = side };
 
     picture(l, theme.grow(spot, -@round(feel.sunk * 3 * l.u)), a);
 
-    const w = who();
     const x = l.left(390);
     const end = l.left(678);
+
+    if (!profile.signedIn()) {
+        const tall = 66 * l.u;
+        const pad = (side - tall) / 2;
+        const slot: rl.Rectangle = .{ .x = x - 8 * l.u, .y = spot.y + pad, .width = end - x + 8 * l.u, .height = tall };
+
+        frame.slim(slot, l.u * 1.2, "Log in", .{ .hover = over or feel.sunk > 0 }, a);
+
+        return;
+    }
+
+    const w = who();
     const size = theme.fit(theme.bold, w.name, sized(theme.bold, 27 * l.u), end - x);
 
     slant.italic(theme.bold, w.name, x, l.top(33), size, shear, faded(cream, a));
@@ -466,11 +478,8 @@ fn playButton(l: Layout, p: *Picker, r: rl.Rectangle, e: theme.Reveal) void {
     const tx = x + 166 * l.u;
 
     const title_size = sized(theme.bold, 42 * l.u);
-    const note_size = sized(theme.bold, 16 * l.u);
-    const at = stack(mid, title_size, note_size);
 
-    slant.wide(theme.bold, "PLAY", tx, at.title, title_size, broad, slope, faded(cream, e.a));
-    slant.wide(theme.bold, "OFFLINE VS BOTS", tx - 4 * l.u, at.sub, note_size, broad, slope, faded(cream, 0.9 * e.a));
+    slant.wide(theme.bold, "PLAY", tx, mid, title_size, broad, slope, faded(cream, e.a));
 }
 
 fn rowButton(l: Layout, p: *Picker, which: Choice, glyph: theme.Icon, label: [:0]const u8, r: rl.Rectangle, reach: f32, e: theme.Reveal) void {

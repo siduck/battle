@@ -1222,6 +1222,11 @@ fn avenue(b: *Builder) void {
     grow(b, .cherry, 10.2, 11.2, 5.1, 0.75);
     grow(b, .cherry, 13.4, 10.8, 3.3, 0.95);
 
+    if (api.terrain.menu_extras) {
+        grow(b, .cherry, 4.0, -16.1, 1.3, 0.8);
+        grow(b, .cherry, 4.8, -22.4, 2.6, 0.6);
+    }
+
     put(b, .kanji, -60, 10.6, 0);
     put(b, .ramen, 50, 11.5, pi);
     put(b, .ramen, -48, -11.5, 0);

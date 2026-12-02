@@ -17,6 +17,8 @@ const ride = @import("ride.zig");
 const homeview = @import("homeview.zig");
 const slant = @import("slant.zig");
 const kit_ui = @import("kit.zig");
+const diorama = @import("diorama.zig");
+const render = @import("render.zig");
 
 const Vec3 = shared.math.Vec3;
 const Basis = mesh.Basis;
@@ -278,8 +280,10 @@ fn outdoors(w: f32, h: f32) View {
     const at = standing();
     const focal = plate.focal * scene(w, h).height;
     const away = focal * model_height / at.height;
-    const eye = away * @tan(std.math.atan((at.feet.y - h / 2) / focal) + plate.pitch);
-    const shift = (w / 2 - at.feet.x) * away / focal;
+    const feet = at.feet;
+    const eye = away * @tan(std.math.atan((feet.y - h / 2) / focal) + plate.pitch);
+    const shift = (w / 2 - feet.x) * away / focal;
+    const settled_shift = (w / 2 - at.feet.x) * away / focal;
 
     return .{
         .camera = .{
@@ -290,9 +294,19 @@ fn outdoors(w: f32, h: f32) View {
             .projection = rl.CAMERA_PERSPECTIVE,
         },
         .feet = 0.045,
-        .facing = std.math.atan2(shift, away) + 0.45,
+        .facing = std.math.atan2(settled_shift, away) + 0.45,
         .focus = at.feet.x / w,
     };
+}
+
+fn feetInView(cam: rl.Camera3D) Vec3 {
+    const pos: Vec3 = .{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+    const ahead = (Vec3{ .x = cam.target.x - pos.x, .y = cam.target.y - pos.y, .z = cam.target.z - pos.z }).normalize();
+    const right = ahead.cross(.{ .y = 1 }).normalize();
+    const up = right.cross(ahead);
+    const rel = pos.neg();
+
+    return .{ .x = rel.dot(right), .y = rel.dot(up), .z = rel.dot(ahead) };
 }
 
 const stance_feet = [2]rl.Vector3{ .{ .x = 0.34, .y = 0, .z = 0.07 }, .{ .x = -0.32, .y = 0, .z = -0.06 } };
@@ -315,21 +329,27 @@ fn carry(rig: *const soldier.Rig, art: gunart.Art, which: u8) Carry {
     const length = if (art.box) |b| b.max.z - b.min.z else spec.reach();
     const chest = soldier.chestAt(rig, time);
     const aim = gun_aim.normalize();
-    const grip: Vec3 = .{ .x = chest.x - 0.14, .y = chest.y - 0.025, .z = chest.z + 0.27 };
+    const breath = @sin(time * std.math.tau / 4.2);
+    const settle = std.math.tanh(2.2 * @sin(time * std.math.tau / 14));
+    const scan = std.math.tanh(1.8 * @sin(time * std.math.tau / 18 + 0.6));
+    const grip: Vec3 = .{ .x = chest.x - 0.14 + 0.004 * @sin(time * 0.9) + 0.006 * settle, .y = chest.y - 0.025 + 0.006 * breath, .z = chest.z + 0.27 };
     const fore = std.math.clamp((length - 0.25) * 0.55, 0.015, 0.32);
 
     return .{
         .grip = grip,
         .aim = aim,
         .stance = .{
-            .drop = 0.03,
+            .drop = 0.03 - 0.006 * breath,
             .feet = stance_feet,
             .toes = .{ 0.55, -0.3 },
             .hands = .{ along(grip, aim, fore, 0.035), along(grip, aim, -0.01, 0.065) },
             .fingers = .{ .{ .x = -0.45, .y = -0.15, .z = 0.88 }, .{ .x = 0.78, .y = -0.2, .z = 0.6 } },
             .thumbs = .{ .{ .x = 0.8, .y = -0.4, .z = 0.42 }, .{ .x = 0.35, .y = 0.92, .z = -0.1 } },
             .elbows = .{ .{ .x = 0.8, .y = -0.6, .z = -0.15 }, .{ .x = -0.85, .y = -0.5, .z = -0.25 } },
-            .head = 0.04,
+            .head = 0.04 + 0.125 * scan,
+            .shift = 0.014 * settle,
+            .breath = 0.03 * breath,
+            .lean = 0.012 * settle,
         },
     };
 }
@@ -371,16 +391,16 @@ fn dusk(r: *gfx.Renderer) void {
 
 fn rim(r: *gfx.Renderer) void {
     r.sun_dir = (Vec3{ .x = 0.86, .y = 0.3, .z = -0.42 }).normalize();
-    r.sun_light = .{ 0.92, 1.1, 1.3 };
+    r.sun_light = .{ 1.3, 0.98, 0.86 };
     r.sky_fill = .{ 0, 0, 0 };
     r.ground_fill = .{ 0, 0, 0 };
 }
 
-fn operator(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, arts: *const [shared.weapons.count]gunart.Art, feet: f32, yaw: f32, aim: Vec3, held: ?Carry) void {
+fn operator(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, arts: *const [shared.weapons.count]gunart.Art, feet: f32, yaw: f32, aim: Vec3, held: ?Carry, posed: bool) void {
     const pos: Vec3 = .{ .y = feet };
 
     if (held) |c| {
-        soldier.drawReady(r, rig, arts, settings.character, settings.outfit(), pos, yaw, time, c.stance, weapon(), c.grip, c.aim);
+        if (posed) soldier.drawReadyAt(r, rig, arts, settings.character, 2, false, settings.outfit(), pos, yaw, weapon(), c.grip, c.aim) else soldier.drawReady(r, rig, arts, settings.character, settings.outfit(), pos, yaw, time, c.stance, weapon(), c.grip, c.aim);
 
         return;
     }
@@ -410,6 +430,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
     const outside = scenic;
+
     const view = if (outside) outdoors(w, h) else studio(r, w, h);
     const mouse = rl.GetMousePosition();
     const want = std.math.clamp((mouse.x / @max(w, 1) - view.focus) * 0.9, -0.45, 0.45);
@@ -424,6 +445,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
     const held = carry(rig, arts[weapon()], weapon());
 
     if (outside) {
+        diorama.draw(r, scene(w, h), feetInView(view.camera), clock, dt);
         shadow(view.camera, planted(.{ .y = view.feet }, yaw));
         rlgl.rlDrawRenderBatchActive();
         dusk(r);
@@ -449,7 +471,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
     if (!outside) if (floor) |f| r.draw(f, mesh.transform(.{}, Basis.world, 1), false);
     if (!outside) if (lamps) |f| r.draw(f, mesh.transform(.{}, Basis.yawed(view.azimuth), 1), false);
 
-    operator(r, rig, kit, arts, view.feet, yaw, aim, held);
+    if (render.skip & 32 == 0) operator(r, rig, kit, arts, view.feet, yaw, aim, held, false);
 
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.end();
@@ -460,7 +482,7 @@ pub fn draw(r: *gfx.Renderer, clock: f32, dt: f32) void {
         r.blend(true);
         rl.BeginBlendMode(rl.BLEND_ADDITIVE);
 
-        operator(r, rig, kit, arts, view.feet, yaw, aim, held);
+        if (render.skip & 32 == 0 and render.skip & 4096 == 0) operator(r, rig, kit, arts, view.feet, yaw, aim, held, true);
 
         rl.EndBlendMode();
         r.end();

@@ -17,6 +17,7 @@ const fx_mod = @import("fx.zig");
 const brawl = @import("brawl.zig");
 const brawlart = @import("brawlart.zig");
 const nitrofx = @import("nitrofx.zig");
+const startlights = @import("startlights.zig");
 const nitro = @import("nitro.zig");
 const assets = @import("assets.zig");
 
@@ -30,6 +31,8 @@ const sniper = @import("sniper.zig");
 const brawlpose = @import("brawlpose.zig");
 const settings = @import("settings.zig");
 const vmhands = @import("vmhands.zig");
+const vmkick = @import("kick.zig");
+const aimdebug = @import("aimdebug.zig");
 const jumppadart = @import("jumppadart.zig");
 
 const math = shared.math;
@@ -184,13 +187,72 @@ fn gunPose(g: Game, v: View, top: ?f32, art: gunart.Art, rp: ?reload.Pose) ?Pose
     if (g.dead > 0) return null;
 
     const spec = g.arsenal.spec();
-    const rest = if (spec.class == .melee) swordPose(g, v) else restPose(g, v, top);
+    const grip = gripOf(art, spec);
+    const hip = if (spec.class == .special) 1 else 1 - g.ads;
+    const rest = if (spec.class == .melee) swordPose(g, v) else converge(restPose(g, v, top), v, grip, muzzleOf(art, spec), hip);
     var off = feel.gun(g.feel, g.bob);
 
     if (rp) |p| off = off.add(p.gun);
-    if (g.sinceShot()) |since| off = off.add(reload.recoil(since));
 
-    return moved(rest, v, off, local(rest, gripOf(art, spec)));
+    return moved(rest, v, off, local(rest, grip));
+}
+
+pub const converge_at: f32 = 30;
+
+fn kv(a: Vec3) vmkick.V3 {
+    return .{ a.x, a.y, a.z };
+}
+
+fn vk(a: vmkick.V3) Vec3 {
+    return .{ .x = a[0], .y = a[1], .z = a[2] };
+}
+
+fn aimTarget(v: View) Vec3 {
+    const at = vmkick.aimPoint(gfx.vmLens(), converge_at);
+
+    return v.eye.add(v.right.scale(at[0])).add(v.up.scale(at[1])).add(v.forward.scale(at[2]));
+}
+
+pub var toe_in = true;
+
+fn converge(p: Pose, v: View, grip: Vec3, muzzle: Vec3, weight: f32) Pose {
+    if (weight <= 0.001 or !toe_in) return p;
+
+    const target = kv(aimTarget(v));
+    const pivot = local(p, grip);
+    var full = p;
+
+    for (0..vmkick.toe_passes) |_| {
+        const turn = vmkick.toeIn(kv(local(full, muzzle)), kv(full.basis.z.neg()), target);
+
+        full = spin(full, pivot, vk(turn.axis), turn.angle);
+    }
+
+    if (weight >= 0.999) return full;
+
+    const turn = vmkick.toeIn(.{ 0, 0, 0 }, kv(p.basis.z.neg()), kv(full.basis.z.neg()));
+
+    return spin(p, pivot, vk(turn.axis), turn.angle * weight);
+}
+
+fn muzzleOf(art: gunart.Art, spec: weapons.Spec) Vec3 {
+    const box = gunBox(art, spec);
+
+    if (spec.class == .launcher) {
+        if (art.mag) |m| return .{ .y = m.seat.y, .z = m.seat.z };
+    }
+
+    return art.muzzle orelse .{ .y = (box.min.y + box.max.y) * 0.5, .z = box.min.z };
+}
+
+fn barrelDebug(v: View, pose: Pose, muzzle: Vec3) void {
+    const lens = gfx.vmLens();
+    const at = local(pose, muzzle);
+    const far = at.add(pose.basis.z.neg().scale(converge_at));
+    const a = at.sub(v.eye);
+    const b = far.sub(v.eye);
+
+    aimdebug.barrel(vmkick.screen(lens, .{ a.dot(v.right), a.dot(v.up), a.dot(v.forward) }), vmkick.screen(lens, .{ b.dot(v.right), b.dot(v.up), b.dot(v.forward) }));
 }
 
 fn moved(p: Pose, v: View, o: feel.Offset, pivot: Vec3) Pose {
@@ -222,6 +284,8 @@ fn gunBox(art: gunart.Art, spec: weapons.Spec) rl.BoundingBox {
 }
 
 fn gripOf(art: gunart.Art, spec: weapons.Spec) Vec3 {
+    if (art.hand) |h| return h;
+
     const box = gunBox(art, spec);
     const len = box.max.z - box.min.z;
 
@@ -425,9 +489,7 @@ fn restPose(g: Game, v: View, top: ?f32) Pose {
     const ads = if (spec.class == .special or ads_irons != null) 0 else g.ads;
     var down = -0.165 + (0.165 + adsDrop(spec, top)) * ads;
     const launcher = spec.class == .launcher;
-    const kick = if (launcher) 0 else a.kick * (1 - ads);
-    const tilt = kick * 0.05;
-    var reach: f32 = 0.27 - kick * 0.03;
+    var reach: f32 = 0.27;
 
     if (scope_eyepiece) |ez| reach += (scope_relief + ez - reach) * ads;
 
@@ -449,8 +511,6 @@ fn restPose(g: Game, v: View, top: ?f32) Pose {
     if (a.switching > 0) down -= a.switching * 0.8;
 
     var basis: Basis = .{ .x = v.right, .y = v.up, .z = v.forward.neg() };
-
-    basis = rotateBasis(basis, v.right, tilt);
 
     if (spec.class != .melee) {
         basis = rotateBasis(basis, v.up, (if (launcher) launcher_yaw else yaw_side) * (1 - ads));
@@ -721,7 +781,7 @@ fn drawRocket(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.cou
 pub fn drawRocketAt(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, at: Vec3, heading: Vec3, spin_angle: f32) void {
     const facing = Basis.facing(heading);
     const basis = rotateBasis(facing, facing.z, spin_angle);
-    const mag = arts[comptime weapons.indexOf("Boomer")].mag orelse return r.draw(models.rocket, mesh.transform(at, facing, 1), true);
+    const mag = arts[comptime weapons.indexOf("Bazooka")].mag orelse return r.draw(models.rocket, mesh.transform(at, facing, 1), true);
     const seat = mag.seat;
     const head = at.sub(basis.x.scale(seat.x)).sub(basis.y.scale(seat.y)).sub(basis.z.scale(seat.z));
 
@@ -1025,21 +1085,21 @@ fn drawChunks(r: *gfx.Renderer, v: View) void {
 
         if (!shadow and !pvs.visible(v.eye, .{ .x = c.cx, .z = c.cz }, c.r)) continue;
 
-        const near = dist < 140 + c.r;
+        const near = dist < chunk_near + c.r;
 
         r.setSurface(.{ .roughness = 1, .metallic = 0 });
 
         const ground = if (near) c.hi else c.lo;
 
         r.setDetailMode(1);
-        r.setSea(true);
+        r.setSea(c.wet or !dry_skip);
 
         if (ground.triangleCount > 0) r.draw(ground, mesh.identity, near);
 
         r.setSea(false);
         r.setDetailMode(0);
 
-        if (dist < 480 + c.r) {
+        if (dist < chunk_things + c.r) {
             r.setSurface(.{ .roughness = 0.75, .metallic = 0.05 });
 
             r.setDeco(true);
@@ -1101,31 +1161,46 @@ pub fn panorama(r: *gfx.Renderer, set: models_mod.Scenery, scenery: *propart.Pro
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
     r.setPropDetail(true);
-    scenery.draw(r, v.eye, v.forward);
+
+    if (on(4)) scenery.draw(r, v.eye, v.forward);
+
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.setDeco(true);
-    r.draw(set.world, mesh.identity, true);
 
-    for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+    if (on(16)) {
+        r.draw(set.world, mesh.identity, true);
+
+        for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+    }
 
     r.setDeco(false);
 
-    drawChunks(r, v);
+    if (on(2)) drawChunks(r, v);
+
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
     r.setPropDetail(true);
-    scenery.drawFootings(r, v.eye, v.forward);
+
+    if (on(4)) scenery.drawFootings(r, v.eye, v.forward);
+
     r.setPropDetail(false);
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.setSea(true);
-    r.draw(set.backdrop, mesh.identity, false);
+
+    if (on(256)) r.draw(set.backdrop, mesh.identity, false);
+
     r.setSea(false);
-    r.drawSky();
-    scenery.drawGlass(r, v.eye, v.forward);
+
+    if (on(1)) r.drawSky();
+
+    if (on(4)) scenery.drawGlass(r, v.eye, v.forward);
 }
 
 pub var clean_shot = false;
+pub var chunk_near: f32 = 140;
+pub var dry_skip = false;
+pub var chunk_things: f32 = 480;
 
 pub var part_ms: [7]f32 = @splat(0);
 pub var test_models: [6]?rl.Model = @splat(null);
@@ -1490,8 +1565,12 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     if (r.phase != .shadow) dust(v.eye, g.time);
     r.blend(false);
 
+    if (g.racing) startlights.gantry(r, &g.race, v.eye);
+
     if (g.racing) nitrofx.glow(r, cars, &g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
     mark(6);
+
+    if (r.phase == .main) feel.muzzle_seen = null;
 
     gfx.vm_hip = 0;
 
@@ -1548,10 +1627,14 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         r.setSheen(0);
 
         if (r.phase == .main) {
-            const box = gunBox(held_art, spec);
-            const tip: Vec3 = .{ .y = (box.min.y + box.max.y) * 0.5, .z = box.min.z };
-            const mouth: Vec3 = if (held_art.mag) |m| .{ .y = m.seat.y, .z = m.seat.z } else tip;
-            const muzzle = local(pose, if (spec.class == .launcher) mouth else tip);
+            const muzzle_at = muzzleOf(held_art, spec);
+            const muzzle = local(pose, muzzle_at);
+            const e = muzzle.sub(v.eye);
+            const seen = vmkick.reproject(gfx.vmLens(), gfx.sceneLens(r.cam_fovy), .{ e.dot(v.right), e.dot(v.up), e.dot(v.forward) });
+
+            if (spec.class != .melee) feel.muzzle_seen = vk(seen);
+
+            if (aimdebug.on) barrelDebug(v, pose, muzzle_at);
 
             r.blend(true);
             fx_state.?.flash(.{ .right = v.right, .up = v.up, .eye = v.eye, .forward = v.forward, .muzzle = muzzle }, g);

@@ -3,8 +3,10 @@ const assets = @import("assets.zig");
 const etc = @import("etc.zig");
 const mips = @import("mips.zig");
 const theme = @import("theme.zig");
+const diorama = @import("diorama.zig");
 
 const anchor: rl.Vector2 = .{ .x = 0.301, .y = 0.847 };
+const aspect: f32 = 2.4;
 pub const focal: f32 = 1.7437;
 pub const pitch: f32 = -0.063;
 
@@ -40,15 +42,19 @@ fn image() ?rl.Texture2D {
     return texture;
 }
 
-pub fn unload() void {
+pub fn drop() void {
     if (texture) |t| rl.UnloadTexture(t);
 
     texture = null;
     tried = false;
 }
 
+pub fn unload() void {
+    drop();
+    diorama.release();
+}
+
 pub fn place(w: f32, h: f32, feet: rl.Vector2) rl.Rectangle {
-    const aspect: f32 = if (texture) |t| @as(f32, @floatFromInt(t.width)) / @as(f32, @floatFromInt(t.height)) else 2.4;
     var tall = @max(h, feet.x / (anchor.x * aspect));
 
     tall = @max(tall, (w - feet.x) / ((1 - anchor.x) * aspect));
@@ -58,7 +64,6 @@ pub fn place(w: f32, h: f32, feet: rl.Vector2) rl.Rectangle {
 }
 
 pub fn around(w: f32, h: f32, feet: rl.Vector2, least: f32) rl.Rectangle {
-    const aspect: f32 = if (texture) |t| @as(f32, @floatFromInt(t.width)) / @as(f32, @floatFromInt(t.height)) else 2.4;
     const sides = @max(feet.x / (anchor.x * aspect), (w - feet.x) / ((1 - anchor.x) * aspect));
     const tall = @max(least, @max(sides, @min(h, feet.y) / anchor.y));
 
@@ -66,6 +71,12 @@ pub fn around(w: f32, h: f32, feet: rl.Vector2, least: f32) rl.Rectangle {
 }
 
 pub fn draw(dst: rl.Rectangle, a: f32) void {
+    diorama.step();
+
+    if (!diorama.live()) picture(dst, a);
+}
+
+pub fn picture(dst: rl.Rectangle, a: f32) void {
     const t = image() orelse return;
     const src: rl.Rectangle = .{ .x = 0, .y = 0, .width = @floatFromInt(t.width), .height = @floatFromInt(t.height) };
 

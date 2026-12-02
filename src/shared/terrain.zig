@@ -11,7 +11,7 @@ pub var play: f32 = fresh_play;
 pub const town: f32 = 54;
 pub const road_half: f32 = 7;
 
-pub const Map = enum { town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast, construction, japan, forest, racing, lab, scifi, t6 };
+pub const Map = enum { town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast, construction, japan, forest, racing, lab, scifi, t6, speedway };
 
 const registry = @import("maps/registry.zig");
 const islands_map = @import("maps/islands.zig");
@@ -30,6 +30,7 @@ pub fn sea() ?registry.Sea {
 }
 
 pub var current: Map = .facility;
+pub var menu_extras: bool = false;
 
 fn hash(x: i32, z: i32) f32 {
     var h: u32 = @bitCast(x *% 374761393 +% z *% 668265263);

@@ -20,12 +20,14 @@ pub const Chunk = struct {
     lo: rl.Mesh,
     things: [6]rl.Mesh = undefined,
     things_n: usize = 0,
+    wet: bool = true,
     cx: f32,
     cz: f32,
     r: f32,
 };
 
 pub var chunks: []Chunk = &.{};
+pub var hi_focus: ?[3]f32 = null;
 
 pub const Scenery = struct {
     world: rl.Mesh,
@@ -38,6 +40,26 @@ pub fn buildScenery() Scenery {
 
     if (shared.maps.current() != null) buildChunks();
 
+    return sceneryFinish();
+}
+
+fn buildChunks() void {
+    if (!chunksBegin()) return;
+
+    while (true) {
+        assets.pace();
+
+        if (!chunksStep()) break;
+    }
+}
+
+pub fn sceneryBegin() bool {
+    buildBlobs();
+
+    return shared.maps.current() != null and chunksBegin();
+}
+
+pub fn sceneryFinish() Scenery {
     return .{ .world = buildWorld(), .backdrop = buildBackdrop(), .sky = buildSky() };
 }
 
@@ -60,7 +82,7 @@ pub fn dropModels(m: Models) void {
     dropMap();
 }
 
-fn dropMap() void {
+pub fn dropMap() void {
     const gpa = std.heap.page_allocator;
 
     track.unload();
@@ -385,105 +407,149 @@ fn skirt(b: *Builder, a: Vec3, c: Vec3, out: Vec3) void {
     b.quad(a, c, c.sub(.{ .y = 6 }), a.sub(.{ .y = 6 }), out);
 }
 
-fn buildChunks() void {
+var pending: []Chunk = &.{};
+var pending_n: usize = 0;
+var pending_next: usize = 0;
+
+fn chunksBegin() bool {
     if (shared.maps.current()) |d| {
         if (d.scan) {
             track.load(@tagName(shared.terrain.current));
 
-            return;
+            return false;
         }
     }
 
     const t = shared.terrain;
     const per: f32 = t.facet * 28;
-    const n: usize = @intFromFloat(@ceil(t.half * 2 / per));
-    const gpa = std.heap.page_allocator;
-    const list = gpa.alloc(Chunk, n * n) catch return;
 
+    pending_n = @intFromFloat(@ceil(t.half * 2 / per));
+    pending = std.heap.page_allocator.alloc(Chunk, pending_n * pending_n) catch return false;
+    pending_next = 0;
     water_level = t.rawHeight(t.oasis[0] + 12, t.oasis[1]) - 0.6;
 
-    for (0..n) |ci| {
-        for (0..n) |cj| {
-            assets.pace();
+    return true;
+}
 
-            const x0 = -t.half + @as(f32, @floatFromInt(ci)) * per;
-            const z0 = -t.half + @as(f32, @floatFromInt(cj)) * per;
-            const x1 = @min(x0 + per, t.half);
-            const z1 = @min(z0 + per, t.half);
-            var b: Builder = .{};
-            var x = x0;
+pub fn chunksStep() bool {
+    if (pending_next < pending.len) {
+        pending[pending_next] = chunkAt(pending_next / pending_n, pending_next % pending_n);
+        pending_next += 1;
+    }
 
-            while (x < x1 - 0.01) : (x += t.facet) {
-                var z = z0;
+    if (pending_next < pending.len) return true;
 
-                while (z < z1 - 0.01) : (z += t.facet) {
-                    if (!underHangar(x, z, t.facet)) terrainCell(&b, x, z, t.facet);
-                }
-            }
+    chunks = pending;
+    pending = &.{};
 
-            const hi = b.finish();
-            var lb: Builder = .{};
-            const coarse = t.facet * 4;
+    return false;
+}
 
-            x = x0;
+pub fn chunksCancel() void {
+    for (pending[0..pending_next]) |c| {
+        rl.UnloadMesh(c.hi);
+        rl.UnloadMesh(c.lo);
 
-            while (x < x1 - 0.01) : (x += coarse) {
-                var z = z0;
+        for (c.things[0..c.things_n]) |m| rl.UnloadMesh(m);
+    }
 
-                while (z < z1 - 0.01) : (z += coarse) {
-                    if (!underHangar(x, z, coarse)) terrainCell(&lb, x, z, @min(coarse, @min(x1 - x, z1 - z)));
-                }
-            }
+    std.heap.page_allocator.free(pending);
+    pending = &.{};
+    pending_next = 0;
+}
 
-            x = x0;
+fn chunkAt(ci: usize, cj: usize) Chunk {
+    const t = shared.terrain;
+    const per: f32 = t.facet * 28;
+    const x0 = -t.half + @as(f32, @floatFromInt(ci)) * per;
+    const z0 = -t.half + @as(f32, @floatFromInt(cj)) * per;
+    const x1 = @min(x0 + per, t.half);
+    const z1 = @min(z0 + per, t.half);
+    const keep_hi = if (hi_focus) |f| @sqrt((f[0] - (x0 + x1) / 2) * (f[0] - (x0 + x1) / 2) + (f[1] - (z0 + z1) / 2) * (f[1] - (z0 + z1) / 2)) < f[2] + per * 0.72 else true;
+    var b: Builder = .{};
+    var x = x0;
 
-            while (x < x1 - 0.01) : (x += coarse) {
-                const xe = @min(x + coarse, x1);
+    while (keep_hi and x < x1 - 0.01) : (x += t.facet) {
+        var z = z0;
 
-                skirt(&lb, vec(x, t.height(x, z0), z0), vec(xe, t.height(xe, z0), z0), .{ .z = -1 });
-                skirt(&lb, vec(x, t.height(x, z1), z1), vec(xe, t.height(xe, z1), z1), .{ .z = 1 });
-            }
-
-            var z = z0;
-
-            while (z < z1 - 0.01) : (z += coarse) {
-                const ze = @min(z + coarse, z1);
-
-                skirt(&lb, vec(x0, t.height(x0, z), z), vec(x0, t.height(x0, ze), ze), .{ .x = -1 });
-                skirt(&lb, vec(x1, t.height(x1, z), z), vec(x1, t.height(x1, ze), ze), .{ .x = 1 });
-            }
-
-            var ch: Chunk = .{ .hi = hi, .lo = lb.finish(), .cx = (x0 + x1) / 2, .cz = (z0 + z1) / 2, .r = per * 0.72 };
-            var sb: Builder = .{};
-
-            for (shared.world.structures, 0..) |st, i| {
-                const cx = (st.min.x + st.max.x) / 2;
-                const cz = (st.min.z + st.max.z) / 2;
-
-                if (cx < x0 or cx >= x1 or cz < z0 or cz >= z1) continue;
-
-                if (indoor(cx, cz)) continue;
-
-                if (sb.full() and ch.things_n < ch.things.len - 1) {
-                    ch.things[ch.things_n] = sb.finish();
-                    ch.things_n += 1;
-                }
-
-                if (sharpMap() and outreaches(st)) continue;
-
-                chunkPiece(&sb, i, st);
-            }
-
-            if (sb.count > 0 and ch.things_n < ch.things.len) {
-                ch.things[ch.things_n] = sb.finish();
-                ch.things_n += 1;
-            }
-
-            list[ci * n + cj] = ch;
+        while (z < z1 - 0.01) : (z += t.facet) {
+            if (!underHangar(x, z, t.facet)) terrainCell(&b, x, z, t.facet);
         }
     }
 
-    chunks = list;
+    const hi: rl.Mesh = if (keep_hi) b.finish() else std.mem.zeroes(rl.Mesh);
+    var lb: Builder = .{};
+    const coarse = t.facet * 4;
+
+    x = x0;
+
+    while (x < x1 - 0.01) : (x += coarse) {
+        var z = z0;
+
+        while (z < z1 - 0.01) : (z += coarse) {
+            if (!underHangar(x, z, coarse)) terrainCell(&lb, x, z, @min(coarse, @min(x1 - x, z1 - z)));
+        }
+    }
+
+    x = x0;
+
+    while (x < x1 - 0.01) : (x += coarse) {
+        const xe = @min(x + coarse, x1);
+
+        skirt(&lb, vec(x, t.height(x, z0), z0), vec(xe, t.height(xe, z0), z0), .{ .z = -1 });
+        skirt(&lb, vec(x, t.height(x, z1), z1), vec(xe, t.height(xe, z1), z1), .{ .z = 1 });
+    }
+
+    var z = z0;
+
+    while (z < z1 - 0.01) : (z += coarse) {
+        const ze = @min(z + coarse, z1);
+
+        skirt(&lb, vec(x0, t.height(x0, z), z), vec(x0, t.height(x0, ze), ze), .{ .x = -1 });
+        skirt(&lb, vec(x1, t.height(x1, z), z), vec(x1, t.height(x1, ze), ze), .{ .x = 1 });
+    }
+
+    var ch: Chunk = .{ .hi = hi, .lo = lb.finish(), .cx = (x0 + x1) / 2, .cz = (z0 + z1) / 2, .r = per * 0.72 };
+    if (t.sea()) |sea| {
+        ch.wet = false;
+
+        var wx = x0;
+
+        while (wx <= x1 and !ch.wet) : (wx += t.facet * 2) {
+            var wz = z0;
+
+            while (wz <= z1 and !ch.wet) : (wz += t.facet * 2) {
+                if (sea.offshore(wx, wz) > -3) ch.wet = true;
+            }
+        }
+    }
+
+    var sb: Builder = .{};
+
+    for (shared.world.structures, 0..) |st, i| {
+        const cx = (st.min.x + st.max.x) / 2;
+        const cz = (st.min.z + st.max.z) / 2;
+
+        if (cx < x0 or cx >= x1 or cz < z0 or cz >= z1) continue;
+
+        if (indoor(cx, cz)) continue;
+
+        if (sb.full() and ch.things_n < ch.things.len - 1) {
+            ch.things[ch.things_n] = sb.finish();
+            ch.things_n += 1;
+        }
+
+        if (sharpMap() and outreaches(st)) continue;
+
+        chunkPiece(&sb, i, st);
+    }
+
+    if (sb.count > 0 and ch.things_n < ch.things.len) {
+        ch.things[ch.things_n] = sb.finish();
+        ch.things_n += 1;
+    }
+
+    return ch;
 }
 
 fn sharpMap() bool {
@@ -1892,42 +1958,51 @@ fn runRows(g: *GroundGrid, rows: usize, comptime f: fn (*GroundGrid, usize, usiz
 }
 
 pub fn buildGroundMap() void {
-    const t = shared.terrain;
-
     if (ground_map) |m| rl.UnloadTexture(m);
 
     ground_map = null;
 
-    if (chunks.len == 0 or t.current == .prism or t.current == .courtyard) return;
+    if (groundBake()) groundUpload();
+}
+
+pub fn groundBake() bool {
+    const t = shared.terrain;
+
+    if (chunks.len == 0 or t.current == .prism or t.current == .courtyard) return false;
 
     const extent = t.half + 2;
     const n: usize = @intFromFloat(@min(1024, @ceil(extent * 2 / 0.48)));
     const gpa = std.heap.page_allocator;
-    const raw = gpa.alloc(f32, n * n * 3) catch return;
+    const raw = gpa.alloc(f32, n * n * 3) catch return false;
     defer gpa.free(raw);
     const cn = n / 2 + 1;
-    const coarse = gpa.alloc(f32, cn * cn * 3) catch return;
+    const coarse = gpa.alloc(f32, cn * cn * 3) catch return false;
     defer gpa.free(coarse);
     if (ground_pixels.len > 0) gpa.free(ground_pixels);
 
     ground_pixels = &.{};
     ground_n = 0;
 
-    const out = gpa.alloc(u8, n * n * 4) catch return;
+    const out = gpa.alloc(u8, n * n * 4) catch return false;
     var g: GroundGrid = .{ .coarse = coarse, .cn = cn, .raw = raw, .out = out, .n = n, .extent = extent, .texel = extent * 2 / @as(f32, @floatFromInt(n)), .reach = 3.2 };
 
     runRows(&g, cn, groundRaw);
     runRows(&g, n, groundUp);
     runRows(&g, n, groundCrisp);
 
-    const img: rl.Image = .{ .data = out.ptr, .width = @intCast(n), .height = @intCast(n), .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
-
-    if (std.c.getenv("DF_GROUNDDUMP")) |p| _ = rl.ExportImage(img, p);
-    const tex = mips.upload(img);
-
     ground_pixels = out;
     ground_n = n;
     ground_extent = extent;
+
+    return true;
+}
+
+pub fn groundUpload() void {
+    const n = ground_n;
+    const img: rl.Image = .{ .data = ground_pixels.ptr, .width = @intCast(n), .height = @intCast(n), .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+
+    if (std.c.getenv("DF_GROUNDDUMP")) |p| _ = rl.ExportImage(img, p);
+    const tex = mips.upload(img);
 
     if (tex.id == 0) return;
 

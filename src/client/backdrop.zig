@@ -172,6 +172,7 @@ pub fn step() void {
 }
 
 pub fn draw(dt: f32) void {
+
     rl.ClearBackground(if (menustage.visible) menustage.studio_color else menustage.backdrop);
 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
@@ -215,6 +216,8 @@ pub fn close(dt: f32) void {
 }
 
 pub fn finish() ?gfx.Renderer {
+    plate.unload();
+
     if (stage == .idle) return null;
 
     if (ground_job) |t| {
