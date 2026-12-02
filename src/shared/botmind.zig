@@ -47,16 +47,37 @@ pub const Persona = struct {
     reload_at: f32,
     hop: f32,
     push: f32,
+    patience: f32 = 1,
+    rotate: f32 = 0.5,
+    tracking: f32 = 1,
+    react: f32 = 1,
 };
 
 pub fn persona(slot: usize) Persona {
     const trait: Trait = @enumFromInt((slot * 5 + 1) % 3);
-
-    return switch (trait) {
+    var mix = std.Random.SplitMix64.init(@as(u64, slot) *% 0x9e3779b97f4a7c15 +% 77);
+    var p: Persona = switch (trait) {
         .aggressive => .{ .trait = trait, .retreat_hp = 0.3, .resume_hp = 0.65, .reach = 0.8, .crowd = 2, .reload_at = 0.2, .hop = 0.3, .push = 0.3 },
         .balanced => .{ .trait = trait, .retreat_hp = 0.42, .resume_hp = 0.8, .reach = 1, .crowd = 2, .reload_at = 0.35, .hop = 0.15, .push = 0.1 },
         .careful => .{ .trait = trait, .retreat_hp = 0.55, .resume_hp = 0.9, .reach = 1.2, .crowd = 1, .reload_at = 0.5, .hop = 0.08, .push = 0 },
     };
+
+    p.retreat_hp += roll(&mix, -0.05, 0.05);
+    p.reach *= roll(&mix, 0.9, 1.1);
+    p.patience = roll(&mix, 0.7, 1.3) * @as(f32, switch (trait) {
+        .aggressive => 0.75,
+        .balanced => 1,
+        .careful => 1.25,
+    });
+    p.rotate = roll(&mix, 0.2, 0.9);
+    p.tracking = roll(&mix, 0.85, 1.15);
+    p.react = roll(&mix, 0.85, 1.15);
+
+    return p;
+}
+
+fn roll(s: *std.Random.SplitMix64, lo: f32, hi: f32) f32 {
+    return lo + (hi - lo) * @as(f32, @floatFromInt(s.next() >> 40)) / @as(f32, 1 << 24);
 }
 
 pub const Band = struct { near: f32, far: f32 };
@@ -84,7 +105,10 @@ pub const Known = struct {
     age: f32 = 1e9,
     seen: bool = false,
     searched: bool = false,
+    hp: f32 = 1,
 };
+
+pub const Tactic = enum(u8) { duel, push, hold, peek, rotate };
 
 pub const Verdict = enum(u8) { unsure, ignore, watch, poke, fight };
 
@@ -123,6 +147,7 @@ pub const Me = struct {
     reloading: bool,
     heal: ?Vec3 = null,
     ease: f32 = 1,
+    hubs: []const Vec3 = &.{},
 };
 
 pub const Mind = struct {
@@ -163,13 +188,77 @@ pub const Mind = struct {
     shooting: bool = false,
     burst: f32 = 0,
     paused: bool = false,
+    hub: u8 = none,
+    skip_hub: u8 = none,
+    settled: bool = false,
+    tactic: Tactic = .duel,
+    tactic_t: f32 = 0,
+    tactic_end: f32 = 0,
+    misses: u8 = 0,
+    side: f32 = 1,
+    landed: f32 = 0,
+    landed_t: f32 = 100,
+    peek_hp: f32 = 1,
+    peek_landed: f32 = 0,
+    heard: bool = false,
+    peeked: bool = false,
+    last_hurt: f32 = 100,
+    quiet: f32 = 0,
+    spot: Vec3 = .{},
+    tally: Tally = .{},
+
+    pub const Tally = struct {
+        peeks: u32 = 0,
+        failed_peeks: u32 = 0,
+        repeat_peeks: u32 = 0,
+        holds: u32 = 0,
+        rotates: u32 = 0,
+        pushes: u32 = 0,
+        disengages: u32 = 0,
+        replans: u32 = 0,
+    };
 
     pub fn init(slot: usize) Mind {
         return .{ .persona = persona(slot), .clock = @as(f32, @floatFromInt(slot % 5)) * 0.04 };
     }
 
     pub fn respawn(m: *Mind) void {
-        m.* = .{ .persona = m.persona, .clock = m.clock, .rays = m.rays };
+        m.* = .{ .persona = m.persona, .clock = m.clock, .rays = m.rays, .tally = m.tally };
+    }
+
+    pub fn dealt(m: *Mind, slot: u8, amount: f32) void {
+        if (slot >= slots) return;
+
+        const k = &m.known[slot];
+
+        k.hp = @max(0, k.hp - amount / 100);
+
+        if (slot == m.foe) {
+            m.landed += amount;
+            m.landed_t = 0;
+        }
+    }
+
+    pub fn holding(m: Mind) bool {
+        return m.settled or (m.tactic == .hold and m.mode == .hunt);
+    }
+
+    pub fn replan(m: *Mind) void {
+        m.roam_t = 0;
+        m.cover = false;
+        m.tactic = .duel;
+        m.skip_hub = m.hub;
+        m.hub = none;
+        m.roam_slot = none;
+        m.tally.replans += 1;
+    }
+
+    pub fn trusts(m: Mind, slot: u8, actual: Vec3) bool {
+        return m.sees(slot) or m.known[slot].pos.distance(actual) < 8;
+    }
+
+    pub fn hubAt(m: Mind) ?u8 {
+        return if (m.mode == .roam and m.roam_slot == none and m.hub != none) m.hub else null;
     }
 
     pub fn fired(m: *Mind) void {
@@ -198,8 +287,8 @@ pub const Mind = struct {
     pub fn chase(m: Mind) ?u8 {
         return switch (m.mode) {
             .fight => m.foe,
-            .hunt => if (m.foe != none and m.known[m.foe].age < track_s) m.foe else null,
-            .roam => if (m.roam_slot != none) m.roam_slot else null,
+            .hunt => if (m.foe != none and m.known[m.foe].age < track_s and (m.tactic == .duel or m.tactic == .push)) m.foe else null,
+            .roam => if (m.roam_slot != none and m.known[m.roam_slot].age < track_s) m.roam_slot else null,
             .fall_back => null,
         };
     }
@@ -210,6 +299,8 @@ pub const Mind = struct {
         m.since += dt;
         m.lock += dt;
         m.mode_t += dt;
+        m.tactic_t += dt;
+        m.landed_t += dt;
         m.roam_t -= dt;
         m.brave = @max(0, m.brave - dt);
         m.clock -= dt;
@@ -259,6 +350,7 @@ pub const Mind = struct {
         var best: u8 = none;
         var best_score: f32 = -1e9;
         var best_hp: f32 = 1;
+        var best_loud = false;
         var danger: u8 = 0;
 
         for (others) |o| {
@@ -268,7 +360,9 @@ pub const Mind = struct {
             const n = m.notice[o.slot];
             const vis = m.sees(o.slot);
 
-            if (!vis and (k.age > forget_s or k.searched)) continue;
+            const keep: f32 = if (o.slot == m.foe and m.tactic == .rotate) forget_s + 4 else forget_s;
+
+            if (!vis and (k.age > keep or k.searched)) continue;
 
             const d = k.pos.distance(me.eye);
             const at_me = facing(o, me.eye);
@@ -281,7 +375,7 @@ pub const Mind = struct {
             var score: f32 = if (vis) 40 else 28 - k.age * 4;
 
             score -= if (d < b.far) d * 0.4 else b.far * 0.4 + (d - b.far);
-            score += (1 - std.math.clamp(o.hp, 0, 1)) * 28;
+            score += (1 - std.math.clamp(k.hp, 0, 1)) * 28;
 
             if (n.verdict == .poke) score -= 20;
             if (hit_me) score += 28;
@@ -299,14 +393,21 @@ pub const Mind = struct {
             if (score > best_score) {
                 best_score = score;
                 best = o.slot;
-                best_hp = o.hp;
+                best_hp = k.hp;
+                best_loud = o.loud;
             }
         }
 
         if (best != m.foe) {
             m.foe = best;
             m.lock = 0;
+            m.tactic = .duel;
+            m.landed = 0;
+            m.misses = 0;
+            m.quiet = 0;
         }
+
+        m.quiet = if (best_loud) 0 else m.quiet + step;
 
         m.eyeing = none;
 
@@ -337,16 +438,17 @@ pub const Mind = struct {
         } else {
             const low = me.hp < p.retreat_hp and (danger > 0 or me.hurt < 2);
             const swamped = danger > p.crowd and me.hp < 0.85;
-            const dry = (me.reloading or me.mag == 0) and foe_seen and foe_d > b.near + 3 and p.trait != .aggressive and !weapons.isMelee(me.spec);
+            const dry = (me.reloading or me.mag <= reloadBelow(me.spec, 0.15)) and foe_seen and foe_d > b.near + 3 and (p.trait != .aggressive or foe_d > b.far * 0.6) and !weapons.isMelee(me.spec);
             const desperate = me.hp < 0.15 and me.hurt < 1;
             const losing = m.mode == .fight and foe_seen and me.hp < 0.7 and best_hp - me.hp > 0.35 and me.hurt < 1 and p.trait != .aggressive;
 
             if (retreats and (m.brave <= 0 or desperate) and (low or swamped or dry or losing)) {
                 m.mode = .fall_back;
                 m.mode_t = 0;
-                m.hold = if (low) 11 else if (swamped) 5 else if (losing) 4 else 3;
+                m.hold = if (low) 11 else if (swamped) 5 else if (losing) 4 else @max(2, me.spec.reload * 1.3);
                 m.cover = false;
                 m.goal = me.pos;
+                m.tactic = .duel;
             }
         }
 
@@ -354,29 +456,200 @@ pub const Mind = struct {
             const next: Mode = if (m.foe == none or m.notice[m.foe].verdict == .poke) .roam else if (foe_seen) .fight else .hunt;
 
             if (next != m.mode) {
-                if (next == .roam) m.roam_t = 0;
+                if (next == .roam) {
+                    m.roam_t = 0;
+                    m.tactic = .duel;
+                }
+
+                const was = m.mode;
 
                 m.mode = next;
                 m.mode_t = 0;
+
+                if (next == .hunt and was == .fight) m.lostSight(me, pieces, rng);
             }
         }
 
         switch (m.mode) {
             .fall_back => m.seekCover(me, pieces),
-            .fight => m.goal = m.known[m.foe].pos,
-            .hunt => {
-                const k = &m.known[m.foe];
-
-                m.goal = k.pos;
-
-                if (k.pos.sub(me.eye).flatLength() < 3 and !foe_seen) k.searched = true;
+            .fight => {
+                m.goal = m.known[m.foe].pos;
+                m.pressOn(me, b, foe_d, rng);
             },
+            .hunt => m.search(me, pieces, rng),
             .roam => {
-                if (m.roam_t <= 0 or m.goal.sub(me.pos).flatLength() < 3) m.wander(me, others, rng);
+                if (m.roam_t <= 0 or m.goal.sub(me.pos).flatLength() < 3 or (m.heard and m.roam_slot == none)) m.wander(me, others, rng);
             },
         }
 
-        m.want_reload = !me.reloading and m.visible == 0 and me.mag < reloadBelow(me.spec, if (m.mode == .fall_back) 0.6 else p.reload_at);
+        m.heard = false;
+
+        m.want_reload = !me.reloading and m.visible == 0 and me.mag < reloadBelow(me.spec, if (m.mode == .fall_back or m.mode == .hunt) 0.6 else p.reload_at);
+    }
+
+    fn pressOn(m: *Mind, me: Me, b: Band, foe_d: f32, rng: std.Random) void {
+        const k = m.known[m.foe];
+
+        if (m.tactic == .push and m.tactic_t < m.tactic_end) return;
+
+        if (m.tactic == .push or m.tactic == .rotate or m.tactic == .hold) m.tactic = .duel;
+
+        if (weapons.isMelee(me.spec) or foe_d < b.near) return;
+
+        const hurt_them = m.landed_t < 1.5 and m.landed >= 35 and k.hp < 0.5 and me.hp > 0.6 and me.hp >= k.hp + 0.2;
+        const keen = me.ease < 1;
+        const hesitant = keen and m.quiet > 1.2 and m.mode_t > 1.5 and me.hp > 0.5 and foe_d < b.far;
+
+        if (!hurt_them and !hesitant) return;
+
+        m.tactic = .push;
+        m.tactic_t = 0;
+        m.tactic_end = (1 + rng.float(f32) * 0.8) / m.persona.patience;
+        m.tally.pushes += 1;
+    }
+
+    fn lostSight(m: *Mind, me: Me, pieces: []const map.Piece, rng: std.Random) void {
+        const k = m.known[m.foe];
+
+        if (m.peeked) {
+            const failed = m.peek_hp - me.hp > 0.12 and m.landed - m.peek_landed < 20;
+
+            m.peeked = false;
+
+            if (failed) m.missed() else m.misses = 0;
+        }
+
+        if (m.misses >= 2) return m.giveUp(me, pieces, rng);
+
+        if (retreats and me.hp < 0.45) {
+            m.mode = .fall_back;
+            m.mode_t = 0;
+            m.hold = 6;
+            m.cover = false;
+            m.goal = me.pos;
+            m.tactic = .duel;
+
+            return;
+        }
+
+        const pushy = m.persona.trait == .aggressive and me.hp >= k.hp;
+        const finishing = k.hp < 0.35 and me.hp > 0.5;
+
+        if (pushy or finishing or weapons.isMelee(me.spec)) {
+            m.tactic = .duel;
+
+            return;
+        }
+
+        m.holdAt(me, (0.9 + rng.float(f32) * 1.3) * m.persona.patience);
+    }
+
+    fn holdAt(m: *Mind, me: Me, wait: f32) void {
+        m.tactic = .hold;
+        m.tactic_t = 0;
+        m.tactic_end = wait;
+        m.spot = me.pos;
+        m.tally.holds += 1;
+    }
+
+    fn missed(m: *Mind) void {
+        m.misses += 1;
+        m.tally.failed_peeks += 1;
+
+        if (m.misses >= 2) m.tally.repeat_peeks += 1;
+    }
+
+    fn giveUp(m: *Mind, me: Me, pieces: []const map.Piece, rng: std.Random) void {
+        const k = m.known[m.foe];
+
+        m.misses = 0;
+
+        if (rng.float(f32) < m.persona.rotate and me.hp > 0.45) {
+            const line = flatUnit(k.pos.sub(me.pos));
+            const side: Vec3 = .{ .x = line.z * m.side, .z = -line.x * m.side };
+            const spot = k.pos.add(side.scale(9)).sub(line.scale(4));
+
+            if (!dropAt(pieces, spot, me.pos.y)) {
+                m.tactic = .rotate;
+                m.tactic_t = 0;
+                m.tactic_end = 7;
+                m.spot = spot;
+                m.side = -m.side;
+                m.tally.rotates += 1;
+
+                return;
+            }
+        }
+
+        const n = &m.notice[m.foe];
+
+        n.verdict = .unsure;
+        n.rest = 4 + rng.float(f32) * 3;
+        n.shun = n.rest;
+        m.known[m.foe].searched = true;
+        m.foe = none;
+        m.tactic = .duel;
+        m.mode = .roam;
+        m.roam_t = 0;
+        m.tally.disengages += 1;
+    }
+
+    fn search(m: *Mind, me: Me, pieces: []const map.Piece, rng: std.Random) void {
+        const k = &m.known[m.foe];
+
+        switch (m.tactic) {
+            .hold => {
+                m.goal = m.spot;
+
+                if (m.tactic_t < m.tactic_end) return;
+
+                const line = flatUnit(k.pos.sub(me.pos));
+                const side: Vec3 = .{ .x = line.z * m.side, .z = -line.x * m.side };
+                var spot = me.pos.add(side.scale(2.4)).add(line.scale(0.8));
+
+                m.rays += 1;
+
+                if (movement.raycast(pieces, me.pos.add(.{ .y = 0.9 }), side, 2.6) != null or dropAt(pieces, spot, me.pos.y)) {
+                    m.side = -m.side;
+                    spot = me.pos.sub(side.scale(2.4)).add(line.scale(0.8));
+                }
+
+                m.tactic = .peek;
+                m.tactic_t = 0;
+                m.tactic_end = 1.5;
+                m.spot = spot;
+                m.peeked = true;
+                m.peek_hp = me.hp;
+                m.peek_landed = m.landed;
+                m.tally.peeks += 1;
+            },
+            .peek => {
+                m.goal = m.spot;
+
+                if (m.tactic_t < m.tactic_end and m.spot.sub(me.pos).flatLength() > 0.7) return;
+
+                m.peeked = false;
+                m.missed();
+                m.side = -m.side;
+
+                if (m.misses >= 2) return m.giveUp(me, pieces, rng);
+
+                m.holdAt(me, (0.6 + rng.float(f32) * 0.8) * m.persona.patience);
+            },
+            .rotate => {
+                m.goal = m.spot;
+
+                if (m.tactic_t < m.tactic_end and m.spot.sub(me.pos).flatLength() > 2.5) return;
+
+                m.tactic = .duel;
+                k.age = @min(k.age, forget_s - 2);
+            },
+            .duel, .push => {
+                m.goal = k.pos;
+
+                if (k.pos.sub(me.eye).flatLength() < 3) k.searched = true;
+            },
+        }
     }
 
     fn urgent(m: Mind, me: Me, slot: u8) bool {
@@ -443,12 +716,14 @@ pub const Mind = struct {
                             .balanced => 0.6,
                             .careful => 0.35,
                         };
-                        const odds = keen + (1 - o.hp) * 0.6 - (1 - me.hp) * 0.4 - (me.ease - 1) * 0.2;
+                        const odds = keen + (1 - m.known[o.slot].hp) * 0.6 - (1 - me.hp) * 0.4 - (me.ease - 1) * 0.2;
 
                         n.follow = if (rng.float(f32) < odds) 2 + rng.float(f32) * 2.5 else 0.5 + rng.float(f32) * 0.7;
                     }
 
-                    if (n.lost > n.follow) {
+                    const working = o.slot == m.foe and (m.tactic == .hold or m.tactic == .peek or m.tactic == .rotate);
+
+                    if (n.lost > n.follow and !working) {
                         n.verdict = .unsure;
                         n.follow = -1;
                         n.shun = 3;
@@ -509,7 +784,7 @@ pub const Mind = struct {
 
         want += if (d <= reach) 0.2 else -(d - reach) / reach * 0.7;
         want -= (1 - me.hp) * 0.6;
-        want += (1 - o.hp) * 0.35;
+        want += (1 - m.known[o.slot].hp) * 0.35;
         want -= @max(0, crowd - 1) * 0.1;
         want -= (me.ease - 1) * 0.2;
         want += (rng.float(f32) - 0.5) * 0.5;
@@ -533,12 +808,12 @@ pub const Mind = struct {
             const flat = to.flatLength();
             const front = if (flat > 0.01) (to.x * fwd.x + to.z * fwd.z) / flat else 1;
 
-            if (m.urgent(me, o.slot) or d < 10 or front > 0.25 or (o.loud and d < hearing)) {
+            if ((m.urgent(me, o.slot) and (front > -0.3 or me.hurt < 1)) or d < 10 or front > 0.25 or (o.loud and d < hearing)) {
                 rays.* += 1;
                 m.rays += 1;
 
                 if (movement.raycast(pieces, me.eye, to.scale(1 / d), d - 0.5) == null and m.notices(me, o, d, front, pieces)) {
-                    k.* = .{ .pos = o.center, .age = 0, .seen = true };
+                    k.* = .{ .pos = o.center, .age = 0, .seen = true, .hp = if (d < 30) o.hp else k.hp };
                     m.visible |= @as(u32, 1) << @intCast(o.slot);
 
                     return;
@@ -551,7 +826,8 @@ pub const Mind = struct {
         if ((o.loud and d < hearing and k.age > 0.4) or (shot_me and k.age > 0.2)) {
             const blur = d * (if (shot_me) @as(f32, 0.05) else 0.12);
 
-            k.* = .{ .pos = o.center.add(.{ .x = (rng.float(f32) - 0.5) * 2 * blur, .z = (rng.float(f32) - 0.5) * 2 * blur }), .age = 0, .seen = false };
+            k.* = .{ .pos = o.center.add(.{ .x = (rng.float(f32) - 0.5) * 2 * blur, .z = (rng.float(f32) - 0.5) * 2 * blur }), .age = 0, .seen = false, .hp = k.hp };
+            m.heard = true;
         }
     }
 
@@ -678,49 +954,92 @@ pub const Mind = struct {
     }
 
     fn wander(m: *Mind, me: Me, others: []const Other, rng: std.Random) void {
-        var near: f32 = 1e9;
+        var freshest: f32 = 6;
 
         m.roam_slot = none;
+        m.hub = none;
 
         for (others) |o| {
             if (o.slot == me.slot or m.notice[o.slot].shun > 0) continue;
 
-            const d = o.center.distance(me.pos) * (0.75 + rng.float(f32) * 0.5);
+            const k = m.known[o.slot];
 
-            if (d < near) {
-                near = d;
-                m.roam_slot = o.slot;
-                m.goal = o.center;
-            }
+            if (k.searched or k.age >= freshest or k.pos.sub(me.pos).flatLength() < 4) continue;
+
+            freshest = k.age;
+            m.roam_slot = o.slot;
+            m.goal = k.pos;
         }
 
         const ang = rng.float(f32) * std.math.tau;
-        const blur: f32 = 6 + rng.float(f32) * 8;
 
-        if (m.roam_slot == none) m.goal = me.pos;
+        if (m.roam_slot != none) {
+            const blur: f32 = 2 + rng.float(f32) * 3;
 
-        const spread: f32 = if (m.roam_slot == none) blur * 2 else blur;
+            m.goal = m.goal.add(.{ .x = @sin(ang) * blur, .z = @cos(ang) * blur });
+            m.roam_t = 3 + rng.float(f32) * 2;
 
-        m.goal = m.goal.add(.{ .x = @sin(ang) * spread, .z = @cos(ang) * spread });
+            return;
+        }
 
+        var best: f32 = -1;
+
+        for (me.hubs, 0..) |h, i| {
+            if (i == m.skip_hub) continue;
+
+            const d = h.sub(me.pos).flatLength();
+
+            if (d < 10) continue;
+
+            const score = rng.float(f32) + (if (d < 70) @as(f32, 0.4) else 0);
+
+            if (score > best) {
+                best = score;
+                m.hub = @intCast(i);
+            }
+        }
+
+        m.skip_hub = none;
+
+        if (m.hub != none) {
+            const blur: f32 = 1 + rng.float(f32) * 4;
+
+            m.goal = me.hubs[m.hub].add(.{ .x = @sin(ang) * blur, .z = @cos(ang) * blur });
+            m.roam_t = 12 + rng.float(f32) * 6;
+
+            return;
+        }
+
+        const spread: f32 = 12 + rng.float(f32) * 16;
+
+        m.goal = me.pos.add(.{ .x = @sin(ang) * spread, .z = @cos(ang) * spread });
         m.roam_t = 5 + rng.float(f32) * 3;
     }
 
     pub fn steer(m: *Mind, me: Me, yaw: *f32, pitch: *f32, sight_at: ?Vec3, route: ?Vec3, dt: f32, rng: std.Random) movement.Input {
-        const pressed = me.hurt < 1.2;
+        const struck = me.hurt < m.last_hurt;
 
+        m.last_hurt = me.hurt;
         m.strafe_t -= dt;
 
-        if (m.strafe_t <= 0) {
-            m.strafe = if (rng.boolean()) -1 else 1;
-            m.strafe_t = if (pressed) 0.35 + rng.float(f32) * 0.55 else 0.9 + rng.float(f32) * 1.6;
-            m.hop = pressed and rng.float(f32) < m.persona.hop;
+        if (struck and m.strafe_t < 0.9 and rng.float(f32) < 1.1 - me.hp * 0.5) {
+            m.strafe = if (m.strafe == 0) (if (rng.boolean()) @as(f32, -1) else 1) else -m.strafe;
+            m.strafe_t = 0.8 + rng.float(f32) * 1.2;
+            m.hop = rng.float(f32) < m.persona.hop * 2;
+        } else if (m.strafe_t <= 0) {
+            const plant = me.hurt > 2 and rng.float(f32) < 0.15 + 0.2 * @as(f32, @floatFromInt(@intFromEnum(m.persona.trait)));
+
+            const pressed = me.hurt < 1.2;
+
+            m.strafe = if (plant) 0 else if (rng.boolean()) -1 else 1;
+            m.strafe_t = if (pressed) 0.5 + rng.float(f32) * 0.6 else 1.2 + rng.float(f32) * 1.6;
         }
 
         var in: movement.Input = .{};
         const flee = m.mode == .fall_back and m.goal.sub(me.pos).flatLength() > 2.5 and if (sight_at) |at| at.distance(me.eye) > @max(6, band(me.spec, m.persona).near * 0.7) else true;
 
         m.aim = false;
+        m.settled = false;
         m.ease = me.ease;
         m.follow(me, sight_at, dt, rng);
 
@@ -730,11 +1049,13 @@ pub const Mind = struct {
             const at = sight_at.?;
             const to = at.sub(me.eye);
             const d = @max(to.length(), 0.01);
-            const dir = to.scale(1 / d);
             const flat = flatUnit(to);
+            const mark = m.aimPoint(at).sub(me.eye);
+            const dir = mark.scale(1 / @max(mark.length(), 0.01));
+            const turn = 6 * m.persona.tracking / @sqrt(me.ease);
 
-            yaw.* = turnToward(yaw.*, std.math.atan2(dir.x, dir.z), dt * 6);
-            pitch.* = std.math.asin(std.math.clamp(dir.y, -1, 1));
+            yaw.* = turnToward(yaw.*, std.math.atan2(dir.x, dir.z), dt * turn);
+            pitch.* = turnToward(pitch.*, std.math.asin(std.math.clamp(dir.y, -1, 1)), dt * turn * 0.7);
 
             const fwd = math.flatDir(yaw.*);
             const side = fwd.cross(math.up);
@@ -754,6 +1075,8 @@ pub const Mind = struct {
                 if (go.flatLength() > 1) wish = flatUnit(go).scale(0.8);
 
                 wish = wish.add(sway.scale(0.4));
+            } else if (m.tactic == .push and d > @max(2.5, b.near * 0.5)) {
+                wish = flat.add(sway.scale(0.3));
             } else if (d > b.far) {
                 wish = (if (route) |r| flatUnit(r) else flat).add(sway.scale(0.4));
             } else if (d < b.near) {
@@ -766,9 +1089,11 @@ pub const Mind = struct {
             in.right = std.math.clamp(wish.dot(side), -1, 1);
             in.jump = m.hop;
             m.hop = false;
-            const on_target = flat.flatLength() < 0.5 or flat.dot(math.flatDir(yaw.*)) > 0.8;
+            const precise = me.spec.class == .dmr or me.spec.class == .sniper or me.spec.look.optic == .scope12;
+            const gate = @max(0.05, std.math.atan2(@as(f32, 1.1), d)) * @as(f32, if (precise) 0.6 else 1);
+            const off = std.math.acos(std.math.clamp(math.lookDir(yaw.*, pitch.*).dot(dir), -1, 1));
 
-            m.aim = on_target and (!m.paused or me.spec.interval >= 0.45 or d < 4);
+            m.aim = off < gate and (!m.paused or me.spec.interval >= 0.45 or d < 4);
         } else if (watched) |at| {
             const face = at.sub(me.pos);
             const go = route orelse m.goal.sub(me.pos);
@@ -786,12 +1111,23 @@ pub const Mind = struct {
             pitch.* *= 0.9;
         } else {
             const go = m.goal.sub(me.pos);
-            const settled = m.mode == .fall_back and m.cover and go.flatLength() < 1.2;
+            const settled = (m.mode == .fall_back and m.cover and go.flatLength() < 1.2) or (m.mode == .hunt and m.tactic == .hold);
+            const sidestep = m.mode == .hunt and m.tactic == .peek;
 
-            if (settled) {
+            m.settled = settled;
+
+            if (settled or sidestep) {
                 const face = m.threat.sub(me.pos);
 
                 if (face.flatLength() > 0.5) yaw.* = turnToward(yaw.*, std.math.atan2(face.x, face.z), dt * 4);
+
+                if (sidestep and go.flatLength() > 0.3) {
+                    const fwd = math.flatDir(yaw.*);
+                    const wish = flatUnit(go);
+
+                    in.forward = std.math.clamp(wish.dot(fwd), -1, 1);
+                    in.right = std.math.clamp(wish.dot(fwd.cross(math.up)), -1, 1);
+                }
             } else {
                 const way = route orelse go;
 
@@ -830,7 +1166,7 @@ pub const Mind = struct {
 
         m.away = 0;
 
-        const w = lag_stiffness / @sqrt(me.ease);
+        const w = lag_stiffness * m.persona.tracking / @sqrt(me.ease);
         const step = @min(dt, 0.05);
 
         m.ghost = m.ghost.add(m.ghost_vel.scale(step));
@@ -857,6 +1193,52 @@ pub const Mind = struct {
         m.burst = if (m.paused) (0.14 + rng.float(f32) * 0.16) * me.ease else 0.7 + rng.float(f32) * 0.8 + @as(f32, if (near) 0.6 else 0);
     }
 };
+
+pub fn pickHubs(spots: []const Vec3, out: []Vec3) usize {
+    if (spots.len == 0 or out.len == 0) return 0;
+
+    var start: usize = 0;
+
+    for (spots, 0..) |s, i| {
+        if (s.flatLength() < spots[start].flatLength()) start = i;
+    }
+
+    out[0] = spots[start];
+
+    var n: usize = 1;
+
+    while (n < out.len and n < spots.len) : (n += 1) {
+        var far: f32 = -1;
+        var pick: usize = 0;
+
+        for (spots, 0..) |s, i| {
+            var near: f32 = 1e9;
+
+            for (out[0..n]) |h| near = @min(near, s.sub(h).flatLength());
+
+            if (near > far) {
+                far = near;
+                pick = i;
+            }
+        }
+
+        out[n] = spots[pick];
+    }
+
+    return n;
+}
+
+pub fn shotPoint(eye: Vec3, yaw: f32, pitch: f32, reach: f32) Vec3 {
+    return eye.add(math.lookDir(yaw, pitch).scale(reach));
+}
+
+pub fn shotDamage(spec: weapons.Spec, dist: f32) f32 {
+    return weapons.bodyHit(spec, weapons.gunDamage(spec, .common, 1), dist);
+}
+
+pub fn cadence(spec: weapons.Spec, roll_01: f32) f32 {
+    return @max(spec.interval, 0.09) * (1.6 + roll_01 * 0.8);
+}
 
 fn facing(o: Other, eye: Vec3) bool {
     const back = eye.sub(o.center);
@@ -904,6 +1286,10 @@ pub fn turnToward(current: f32, target: f32, max_step: f32) f32 {
     const diff = @mod(target - current + std.math.pi, tau) - std.math.pi;
 
     return current + std.math.clamp(diff, -max_step, max_step);
+}
+
+test {
+    _ = weapons;
 }
 
 test "personalities differ across slots" {

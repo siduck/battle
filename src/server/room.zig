@@ -35,6 +35,37 @@ fn bounds() f32 {
 fn chaseFor(r: *Room, slot: usize) ?*nav.Field {
     return chases.get(@as(u32, r.code) << 8 | @as(u32, @intCast(slot)), nav.goalFor(r.ents[slot].pos), r.tick);
 }
+
+var hubs: [4]Vec3 = undefined;
+var hub_count: usize = 0;
+var hub_fields: nav.Pool(4) = .{ .per_field = 1500, .per_tick = 1500 };
+
+fn prepareHubs() void {
+    var spots: [64]Vec3 = undefined;
+    var n: usize = 0;
+
+    for (world.weapon_spots) |s| {
+        if (n == spots.len) break;
+
+        spots[n] = s;
+        n += 1;
+    }
+
+    for (world.spawns) |s| {
+        if (n == spots.len) break;
+
+        spots[n] = s;
+        n += 1;
+    }
+
+    hub_count = botmind.pickHubs(spots[0..n], &hubs);
+}
+
+fn hubField(r: *Room, hub: u8) ?*nav.Field {
+    if (hub >= hub_count) return null;
+
+    return hub_fields.get(hub, nav.goalFor(hubs[hub]), r.tick);
+}
 const event_ring = 64;
 const event_ticks = 12;
 
@@ -91,6 +122,7 @@ const Ent = struct {
     mark_t: f32 = 0,
     detour_t: f32 = 0,
     detour_dir: Vec3 = .{},
+    replanned: bool = false,
     mag: u16 = 0,
     reload: f32 = 0,
     ride: net.Ride = .{},
@@ -117,6 +149,7 @@ const Room = struct {
     prng: std.Random.DefaultPrng,
     fill: u8,
     wanted_bots: u8 = 0,
+    trim: bool = false,
     hits_ok: u32 = 0,
     hits_bad: u32 = 0,
     events: [event_ring]net.Event = undefined,
@@ -254,12 +287,16 @@ const Room = struct {
     }
 
     fn spawnPoint(r: *Room, avoid_bots: bool) Vec3 {
+        return r.spawnFor(avoid_bots, null);
+    }
+
+    fn spawnFor(r: *Room, avoid_bots: bool, self: ?usize) Vec3 {
         if (world.spawns.len == 0) return .{ .y = 2 };
 
-        var best: usize = 0;
-        var best_score: f32 = -1;
+        var scores: [64]f32 = undefined;
+        const n = @min(world.spawns.len, scores.len);
 
-        for (world.spawns, 0..) |s, i| {
+        for (world.spawns[0..n], 0..) |s, i| {
             var nearest: f32 = 1e9;
 
             for (r.ents) |e| {
@@ -268,7 +305,24 @@ const Room = struct {
                 nearest = @min(nearest, e.pos.distance(s));
             }
 
-            const score = nearest + r.rand() * 12;
+            scores[i] = @min(nearest, 80) + r.rand() * 12;
+        }
+
+        var best: usize = 0;
+        var best_score: f32 = -1e9;
+        var checked: u8 = 0;
+
+        while (checked < 3) : (checked += 1) {
+            var top: ?usize = null;
+
+            for (scores[0..n], 0..) |v, i| {
+                if (v > -1e8 and (top == null or v > scores[top.?])) top = i;
+            }
+
+            const i = top orelse break;
+            const score = scores[i] - r.exposure(world.spawns[i], self);
+
+            scores[i] = -1e9;
 
             if (score > best_score) {
                 best_score = score;
@@ -277,6 +331,24 @@ const Room = struct {
         }
 
         return world.spawns[best];
+    }
+
+    fn exposure(r: *Room, at: Vec3, self: ?usize) f32 {
+        const head = at.add(.{ .y = movement.eye_height });
+        var cost: f32 = 0;
+
+        for (r.ents, 0..) |e, i| {
+            if (!e.used or !e.alive or !e.spawned or i == self) continue;
+
+            const to = head.sub(e.eye());
+            const d = to.length();
+
+            if (d > 60) continue;
+
+            if (d < 1 or movement.raycast(world.pieces, e.eye(), to.scale(1 / d), d - 0.3) == null) cost += if (e.bot) 12 else 20;
+        }
+
+        return cost;
     }
 
     fn crowded(r: *Room, slot: usize, at: Vec3) bool {
@@ -303,26 +375,67 @@ const Room = struct {
         r.resetHistory(slot);
     }
 
-    fn removeBot(r: *Room) void {
+    fn engaged(r: *Room, slot: usize) bool {
+        const e = r.ents[slot];
+
+        if (!e.alive) return false;
+
+        if (e.foe < r.ents.len and r.ents[e.foe].used and !r.ents[e.foe].bot and e.mind.mode != .roam) return true;
+        if (e.attacker < r.ents.len and r.ents[e.attacker].used and !r.ents[e.attacker].bot and e.since_hurt < 5) return true;
+
+        for (r.ents) |o| {
+            if (o.used and !o.bot and o.attacker == slot and o.since_hurt < 5) return true;
+        }
+
+        return false;
+    }
+
+    fn removeBot(r: *Room, force: bool) bool {
+        var pick: ?usize = null;
+        var rank: u8 = 3;
         var i: usize = r.ents.len;
 
         while (i > 0) {
             i -= 1;
 
-            if (r.ents[i].used and r.ents[i].bot) {
-                r.ents[i] = .{};
+            if (!r.ents[i].used or !r.ents[i].bot) continue;
 
-                return;
+            const k: u8 = if (!r.ents[i].alive) 0 else if (!r.engaged(i)) 1 else 2;
+
+            if (k < rank) {
+                rank = k;
+                pick = i;
             }
         }
+
+        const slot = pick orelse return false;
+
+        if (rank == 2 and !force) return false;
+
+        r.ents[slot] = .{};
+
+        return true;
+    }
+
+    fn wantedBots(r: Room) u8 {
+        const h = r.humans();
+
+        return if (h == 0) 0 else if (r.wanted_bots > 0) r.wanted_bots else r.fill -| h;
     }
 
     fn balance(r: *Room) void {
-        const h = r.humans();
-        const want: u8 = if (h == 0) 0 else if (r.wanted_bots > 0) r.wanted_bots else r.fill -| h;
+        const want = r.wantedBots();
         var b = r.bots();
 
-        while (b > want) : (b -= 1) r.removeBot();
+        r.trim = false;
+
+        while (b > want) : (b -= 1) {
+            if (r.removeBot(false)) continue;
+
+            r.trim = true;
+
+            break;
+        }
 
         while (b < want and r.free() != null) : (b += 1) r.addBot();
     }
@@ -478,7 +591,7 @@ const Room = struct {
             e.pos = in.pos;
 
             if (taken) {
-                e.pos = r.spawnPoint(true);
+                e.pos = r.spawnFor(true, slot);
                 e.warp +%= 1;
                 e.pin_until = now + 1;
             }
@@ -533,7 +646,7 @@ const Room = struct {
 
         if (r.humans() >= net.max_humans) return null;
 
-        if (r.free() == null) r.removeBot();
+        if (r.free() == null) _ = r.removeBot(true);
 
         const slot = r.free() orelse return null;
         var e: Ent = .{ .used = true, .addr = addr, .nonce = nonce, .acct = acct, .joined_at = now, .seen_at = now, .input_at = now, .name = name, .token = r.prng.random().int(u32) | 1 };
@@ -574,6 +687,8 @@ const Room = struct {
         if (r.phase != .waiting and r.tick >= r.phase_end) {
             if (r.phase == .live) r.endRound() else r.restartRound(now);
         }
+
+        if (r.trim and r.tick % net.tick_hz == 0) r.balance();
 
         for (&r.ents, 0..) |*e, i| {
             if (!e.used) continue;
@@ -629,7 +744,7 @@ const Room = struct {
 
         if (!e.bot) return;
 
-        e.pos = r.spawnPoint(true);
+        e.pos = r.spawnFor(true, slot);
         e.body = movement.Player.spawn(e.pos);
         e.weapon = botWeapon(r);
         e.mag = weapons.specs[e.weapon].mag;
@@ -671,6 +786,7 @@ const Room = struct {
             .spec = weapons.specs[b.weapon],
             .mag = b.mag,
             .reloading = b.reload > 0,
+            .hubs = hubs[0..hub_count],
         };
 
         b.mind.update(me, others[0..count], world.pieces, r.prng.random(), dt);
@@ -692,14 +808,15 @@ const Room = struct {
 
         var input: movement.Input = .{};
         const chase = b.mind.chase();
-        const field = if (chase) |who| (if (r.foeOk(slot, who) and (!los or dist > 24)) chaseFor(r, who) else null) else null;
+        const field = if (chase) |who| (if (r.foeOk(slot, who) and (!los or dist > 24) and b.mind.trusts(who, r.ents[who].center())) chaseFor(r, who) else null) else if (b.mind.hubAt()) |h| hubField(r, h) else null;
         const route = if (field) |f| f.toward(b.pos, 2) else null;
 
         b.mark_t += dt;
 
-        if (b.pos.distance(b.mark) > 1.5) {
+        if (b.pos.distance(b.mark) > 1.5 or b.mind.holding()) {
             b.mark = b.pos;
             b.mark_t = 0;
+            b.replanned = false;
         }
 
         b.detour_t = @max(-5, b.detour_t - dt);
@@ -710,13 +827,25 @@ const Room = struct {
             input.jump = true;
         }
 
-        if (nav.ready() and !los and b.mind.mode != .fall_back and (b.mark_t > 6 or (b.mark_t > 4 and field != null and field.?.valid and !field.?.reaches(b.pos)))) {
-            b.pos = r.spawnPoint(true);
-            b.body = movement.Player.spawn(b.pos);
-            b.mark = b.pos;
-            b.mark_t = 0;
-            b.warp +%= 1;
-            r.resetHistory(slot);
+        const cut_off = field != null and field.?.valid and !field.?.reaches(b.pos);
+
+        if (nav.ready() and !los and b.mind.mode != .fall_back and !b.replanned and (b.mark_t > 4 or (b.mark_t > 3 and cut_off))) {
+            b.mind.replan();
+            b.replanned = true;
+        }
+
+        if (nav.ready() and !los and b.mind.mode != .fall_back and (b.mark_t > 9 or (b.mark_t > 6 and cut_off))) {
+            if (r.watched(slot)) {
+                b.mark_t -= 1;
+            } else {
+                server.log("room {d}: {s} stuck on {s} at {d:.0},{d:.0}, relocated", .{ r.code, net.nameSlice(&b.name), @tagName(terrain.current), b.pos.x, b.pos.z });
+                b.pos = r.spawnFor(true, slot);
+                b.body = movement.Player.spawn(b.pos);
+                b.mark = b.pos;
+                b.mark_t = 0;
+                b.warp +%= 1;
+                r.resetHistory(slot);
+            }
         }
 
         if (b.detour_t > 0) {
@@ -778,7 +907,7 @@ const Room = struct {
 
         const t = target orelse return;
 
-        if (!los or b.seen < bot_reaction or b.fire_cd > 0 or !b.mind.aim) return;
+        if (!los or b.seen < bot_reaction * b.mind.persona.react or b.fire_cd > 0 or !b.mind.aim) return;
 
         if (b.mag == 0) {
             b.reload = spec.reload * 1.2;
@@ -787,14 +916,14 @@ const Room = struct {
         }
 
         b.mag -= 1;
-        b.fire_cd = @max(spec.interval, 0.09) * (1.6 + r.rand() * 0.8);
+        b.fire_cd = botmind.cadence(spec, r.rand());
         b.shots +%= 1;
         b.mind.fired();
 
         const victim = r.ents[t];
         const aim_at = victim.center();
         const spread = (0.5 + dist * 0.05 + victim.vel.flatLength() * 0.07) * b.mind.loose();
-        const lead = b.mind.aimPoint(aim_at);
+        const lead = botmind.shotPoint(eye, b.yaw, b.pitch, dist);
         var pellet: u8 = 0;
 
         while (pellet < spec.pellets) : (pellet += 1) {
@@ -812,9 +941,27 @@ const Room = struct {
     }
 
     fn botHit(r: *Room, shooter: usize, target: usize, spec: weapons.Spec, dist: f32) void {
-        const amount = weapons.bodyHit(spec, weapons.gunDamage(spec, .common, 1), dist);
+        const amount = botmind.shotDamage(spec, dist);
 
-        if (amount > 0) r.damage(target, amount, @intCast(shooter), false);
+        if (amount <= 0) return;
+
+        r.ents[shooter].mind.dealt(@intCast(target), amount);
+        r.damage(target, amount, @intCast(shooter), false);
+    }
+
+    fn watched(r: *Room, slot: usize) bool {
+        const at = r.ents[slot].center();
+
+        for (r.ents) |e| {
+            if (!e.used or e.bot or !e.alive or !e.spawned) continue;
+
+            const to = at.sub(e.eye());
+            const d = to.length();
+
+            if (d < 90 and movement.raycast(world.pieces, e.eye(), to.scale(1 / @max(d, 0.01)), d - 0.5) == null) return true;
+        }
+
+        return false;
     }
 
     fn snapshot(r: *Room, udp: c_int, now: f64) void {
@@ -1112,6 +1259,7 @@ pub fn worker(map: terrain.Map, udp: c_int, fd: c_int, fill: u8) void {
 
     while (!nav.ready()) nav.prepare(world.pieces, bounds());
 
+    prepareHubs();
     server.log("world {s} ready: {d} pieces, {d} spawns, walk grid {d:.0} ms", .{ @tagName(map), world.pieces.len, world.spawns.len, (server.now() - nav_start) * 1000 });
 
     const tick: f64 = 1.0 / @as(f64, net.tick_hz);
@@ -1484,6 +1632,225 @@ test "a bot hit removes the same health as a human body hit at the same range" {
     }
 }
 
+test "one sniper torso or head hit downs a full health player and scores the kill" {
+    const r = try testRoom(12, 10);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 61, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 62, 2, 0).?;
+    var id: u16 = 0;
+    var snipers: u32 = 0;
+
+    enter(r, a, 0);
+    enter(r, b, 0);
+
+    for (weapons.specs) |spec| {
+        if (spec.class != .sniper) continue;
+
+        snipers += 1;
+
+        for ([_]f32{ 1, spec.range * 0.5 + 1, spec.range }) |dist| {
+            for ([_]weapons.Zone{ .torso, .head, .legs }) |zone| {
+                r.ents[b].alive = true;
+                r.ents[b].hp = max_hp;
+
+                const kills = r.ents[a].kills;
+                const heads = r.ents[a].headshots;
+                const amount = weapons.zoneHit(spec, weapons.gunDamage(spec, .common, 1), dist, zone, max_hp);
+                var w: net.Writer = .{};
+
+                id += 1;
+                (net.Hit{ .id = id, .target = @intCast(b), .amount = amount, .at = r.ents[b].pos.add(.{ .y = 1 }), .head = zone == .head, .splash = false, .view = r.time() }).write(&w);
+
+                var rd: net.Reader = .{ .data = w.bytes() };
+                var in: net.Input = .{ .time = 1 + id, .pos = r.ents[a].pos };
+
+                in.hits[0] = net.Hit.read(&rd);
+                in.hit_count = 1;
+                r.onInput(a, r.ents[a].addr, in, 0);
+
+                if (zone == .legs) {
+                    try std.testing.expect(r.ents[b].alive == (weapons.bodyHit(spec, weapons.gunDamage(spec, .common, 1), dist) < max_hp));
+                    r.ents[a].kills = kills;
+
+                    continue;
+                }
+
+                try std.testing.expect(!r.ents[b].alive);
+                try std.testing.expectEqual(kills + 1, r.ents[a].kills);
+                try std.testing.expectEqual(heads + @intFromBool(zone == .head), r.ents[a].headshots);
+            }
+        }
+    }
+
+    try std.testing.expect(snipers >= 3);
+}
+
+test "a Ranger leg hit leaves a full health player standing" {
+    const r = try testRoom(13, 10);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 71, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 72, 2, 0).?;
+    const ranger = weapons.specs[comptime weapons.indexOf("Ranger")];
+    var w: net.Writer = .{};
+
+    enter(r, a, 0);
+    enter(r, b, 0);
+    (net.Hit{ .id = 1, .target = @intCast(b), .amount = weapons.zoneHit(ranger, weapons.gunDamage(ranger, .common, 1), 80, .legs, max_hp), .at = r.ents[b].pos.add(.{ .y = 1 }), .head = false, .splash = false, .view = r.time() }).write(&w);
+
+    var rd: net.Reader = .{ .data = w.bytes() };
+    var in: net.Input = .{ .time = 2, .pos = r.ents[a].pos };
+
+    in.hits[0] = net.Hit.read(&rd);
+    in.hit_count = 1;
+    r.onInput(a, r.ents[a].addr, in, 0);
+
+    try std.testing.expect(r.ents[b].alive);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), r.ents[b].hp, 0.01);
+}
+
+const KillTally = struct {
+    hits: u32 = 0,
+    kills: u32 = 0,
+    early: u32 = 0,
+    missed: u32 = 0,
+    cue_ms: f64 = 0,
+};
+
+fn killCueSim(r: *Room, a: usize, b: usize, third: usize, rtt_ms: f64, seed: u64) KillTally {
+    const Pending = struct { tick: u64, amount: f32, head: bool, guess: bool, by: usize };
+    var prng = std.Random.DefaultPrng.init(seed);
+    const rng = prng.random();
+    const one_way: u64 = @intFromFloat(@round(rtt_ms / 2 / net.tick_ms));
+    const interp: u64 = @intFromFloat(@round(110 / net.tick_ms));
+    var tally: KillTally = .{};
+    var guns: [64]weapons.Spec = undefined;
+    var gun_count: usize = 0;
+
+    for (weapons.specs) |spec| {
+        if (spec.fire != .hitscan or weapons.isMelee(spec) or gun_count == guns.len) continue;
+
+        guns[gun_count] = spec;
+        gun_count += 1;
+    }
+
+    for (0..3000) |_| {
+        const spec = guns[rng.uintLessThan(usize, gun_count)];
+        const dist = 5 + rng.float(f32) * @min(60, spec.range);
+        const contested = rng.float(f32) < 0.35;
+        var seen: [400]u8 = undefined;
+        var queue: [256]Pending = undefined;
+        var queued: usize = 0;
+        var next_fire: f32 = rng.float(f32) * spec.interval;
+        var next_third: f32 = rng.float(f32) * 0.3;
+        var tick: u64 = 0;
+
+        r.phase = .live;
+        r.phase_end = r.tick + 100000;
+        r.ents[b].alive = true;
+        r.ents[b].hp = 5 + rng.float(f32) * 95;
+        r.ents[b].since_hurt = rng.float(f32) * 8;
+        r.ents[a].alive = true;
+        r.ents[third].alive = true;
+
+        while (tick < seen.len) : (tick += 1) {
+            if (tick % net.snapshot_every == 0 or tick == 0) {
+                seen[tick] = if (r.ents[b].alive) @intFromFloat(@ceil(std.math.clamp(r.ents[b].hp, 0, 255))) else 0;
+            } else seen[tick] = seen[tick - 1];
+
+            const now_s: f32 = @as(f32, @floatFromInt(tick)) / net.tick_hz;
+            const look = tick -| (one_way + interp);
+            const hp_seen = seen[look];
+
+            if (hp_seen > 0 and now_s >= next_fire and queued + spec.pellets < queue.len) {
+                next_fire += spec.interval;
+
+                const head = spec.pellets == 1 and rng.float(f32) < 0.15;
+                const amount = weapons.bodyHit(spec, weapons.gunDamage(spec, .common, 1), dist);
+
+                for (0..spec.pellets) |_| {
+                    queue[queued] = .{ .tick = tick + one_way, .amount = amount, .head = head, .guess = head or amount >= @as(f32, @floatFromInt(hp_seen)), .by = a };
+                    queued += 1;
+                }
+            }
+
+            if (contested and now_s >= next_third and queued < queue.len) {
+                next_third += 0.1;
+                queue[queued] = .{ .tick = tick + one_way, .amount = 15, .head = false, .guess = false, .by = third };
+                queued += 1;
+            }
+
+            var i: usize = 0;
+
+            while (i < queued) {
+                const p = queue[i];
+
+                if (p.tick != tick) {
+                    i += 1;
+
+                    continue;
+                }
+
+                queue[i] = queue[queued - 1];
+                queued -= 1;
+
+                const was_alive = r.ents[b].alive;
+                const amount = if (p.head) @max(p.amount, r.ents[b].hp) else p.amount;
+
+                if (was_alive) r.damage(b, amount, @intCast(p.by), p.head);
+
+                if (p.by != a) continue;
+
+                const killed = was_alive and !r.ents[b].alive;
+
+                tally.hits += 1;
+
+                if (killed) {
+                    tally.kills += 1;
+                    tally.cue_ms += rtt_ms + net.tick_ms * @as(f64, @floatFromInt(net.snapshot_every)) / 2;
+                }
+
+                if (p.guess and !killed) tally.early += 1;
+                if (!p.guess and killed) tally.missed += 1;
+            }
+
+            r.step(0);
+
+            if (!r.ents[b].alive and queued == 0) break;
+        }
+    }
+
+    return tally;
+}
+
+test "local kill guesses against the server at several round trips" {
+    const r = try testRoom(13, 20);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 61, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 62, 2, 0).?;
+    const c3 = r.join(.{ .port = 1002, .addr = 0x0100007f }, net.nameOf("Charlie"), 63, 3, 0).?;
+
+    enter(r, a, 0);
+    enter(r, b, 0);
+    enter(r, c3, 0);
+
+    std.debug.print("\n[killcue] rtt_ms hits kills false_kill_cues missed_kill_cues confirmed_cue_delay_ms\n", .{});
+
+    for ([_]f64{ 0, 50, 100, 200 }) |rtt| {
+        const t = killCueSim(r, a, b, c3, rtt, 42);
+        const kills: f64 = @floatFromInt(@max(1, t.kills));
+
+        std.debug.print("[killcue] {d:>4} {d:>6} {d:>5} {d:>5} ({d:.1}% of kills) {d:>5} ({d:.1}%) {d:.0}\n", .{ rtt, t.hits, t.kills, t.early, @as(f64, @floatFromInt(t.early)) * 100 / kills, t.missed, @as(f64, @floatFromInt(t.missed)) * 100 / kills, t.cue_ms / kills });
+
+        try std.testing.expect(t.kills > 0);
+    }
+}
+
 test "two players entering on the same spot are moved apart" {
     var spots = [_]Vec3{ .{ .y = 2 }, .{ .x = 40, .y = 2 } };
     const kept = world.spawns;
@@ -1536,6 +1903,9 @@ const Sim = struct {
     human_hits: u32 = 0,
     repicks: u32 = 0,
     respawn_picks: u32 = 0,
+    reload_ticks: u32 = 0,
+    reload_exposed: u32 = 0,
+    tally: botmind.Mind.Tally = .{},
     sights: u32 = 0,
     first_hit: Times = .{},
     to_kill: Times = .{},
@@ -1604,6 +1974,8 @@ fn simMap(map: terrain.Map, seconds: u32, code: u16, sim: *Sim) !void {
     world.build(std.heap.page_allocator);
 
     while (!nav.ready()) nav.prepare(world.pieces, bounds());
+
+    prepareHubs();
 
     const r = try testRoom(code, 20);
 
@@ -1714,6 +2086,20 @@ fn simMap(map: terrain.Map, seconds: u32, code: u16, sim: *Sim) !void {
 
         if (tick % 4 == 0) {
             for (0..net.max_slots) |a| {
+                if (!r.ents[a].used or !r.ents[a].alive or r.ents[a].reload <= 0) continue;
+
+                sim.reload_ticks += 1;
+
+                for (0..net.max_slots) |j| {
+                    if (a == j or !r.ents[j].used or !r.ents[j].alive or !sighted(r, j, a)) continue;
+
+                    sim.reload_exposed += 1;
+
+                    break;
+                }
+            }
+
+            for (0..net.max_slots) |a| {
                 if (a == h or !r.ents[a].used or !r.ents[a].alive) continue;
 
                 for (0..net.max_slots) |j| {
@@ -1780,6 +2166,8 @@ fn simMap(map: terrain.Map, seconds: u32, code: u16, sim: *Sim) !void {
             sim.kills[i] += e.kills;
             sim.bot[i] = true;
             sim.rays += e.mind.rays;
+
+            inline for (@typeInfo(botmind.Mind.Tally).@"struct".field_names) |f| @field(sim.tally, f) += @field(e.mind.tally, f);
             sim.bot_deaths += e.deaths;
             sim.bots += 1;
         } else sim.human_deaths += e.deaths;
@@ -1862,6 +2250,11 @@ test "bot sim" {
         s.repicks += sim.repicks;
         s.respawn_picks += sim.respawn_picks;
         s.sights += sim.sights;
+        s.reload_ticks += sim.reload_ticks;
+        s.reload_exposed += sim.reload_exposed;
+        s.warps += sim.warps;
+
+        inline for (@typeInfo(botmind.Mind.Tally).@"struct".field_names) |f| @field(s.tally, f) += @field(sim.tally, f);
         s.first_hit.merge(sim.first_hit);
         s.to_kill.merge(sim.to_kill);
     }
@@ -1891,5 +2284,434 @@ test "bot sim" {
             share(s.repicks, s.to_kill.n + s.first_hit.n),
             share(s.respawn_picks, s.to_kill.n + s.first_hit.n),
         });
+        std.debug.print("TACTICS retreat {}: warps {d}, replans {d}, reloads seen by an enemy {d:.1}% of reload time, holds {d}, peeks {d}, failed peeks {d}, same peek failed twice {d}, rotates {d}, pushes {d}, disengages {d}\n", .{
+            n == 1,
+            s.warps,
+            s.tally.replans,
+            share(s.reload_exposed, s.reload_ticks),
+            s.tally.holds,
+            s.tally.peeks,
+            s.tally.failed_peeks,
+            s.tally.repeat_peeks,
+            s.tally.rotates,
+            s.tally.pushes,
+            s.tally.disengages,
+        });
     }
+}
+
+const Scene = struct {
+    trials: u32 = 0,
+    first_hit: Times = .{},
+    dealt: f64 = 0,
+    shots: u32 = 0,
+    skewed: u32 = 0,
+    leak: u32 = 0,
+    blind: u32 = 0,
+    pull_goal: f64 = 0,
+    pull_pos: f64 = 0,
+    found: u32 = 0,
+    lived: u32 = 0,
+    broke: Times = .{},
+    switched: Times = .{},
+    flips: u32 = 0,
+};
+
+fn ground(x: f32, z: f32) ?Vec3 {
+    const p: Vec3 = .{ .x = x, .y = terrain.height(x, z), .z = z };
+
+    if (movement.solidAt(world.pieces, p) or movement.adrift(world.pieces, p) or p.y < movement.kill_y + 6) return null;
+
+    return p;
+}
+
+fn eyeClear(a: Vec3, b: Vec3) bool {
+    const from = a.add(.{ .y = movement.eye_height });
+    const to = b.add(.{ .y = movement.height / 2 }).sub(from);
+    const d = @max(to.length(), 0.01);
+
+    return movement.raycast(world.pieces, from, to.scale(1 / d), d - 0.5) == null;
+}
+
+fn somewhere(rng: std.Random) ?Vec3 {
+    const span = terrain.play * 0.7;
+
+    return ground((rng.float(f32) * 2 - 1) * span, (rng.float(f32) * 2 - 1) * span);
+}
+
+fn near(rng: std.Random, from: Vec3, lo: f32, hi: f32) ?Vec3 {
+    const ang = rng.float(f32) * std.math.tau;
+    const d = lo + rng.float(f32) * (hi - lo);
+    const p = ground(from.x + @sin(ang) * d, from.z + @cos(ang) * d) orelse return null;
+
+    if (@abs(p.y - from.y) > 2.5) return null;
+
+    return p;
+}
+
+fn sceneRoom(code: u16) !struct { r: *Room, h: usize } {
+    const r = try testRoom(code, 20);
+    const h = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Human"), 1, 1, 0).?;
+
+    enter(r, h, 0);
+    r.phase = .live;
+    r.phase_end = 1 << 40;
+
+    return .{ .r = r, .h = h };
+}
+
+fn placeBot(r: *Room, at: Vec3, face: Vec3) usize {
+    r.addBot();
+
+    var slot: usize = 0;
+
+    for (r.ents, 0..) |e, i| {
+        if (e.used and e.bot) slot = i;
+    }
+
+    const b = &r.ents[slot];
+    const to = face.sub(at);
+
+    b.pos = at;
+    b.body = movement.Player.spawn(at);
+    b.yaw = std.math.atan2(to.x, to.z);
+    b.weapon = comptime weapons.indexOf("Liner");
+    b.mag = weapons.specs[b.weapon].mag;
+    r.resetHistory(slot);
+
+    return slot;
+}
+
+fn placeHuman(r: *Room, h: usize, at: Vec3) void {
+    r.ents[h].pos = at;
+    r.ents[h].body = movement.Player.spawn(at);
+    r.ents[h].hp = max_hp;
+    r.ents[h].alive = true;
+    r.ents[h].vel = .{};
+}
+
+fn yawError(b: Ent, at: Vec3) f32 {
+    const to = at.sub(b.eye()).normalize();
+
+    return std.math.acos(std.math.clamp(math.lookDir(b.yaw, b.pitch).dot(to), -1, 1));
+}
+
+fn duelScene(rng: std.Random, code: u16, out: *Scene) !void {
+    const a = somewhere(rng) orelse return;
+    const hp = near(rng, a, 7, 10) orelse return;
+
+    if (!eyeClear(a, hp) or !eyeClear(hp, a)) return;
+
+    const s = try sceneRoom(code);
+
+    defer dropTestRoom(s.r);
+
+    const r = s.r;
+    const b = placeBot(r, a, hp);
+    const side = flatSide(hp.sub(a));
+    var t: f32 = 0;
+    var shots = r.ents[b].shots;
+    var hit = false;
+
+    out.trials += 1;
+
+    while (t < 6) : (t += movement.dt) {
+        const sway = @sin(t * 2.2) * 2.5;
+        const at = hp.add(side.scale(sway));
+
+        r.ents[s.h].pos = at;
+        r.ents[s.h].vel = side.scale(@cos(t * 2.2) * 5.5);
+        r.ents[s.h].loud = 0;
+        r.ents[s.h].hp = max_hp;
+        sceneStep(r, s.h, t);
+
+        if (r.ents[b].shots != shots) {
+            shots = r.ents[b].shots;
+            out.shots += 1;
+
+            if (yawError(r.ents[b], r.ents[s.h].center()) > 0.17) out.skewed += 1;
+        }
+
+        if (r.ents[s.h].hp < max_hp - 0.01) {
+            out.dealt += max_hp - r.ents[s.h].hp;
+
+            if (!hit) out.first_hit.add(t);
+
+            hit = true;
+        }
+    }
+}
+
+fn rotateScene(rng: std.Random, code: u16, out: *Scene) !void {
+    const a = somewhere(rng) orelse return;
+    const h1 = near(rng, a, 12, 20) orelse return;
+    const h2 = near(rng, h1, 18, 30) orelse return;
+
+    if (!eyeClear(a, h1) or eyeClear(a, h2) or h2.sub(a).flatLength() < 10) return;
+
+    const s = try sceneRoom(code);
+
+    defer dropTestRoom(s.r);
+
+    const r = s.r;
+    const b = placeBot(r, a, h1);
+    const axis = flatSide(h1.sub(a));
+    const off = h2.sub(h1);
+    const mirror = h1.add(off.sub(axis.scale(2 * (off.x * axis.x + off.z * axis.z))));
+    const decoy = ground(mirror.x, mirror.z) orelse return;
+
+    if (eyeClear(a, decoy) or @abs(decoy.y - h2.y) > 2.5) return;
+
+    var t: f32 = 0;
+    var found = false;
+
+    placeHuman(r, s.h, h1);
+    out.trials += 1;
+
+    while (t < 16) : (t += movement.dt) {
+        const hidden = t > 2;
+
+        if (hidden) {
+            r.ents[s.h].pos = h2;
+        } else {
+            r.ents[s.h].loud = 0;
+
+            if (@mod(t, 0.5) < movement.dt) r.damage(b, 4, @intCast(s.h), false);
+        }
+
+        r.ents[s.h].hp = max_hp;
+        sceneStep(r, s.h, t);
+
+        if (!r.ents[b].alive) break;
+
+        if (!hidden) continue;
+
+        const m = r.ents[b].mind;
+
+        if (m.sees(@intCast(s.h))) found = true;
+
+        if (found or m.known[s.h].age < 2) continue;
+
+        out.blind += 1;
+        out.pull_goal += m.goal.sub(decoy).flatLength() - m.goal.sub(h2).flatLength();
+        out.pull_pos += r.ents[b].pos.sub(decoy).flatLength() - r.ents[b].pos.sub(h2).flatLength();
+
+        if (m.goal.sub(h2).flatLength() < 6 and m.goal.sub(h1).flatLength() > 6) out.leak += 1;
+    }
+
+    if (found) out.found += 1;
+}
+
+fn woundedScene(rng: std.Random, code: u16, out: *Scene) !void {
+    const a = somewhere(rng) orelse return;
+    const hp = near(rng, a, 12, 18) orelse return;
+
+    if (!eyeClear(a, hp) or !eyeClear(hp, a)) return;
+
+    const s = try sceneRoom(code);
+
+    defer dropTestRoom(s.r);
+
+    const r = s.r;
+    const b = placeBot(r, a, hp);
+    var t: f32 = 0;
+    var broke = false;
+
+    placeHuman(r, s.h, hp);
+    r.ents[b].hp = 30;
+    r.ents[b].since_hurt = 0;
+    r.ents[b].attacker = @intCast(s.h);
+    out.trials += 1;
+
+    while (t < 6) : (t += movement.dt) {
+        const clear = eyeClear(hp, r.ents[b].pos);
+
+        r.ents[s.h].hp = max_hp;
+
+        if (clear) {
+            r.ents[s.h].loud = 0;
+
+            if (@mod(t, 0.45) < movement.dt and t > 0.6) r.damage(b, 6, @intCast(s.h), false);
+        } else if (!broke) {
+            broke = true;
+            out.broke.add(t);
+        }
+
+        sceneStep(r, s.h, t);
+
+        if (!r.ents[b].alive) return;
+    }
+
+    out.lived += 1;
+}
+
+fn thirdScene(rng: std.Random, code: u16, out: *Scene) !void {
+    const a = somewhere(rng) orelse return;
+    const bp = near(rng, a, 12, 18) orelse return;
+    const cp = near(rng, a, 9, 14) orelse return;
+
+    if (!eyeClear(a, bp) or !eyeClear(bp, a) or !eyeClear(cp, a) or !eyeClear(a, cp) or cp.sub(bp).flatLength() < 8) return;
+
+    const s = try sceneRoom(code);
+
+    defer dropTestRoom(s.r);
+
+    const r = s.r;
+    const one = placeBot(r, a, bp);
+    const two = placeBot(r, bp, a);
+    var t: f32 = 0;
+    var last = r.ents[one].foe;
+    var switched = false;
+
+    placeHuman(r, s.h, cp.add(.{ .y = -50 }));
+    out.trials += 1;
+
+    while (t < 8) : (t += movement.dt) {
+        r.ents[one].hp = @max(r.ents[one].hp, 40);
+        r.ents[two].hp = @max(r.ents[two].hp, 40);
+
+        if (t > 2) {
+            r.ents[s.h].pos = cp;
+            r.ents[s.h].hp = max_hp;
+            r.ents[s.h].loud = 0;
+
+            if (@mod(t, 0.35) < movement.dt and eyeClear(cp, r.ents[one].pos)) r.damage(one, 5, @intCast(s.h), false);
+        } else {
+            r.ents[s.h].alive = false;
+        }
+
+        if (t > 2 and !r.ents[s.h].alive) r.ents[s.h].alive = true;
+
+        sceneStep(r, s.h, t);
+
+        const foe = r.ents[one].foe;
+
+        if (foe != last and t > 2) out.flips += 1;
+
+        last = foe;
+
+        if (!switched and t > 2 and foe == s.h) {
+            switched = true;
+            out.switched.add(t - 2);
+        }
+    }
+}
+
+fn sceneStep(r: *Room, h: usize, t: f32) void {
+    r.ents[h].seen_at = t;
+    r.step(t);
+}
+
+fn flatSide(v: Vec3) Vec3 {
+    const l = @max(v.flatLength(), 0.001);
+
+    return .{ .x = v.z / l, .z = -v.x / l };
+}
+
+test "bot sim scenes" {
+    const text = std.c.getenv("DF_BOTSCENE") orelse return error.SkipZigTest;
+    const per = std.fmt.parseInt(u32, std.mem.span(text), 10) catch 40;
+    const maps = [_]terrain.Map{ .facility, .construction, .japan, .forest, .scifi, .desert };
+    const scenes = try std.testing.allocator.create([4]Scene);
+
+    defer std.testing.allocator.destroy(scenes);
+
+    scenes.* = @splat(.{});
+
+    for (maps, 0..) |map, mi| {
+        terrain.current = map;
+        terrain.configure();
+        world.reset(std.heap.page_allocator);
+        world.build(std.heap.page_allocator);
+
+        while (!nav.ready()) nav.prepare(world.pieces, bounds());
+
+        prepareScene();
+
+        var prng = std.Random.DefaultPrng.init(9000 + mi);
+        const rng = prng.random();
+        var tries: u32 = 0;
+
+        while (tries < per * 40 and (scenes[0].trials < per * (mi + 1) or scenes[1].trials < per * (mi + 1) or scenes[2].trials < per * (mi + 1) or scenes[3].trials < per * (mi + 1))) : (tries += 1) {
+            const code: u16 = @intCast(800 + tries % 100);
+
+            switch (tries % 4) {
+                0 => if (scenes[0].trials < per * (mi + 1)) try duelScene(rng, code, &scenes[0]),
+                1 => if (scenes[1].trials < per * (mi + 1)) try rotateScene(rng, code, &scenes[1]),
+                2 => if (scenes[2].trials < per * (mi + 1)) try woundedScene(rng, code, &scenes[2]),
+                else => if (scenes[3].trials < per * (mi + 1)) try thirdScene(rng, code, &scenes[3]),
+            }
+        }
+    }
+
+    const d = &scenes[0];
+    const o = &scenes[1];
+    const w = &scenes[2];
+    const x = &scenes[3];
+
+    std.debug.print("SCENE close duel ({d} trials, 7 to 10 m, target strafing): first hit median {d:.2} s, hit in 6 s {d:.0}%, damage per trial {d:.0}, shots {d}, shots fired with the visible aim more than 10 deg off the target {d:.1}%\n", .{ d.trials, d.first_hit.at(0.5), share(d.first_hit.n, d.trials), d.dealt / @as(f64, @floatFromInt(@max(1, d.trials))), d.shots, share(d.skewed, d.shots) });
+    std.debug.print("SCENE player rotates out of sight ({d} trials): bot goal on the hidden player while it had no fresh clue {d:.1}% of blind time, pull toward the true hiding spot over its mirror image: goal {d:.2} m, body {d:.2} m, found by sight within 14 s {d:.0}%\n", .{ o.trials, share(o.leak, o.blind), o.pull_goal / @as(f64, @floatFromInt(@max(1, o.blind))), o.pull_pos / @as(f64, @floatFromInt(@max(1, o.blind))), share(o.found, o.trials) });
+    std.debug.print("SCENE wounded bot at 30 hp under fire ({d} trials): alive after 6 s {d:.0}%, broke line of sight median {d:.2} s ({d:.0}% of trials)\n", .{ w.trials, share(w.lived, w.trials), w.broke.at(0.5), share(w.broke.n, w.trials) });
+    std.debug.print("SCENE third player joins a duel and shoots ({d} trials): switched to the shooter {d:.0}%, median {d:.2} s, target flips per trial {d:.2}\n", .{ x.trials, share(x.switched.n, x.trials), x.switched.at(0.5), @as(f64, @floatFromInt(x.flips)) / @as(f64, @floatFromInt(@max(1, x.trials))) });
+}
+
+fn prepareScene() void {
+    prepareHubs();
+}
+
+test "lobby fill retires dead and idle bots before one a player is fighting" {
+    const r = try testRoom(14, 20);
+
+    defer dropTestRoom(r);
+
+    r.wanted_bots = net.max_slots - 1;
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 71, 1, 0).?;
+
+    enter(r, a, 0);
+
+    try std.testing.expectEqual(@as(u8, net.max_slots - 1), r.bots());
+
+    var fighting: usize = net.max_slots;
+    var dead: usize = net.max_slots;
+
+    for (r.ents, 0..) |e, i| {
+        if (!e.used or !e.bot) continue;
+
+        if (fighting == net.max_slots) fighting = i else if (dead == net.max_slots) dead = i;
+    }
+
+    r.ents[a].attacker = @intCast(fighting);
+    r.ents[a].since_hurt = 0;
+    r.ents[dead].alive = false;
+
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 72, 2, 0).?;
+
+    try std.testing.expectEqual(dead, b);
+    try std.testing.expect(r.ents[fighting].used and r.ents[fighting].bot);
+
+    r.wanted_bots = 2;
+    r.balance();
+
+    try std.testing.expect(r.ents[fighting].used and r.ents[fighting].bot);
+    try std.testing.expectEqual(@as(u8, 2), r.bots());
+
+    r.wanted_bots = 0;
+    r.fill = 1;
+    r.balance();
+
+    try std.testing.expect(r.ents[fighting].used and r.ents[fighting].bot);
+    try std.testing.expect(r.trim);
+
+    r.ents[a].since_hurt = 10;
+    r.ents[a].attacker = net.none;
+    r.ents[fighting].foe = net.none;
+    r.ents[fighting].mind.mode = .roam;
+    r.tick = net.tick_hz - 1;
+    r.ents[a].seen_at = 0;
+    r.ents[b].seen_at = 0;
+    r.step(0);
+
+    try std.testing.expect(!r.ents[fighting].used);
+    try std.testing.expect(!r.trim);
 }

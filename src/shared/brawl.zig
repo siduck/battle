@@ -52,7 +52,7 @@ pub const first_gun: u8 = 6;
 pub const tool_count = first_gun + weapons.count;
 pub const pistol = Tool.of("Nine");
 pub const smg = Tool.of("Whip");
-pub const boomer = Tool.of("Boomer");
+pub const boomer = Tool.of("Bazooka");
 
 pub const Category = enum(u8) { blunt, blade, guns, fists };
 
@@ -105,12 +105,15 @@ const gun_table = [_]Gun{
     .{ .name = "Chatter", .damage = 4.4, .interval = 0.095, .mag = 100, .spare = 100, .reload = 3.5, .spread = 0.06, .range = 45, .wobble = 0.045, .rarity = 2 },
     .{ .name = "Anchor", .damage = 6.4, .interval = 0.14, .mag = 60, .spare = 60, .reload = 3.2, .spread = 0.045, .range = 50, .wobble = 0.06, .rarity = 2 },
     .{ .name = "Spinner", .damage = 3, .interval = 0.06, .mag = 150, .spare = 150, .reload = 3.5, .spread = 0.065, .range = 40, .wobble = 0.03, .rarity = 1, .spinup = 0.7 },
-    .{ .name = "Boomer", .damage = 60, .interval = 0.9, .mag = 1, .spare = 3, .reload = 2.4, .spread = 0, .range = 60, .wobble = 0.5, .rarity = 0.8, .pose = .shoulder, .rocket = true },
+    .{ .name = "Bazooka", .damage = 60, .interval = 0.9, .mag = 1, .spare = 3, .reload = 2.4, .spread = 0, .range = 60, .wobble = 0.5, .rarity = 0.8, .pose = .shoulder, .rocket = true },
+    .{ .name = "Static", .damage = 3.3, .interval = 0.07, .mag = 30, .spare = 60, .reload = 1.5, .spread = 0.048, .range = 26, .wobble = 0.028, .rarity = 6, .pose = .hand },
 };
 
 pub const gun_count = gun_table.len;
 
 pub const gun_list: [gun_count]Tool = blk: {
+    @setEvalBranchQuota(20000);
+
     var out: [gun_count]Tool = undefined;
 
     for (gun_table, &out) |g, *t| t.* = Tool.of(g.name);
@@ -754,6 +757,12 @@ pub const Field = struct {
             return;
         }
 
+        if (unlimitedAmmo(i)) {
+            fi.mags[k] = full;
+
+            return;
+        }
+
         const take = @min(full -| fi.mags[k], fi.spare[k]);
 
         fi.mags[k] += take;
@@ -939,7 +948,8 @@ pub const Field = struct {
         const g = gunSpec(fi.tool);
         const k = fi.tool.weapon();
         const free = endless(cars[i], fi.tool);
-        const stocked = free or fi.spare[k] > 0;
+        const unlimited = unlimitedAmmo(i);
+        const stocked = free or unlimited or fi.spare[k] > 0;
 
         if (g.spinup > 0) fi.spin = if (in.fire and ready and fi.reload <= 0 and fi.mags[k] > 0) @min(g.spinup, fi.spin + dt) else @max(0, fi.spin - dt * 2);
 
@@ -965,6 +975,7 @@ pub const Field = struct {
         }
 
         fi.burst -= 1;
+
         fi.mags[k] -= 1;
 
         if (fi.mags[k] == 0) fi.burst = 0;
@@ -1873,6 +1884,10 @@ fn sideGap(self: vehicle.Vehicle, other: vehicle.Vehicle, side: f32, reach: f32)
 
 pub const Hit = struct { victim: u8 = none, wheel: u8 = no_wheel, distance: f32 = 0, at: Vec3 = .{} };
 
+pub fn unlimitedAmmo(slot: usize) bool {
+    return slot == race.player_slot;
+}
+
 pub fn endless(car: vehicle.Vehicle, t: Tool) bool {
     return !car.twoWheeled() and t == pistol;
 }
@@ -1913,6 +1928,8 @@ fn solid(pieces: []const map.Piece, p: Vec3) bool {
 fn wants(fi: Fighter, car: vehicle.Vehicle, found: Tool, player: bool) bool {
     if (found.gun()) {
         if (endless(car, found)) return false;
+
+        if (player) return !fi.has(found);
 
         return !fi.has(found) or fi.spare[found.weapon()] < gunSpec(found).spare;
     }
@@ -2680,4 +2697,56 @@ test "road weapons are mostly guns of mixed rarity" {
 
     try std.testing.expect(guns > 1000 and guns < 1400);
     try std.testing.expect(rockets > 0 and rockets < 40);
+}
+
+test "the racer reloads from a full magazine and the reserve never runs out" {
+    var cars = testBikes(slots);
+    var state = runningState();
+    var f: Field = .{};
+    var intents: [slots]Intent = @splat(.{});
+    const tool = Tool.of("Tapper");
+    const gun = gunSpec(tool);
+    const me = race.player_slot;
+    const k = tool.weapon();
+    var shots: u32 = 0;
+    var reloads: u32 = 0;
+    var reload_frames: u32 = 0;
+    var was_reloading = false;
+    var bot_reloaded = false;
+
+    f.init(3, &cars);
+    f.give(me, tool, 0);
+    f.arm(me, tool);
+    f.give(0, tool, 0);
+    f.arm(0, tool);
+    f.fighters[me].spare[k] = 0;
+    intents[me].fire = true;
+    intents[0].fire = true;
+
+    var guard: u32 = 0;
+
+    while (shots < 200 and guard < 60000) : (guard += 1) {
+        const before = f.fighters[me].shot;
+
+        f.step(&state, &cars, &intents, 1.0 / 60.0);
+
+        if (f.fighters[me].shot > before) shots += 1;
+
+        const reloading = f.fighters[me].reload > 0;
+
+        if (reloading) reload_frames += 1;
+        if (reloading and !was_reloading) reloads += 1;
+
+        was_reloading = reloading;
+
+        try std.testing.expect(f.fighters[me].mags[k] <= gun.mag);
+        try std.testing.expectEqual(@as(u16, 0), f.fighters[me].spare[k]);
+
+        if (f.fighters[0].reload > 0) bot_reloaded = true;
+    }
+
+    try std.testing.expectEqual(@as(u32, 200), shots);
+    try std.testing.expect(reloads >= 200 / gun.mag - 1);
+    try std.testing.expect(reload_frames >= reloads * @as(u32, @intFromFloat(gun.reload * 60)) - reloads * 2);
+    try std.testing.expect(bot_reloaded);
 }

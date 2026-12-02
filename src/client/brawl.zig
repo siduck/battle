@@ -112,6 +112,8 @@ pub fn start(g: *Game) void {
 
     if (g.vehicles[race.player_slot].twoWheeled()) field.arm(race.player_slot, .bat);
 
+    syncLoadout(g, !g.vehicles[race.player_slot].twoWheeled());
+
     if (std.c.getenv("DF_RACE_ARSENAL") != null) {
         field.arsenal(race.player_slot);
 
@@ -125,6 +127,16 @@ pub fn start(g: *Game) void {
             if (tool.gun()) field.fighters[race.player_slot].mags[tool.weapon()] = rules.gunSpec(tool).mag;
         }
     }
+
+    if (std.c.getenv("DF_BRAWL_MAG")) |raw| {
+        const me = &field.fighters[race.player_slot];
+
+        if (me.tool.gun()) me.mags[me.tool.weapon()] = std.fmt.parseInt(u16, std.mem.sliceTo(raw, 0), 10) catch 0;
+    }
+
+    if (std.c.getenv("DF_BRAWL_OWNHULL")) |raw| field.fighters[race.player_slot].hull = std.fmt.parseFloat(f32, std.mem.sliceTo(raw, 0)) catch 1;
+
+    if (std.c.getenv("DF_BRAWL_RELOADING")) |raw| field.fighters[race.player_slot].reload = std.fmt.parseFloat(f32, std.mem.sliceTo(raw, 0)) catch 0;
 
     cursor = field.event_head;
     intents = @splat(.{});
@@ -146,6 +158,63 @@ pub fn start(g: *Game) void {
     if (testing()) {
         for (field.onRoad(), 0..) |p, k| std.debug.print("BRAWL pickup {d} {s} d={d:.0} lateral={d:.1} rail={d:.1} road={d:.1}\n", .{ k, rules.spec(p.tool).name, p.distance, p.lateral, terrain.rail(p.pos.x, p.pos.z), terrain.roadDistance(p.pos.x, p.pos.z) });
     }
+}
+
+pub fn syncLoadout(g: *const Game, hold: bool) void {
+    const slot = race.player_slot;
+
+    for (g.arsenal.slots) |owned| {
+        const h = owned orelse continue;
+        const tool = rules.Tool.fromWeapon(h.weapon);
+
+        if (tool.gun()) field.give(slot, tool, 0);
+    }
+
+    if (!hold or g.arsenal.active >= g.arsenal.slots.len) return;
+
+    const current = g.arsenal.slots[g.arsenal.active] orelse return;
+    const tool = rules.Tool.fromWeapon(current.weapon);
+
+    if (tool.gun()) field.arm(slot, tool);
+}
+
+pub fn focusGun(g: *Game) ?u8 {
+    const tool = field.fighters[race.player_slot].tool;
+    var first: ?u8 = null;
+
+    for (g.arsenal.slots, 0..) |owned, k| {
+        const h = owned orelse continue;
+
+        if (first == null) first = @intCast(k);
+
+        if (tool.gun() and rules.Tool.fromWeapon(h.weapon) == tool) {
+            g.arsenal.active = @intCast(k);
+
+            return h.weapon;
+        }
+    }
+
+    const live = g.arsenal.active < g.arsenal.slots.len and g.arsenal.slots[g.arsenal.active] != null;
+
+    if (!live) g.arsenal.active = first orelse 0;
+
+    const kept = g.arsenal.slots[g.arsenal.active] orelse return null;
+
+    return kept.weapon;
+}
+
+pub fn dropReplaced(g: *const Game, old: ?u8) void {
+    const weapon = old orelse return;
+
+    for (g.arsenal.slots) |owned| {
+        const h = owned orelse continue;
+
+        if (h.weapon == weapon) return;
+    }
+
+    const tool = rules.Tool.fromWeapon(weapon);
+
+    if (tool.gun()) field.fighters[race.player_slot].owned &= ~tool.bit();
 }
 
 fn named(text: []const u8) ?rules.Tool {

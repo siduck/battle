@@ -144,14 +144,9 @@ const simple_dip = [_]Key{
 };
 
 const scope_tilt: Offset = .{ .x = -0.015, .y = 0.006, .z = 0.05, .rise = 0.22, .tip = 0.03, .cant = -0.34 };
-const scope_recoil: Offset = .{ .y = 0.008, .z = -0.025, .rise = 0.06, .cant = -0.05 };
 
 pub fn tilted(t: f32) Pose {
     return .{ .gun = Offset.mix(.{}, scope_tilt, sniper.tilt(t)) };
-}
-
-pub fn recoil(since: f32) Offset {
-    return Offset.mix(.{}, scope_recoil, sniper.recoil(since));
 }
 
 pub fn kind(spec: weapons.Spec, has_mag: bool) Kind {

@@ -9,6 +9,8 @@ const brawl = @import("brawl.zig");
 const touch = @import("touch.zig");
 const nitroview = @import("nitroview.zig");
 const icons_mod = @import("icons.zig");
+const slotzones = @import("slotzones.zig");
+const startlights = @import("startlights.zig");
 
 const Game = game_mod.Game;
 const Vec3 = shared.math.Vec3;
@@ -16,9 +18,9 @@ const rules = shared.brawl;
 const race = shared.race;
 
 fn health(v: theme.View, x: f32, y: f32, w: f32, h: f32, k: f32, color: rl.Color) void {
-    theme.round(.{ .x = x, .y = y, .width = w, .height = h }, h / 2, theme.fade(kit.navy, 0.7));
+    theme.round(.{ .x = x, .y = y, .width = w, .height = h }, h / 2, theme.fade(kit.navy, 0.7 * startlights.hud_alpha));
 
-    if (k > 0.01) theme.round(.{ .x = x + v.sp(2), .y = y + v.sp(2), .width = @max(h - v.sp(4), (w - v.sp(4)) * k), .height = h - v.sp(4) }, (h - v.sp(4)) / 2, color);
+    if (k > 0.01) theme.round(.{ .x = x + v.sp(2), .y = y + v.sp(2), .width = @max(h - v.sp(4), (w - v.sp(4)) * k), .height = h - v.sp(4) }, (h - v.sp(4)) / 2, theme.fade(color, startlights.hud_alpha));
 }
 
 fn tone(k: f32) rl.Color {
@@ -31,7 +33,7 @@ pub fn drawHud(g: Game, icons: *const icons_mod.Icons, x: f32, y: f32, w: f32) v
     const v = theme.view();
     const car = g.vehicles[race.player_slot];
 
-    const box = weapon(v, car.twoWheeled(), x, y, w);
+    const box = status(v, car.twoWheeled(), x, y, w);
 
     wheels(v, car, x + box[0] + v.sp(8), y, box[1]);
     rack(v, icons, car.twoWheeled());
@@ -52,6 +54,31 @@ pub fn drawHud(g: Game, icons: *const icons_mod.Icons, x: f32, y: f32, w: f32) v
 
 pub var cells: [rules.category_count]rl.Rectangle = undefined;
 pub var cell_count: usize = 0;
+pub var gun_on = false;
+pub var gun_chevrons = false;
+pub var gun_zones: slotzones.Zones = std.mem.zeroes(slotzones.Zones);
+pub var gun_rect: rl.Rectangle = .{ .x = 0, .y = 0, .width = 0, .height = 0 };
+
+fn zoneBox(r: rl.Rectangle) slotzones.Box {
+    return .{ .x = r.x, .y = r.y, .w = r.width, .h = r.height };
+}
+
+fn rectOf(b: slotzones.Box) rl.Rectangle {
+    return .{ .x = b.x, .y = b.y, .width = b.w, .height = b.h };
+}
+
+fn chevron(b: rl.Rectangle, left: bool, v: theme.View, color: rl.Color) void {
+    const cx = b.x + b.width / 2;
+    const cy = b.y + b.height / 2;
+    const half = v.sp(9);
+    const dx: f32 = if (left) half * 0.5 else -half * 0.5;
+    const tip: rl.Vector2 = .{ .x = cx - dx, .y = cy };
+    const top: rl.Vector2 = .{ .x = cx + dx, .y = cy - half };
+    const bottom: rl.Vector2 = .{ .x = cx + dx, .y = cy + half };
+
+    rl.DrawLineEx(top, tip, v.sp(3.5), color);
+    rl.DrawLineEx(tip, bottom, v.sp(3.5), color);
+}
 
 const Pen = struct {
     cx: f32,
@@ -81,10 +108,14 @@ fn picture(icons: *const icons_mod.Icons, tool: rules.Tool, r: rl.Rectangle, alp
     rl.DrawTexturePro(tex, src, dst, .{ .x = 0, .y = 0 }, 0, theme.fade(.{ .r = 255, .g = 255, .b = 255, .a = 255 }, alpha));
 }
 
-fn ammo(buf: []u8, g: rules.Fighter, bike: bool) [:0]const u8 {
-    if (!bike and g.tool == rules.pistol) return std.fmt.bufPrintSentinel(buf, "{d}", .{g.rounds()}, 0) catch "";
+fn ammo(buf: []u8, g: rules.Fighter) [:0]const u8 {
+    const full = rules.gunSpec(g.tool).mag;
 
-    return std.fmt.bufPrintSentinel(buf, "{d} / {d}", .{ g.rounds(), g.reserve() }, 0) catch "";
+    return std.fmt.bufPrintSentinel(buf, "{d} / {d}", .{ g.rounds(), full }, 0) catch "";
+}
+
+fn lowMag(me: rules.Fighter) bool {
+    return me.tool.gun() and me.reload <= 0 and me.rounds() <= @max(1, rules.gunSpec(me.tool).mag / 4);
 }
 
 fn icon(tool: rules.Tool, r: rl.Rectangle, color: rl.Color) void {
@@ -128,52 +159,65 @@ fn icon(tool: rules.Tool, r: rl.Rectangle, color: rl.Color) void {
     }
 }
 
-fn weapon(v: theme.View, bike: bool, x: f32, y: f32, narrow: f32) [2]f32 {
+fn status(v: theme.View, bike: bool, x: f32, y: f32, w: f32) [2]f32 {
     const me = brawl.fighter(race.player_slot);
-    const pad = v.sp(16);
-    const head = v.up(v.fs(32));
-    const bar_h = v.sp(12);
+    const pad = v.sp(12);
+    const row = v.sp(16);
     const gap = v.sp(8);
     const rows: f32 = if (bike) 2 else 1;
-    const height = v.sp(8) + head + gap + rows * bar_h + (rows - 1) * v.sp(7) + v.sp(14);
-    const mid = y + v.sp(8) + head / 2;
-    var bar_y = y + v.sp(8) + head + gap;
-    var buf: [24]u8 = undefined;
-    const name = rules.spec(me.tool).name;
-    var low_buf: [48]u8 = undefined;
-    const low = me.tool.gun() and me.reload <= 0 and me.rounds() <= @max(1, rules.gunSpec(me.tool).mag / 4);
-    const cue: [:0]const u8 = if (me.reserve() > 0 and !touch.shown and !theme.pad_live) "T RELOAD" else if (me.rounds() == 0) "EMPTY" else "LOW";
-    const count: [:0]const u8 = if (!me.tool.gun()) "" else if (me.reload > 0) "RELOADING" else if (low) std.fmt.bufPrintSentinel(&low_buf, "{s}   {s}", .{ cue, ammo(&buf, me, bike) }, 0) catch "" else ammo(&buf, me, bike);
-    const w = @max(narrow, theme.measure(theme.heavy, name, v.fs(24)) + theme.measure(theme.heavy, count, v.fs(24)) + pad * 2 + v.sp(20));
+    const height = pad * 2 + rows * row + (rows - 1) * gap;
+    const bar_x = x + pad + row + v.sp(10);
+    const bar_w = w - pad * 2 - row - v.sp(10);
+    var mid = y + pad + row / 2;
 
-    theme.round(.{ .x = x, .y = y, .width = w, .height = height }, v.sp(12), theme.fade(kit.navy, if (brawl.taken > 0) 0.74 + brawl.taken else 0.74));
-    theme.write(theme.heavy, name, x + pad, mid, v.fs(24), kit.cream);
-
-    if (me.tool.gun()) {
-        if (me.reload > 0) {
-            const total = rules.gunSpec(me.tool).reload;
-
-            theme.writeRight(theme.heavy, count, x + w - pad, mid, v.fs(22), kit.yellow);
-            theme.round(.{ .x = x + pad, .y = y + height - v.sp(7), .width = (w - pad * 2) * shared.math.clamp01(1 - me.reload / total), .height = v.sp(4) }, v.sp(2), kit.yellow);
-        } else {
-            theme.writeRight(theme.heavy, count, x + w - pad, mid, v.fs(24), if (me.rounds() == 0) kit.red else kit.yellow);
-        }
-    }
-
-    const label = v.up(theme.measure(theme.body, "RIDER", v.fs(16))) + v.sp(10);
+    theme.round(.{ .x = x, .y = y, .width = w, .height = height }, v.sp(12), theme.fade(kit.navy, 0.66 * startlights.hud_alpha));
 
     if (bike) {
         const k = me.health / rules.max_health;
 
-        theme.write(theme.body, "RIDER", x + pad, bar_y + bar_h / 2, v.fs(16), kit.muted);
-        health(v, x + pad + label, bar_y, w - pad * 2 - label, bar_h, k, if (brawl.taken > 0) kit.cream else tone(k));
-        bar_y += bar_h + v.sp(7);
+        theme.icon(.person, x + pad + row / 2, mid, row, theme.fade(kit.cream, 0.78 * startlights.hud_alpha));
+        health(v, bar_x, mid - v.sp(5), bar_w, v.sp(10), k, if (brawl.taken > 0) kit.cream else tone(k));
+        mid += row + gap;
     }
 
-    theme.write(theme.body, if (bike) "BIKE" else "CAR", x + pad, bar_y + bar_h / 2, v.fs(16), kit.muted);
-    health(v, x + pad + label, bar_y, w - pad * 2 - label, bar_h, me.hull, if (brawl.taken > 0) kit.cream else tone(me.hull));
+    theme.icon(.car, x + pad + row / 2, mid, row, theme.fade(kit.cream, 0.78 * startlights.hud_alpha));
+    health(v, bar_x, mid - v.sp(5), bar_w, v.sp(10), me.hull, if (brawl.taken > 0) kit.cream else tone(me.hull));
 
     return .{ w, height };
+}
+
+fn fitted(font: rl.Font, text: [:0]const u8, size: f32, room: f32) f32 {
+    const wide = theme.measure(font, text, size);
+
+    return if (wide > room) size * room / wide else size;
+}
+
+fn gunHead(v: theme.View, me: rules.Fighter, r: rl.Rectangle, head: f32) void {
+    const pad = v.sp(8);
+    const room = r.width - pad * 2;
+    const top = r.y - head;
+    var buf: [24]u8 = undefined;
+    const name = rules.spec(me.tool).name;
+    const reloading = me.reload > 0;
+    const count: [:0]const u8 = if (reloading) "RELOADING" else ammo(&buf, me);
+    const tint = if (reloading or lowMag(me)) theme.sun else if (me.rounds() == 0) kit.red else kit.cream;
+    const name_size = fitted(theme.body, name, v.fs(14), room);
+    const count_size = fitted(theme.heavy, count, if (reloading) v.fs(17) else v.fs(22), room);
+    const name_h = v.up(name_size);
+    const count_h = v.up(count_size);
+
+    theme.write(theme.body, name, r.x + pad, top + pad + name_h / 2, name_size, theme.fade(kit.muted, 0.95 * startlights.hud_alpha));
+    theme.write(theme.heavy, count, r.x + pad, top + pad + name_h + v.sp(2) + count_h / 2, count_size, theme.fade(tint, startlights.hud_alpha));
+
+    if (reloading) {
+        const total = rules.gunSpec(me.tool).reload;
+
+        theme.round(.{ .x = r.x + pad, .y = r.y - v.sp(8), .width = room * shared.math.clamp01(1 - me.reload / total), .height = v.sp(3) }, v.sp(1.5), theme.fade(theme.sun, startlights.hud_alpha));
+    }
+}
+
+fn gunHeadHeight(v: theme.View) f32 {
+    return v.sp(8) + v.up(v.fs(14)) + v.sp(2) + v.up(v.fs(22)) + v.sp(14);
 }
 
 fn wheels(v: theme.View, car: shared.vehicle.Vehicle, x: f32, y: f32, h: f32) void {
@@ -210,10 +254,11 @@ fn wheels(v: theme.View, car: shared.vehicle.Vehicle, x: f32, y: f32, h: f32) vo
 fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
     cell_count = 0;
     cells = @splat(.{ .x = 0, .y = 0, .width = 0, .height = 0 });
+    gun_on = false;
+    gun_chevrons = false;
 
     const me = brawl.fighter(race.player_slot);
     var buf: [48]u8 = undefined;
-    var count: [24]u8 = undefined;
     const touching = touch.shown;
     const strip = touch.rack(v.w, v.h);
     const size = if (touching) strip.height else v.sp(68);
@@ -238,14 +283,19 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
         };
         const on = rules.categoryOf(me.tool) == c;
         const tool = me.slot(c);
-        const empty = if (tool) |t| t.gun() and !me.loaded(t) else true;
+        const aimed = c == .guns and (!bike or on) and (touching or (!rl.IsCursorHidden() and rl.CheckCollisionPointRec(rl.GetMousePosition(), r)));
 
-        theme.round(r, v.sp(10), theme.fade(kit.navy, if (on) 0.92 else 0.58));
+        const head: f32 = if (c == .guns and on and me.tool.gun()) gunHeadHeight(v) else 0;
+        const slab: rl.Rectangle = .{ .x = r.x, .y = r.y - head, .width = r.width, .height = r.height + head };
 
-        if (on) rl.DrawRectangleRoundedLinesEx(r, 0.24, 6, v.sp(3), kit.yellow);
+        theme.round(slab, v.sp(10), theme.fade(kit.navy, if (on) 0.92 else 0.58));
+
+        if (on) rl.DrawRectangleRoundedLinesEx(slab, 0.24 * r.height / @min(slab.width, slab.height), 6, v.sp(3), if (aimed and !touching) kit.cream else kit.yellow);
+
+        if (head > 0) gunHead(v, me, r, head);
 
         if (tool) |t| {
-            if (t.gun()) picture(icons, t, .{ .x = r.x + v.sp(3), .y = r.y + v.sp(4), .width = r.width - v.sp(6), .height = r.height - v.sp(8) }, if (empty) 0.4 else 1) else icon(t, r, theme.fade(if (on) kit.cream else kit.muted, if (empty) 0.35 else if (on) 1 else 0.74));
+            if (t.gun()) picture(icons, t, .{ .x = r.x + v.sp(3), .y = r.y + v.sp(4), .width = r.width - v.sp(6), .height = r.height - v.sp(8) }, 1) else icon(t, r, theme.fade(if (on) kit.cream else kit.muted, if (on) 1 else 0.74));
         }
 
         const key = std.fmt.bufPrintSentinel(&buf, "{d}", .{@intFromEnum(c) + 1}, 0) catch "";
@@ -263,25 +313,34 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
         if (c == .guns and owned > 1) {
             const at = std.fmt.bufPrintSentinel(&buf, "{d}/{d}", .{ gunPlace(me, tool.?), owned }, 0) catch "";
 
-            theme.write(theme.body, at, r.x + v.sp(6), r.y + v.sp(11), v.fs(14), theme.fade(kit.muted, 0.9));
+            theme.write(theme.body, at, r.x + v.sp(6), r.y + v.sp(11), v.fs(14), if (aimed and !touching) kit.cream else theme.fade(kit.muted, 0.9));
         } else if (owned > 1) {
             for (0..owned) |n| rl.DrawCircleV(.{ .x = r.x + v.sp(9) + v.sp(9) * @as(f32, @floatFromInt(n)), .y = r.y + v.sp(9) }, v.sp(2.5), theme.fade(kit.muted, 0.8));
         }
 
         cells[@intFromEnum(c)] = r;
         cell_count = rules.category_count;
+
+        if (c == .guns) {
+            const free = r.x - strip.x;
+            const tall = @max(r.height, 9 * touch.pxPerMm());
+            const grown: rl.Rectangle = if (touching) .{ .x = r.x, .y = r.y - r.height * 0.5, .width = r.width, .height = r.height * 2 } else r;
+
+            gun_on = true;
+            gun_rect = r;
+            gun_chevrons = touching and !bike and owned > 1 and free > 0;
+            gun_zones = slotzones.zones(zoneBox(grown), if (gun_chevrons) free else 0, tall);
+
+            if (gun_chevrons) {
+                for ([_]slotzones.Box{ gun_zones.prev, gun_zones.next }, 0..) |z, k| {
+                    const plate: rl.Rectangle = .{ .x = z.x + v.sp(3), .y = r.y, .width = z.w - v.sp(6), .height = r.height };
+
+                    theme.round(plate, v.sp(10), theme.fade(kit.navy, 0.8));
+                    chevron(plate, k == 0, v, theme.fade(kit.muted, 0.9));
+                }
+            }
+        }
     }
-
-    if (!me.tool.gun()) return;
-
-    const line = if (me.reload > 0)
-        std.fmt.bufPrintSentinel(&buf, "{s}  RELOADING", .{rules.spec(me.tool).name}, 0) catch return
-    else
-        std.fmt.bufPrintSentinel(&buf, "{s}  {s}", .{ rules.spec(me.tool).name, ammo(&count, me, bike) }, 0) catch return;
-    const at_x = if (touching or !bike) (if (touching) strip.x + strip.width else right) else right;
-    const at_y = if (touching) strip.y - v.sp(18) else if (bike) bottom - size * 2 - gap - v.sp(22) else bottom - size - v.sp(22);
-
-    theme.writeRight(theme.heavy, line, at_x, at_y, v.fs(26), if (me.rounds() == 0) kit.red else kit.cream);
 }
 
 fn gunPlace(me: rules.Fighter, tool: rules.Tool) u32 {

@@ -1,3 +1,4 @@
+const std = @import("std");
 const math = @import("math.zig");
 const geom = @import("geom.zig");
 const map = @import("map.zig");
@@ -179,6 +180,18 @@ fn moveHorizontal(p: *Player, pieces: []const map.Piece, along_x: bool, delta: f
     if (along_x) p.vel.x = 0 else p.vel.z = 0;
 }
 
+pub fn approachFlat(vel: Vec3, target: Vec3, max_delta: f32) Vec3 {
+    const dx = target.x - vel.x;
+    const dz = target.z - vel.z;
+    const gap = @sqrt(dx * dx + dz * dz);
+
+    if (gap <= max_delta) return .{ .x = target.x, .y = vel.y, .z = target.z };
+
+    const k = max_delta / gap;
+
+    return .{ .x = vel.x + dx * k, .y = vel.y, .z = vel.z + dz * k };
+}
+
 pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
     const forward = math.flatDir(input.yaw);
     const right = forward.cross(math.up);
@@ -197,8 +210,7 @@ pub fn step(p: *Player, input: Input, pieces: []const map.Piece) void {
         p.vel.x += wish.x * jumppads.steer * dt;
         p.vel.z += wish.z * jumppads.steer * dt;
     } else if (p.grounded or p.vel.flatLength() <= speed) {
-        p.vel.x = math.approach(p.vel.x, target.x, accel * dt);
-        p.vel.z = math.approach(p.vel.z, target.z, accel * dt);
+        p.vel = approachFlat(p.vel, target, accel * dt);
     } else {
         const before = p.vel.flatLength();
         const pushed: Vec3 = .{ .x = p.vel.x + wish.x * air_accel * dt, .z = p.vel.z + wish.z * air_accel * dt };
@@ -309,4 +321,68 @@ pub fn raycast(pieces: []const map.Piece, origin: Vec3, dir: Vec3, max_t: f32) ?
     }
 
     return best;
+}
+
+const Strafe = struct {
+    start: f32,
+    stop: f32,
+    flip: f32,
+};
+
+fn strafeTimes(heading: f32, vector: bool) Strafe {
+    const right = math.flatDir(heading).cross(math.up);
+    const target = right.scale(walk_speed);
+    const back = target.scale(-1);
+    const step_v = ground_accel * dt;
+    var out: Strafe = .{ .start = 0, .stop = 0, .flip = 0 };
+
+    for ([_]struct { from: Vec3, to: Vec3, at: *f32 }{
+        .{ .from = .{}, .to = target, .at = &out.start },
+        .{ .from = target, .to = .{}, .at = &out.stop },
+        .{ .from = back, .to = target, .at = &out.flip },
+    }) |leg| {
+        var v = leg.from;
+        var ticks: u32 = 0;
+
+        while (v.sub(leg.to).flatLength() > 0.05 * walk_speed and ticks < 600) : (ticks += 1) {
+            v = if (vector) approachFlat(v, leg.to, step_v) else .{ .x = math.approach(v.x, leg.to.x, step_v), .y = v.y, .z = math.approach(v.z, leg.to.z, step_v) };
+        }
+
+        leg.at.* = @as(f32, @floatFromInt(ticks)) * dt * 1000;
+    }
+
+    return out;
+}
+
+test "strafe start, stop and reversal take the same time at every heading" {
+    const headings = [_]f32{ 0, std.math.pi / 8.0, std.math.pi / 4.0, std.math.pi / 3.0 };
+    var first: ?Strafe = null;
+
+    std.debug.print("\n[strafe] heading_deg  before start/stop/flip ms  after start/stop/flip ms\n", .{});
+
+    for (headings) |h| {
+        const old = strafeTimes(h, false);
+        const now = strafeTimes(h, true);
+
+        std.debug.print("[strafe] {d:>5.1}  {d:>5.1} {d:>5.1} {d:>5.1}  {d:>5.1} {d:>5.1} {d:>5.1}\n", .{ h * 180 / std.math.pi, old.start, old.stop, old.flip, now.start, now.stop, now.flip });
+
+        const base = first orelse now;
+
+        first = base;
+
+        try std.testing.expectApproxEqAbs(base.start, now.start, dt * 1000 + 0.01);
+        try std.testing.expectApproxEqAbs(base.stop, now.stop, dt * 1000 + 0.01);
+        try std.testing.expectApproxEqAbs(base.flip, now.flip, dt * 1000 + 0.01);
+    }
+}
+
+test "flat approach never overshoots and keeps vertical speed" {
+    const v = approachFlat(.{ .x = 1, .y = -3, .z = 0 }, .{ .x = 0, .z = 4 }, 2);
+
+    try std.testing.expectApproxEqAbs(@as(f32, 2), v.sub(.{ .x = 1, .y = -3, .z = 0 }).flatLength(), 1e-5);
+    try std.testing.expectEqual(@as(f32, -3), v.y);
+
+    const done = approachFlat(.{ .x = 0.1 }, .{ .x = 0.2 }, 1);
+
+    try std.testing.expectEqual(@as(f32, 0.2), done.x);
 }

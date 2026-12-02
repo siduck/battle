@@ -1,5 +1,6 @@
 const std = @import("std");
 const rl = @import("raylib");
+const slotzones = @import("slotzones.zig");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const ui = @import("ui.zig");
@@ -101,6 +102,11 @@ pub const Loadout = struct {
         l.slot = g.arsenal.active;
         l.focusHeld(g);
         audio.ui(.click);
+    }
+
+    pub fn focusSlot(l: *Loadout, g: *const Game, slot: u8) void {
+        l.slot = slot;
+        l.focusHeld(g);
     }
 
     pub fn close(l: *Loadout) void {
@@ -336,7 +342,7 @@ pub const Loadout = struct {
         if (!embedded and (rl.CheckCollisionPointRec(mp, reach(lay, lay.done)) or rl.CheckCollisionPointRec(mp, reach(lay, lay.back)))) l.close();
     }
 
-    fn equip(l: *Loadout, g: *Game, w: u8) void {
+    pub fn equip(l: *Loadout, g: *Game, w: u8) void {
         const a = &g.arsenal;
         const held = Held.fresh(w, .common);
         var slot = l.slot;
@@ -353,7 +359,11 @@ pub const Loadout = struct {
             };
         }
 
-        if (slot == game_mod.knife_slot) a.blade = held else a.slots[slot] = held;
+        if (slot != game_mod.knife_slot) {
+            slotzones.placeGun(game_mod.Held, &a.slots, slot, held);
+        } else {
+            a.blade = held;
+        }
 
         if (a.active != slot) a.previous = a.active;
 
