@@ -7,6 +7,7 @@ const render = @import("render.zig");
 const ride = @import("ride.zig");
 const brawl = @import("brawl.zig");
 const nitro = @import("nitro.zig");
+const nitroview = @import("nitroview.zig");
 const assets = @import("assets.zig");
 const mesh = @import("mesh.zig");
 const haptics = @import("haptics.zig");
@@ -55,6 +56,7 @@ var cam_focus: Vec3 = .{};
 var cam_dir: Vec3 = .{};
 var cam_ready = false;
 var cam_reach: f32 = 8;
+var cam_want: f32 = 8;
 var last_yaw: f32 = 0;
 var look_idle: f32 = 0;
 var run_cd: [vehicle.count]f32 = @splat(0);
@@ -358,8 +360,10 @@ fn raceTick(g: *Game, c: Controls) void {
 
         boost_view = v.boosting;
         roll_want = v.rush.horizon() + if (v.twoWheeled()) 0 else std.math.clamp(v.yaw_rate * v.speed * 0.0025, -0.05, 0.05);
-        speed_fov = math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 6 + nitro.fov();
-        cam_shake = @max(cam_shake * @exp(-dt * 7), @max(v.impact * 0.6, nitro.shake(v)));
+        const rough: f32 = if (!v.paved and v.grounded) math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 0.08 else 0;
+
+        speed_fov = nitroview.calm_feel * 10 + nitro.fov();
+        cam_shake = @max(cam_shake * @exp(-dt * 7), @max(@max(v.impact * 0.6, nitro.shake(v)), rough));
         g.player.pos = seatPoint(v, 1, place).sub(.{ .y = 0.9 });
         g.player.vel = v.forward().scale(v.speed);
         g.player.grounded = true;
@@ -844,7 +848,8 @@ pub fn view(g: Game) ?View {
     }
 
     const pace = math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1));
-    const dist = chaseDistance(s, pace) * (if (g.racing) nitro.pull() else 1) * (1 - out) + 3.3 * out;
+    const settle: f32 = if (g.racing) nitroview.calm_feel else 0;
+    const dist = (chaseDistance(s, pace) + settle * 0.45) * (if (g.racing) nitro.pull() else 1) * (1 - out) + 3.3 * out;
     const orbit = math.lookDir(g.yaw, pitch - @as(f32, if (place == 0) 0.07 else 0.14));
     var reach = dist;
 
@@ -858,15 +863,14 @@ pub fn view(g: Game) ?View {
 
     while (open and tries < 16 and reach > 1.2 and insideProp(target.sub(orbit.scale(reach)), 0.9)) : (tries += 1) reach = @max(1.2, reach - 0.45);
 
-    if (reach < cam_reach) cam_reach = reach else cam_reach += (reach - cam_reach) * 0.06;
-
+    cam_want = reach;
     reach = @min(reach, cam_reach);
 
     var eye = target.sub(orbit.scale(reach));
 
     eye.y = @max(eye.y, clearOfBody(v, pos, target, eye.y, reach));
 
-    if (g.racing) eye.y -= nitro.drop();
+    if (g.racing) eye.y -= nitro.drop() + settle * 0.14 * (1 - out) - nitro.raise();
     cam_focus = target;
 
     const edge = terrain.play - 1;
@@ -940,6 +944,7 @@ const chase_narrow: f32 = 0.24;
 const max_lag: f32 = 0.1;
 var cam_time: f32 = 0;
 pub var cam_shake: f32 = 0;
+pub var last_eye: Vec3 = .{};
 pub var fov_extra: f32 = 0;
 pub var boost_view = false;
 var speed_fov: f32 = 0;
@@ -1099,7 +1104,9 @@ pub fn smooth(raw: View, dt: f32) View {
     const narrow = if (attached) 0 else render.base_fov * chase_narrow;
     const want_fov = (if (boost_view) @as(f32, 16) else 0) + speed_fov - narrow;
 
-    fov_extra += (want_fov - fov_extra) * @min(1, dt * (if (boost_view) @as(f32, 9) else 3));
+    fov_extra += (want_fov - fov_extra) * (1 - @exp(-dt * (if (nitro.snapping()) @as(f32, 60) else if (boost_view) @as(f32, 9) else 3)));
+
+    if (cam_want < cam_reach) cam_reach = cam_want else cam_reach += (cam_want - cam_reach) * (1 - @exp(-dt * (if (nitro.snapping()) @as(f32, 22) else 3.7)));
 
     var out = raw;
 
@@ -1114,6 +1121,7 @@ pub fn smooth(raw: View, dt: f32) View {
     }
 
     out.eye = cam_pos.add(.{ .x = @sin(cam_time * 47) * cam_shake * 0.35, .y = @sin(cam_time * 61 + 1.1) * cam_shake * 0.25, .z = @sin(cam_time * 53 + 2.3) * cam_shake * 0.35 });
+    last_eye = out.eye;
 
     return out;
 }

@@ -1,9 +1,14 @@
 const std = @import("std");
 const shared = @import("shared");
 
+const kick_mod = @import("kick.zig");
+
 const math = shared.math;
 const movement = shared.movement;
+const weapons = shared.weapons;
 const Vec3 = math.Vec3;
+
+pub var muzzle_seen: ?Vec3 = null;
 
 pub const Tuning = struct {
     bob_side: f32 = 0.011,
@@ -39,10 +44,6 @@ pub const Tuning = struct {
     breath_pitch: f32 = 0.004,
     breath_rate: f32 = 1.7,
     ads_keep: f32 = 0.07,
-    kick_back: f32 = 0.055,
-    kick_rise: f32 = 0.075,
-    kick_hz: f32 = 3.8,
-    kick_damping: f32 = 0.5,
     camera_kick: f32 = 0.02,
 };
 
@@ -85,8 +86,7 @@ pub const State = struct {
     shift: Spring = .{},
     lift: Spring = .{},
     camera_dip: Spring = .{},
-    kick_back: Spring = .{},
-    kick_rise: Spring = .{},
+    recoil: kick_mod.State = .{},
     stride: f32 = 0,
     sprint: f32 = 0,
     ads: f32 = 0,
@@ -143,8 +143,7 @@ pub const State = struct {
 
         s.lift.step(air, t.land_hz, t.land_damping, dt);
         s.camera_dip.step(0, t.camera_hz, 1, dt);
-        s.kick_back.step(0, t.kick_hz, t.kick_damping, dt);
-        s.kick_rise.step(0, t.kick_hz, t.kick_damping, dt);
+        s.recoil.update(dt);
         s.grounded = in.grounded;
         s.fall = in.vel.y;
 
@@ -159,11 +158,11 @@ pub const State = struct {
     }
 
     pub fn fire(s: *State, strength: f32) void {
-        const t = tuning;
+        s.camera_dip.kick(-tuning.camera_kick * strength, tuning.camera_hz);
+    }
 
-        s.kick_back.kick(t.kick_back * strength, t.kick_hz);
-        s.kick_rise.kick(t.kick_rise * strength, t.kick_hz);
-        s.camera_dip.kick(-t.camera_kick * strength, t.camera_hz);
+    pub fn shot(s: *State, spec: weapons.Spec) void {
+        s.recoil.fire(kickProfile(spec));
     }
 
     pub fn reloadPhase(s: State, reloading: f32) ?f32 {
@@ -213,8 +212,28 @@ pub const Offset = struct {
     }
 };
 
+pub fn heft(class: weapons.Class) kick_mod.Heft {
+    return switch (class) {
+        .pistol => .pistol,
+        .smg => .smg,
+        .rifle => .rifle,
+        .dmr => .dmr,
+        .lmg => .lmg,
+        .special => .light,
+        .shotgun => .shotgun,
+        .sniper => .sniper,
+        .launcher => .launcher,
+        .melee => .none,
+    };
+}
+
+pub fn kickProfile(spec: weapons.Spec) kick_mod.Profile {
+    return kick_mod.profile(heft(spec.class), spec.interval, spec.recoil, spec.auto or spec.burst > 1);
+}
+
 pub fn gun(s: State, phase: f32) Offset {
     const t = tuning;
+    const k = s.recoil.out(s.ads);
     const calm = 1 - (1 - t.ads_keep) * s.ads;
     const swing = s.stride * (1 + (t.sprint_bob - 1) * s.sprint) * calm;
     const idle = (1 - s.stride) * calm;
@@ -224,14 +243,14 @@ pub fn gun(s: State, phase: f32) Offset {
 
     return .{
         .x = across * t.bob_side * swing - s.shift.x * calm - t.sprint_in * s.sprint,
-        .y = bounce * t.bob_up * swing + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint + s.kick_rise.x * 0.06,
-        .z = -s.kick_back.x,
-        .rise = s.kick_rise.x,
+        .y = bounce * t.bob_up * swing + breath * t.breath_up * idle + s.lift.x * calm - t.sprint_drop * s.sprint + k.rise * 0.06,
+        .z = -k.back,
+        .rise = k.rise,
         .pitch = -s.sway_pitch.x * calm + breath * t.breath_pitch * idle + t.sprint_pitch * s.sprint,
         .yaw = -s.sway_yaw.x * calm + across * t.bob_yaw * swing,
         .roll = across * t.bob_roll * swing + s.roll.x * calm,
-        .cant = t.sprint_cant * s.sprint,
-        .tip = t.sprint_tip * s.sprint,
+        .cant = t.sprint_cant * s.sprint + k.roll,
+        .tip = t.sprint_tip * s.sprint + k.yaw,
     };
 }
 

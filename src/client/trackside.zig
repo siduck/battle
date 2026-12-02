@@ -19,7 +19,7 @@ const tex_array: c_uint = 0x8C1A;
 const texture_slot: c_int = 2;
 const lod_count = 3;
 const lod_reach = [lod_count - 1]f32{ 14, 56 };
-const reach: f32 = 800;
+const reach: f32 = 2000;
 const stride = 20;
 const max_chunks = 1024;
 
@@ -80,7 +80,7 @@ const vs =
     \\out float fog;
     \\out float sunVis;
     \\out float sheen;
-    \\const float tile[8] = float[8](0.36, 0.36, 0.42, 0.36, 0.55, 0.8, 0.22, 0.24);
+    \\const float tile[8] = float[8](0.36, 0.36, 0.42, 0.36, 0.55, 0.8, 0.26, 0.24);
     \\void main() {
     \\    highp vec3 world = origin.xyz + vertexPosition * origin.w;
     \\    highp vec2 own = vertexUv / 512.0 + uvBase;

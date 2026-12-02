@@ -256,7 +256,7 @@ test "every ramp takes cars and bikes cleanly" {
     var bad: usize = 0;
     var total: usize = 0;
 
-    for ([_]terrain.Map{.t6}) |map| {
+    for ([_]terrain.Map{ .t6, .speedway }) |map| {
         load(map);
 
         for (0..ramps.count) |i| {
@@ -316,7 +316,7 @@ test "half on a ramp rolls by its tilt and lands wheels down" {
 test "nitro races keep every vehicle on the road" {
     const rush = @import("rush.zig");
 
-    for ([_]terrain.Map{.t6}) |map| {
+    for ([_]terrain.Map{ .t6, .speedway }) |map| {
         for ([_][2]bool{ .{ false, false }, .{ true, false }, .{ true, true } }) |mode| {
             const kind = race.carKind(0);
 

@@ -16,7 +16,7 @@ const tolerance_px: f32 = 1.5;
 const backdrop_px: f32 = 3.6;
 const slack: f32 = 0.15;
 const default_error = [lod_count]f32{ 0, 0.12, 0.45, 1.5 };
-const reach: f32 = 900;
+const reach: f32 = 2000;
 
 const Part = struct {
     mesh: rl.Mesh,

@@ -31,7 +31,7 @@ pub fn tune(t: Tier) Tune {
         .yellow => .{ .top = 1.22, .push = 0.35, .burn = 6 },
         .blue => .{ .top = 1.33, .push = 0.55, .burn = 4.3 },
         .orange => .{ .top = 1.43, .push = 0.8, .burn = 3.2 },
-        .shock => .{ .top = 1.48, .push = 0.9, .burn = 3.4 },
+        .shock => .{ .top = 1.48, .push = 1.6, .burn = 3.4 },
     };
 }
 

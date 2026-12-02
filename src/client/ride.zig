@@ -52,6 +52,9 @@ pub const Ready = struct {
     thumbs: [2]rl.Vector3,
     elbows: [2]rl.Vector3,
     head: f32,
+    shift: f32 = 0,
+    breath: f32 = 0,
+    lean: f32 = 0,
 };
 
 const hip_height = 0.1;
@@ -302,7 +305,14 @@ fn grasp(sk: *const Skeleton, pose: []rl.Transform, i: usize, grip: rl.Vector3, 
 }
 
 pub fn ready(sk: *const Skeleton, bind: []const rl.Transform, pose: []rl.Transform, t: Ready) void {
-    for (pose) |*p| p.translation.y -= t.drop;
+    for (pose) |*p| {
+        p.translation.y -= t.drop;
+        p.translation.x += t.shift;
+    }
+
+    turn(sk, pose, sk.spine1, rolled(t.lean));
+    turn(sk, pose, sk.spine2, pitched(-t.breath * 0.6));
+    turn(sk, pose, sk.chest, pitched(-t.breath));
 
     for (0..2) |i| {
         const side: f32 = if (i == 0) 1 else -1;
