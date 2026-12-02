@@ -89,6 +89,6 @@ pub fn frame(g: *Game, raw: bool, aim: bool, captured: bool, dt: f32) void {
         dt * 1000,
     }) catch return;
 
-    _ = std.c.write(1, line.ptr, line.len);
+    std.debug.print("{s}", .{line});
     last = now;
 }
