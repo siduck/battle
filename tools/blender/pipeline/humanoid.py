@@ -343,7 +343,9 @@ def weights(low, src, fit, fit_bones, neck, S, regions):
 
     P = coords(low)
     print("WEIGHTS heat empty", int((W.sum(1) < 1e-4).sum()), "of", len(P), flush=True)
-    lab = islands(low.data)
+    _, wid = np.unique(np.round(P / 1e-5).astype(np.int64), axis=0, return_inverse=True)
+    wid = wid.ravel()
+    lab = welded_islands(low.data, wid)
     col = {n: i for i, n in enumerate(names)}
     head = col["DEF-head"]
 
@@ -451,6 +453,29 @@ def weights(low, src, fit, fit_bones, neck, S, regions):
         W[hold, col["DEF-hand" + tag]] = 1
         W[np.ix_(np.flatnonzero(body), mine)] = 0
 
+    if os.environ.get("CAPE", "0") == "1":
+        top = col["DEF-spine.003"]
+        dominant = W.argmax(1)
+        total = 0
+
+        for side, tag in ((1, ".L"), (-1, ".R")):
+            arm = col["DEF-upper_arm" + tag]
+            d = D["DEF-upper_arm" + tag]
+            sel = (dominant == arm) & (P[:, 2] > 0.6 * HEIGHT)
+
+            if sel.sum() < 20:
+                continue
+
+            r = np.percentile(d[sel], 50)
+            cape = sel & (d > 1.3 * r)
+            W[cape] = 0
+            W[cape, top] = 0.6
+            W[cape, col["DEF-shoulder" + tag]] = 0.4
+            total += int(cape.sum())
+
+        REPORT["cape_verts"] = total
+        print("CAPE loose verts", total, flush=True)
+
     empty = W.sum(1) < 1e-4
     todo = empty.copy()
 
@@ -510,6 +535,9 @@ def weights(low, src, fit, fit_bones, neck, S, regions):
         W[:, foot] += W[:, toe]
         W[:, toe] = 0
 
+    G = np.zeros((wid.max() + 1, W.shape[1]), np.float32)
+    np.add.at(G, wid, W)
+    W = G[wid] / np.maximum(G[wid].sum(1, keepdims=True), 1e-6)
     order = np.argsort(-W, axis=1)[:, :4]
     top = np.take_along_axis(W, order, 1)
     top /= np.maximum(top.sum(1, keepdims=True), 1e-6)
@@ -523,6 +551,28 @@ def weights(low, src, fit, fit_bones, neck, S, regions):
         for j in range(4):
             if top[i, j] > 0.004:
                 groups[order[i, j]].add([i], float(top[i, j]), "REPLACE")
+
+
+def welded_islands(me, wid):
+    parent = np.arange(wid.max() + 1)
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+
+        return x
+
+    for e in me.edges:
+        a, b = find(wid[e.vertices[0]]), find(wid[e.vertices[1]])
+
+        if a != b:
+            parent[a] = b
+
+    roots = np.array([find(x) for x in range(len(parent))])
+    _, lab = np.unique(roots[wid], return_inverse=True)
+
+    return lab.ravel()
 
 
 def neck_gap(ob, neck):

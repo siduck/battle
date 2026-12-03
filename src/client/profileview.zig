@@ -31,7 +31,7 @@ pub const Nav = struct {
 };
 
 const tab_names = [_][:0]const u8{ "Overview", "Character", "Guns" };
-const theatres: [settings.character_count][:0]const u8 = .{ "Urban", "Cyber", "Stealth", "Marksman", "Street", "Gun for hire", "Rider", "Desert", "Hazard", "Recon", "Biohazard", "Storm", "Void" };
+const theatres: [settings.character_count][:0]const u8 = .{ "Urban", "Cyber", "Stealth", "Marksman", "Street", "Gun for hire", "Rider", "Desert", "Hazard", "Recon", "Biohazard", "Storm", "Void", "Remesh" };
 const operator_count = settings.character_count;
 const operator_row = soldier.part_names.len;
 const swatch_count = soldier.swatches.len + 1;

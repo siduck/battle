@@ -73,7 +73,8 @@ def uv_overlap(uv, tris, res=1024):
 
 
 def main():
-    budget = BUDGETS[CLASS]
+    budget = dict(BUDGETS[CLASS])
+    budget["tris"] = int(os.environ.get("TRIS", budget["tris"]))
     paths = [os.path.join(ASSETS, NAME + s) for s in (".glb", ".lod1.glb", ".lod2.glb")]
 
     for p in paths:
