@@ -118,10 +118,7 @@ const wrap_fs =
     \\    vec3 glow = tone.rgb * (edge * (0.95 - 0.75 * lines) + halo * 0.15 + line * 0.2) + hot * sweep + vec3(1.0, 0.5, 0.88) * core * 0.3;
     \\    glow += vec3(1.0, 0.28, 0.76) * (line * 1.8 + halo * 0.9);
     \\    glow += vec3(1.0, 0.32, 0.82) * (1.0 - smoothstep(0.2, 0.8, lp.y / body.y)) * (0.4 + 0.6 * back) * tone.a * 1.3 * neon;
-    \\    float heat = (1.0 - neon) * smoothstep(0.5, 0.95, -lp.z / (body.z * 0.5)) * (1.0 - smoothstep(0.08, 0.52, lp.y / body.y)) * (0.3 + 0.7 * back);
-    \\    heat *= 0.8 + 0.4 * texture(texture0, vec2(wrap.x * 1.7, 0.31)).r;
-    \\    glow += (tone.rgb * 1.3 + hot * 0.4) * heat;
-    \\    finalColor = vec4(tone.rgb * cover * (0.62 + rim * 0.5) + glow * tone.a + hot * ripple * 0.09, max(max(cover, line * 0.75 * tone.a), heat * 0.3 * tone.a)) * sil;
+    \\    finalColor = vec4(tone.rgb * cover * (0.62 + rim * 0.5) + glow * tone.a + hot * ripple * 0.09, max(cover, line * 0.75 * tone.a)) * sil;
     \\}
 ;
 
@@ -1116,13 +1113,6 @@ pub fn update(g: *Game, dt: f32) void {
 
         if (!emit) continue;
 
-        if (s.tier == .blue and rand() < 0.5) {
-            const f = frame(g, car);
-            const side: f32 = if (rand() < 0.5) -1 else 1;
-
-            spark(.{ .pos = nozzle(car, f.pos, f.basis, side), .vel = speed.scale(0.5).add(f.basis.x.scale(side * rand() * 3)).add(.{ .y = 0.5 + rand() * 2 }), .life = 0.2 + rand() * 0.25, .total = 0.45, .size = 0.028 + rand() * 0.03, .color = .{ 130, 220, 255 } });
-        }
-
         if (s.tier == .shock and i == driving.seat and s.since < 0.2 and @floor(s.since / 0.05) != @floor((s.since - dt) / 0.05)) {
             cloud(car, -1, s.since);
             cloud(car, 1, s.since);
@@ -1794,41 +1784,66 @@ fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void
     const back = f.basis.z.neg();
     const count: usize = if (car.twoWheeled()) 1 else 2;
     const cw = car.spec().width;
-    const swell: f32 = 1 + 0.35 * @exp(-car.rush.since * 6);
-    const pace = 0.6 + 0.4 * cruise(car);
+    const swell: f32 = 1 + 0.3 * @exp(-car.rush.since * 6);
+    const pace = 0.75 + 0.25 * cruise(car);
     const length: f32 = switch (tier) {
-        .yellow => 0.8,
-        .blue => 1.3,
-        else => 1.6,
+        .yellow => 1.05,
+        .blue => 0.9,
+        else => 1.5,
+    };
+    const fat: f32 = switch (tier) {
+        .yellow => 0.19,
+        .blue => 0.2,
+        else => 0.22,
     };
     const reach = cw * length * pace * swell;
-    const wide: f32 = cw * @as(f32, if (tier == .yellow) 0.11 else 0.14);
+    const wide = cw * fat * swell;
     const body: Rgb = switch (tier) {
-        .yellow => .{ 255, 160, 50 },
-        .blue => .{ 40, 140, 255 },
-        else => .{ 255, 84, 26 },
+        .yellow => .{ 255, 140, 40 },
+        .blue => .{ 30, 110, 255 },
+        else => .{ 255, 76, 22 },
     };
-    const root: Rgb = switch (tier) {
-        .yellow => .{ 255, 238, 196 },
-        .blue => .{ 210, 244, 255 },
-        else => .{ 255, 222, 160 },
+    const core: Rgb = switch (tier) {
+        .yellow => .{ 255, 236, 180 },
+        .blue => .{ 200, 236, 255 },
+        else => .{ 255, 214, 150 },
+    };
+    const ball: f32 = switch (tier) {
+        .yellow => 0.75,
+        .blue => 1.35,
+        else => 0.9,
     };
 
     for (0..count) |p| {
         const side: f32 = if (count == 1) 0 else if (p == 0) -1 else 1;
         const tip = nozzle(car, f.pos, f.basis, side);
         const ph = side * 1.7 + @as(f32, @floatFromInt(slot));
-        const flick = 0.88 + 0.08 * @sin(clock * 53 + ph) + 0.04 * @sin(clock * 13 + ph * 2);
-        const curl = f.basis.x.scale(@sin(clock * 41 + ph) * 0.03 * cw).add(f.basis.y.scale(@sin(clock * 67 + ph) * 0.015 * cw));
-        const base = tip.sub(back.scale(cw * 0.04));
+        const flick = 0.9 + 0.07 * @sin(clock * 53 + ph) + 0.03 * @sin(clock * 13 + ph * 2);
+        const curl = f.basis.x.scale(@sin(clock * 41 + ph) * 0.02 * cw).add(f.basis.y.scale(@sin(clock * 67 + ph) * 0.01 * cw));
+        const base = tip.sub(back.scale(cw * 0.03));
         const end = base.add(back.scale(reach * flick)).add(curl);
-        const mid = base.add(back.scale(reach * flick * 0.5)).add(curl.scale(0.5));
+        const mid = base.add(back.scale(reach * flick * 0.55)).add(curl.scale(0.5));
+        const trail = base.add(back.scale(reach * 1.8)).sub(f.basis.y.scale(cw * 0.06));
 
-        sprite(v, .glow, tip.add(back.scale(0.1)), wide * 3, body, 0.3 * level);
-        ribbon(v, .lick, base, end, wide * 1.3, wide * 1.3, body, 0.45 * level, 0.45 * level);
-        ribbon(v, .flame, base, end, wide, wide, body, 0.75 * level, 0.75 * level);
-        ribbon(v, .flame, base, mid, wide * 0.55, wide * 0.55, root, level, level);
-        sprite(v, .glow, tip.add(back.scale(0.03)), wide * 1.2, root, 0.65 * level);
+        ribbon(v, .streak, base, trail, wide * 1.8, wide * 1.2, body, 0.16 * level, 0);
+        ribbon(v, .flame, base, end, wide * 1.6, wide * 1.6, body, 0.55 * level, 0.55 * level);
+        ribbon(v, .flame, base, end, wide, wide, mix(body, core, 0.35), 0.85 * level, 0.85 * level);
+        ribbon(v, .flame, base, mid, wide * 0.6, wide * 0.6, core, level, level);
+        const own = slot == driving.seat;
+
+        if (own) {
+            rlgl.rlDrawRenderBatchActive();
+            rlgl.rlDisableDepthTest();
+        }
+
+        sprite(v, .glow, tip.add(back.scale(0.12)), cw * 0.85 * ball * flick, body, 0.45 * level);
+        sprite(v, .glow, tip.add(back.scale(0.06)), cw * 0.4 * ball * flick, core, level);
+        sprite(v, .glow, tip.add(back.scale(0.04)), cw * 0.17 * ball, .{ 255, 255, 255 }, level);
+
+        if (own) {
+            rlgl.rlDrawRenderBatchActive();
+            rlgl.rlEnableDepthTest();
+        }
     }
 
     if (!near or !car.grounded) return;
@@ -1836,7 +1851,7 @@ fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void
     const s = car.spec();
     const pool = f.pos.add(back.scale(s.length * 0.5)).add(.{ .y = 0.08 });
 
-    plane(.glow, pool.sub(back.scale(0.6)), pool.add(back.scale(reach + 0.8)), f.basis.x, s.width * 1.3, s.width * 1.6, body, 0.12 * level, 0.0);
+    plane(.glow, pool.add(back.scale(0.15)), pool.add(back.scale(reach * 1.6 + 0.8)), f.basis.x, s.width * 1.1, s.width * 1.4, body, 0.12 * level, 0.0);
 }
 
 fn skin(car: vehicle.Vehicle, f: Frame, seed: f32, i: f32) Vec3 {
@@ -1856,7 +1871,7 @@ fn arcs(v: View, car: vehicle.Vehicle, f: Frame, slot: usize) void {
     const level = auras[slot].level;
     const count: usize = switch (tier) {
         .off, .yellow, .shock => 0,
-        .blue => 3,
+        .blue => 0,
         .orange => 2,
     };
 
@@ -1883,20 +1898,6 @@ fn arcs(v: View, car: vehicle.Vehicle, f: Frame, slot: usize) void {
         ribbon(v, .bolt, a, b, 0.12, 0.12, core, 0.95 * level, 0.95 * level);
     }
 
-    if (!car.grounded) return;
-
-    for ([_]f32{ -1, 1 }) |side| {
-        const seed = @mod(step, 193) + side * 31;
-
-        if (hash(seed, 23) < 0.5) continue;
-
-        const from = f.pos.add(f.basis.x.scale(side * car.spec().width * 0.46)).add(f.basis.z.scale(-car.spec().length * 0.36)).add(.{ .y = 0.3 });
-        var to = from.sub(f.basis.z.scale(0.7 + hash(seed, 1) * 0.9)).add(f.basis.x.scale(side * (0.1 + hash(seed, 2) * 0.5)));
-
-        to.y = terrain.height(to.x, to.z) + 0.08;
-        ribbon(v, .bolt, from, to, 0.5, 0.4, glow_col, 0.3 * level, 0.15 * level);
-        ribbon(v, .bolt, from, to, 0.14, 0.1, core, 0.9 * level, 0.5 * level);
-    }
 }
 
 fn cruise(car: vehicle.Vehicle) f32 {
@@ -2392,7 +2393,7 @@ fn wraps(art: *const vehicleart.Art, g: *const Game, v: View) void {
         const s = car.rush;
 
         if (!drawn(i) or s.wrecked() or auras[i].level <= 0.01) continue;
-        if (auras[i].tier == .yellow and charge(s) <= 0) continue;
+        if (auras[i].tier != .shock and charge(s) <= 0) continue;
 
         const gap = car.pos.sub(v.eye).length();
 
