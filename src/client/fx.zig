@@ -7,6 +7,7 @@ const game_mod = @import("game.zig");
 const vehicleart = @import("vehicleart.zig");
 const brawlpose = @import("brawlpose.zig");
 const jumppadart = @import("jumppadart.zig");
+const speedfeel = @import("speedfeel.zig");
 
 const Vec3 = shared.math.Vec3;
 
@@ -83,6 +84,8 @@ pub const Fx = struct {
         }
 
         dust(fx, v, g);
+
+        if (g.racing) launchSmoke(fx, v);
 
         if (shared.terrain.current == .desert) motes(fx, v, g.time);
 
@@ -718,6 +721,14 @@ fn motes(fx: Fx, v: View, time: f32) void {
         const fade = std.math.clamp(1 - d / (box * 0.5), 0, 1) * std.math.clamp((d - 0.8) / 1.5, 0, 1);
 
         sprite(fx, v, at, 0.035 + hash(fi, 6) * 0.04, .{ 236, 218, 180 }, fade * 0.45);
+    }
+}
+
+fn launchSmoke(fx: Fx, v: View) void {
+    for (speedfeel.puffs) |p| {
+        const shape = speedfeel.puffShape(p) orelse continue;
+
+        sprite(fx, v, shape.at, shape.size, .{ 214, 210, 204 }, shape.alpha);
     }
 }
 
