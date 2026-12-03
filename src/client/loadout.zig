@@ -42,6 +42,7 @@ const groups = [_]Group{
 
 pub var embedded = false;
 
+const sniper_tab = 5;
 const max_cards = 64;
 const slot_count = game_mod.knife_slot + 1;
 const card_face = mix(kit.navy, kit.cream, 0.045);
@@ -54,6 +55,13 @@ const List = struct {
 
 fn listFor(tab: usize) List {
     var out: List = .{};
+
+    if (game_mod.sniper_only) {
+        out.items[0] = weapons.sniper_only_gun;
+        out.len = 1;
+
+        return out;
+    }
 
     for (weapons.specs, 0..) |s, i| {
         if (out.len == max_cards) break;
@@ -101,6 +109,7 @@ pub const Loadout = struct {
         l.stick_ready = false;
         l.slot = g.arsenal.active;
         l.focusHeld(g);
+        l.restrict();
         audio.ui(.click);
     }
 
@@ -112,6 +121,14 @@ pub const Loadout = struct {
     pub fn close(l: *Loadout) void {
         l.open = false;
         audio.ui(.back);
+    }
+
+    fn restrict(l: *Loadout) void {
+        if (!game_mod.sniper_only) return;
+
+        l.tab = sniper_tab;
+        l.sel = 0;
+        l.slot = 0;
     }
 
     fn focusHeld(l: *Loadout, g: *const Game) void {
@@ -147,6 +164,7 @@ pub const Loadout = struct {
 
     pub fn update(l: *Loadout, dt: f32, pad: ?c_int, g: *Game) void {
         l.t = std.math.clamp(l.t + (if (l.open) dt else -dt) * 6, 0, 1);
+        l.restrict();
         l.slide += (@as(f32, @floatFromInt(l.tab)) - l.slide) * @min(1, dt * 14);
         l.flash = @max(0, l.flash - dt * 1.6);
         l.spin *= @exp(-dt * 10);
@@ -190,7 +208,7 @@ pub const Loadout = struct {
         if (rl.IsKeyDown(rl.KEY_DOWN) or rl.IsKeyDown(rl.KEY_S)) y = 1;
         if (rl.IsKeyDown(rl.KEY_UP) or rl.IsKeyDown(rl.KEY_W)) y = -1;
 
-        for (0..slot_count) |k| {
+        for (0..slotLimit()) |k| {
             if (rl.IsKeyPressed(rl.KEY_ONE + @as(c_int, @intCast(k)))) l.pickSlot(g, @intCast(k));
         }
 
@@ -211,6 +229,12 @@ pub const Loadout = struct {
             if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_LEFT_FACE_LEFT) or (live and sx < -0.55)) x = -1;
             if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_LEFT_FACE_DOWN) or (live and sy > 0.55)) y = 1;
             if (rl.IsGamepadButtonDown(id, rl.GAMEPAD_BUTTON_LEFT_FACE_UP) or (live and sy < -0.55)) y = -1;
+        }
+
+        if (game_mod.sniper_only) {
+            tab_dir = 0;
+            slot_dir = 0;
+            y = 0;
         }
 
         if (tab_dir != 0) l.setTab(@intCast(@mod(@as(i32, @intCast(l.tab)) + tab_dir, @as(i32, groups.len))));
@@ -322,6 +346,8 @@ pub const Loadout = struct {
         if (!click) return;
 
         for (tabRects(lay), 0..) |r, i| {
+            if (game_mod.sniper_only) break;
+
             const tall: rl.Rectangle = .{ .x = r.x, .y = r.y - 6 * lay.s, .width = r.width, .height = r.height + 14 * lay.s };
 
             if (rl.CheckCollisionPointRec(mp, tall)) {
@@ -331,7 +357,7 @@ pub const Loadout = struct {
             }
         }
 
-        for (0..slot_count) |i| {
+        for (0..slotLimit()) |i| {
             if (rl.CheckCollisionPointRec(mp, slotRect(lay, i))) {
                 l.pickSlot(g, @intCast(i));
 
@@ -344,10 +370,10 @@ pub const Loadout = struct {
 
     pub fn equip(l: *Loadout, g: *Game, w: u8) void {
         const a = &g.arsenal;
-        const held = Held.fresh(w, .common);
-        var slot = l.slot;
+        const held = Held.fresh(if (game_mod.sniper_only) weapons.sniper_only_gun else w, .common);
+        var slot = if (game_mod.sniper_only) 0 else l.slot;
 
-        if (isMelee(w)) {
+        if (isMelee(held.weapon)) {
             slot = game_mod.knife_slot;
         } else if (slot == game_mod.knife_slot) {
             slot = if (a.active < game_mod.knife_slot) a.active else blk: {
@@ -382,7 +408,7 @@ pub const Loadout = struct {
     }
 
     pub fn drawButton(l: *const Loadout, pad: bool, hidden: f32) void {
-        if (l.t > 0.99 or hidden > 0.99 or game_mod.sniper_only) return;
+        if (l.t > 0.99 or hidden > 0.99) return;
 
         menu.pauseButton(0, .blaster, "LOADOUT", if (pad) "LB" else "L", 1 - (1 - l.t) * (1 - hidden));
     }
@@ -478,7 +504,7 @@ pub const Loadout = struct {
 
         frame.text(theme.body, "Slots", lay.slots.x + 2 * s, lay.label_y, 15 * s, lay.slots.width, fade(kit.muted, e));
 
-        for (0..slot_count) |i| {
+        for (0..slotLimit()) |i| {
             const r = slotRect(lay, i);
             const gl = l.slot_glow[i];
             const held = heldIn(g, @intCast(i));
@@ -520,6 +546,10 @@ pub const Loadout = struct {
         }
     }
 };
+
+fn slotLimit() usize {
+    return if (game_mod.sniper_only) 1 else slot_count;
+}
 
 fn heldIn(g: *const Game, slot: u8) ?Held {
     if (slot == game_mod.knife_slot) return g.arsenal.blade;
@@ -567,7 +597,23 @@ fn header(lay: Layout, e: f32) void {
     frame.heading(c, c.titleX(), "LOADOUT", "Build your weapon set", lay.card.width / 2, .{ .a = e, .dy = 0 });
 }
 
+fn drawSniperTab(lay: Layout, e: f32) void {
+    const s = lay.s;
+    const r: rl.Rectangle = .{ .x = lay.tabs.x, .y = lay.tabs.y, .width = @round(210 * s), .height = lay.tabs.height };
+    const cy = r.y + r.height / 2;
+    const mark = markWidth(sniper_tab) * s;
+    const word = frame.width(theme.bold, groups[sniper_tab].name, tab_cap * s);
+    const x = r.x + (r.width - mark - word) / 2;
+
+    frame.framed(r, 9 * s, 2.5 * s, fade(kit.yellow, e), fade(mix(kit.navy, kit.yellow, 0.1), e));
+    frame.shape(&.{ at(r.x + 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 7 * s, r.y + r.height - 6 * s), at(r.x + r.width - 9 * s, r.y + r.height - s), at(r.x + 9 * s, r.y + r.height - s) }, fade(kit.yellow, e));
+    classMark(sniper_tab, x + mark / 2 - 4 * s, cy, s, fade(kit.cream, e));
+    frame.text(theme.bold, groups[sniper_tab].name, x + mark, cy, tab_cap * s, word + s, fade(kit.cream, e));
+}
+
 fn drawTabs(active: usize, lay: Layout, e: f32) void {
+    if (game_mod.sniper_only) return drawSniperTab(lay, e);
+
     const s = lay.s;
     const rects = tabRects(lay);
     const first = rects[1];
@@ -779,7 +825,9 @@ fn footer(lay: Layout, e: f32, pad: bool) void {
 
     const keys = [_]kit.Hint{ .{ .key = "Q / E", .label = "Class" }, .{ .key = "1-5", .label = "Slot" }, .{ .key = "Enter", .label = "Equip" }, .{ .key = "Esc", .label = "Back" } };
     const buttons = [_]kit.Hint{ .{ .key = "LB / RB", .label = "Class" }, .{ .key = "LT / RT", .label = "Slot" }, .{ .key = "A", .label = "Equip" }, .{ .key = "B", .label = "Back" } };
-    const items: []const kit.Hint = if (pad) &buttons else &keys;
+    const only_keys = [_]kit.Hint{ .{ .key = "Enter", .label = "Equip" }, .{ .key = "Esc", .label = "Back" } };
+    const only_buttons = [_]kit.Hint{ .{ .key = "A", .label = "Equip" }, .{ .key = "B", .label = "Back" } };
+    const items: []const kit.Hint = if (game_mod.sniper_only) (if (pad) &only_buttons else &only_keys) else if (pad) &buttons else &keys;
 
     frame.footer(frame.chrome(), items, e);
 }

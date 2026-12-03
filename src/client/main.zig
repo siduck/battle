@@ -2055,7 +2055,7 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (!game.racing and !loadout_busy and !menu_was_open and !menu.open and !game_mod.sniper_only and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
+        } else if (!game.racing and !loadout_busy and !menu_was_open and !menu.open and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
             const from_game = playing;
 
             playing = false;
