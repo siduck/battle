@@ -23,7 +23,7 @@ SHARP = float(os.environ.get("SHARP", "10"))
 CLASS = os.environ.get("CLASS", "character")
 BUDGET = json.load(open(os.path.join(HERE, "classes.json")))[CLASS]
 ALBEDO = int(os.environ.get("ALBEDO_RES", BUDGET["albedo"]))
-RES = int(os.environ.get("PAINT_RES", min(2048, ALBEDO)))
+RES = int(os.environ.get("PAINT_RES", ALBEDO if os.path.exists(os.path.join(WORK, "source_colour.png")) else min(2048, ALBEDO)))
 ETC_RES = int(os.environ.get("ETC_RES", BUDGET["normal_etc"]))
 SKINNED = BUDGET["skinned"]
 SNAP = float(os.environ.get("SNAP", "0.3"))
@@ -616,7 +616,13 @@ def albedo():
     cover = np.zeros(RES * RES, np.float32)
     cover[cov] = 1
     cover = cover.reshape(RES, RES)
-    nr = shrink(n, RES) if n.shape[0] != RES else n
+    if n.shape[0] > RES:
+        nr = shrink(n, RES)
+    elif n.shape[0] < RES:
+        k = RES // n.shape[0]
+        nr = n.repeat(k, 0).repeat(k, 1)
+    else:
+        nr = n
     bend = curvature(nr, cover).ravel()[cov]
     ao = np.asarray(Image.open(os.path.join(WORK, "ao.png")).convert("L").filter(ImageFilter.GaussianBlur(1.5)).resize((RES, RES), Image.BILINEAR), np.float32).ravel()[cov] / 255
     shade = (1 - AO + AO * ao) * (1 + CURVE * bend)

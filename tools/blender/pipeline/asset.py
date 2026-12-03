@@ -28,6 +28,7 @@ SAMPLES = int(os.environ.get("BAKE_SAMPLES", "4"))
 AO_SAMPLES = int(os.environ.get("AO_SAMPLES", "24"))
 CULL = os.environ.get("CULL", "1") == "1"
 CLEAN = [k for k in os.environ.get("CLEAN", "").split(",") if k]
+READY = os.environ.get("READY", "0") == "1"
 os.makedirs(WORK, exist_ok=True)
 
 if CLASS == "character":
@@ -68,13 +69,15 @@ def import_source():
 
     ob = bpy.context.view_layer.objects.active
     ob.name = "High"
-    textured = any(n.type == "TEX_IMAGE" and n.image and n.image.has_data for m in ob.data.materials if m and m.use_nodes for n in m.node_tree.nodes)
+    textured = any(n.type == "TEX_IMAGE" and n.image and (n.image.packed_file or n.image.has_data or os.path.exists(bpy.path.abspath(n.image.filepath))) for m in ob.data.materials if m and m.use_nodes for n in m.node_tree.nodes)
 
     if not textured and ob.data.uv_layers:
         textured = sibling_textures(ob)
     bm = bmesh.new()
     bm.from_mesh(ob.data)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    if os.environ.get("READY", "0") != "1":
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+
     bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
     bm.to_mesh(ob.data)
     bm.free()
@@ -256,8 +259,8 @@ def bake(high, low, textured):
     sc.render.bake.margin = 8
     sc.render.bake.margin_type = "EXTEND"
     sc.render.bake.use_selected_to_active = True
-    sc.render.bake.cage_extrusion = 0.012 * H
-    sc.render.bake.max_ray_distance = 0.03 * H
+    sc.render.bake.cage_extrusion = float(os.environ.get("CAGE", "0.012")) * H
+    sc.render.bake.max_ray_distance = float(os.environ.get("RAY", "0.03")) * H
     mat = bpy.data.materials.new("bake")
     tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
     mat.node_tree.nodes.active = tex
@@ -271,7 +274,21 @@ def bake(high, low, textured):
     set_active([high, low], low)
 
     if textured:
-        cimg = bpy.data.images.new("colour", BUDGET["albedo"] // 2, BUDGET["albedo"] // 2, alpha=False)
+        for m in high.data.materials:
+            if not m or not m.use_nodes:
+                continue
+
+            for n in m.node_tree.nodes:
+                if n.type == "BSDF_PRINCIPLED":
+                    for key in ("Metallic", "Transmission Weight", "Coat Weight", "Specular IOR Level"):
+                        if key in n.inputs:
+                            for link in list(n.inputs[key].links):
+                                m.node_tree.links.remove(link)
+
+                            n.inputs[key].default_value = 0.0 if key != "Specular IOR Level" else 0.5
+
+        size = int(os.environ.get("COLOUR_RES", BUDGET["albedo"]))
+        cimg = bpy.data.images.new("colour", size, size, alpha=False)
         tex.image = cimg
         sc.cycles.samples = 1
         sc.render.bake.use_pass_direct = False
@@ -287,6 +304,86 @@ def bake(high, low, textured):
     bpy.ops.object.bake(type="NORMAL", normal_space="TANGENT")
     save(nimg, "normal.png")
     stage("bake_normal")
+    aimg = bake_image("ao", AORES)
+    tex.image = aimg
+
+    if sc.world is None:
+        sc.world = bpy.data.worlds.new("w")
+
+    sc.world.light_settings.distance = 0.1 * H
+    sc.cycles.samples = AO_SAMPLES
+    bpy.ops.object.bake(type="AO")
+    save(aimg, "ao.png")
+    low.data.materials.clear()
+    stage("bake_ao")
+
+
+def linked_image(socket):
+    for link in socket.links:
+        node = link.from_node
+
+        if node.type == "TEX_IMAGE":
+            return node.image
+
+        for inp in node.inputs:
+            found = linked_image(inp)
+
+            if found:
+                return found
+
+    return None
+
+
+def extract_textures(ob):
+    colour = normal = None
+
+    for m in ob.data.materials:
+        if not m or not m.use_nodes:
+            continue
+
+        for n in m.node_tree.nodes:
+            if n.type == "BSDF_PRINCIPLED":
+                colour = colour or linked_image(n.inputs["Base Color"])
+                normal = normal or linked_image(n.inputs["Normal"])
+
+    for img, name in ((colour, "source_colour.png"), (normal, "normal.png")):
+        if img is None:
+            continue
+
+        cp = img.copy()
+        cp.filepath_raw = os.path.join(WORK, name)
+        cp.file_format = "PNG"
+        cp.save()
+
+    if normal is not None and os.environ.get("NORMAL_DX", "0") == "1":
+        path = os.path.join(WORK, "normal.png")
+        img = bpy.data.images.load(path)
+        px = np.array(img.pixels[:], np.float32).reshape(-1, 4)
+        px[:, 1] = 1 - px[:, 1]
+        img.pixels.foreach_set(px.ravel())
+        img.save()
+
+    print("READY textures colour", colour is not None, "normal", normal is not None, flush=True)
+
+    return colour is not None
+
+
+def bake_ao_only(low):
+    H = common.HEIGHT
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.render.threads_mode = "FIXED"
+    sc.render.threads = int(os.environ.get("BLENDER_THREADS", "3"))
+    sc.render.bake.margin = 8
+    sc.render.bake.use_selected_to_active = False
+    mat = bpy.data.materials.new("bake")
+    tex = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    mat.node_tree.nodes.active = tex
+    saved = list(low.data.materials)
+    low.data.materials.clear()
+    low.data.materials.append(mat)
+    set_active([low], low)
     aimg = bake_image("ao", AORES)
     tex.image = aimg
 
@@ -321,6 +418,29 @@ def main():
     np.save(os.path.join(WORK, "samples.npy"), S.astype(np.float32))
     stage("normalise")
     ctx = layer.prepare(S)
+
+    if READY:
+        low = high
+        low.name = "Low"
+        extract_textures(low)
+
+        if CULL:
+            cull(low)
+
+        layer.before_unwrap(low, ctx)
+        stage("ready_cull")
+        bake_ao_only(low)
+        export_static(low, os.path.join(WORK, "low_src.glb"))
+        out = os.path.join(WORK, "model")
+        os.makedirs(out, exist_ok=True)
+        lods = layer.build(low, ctx, TARGETS, NAME, out)
+        REPORT["lod_tris"] = [tris(o) for o in lods]
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(WORK, "lods.blend"))
+        json.dump(REPORT, open(os.path.join(WORK, "body.json"), "w"), indent=1)
+        stage("lods_export")
+
+        return
+
     low = high.copy()
     low.data = high.data.copy()
     low.name = "Low"

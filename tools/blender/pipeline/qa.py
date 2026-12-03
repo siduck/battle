@@ -59,7 +59,15 @@ def uv_overlap(uv, tris, res=1024):
         inside = (b1 > 0.02) & (b2 > 0.02) & (1 - b1 - b2 > 0.02)
         cnt[lo[1] : hi[1] + 1, lo[0] : hi[0] + 1] += inside
 
-    used = cnt > 0
+    from PIL import ImageDraw
+
+    im = Image.new("L", (res, res), 0)
+    pen = ImageDraw.Draw(im)
+
+    for t in tris:
+        pen.polygon([tuple(q) for q in uv[t] * res], fill=255)
+
+    used = np.asarray(im) > 0
 
     return float((cnt > 1).sum() / max(used.sum(), 1)), float(used.mean())
 

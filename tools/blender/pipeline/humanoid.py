@@ -83,7 +83,7 @@ def build(low, ctx, targets, name, out):
     rest = bake_copy(low, "Rest")
     clear(fit)
     bad, E = stretch(low, rest)
-    REPORT["dropped_faces"] = drop_stretched(rest, bad, E)
+    REPORT["dropped_faces"] = drop_stretched(rest, bad, E) if os.environ.get("READY", "0") != "1" else 0
     bpy.data.objects.remove(fit)
     bpy.data.objects.remove(proxy)
     stage("rig")
