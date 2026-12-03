@@ -7,6 +7,7 @@ const render = @import("render.zig");
 const ride = @import("ride.zig");
 const brawl = @import("brawl.zig");
 const nitro = @import("nitro.zig");
+const nitroview = @import("nitroview.zig");
 const assets = @import("assets.zig");
 const mesh = @import("mesh.zig");
 const haptics = @import("haptics.zig");
@@ -364,7 +365,7 @@ fn raceTick(g: *Game, c: Controls) void {
         const rough: f32 = if (!v.paved and v.grounded) math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 0.08 else 0;
 
         speedfeel.tick(v, dt);
-        speed_fov = speedfeel.fov() + nitro.fov();
+        speed_fov = nitroview.calm_feel * 10 + speedfeel.fov() + nitro.fov();
         cam_shake = @max(cam_shake * @exp(-dt * 7), @max(@max(v.impact * 0.6, nitro.shake(v)), @max(rough, speedfeel.rumble(v))));
         g.player.pos = seatPoint(v, 1, place).sub(.{ .y = 0.9 });
         g.player.vel = v.forward().scale(v.speed);
@@ -892,7 +893,7 @@ pub fn view(g: Game) ?View {
 
     eye.y = @max(eye.y, clearOfBody(v, pos, target, eye.y, reach));
 
-    if (g.racing) eye.y -= nitro.drop() + speedfeel.low() * (1 - out) - nitro.raise();
+    if (g.racing) eye.y -= nitro.drop() + (settle * 0.14 + speedfeel.low()) * (1 - out) - nitro.raise();
     cam_focus = target;
 
     const edge = terrain.play - 1;
