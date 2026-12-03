@@ -2,7 +2,7 @@
 
 ![Burnshot](docs/images/logo.png)
 
-# Wartrail
+# Ironflare
 
 A fast stylised FPS with vehicles, aircraft and swords, built in Zig with raylib for Linux and Android.
 
