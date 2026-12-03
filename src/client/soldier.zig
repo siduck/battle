@@ -300,7 +300,7 @@ pub const Rig = struct {
     }
 
     fn frame(rig: Rig, clip: Clip, time: f32) f32 {
-        const a = rig.anims[rig.clips[@intFromEnum(clip)]];
+        const a = rig.anims[rig.clips[@backingInt(clip)]];
         const count: f32 = @floatFromInt(@max(a.keyframeCount, 1));
         const f = time * fps;
 
@@ -310,7 +310,7 @@ pub const Rig = struct {
     }
 
     fn anim(rig: Rig, clip: Clip) rl.ModelAnimation {
-        return rig.anims[rig.clips[@intFromEnum(clip)]];
+        return rig.anims[rig.clips[@backingInt(clip)]];
     }
 
     fn posed(rig: Rig, track: Track, bone: usize) Vec3 {
@@ -905,6 +905,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         if (b.dead < 0) {
             const aim = shared.math.lookDir(b.yaw, b.pitch);
             const gun_basis = Basis.facing(aim);
+            const size: f32 = if (me != null and i == g.bots.items.len) 1.35 else 1;
 
             if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {
                 render.drawGunBare(r, models, arts, b.weapon, hand, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw))), 1, level == 0);
@@ -912,7 +913,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                 continue;
             }
 
-            render.drawGunBare(r, models, arts, b.weapon, hand.sub(aim.scale(render.gripDepth(arts, b.weapon))), gun_basis, 1, level == 0);
+            render.drawGunBare(r, models, arts, b.weapon, hand.sub(aim.scale(render.gripDepth(arts, b.weapon) * size)), gun_basis, size, level == 0);
         }
     }
 }
