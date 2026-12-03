@@ -643,6 +643,13 @@ def weigh(arm_ob, rig_bones):
             sides(o)
         elif w.startswith("rigid:"):
             rk.rigid(o, w.split(":")[1])
+        elif w.startswith("mix:"):
+            for g in list(o.vertex_groups):
+                o.vertex_groups.remove(g)
+
+            for item in w[4:].split(","):
+                bone, share = item.split("=")
+                o.vertex_groups.new(name=bone).add(list(range(len(o.data.vertices))), float(share), "REPLACE")
         elif w.startswith("boot:"):
             side = w.split(":")[1]
             rk.weights_by_segments(o, rig_bones, [f"DEF-shin.{side}", f"DEF-foot.{side}", f"DEF-toe.{side}"], 4.0, 3)

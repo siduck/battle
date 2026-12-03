@@ -24,29 +24,29 @@ rgb, smooth, band, gauss, mix, fbm = sp.rgb, sp.smooth, sp.band, sp.gauss, sp.mi
 line, nylon, hard, tone, bevel, webbing = base.line, base.nylon, base.hard, base.tone, base.bevel, base.webbing
 
 PALETTE = dict(
-    CLOTH=rgb(44, 53, 94),
-    CLOTH_COOL=rgb(35, 42, 78),
-    CLOTH_WARM=rgb(54, 61, 98),
-    VEST=rgb(44, 43, 48),
-    WEB=rgb(52, 51, 56),
-    POUCH=rgb(50, 49, 55),
-    FLAP=rgb(58, 57, 63),
-    LATCH=rgb(40, 39, 44),
-    BELT=rgb(48, 47, 52),
-    BUCKLE=rgb(118, 110, 98),
-    STRAP=rgb(128, 112, 88),
-    PAD=rgb(70, 68, 74),
-    SOFT=rgb(38, 37, 42),
-    HOLSTER=rgb(46, 45, 50),
-    METAL=rgb(104, 102, 106),
-    BOOT=rgb(50, 49, 55),
-    SOLE=rgb(32, 31, 35),
-    LACE=rgb(70, 68, 72),
-    GLOVE=rgb(42, 41, 46),
-    PALM=rgb(58, 55, 58),
-    MASK=rgb(30, 30, 34),
-    HELMET=rgb(52, 51, 56),
-    CUP=rgb(122, 112, 98),
+    CLOTH=rgb(40, 50, 100),
+    CLOTH_COOL=rgb(32, 40, 84),
+    CLOTH_WARM=rgb(50, 59, 104),
+    VEST=rgb(44, 42, 49),
+    WEB=rgb(50, 48, 55),
+    POUCH=rgb(52, 49, 56),
+    FLAP=rgb(60, 57, 64),
+    LATCH=rgb(40, 38, 44),
+    BELT=rgb(50, 47, 52),
+    BUCKLE=rgb(100, 94, 98),
+    STRAP=rgb(90, 80, 76),
+    PAD=rgb(74, 68, 76),
+    SOFT=rgb(38, 36, 42),
+    HOLSTER=rgb(46, 44, 50),
+    METAL=rgb(98, 94, 100),
+    BOOT=rgb(48, 48, 58),
+    SOLE=rgb(32, 32, 40),
+    LACE=rgb(116, 112, 122),
+    GLOVE=rgb(46, 44, 54),
+    PALM=rgb(60, 56, 64),
+    MASK=rgb(30, 30, 38),
+    HELMET=rgb(54, 53, 66),
+    CUP=rgb(90, 84, 84),
 )
 
 for key, value in PALETTE.items():
@@ -131,6 +131,12 @@ def uniform(t):
     ath = np.arctan2(y - 1.438, z + 0.064).astype(np.float32)
     under = np.angle(np.exp(1j * (ath + 1.75))).astype(np.float32) * 0.07
     c = line(c, under, am * (ax < 0.67), 0.2, 0.08)
+    yoke = smooth(1.36, 1.38, y) * smooth(0.06, 0.1, ax) * (torso.astype(np.float32) * np.where(z < 0, 1.0, smooth(1.4, 1.43, y)))
+    raglan = am * smooth(0.42, 0.4, ax) * smooth(1.43, 1.445, y)
+    elbow_patch = am * smooth(0.4, 0.415, ax) * smooth(0.57, 0.555, ax) * smooth(-0.01, 0.01, -(z + 0.064))
+    panel = np.clip(yoke + raglan + elbow_patch, 0, 1)
+    c = mix(c, c * np.array((0.66, 0.66, 0.72), np.float32), panel)
+    c = line(c, (panel - 0.5).astype(np.float32) * 0.02, ((panel > 0.05) & (panel < 0.95)).astype(np.float32), 0.25, 0.12, 0.002)
     cuff = smooth(0.66, 0.665, ax) * am
     c = mix(c, np.clip(c * 1.28 + 0.01, 0, 1), cuff)
     c = line(c, ax - 0.662, am, 0.4, 0.2, 0.0018)
@@ -217,23 +223,26 @@ def sleeve_patch(t):
 def visor(t):
     c = base_visor(t)
     lum = c @ np.array((0.3, 0.59, 0.11), np.float32)
-    blue = mix(t.fill(rgb(112, 150, 190)), rgb(226, 238, 248), np.clip((lum - 0.05) * 2.2, 0, 1)[:, None])
+    blue = mix(t.fill(rgb(44, 92, 150)), rgb(120, 172, 220), np.clip((lum - 0.05) * 2.2, 0, 1)[:, None])
 
-    return mix(c, blue, 0.8)
+    return mix(c, blue, 0.88)
 
 
 def shoulder_pad(t):
-    c = hard(t, rgb(56, 55, 60), base.stable(t.name), 0.7, 0.24, 0.35)
+    c = hard(t, rgb(80, 75, 82), base.stable(t.name), 0.6, 0.2, 0.3)
 
     return c * (1 - 0.28 * band(np.abs(t.x) - 0.226, 0.0022))[:, None]
 
 
 def elbow(t):
-    return hard(t, rgb(58, 57, 62), base.stable(t.name), 0.7, 0.26, 0.4)
+    return hard(t, rgb(88, 80, 80), base.stable(t.name), 0.6, 0.22, 0.35)
 
 
-def tan_web(t):
-    return webbing(t, base.STRAP, base.stable(t.name))
+def tan_web(t, color=None):
+    c = tone(t, base.STRAP if color is None else color, base.stable(t.name), 0.6)
+    c *= (1 + 0.03 * np.sin((t.y + (t.x + t.z) * 0.4) * 1250))[:, None]
+
+    return bevel(t, c, 0.18, 0.0028)
 
 
 base_plate = base.plate
@@ -253,7 +262,7 @@ base.RULES = (
     ("elbow", elbow),
     ("legstrap", tan_web),
     ("kneestrap", lambda t: webbing(t, base.WEB, base.stable(t.name))),
-    ("hanger", lambda t: webbing(t, base.STRAP * 0.95, base.stable(t.name))),
+    ("hanger", lambda t: tan_web(t, base.STRAP * 0.95)),
 ) + tuple((k, SWAP.get(k, f)) for k, f in base.RULES if k not in ("elbow", "legstrap", "kneestrap", "hanger"))
 
 

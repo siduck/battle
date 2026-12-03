@@ -9,13 +9,13 @@ from mathutils import Matrix, Vector
 import realkit as rk
 import operator_head
 import opkit as ok
-from opkit import OCT, X, Y, Z, PARTS, assemble, band_ring, box, hanger, lerp, pad, pouch, reach, slab, spow, tree_of, tube
+from opkit import OCT, X, Y, Z, PARTS, assemble, band_ring, box, hanger, lerp, pad, pipe, pouch, reach, slab, spow, tree_of, tube
 
 WORK, OUT = ok.paths("operator")
 LOD0, LOD1, LOD2 = 15000, int(os.environ.get("LOD1", "4800")), int(os.environ.get("LOD2", "1500"))
 
 
-LEG = (
+LEG_BASE = (
     (0.962, 0.092, 0.094, 0.088, 0.074, 0.082, 0.004, 0.0, 0.0, 0.00),
     (0.912, 0.102, 0.114, 0.106, 0.084, 0.090, 0.000, 0.0, 0.0, 0.00),
     (0.855, 0.102, 0.108, 0.112, 0.083, 0.097, -0.002, 0.5, 0.010, 0.04),
@@ -36,6 +36,10 @@ LEG = (
     (0.288, 0.070, 0.080, 0.076, 0.064, 0.100, 0.028, 0.0, 0.006, 0.02),
     (0.262, 0.056, 0.064, 0.056, 0.052, 0.098, 0.030, 0.0, 0.000, 0.00),
 )
+
+
+LEG_K, LEG_O = 0.93, 0.95
+LEG = tuple((r[0], r[1] * (1.0 if r[0] > 0.72 else LEG_K if r[0] > 0.56 else 0.88), r[2] * 0.95, r[3] * LEG_O, r[4] * LEG_O) + tuple(r[5:]) for r in LEG_BASE)
 
 
 LEG_BUMPS = {6: (1.7, 0.07, 0.7), 8: (-0.4, 0.07, 0.7), 13: (2.6, 0.07, 0.8), 15: (0.9, 0.07, 0.8)}
@@ -59,7 +63,7 @@ PELVIS = ((1.015, 0.152, 0.112, 0.116), (0.972, 0.162, 0.114, 0.122), (0.925, 0.
 COLLAR = ((1.452, 0.108, 0.098, 0.100, 0.0), (1.482, 0.100, 0.090, 0.096, 0.010), (1.502, 0.096, 0.086, 0.094, 0.016))
 
 
-ARM = (
+ARM_BASE = (
     (0.118, 0.060, 0.060, 0.060, 0.060, 0.0, 0.000, 0.00),
     (0.162, 0.084, 0.086, 0.088, 0.078, 0.0, 0.000, 0.00),
     (0.208, 0.090, 0.092, 0.096, 0.082, 0.0, 0.004, 0.02),
@@ -82,13 +86,17 @@ ARM = (
 )
 
 
+ARM_K = 0.86
+ARM = tuple((r[0],) + tuple(v * (ARM_K if r[0] < 0.62 else 1.0) for v in r[1:5]) + tuple(r[5:]) for r in ARM_BASE)
+
+
 VEST = (
-    (1.045, 0.168, 0.138, 0.144),
-    (1.140, 0.176, 0.150, 0.152),
-    (1.240, 0.192, 0.160, 0.158),
-    (1.330, 0.200, 0.160, 0.158),
-    (1.420, 0.178, 0.136, 0.144),
-    (1.470, 0.150, 0.110, 0.122),
+    (1.045, 0.168, 0.138, 0.136),
+    (1.140, 0.176, 0.150, 0.144),
+    (1.240, 0.192, 0.160, 0.150),
+    (1.330, 0.200, 0.160, 0.150),
+    (1.420, 0.178, 0.128, 0.136),
+    (1.470, 0.150, 0.088, 0.116),
 )
 
 
@@ -101,8 +109,8 @@ def vest_panel(name, zs, spans, nu, thick, extra=0.0, centre=0.0):
 
 
 def vest():
-    vest_panel("plate_front", (1.10, 1.17, 1.26, 1.34, 1.39, 1.425), (50, 54, 56, 50, 36, 30), 6, 0.036)
-    vest_panel("plate_back", (1.10, 1.18, 1.28, 1.36, 1.42, 1.452), (52, 56, 58, 52, 42, 30), 6, 0.028, 0.0, 180)
+    vest_panel("plate_front", (1.10, 1.17, 1.26, 1.34, 1.41, 1.456), (50, 54, 56, 50, 34, 24), 6, 0.036)
+    vest_panel("plate_back", (1.10, 1.18, 1.28, 1.36, 1.43, 1.472), (52, 56, 58, 52, 40, 26), 6, 0.028, 0.0, 180)
 
     for side, c in (("L", 84), ("R", -84)):
         vest_panel("cummer" + side, (1.10, 1.17, 1.245), (38, 40, 36), 4, 0.016, -0.004, c)
@@ -124,14 +132,23 @@ def vest():
             rings.append([c + X * (-w / 2) - up * 0.012, c + X * (-w / 2 + 0.008) + up * 0.014, c + X * (w / 2 - 0.008) + up * 0.014, c + X * (w / 2) - up * 0.012])
 
         tube("strap" + side, rings, [0] * len(rings), "body_gear", True, True, True, 38)
-        box("strapbuckle" + side, (0.062, 0.02, 0.052), (sx * 0.112, -0.14, 1.478), "body_gear", 0.005, pitch=math.radians(-32))
+        box("strapbuckle" + side, (0.062, 0.018, 0.052), (sx * 0.112, -0.126, 1.478), "body_gear", 0.005, pitch=math.radians(-32))
         box("strappad" + side, (0.07, 0.03, 0.026), (sx * 0.116, -0.104, 1.53), "body_gear", 0.008, pitch=math.radians(-50))
+        ring = []
+
+        for k in range(7):
+            a = math.radians(lerp(-180, 0, k / 6))
+            ring.append(((sx * 0.128 + math.cos(a) * 0.017, -0.15, 1.432 + math.sin(a) * 0.02), 0.0032))
+
+        ring += [((sx * 0.128 + 0.017, -0.15, 1.44), 0.0032), ((sx * 0.128 - 0.017, -0.15, 1.44), 0.0032)]
+        pipe("dring" + side, ring, "body_gear", 4, True, True, 60)
+        box("dringtab" + side, (0.03, 0.012, 0.022), (sx * 0.128, -0.148, 1.448), "body_gear", 0.003)
 
     for k, x in enumerate((-0.084, 0.0, 0.084)):
         th = math.asin(max(min(x / 0.2, 1), -1)) * 1.12
         p, n = vest_point(th, 1.185, 0.026)
         yaw = math.atan2(n.x, -n.y) * 0.7
-        pouch(f"magp{k}", (0.076, 0.052, 0.15), (x, p.y - 0.02, 1.172), yaw, "body_gear")
+        pouch(f"magp{k}", (0.076, 0.048, 0.15), (x, p.y - 0.018, 1.172), yaw, "body_gear")
 
     for side, sx in (("L", 1.0), ("R", -1.0)):
         pouch("side" + side, (0.092, 0.052, 0.128), (sx * 0.2, -0.032, 1.172), sx * math.radians(84), "body_gear")
@@ -139,7 +156,7 @@ def vest():
     for k, x in enumerate((-0.082, 0.0, 0.082)):
         th = math.pi + math.asin(max(min(x / 0.2, 1), -1)) * 1.1
         p, n = vest_point(th, 1.18, 0.028)
-        pouch(f"bpouch{k}", (0.074, 0.036, 0.11), (x, p.y + 0.01, 1.175), math.pi, "body_gear")
+        pouch(f"bpouch{k}", (0.074, 0.03, 0.11), (x, p.y + 0.005, 1.175), math.pi, "body_gear")
 
     p, n = vest_point(0.0, 1.372, 0.026)
     box("idpanel", (0.092, 0.01, 0.04), (0.0, p.y - 0.004, 1.372), "body_gear", 0.004, pitch=math.radians(-6))
@@ -164,7 +181,7 @@ def belt(tree):
     for sx in (-1, 1):
         box(f"buckle_bar{sx + 1}", (0.018, 0.026, 0.032), (sx * 0.022, front.y - 0.008, 1.05), "body_gear", 0.004)
 
-    for name, angle, size, z in (("pmag", 38, (0.07, 0.048, 0.096), 1.03), ("sidepouch", -44, (0.062, 0.044, 0.086), 1.035), ("dump", 150, (0.08, 0.036, 0.09), 1.03), ("ifak", 200, (0.09, 0.034, 0.08), 1.03)):
+    for name, angle, size, z in (("pmag", 38, (0.07, 0.04, 0.096), 1.03), ("sidepouch", -44, (0.062, 0.036, 0.086), 1.035), ("dump", 122, (0.08, 0.024, 0.09), 1.03), ("ifak", 236, (0.09, 0.024, 0.08), 1.03)):
         a = math.radians(angle)
         p = surface(a, 1.045)
         d = Vector((math.sin(a), -math.cos(a), 0))
@@ -185,8 +202,13 @@ def thighs(leg):
             r = reach(tree, Vector((centre.x, centre.y, zc)), d) + 0.018
             p = Vector((centre.x, centre.y, zc)) + d * r
             box(f"legbuckle{side}{k}", (0.062, 0.018, 0.046), p, "legs", 0.007, a)
+            a = math.radians(sx * 158)
+            d = Vector((math.sin(a), -math.cos(a), 0))
+            zc = (z0 + z1) / 2 + tilt * sx * math.sin(a)
+            r = reach(tree, Vector((centre.x, centre.y, zc)), d) + 0.018
+            box(f"legbuckle{side}{k}b", (0.056, 0.016, 0.042), Vector((centre.x, centre.y, zc)) + d * r, "legs", 0.006, a)
 
-        for k, (z0, z1) in enumerate(((0.6, 0.625), (0.478, 0.504))):
+        for k, (z0, z1) in enumerate(((0.632, 0.657), (0.51, 0.536))):
             band_ring(f"kneestrap{side}{k}", tree, Vector((sx * 0.098, 0.0, 0)), 14, z0, z1, 0.002, 0.008, "legs")
 
         out = lambda z: centre.x + sx * (reach(tree, Vector((centre.x, centre.y, z)), X * sx) or 0.1)
@@ -209,11 +231,11 @@ def thighs(leg):
 def knees(leg):
     for side, sx in (("L", 1.0), ("R", -1.0)):
         tree = tree_of(leg[side])
-        centre = Vector((sx * 0.098, 0.0, 0.555))
+        centre = Vector((sx * 0.098, 0.0, KNEE_Z))
         soft = [(u * KNEE[0] * 1.12, w * KNEE[1] * 1.08) for u, w in OCT]
         cap = [(u * KNEE[0], w * KNEE[1]) for u, w in OCT]
-        pad("kneesoft" + side, tree, centre, -Y, Z, soft, ((-0.016, 1.0, 1.0), (0.014, 1.0, 1.0), (0.022, 0.86, 0.88)), f"rigid:DEF-shin.{side}", 0.9)
-        pad("kneecap" + side, tree, centre + Z * 0.004, -Y, Z, cap, ((0.014, 0.98, 0.98), (0.03, 1.0, 1.0), (0.036, 0.92, 0.92), (0.046, 0.86, 0.86), (0.056, 0.6, 0.64)), f"rigid:DEF-shin.{side}", 0.7)
+        pad("kneesoft" + side, tree, centre, -Y, Z, soft, ((-0.016, 1.0, 1.0), (0.014, 1.0, 1.0), (0.022, 0.86, 0.88)), f"mix:DEF-thigh.{side}=0.4,DEF-shin.{side}=0.6", 0.9)
+        pad("kneecap" + side, tree, centre + Z * 0.004, -Y, Z, cap, ((0.008, 0.98, 0.98), (0.018, 1.0, 1.0), (0.024, 0.92, 0.92), (0.03, 0.86, 0.86), (0.036, 0.6, 0.64)), f"mix:DEF-thigh.{side}=0.4,DEF-shin.{side}=0.6", 0.7)
 
 
 def elbows(arm):
@@ -224,7 +246,7 @@ def elbows(arm):
         pad("elbow" + side, tree, centre, Y, Z, shape, ((-0.012, 1.0, 1.0), (0.012, 0.96, 0.96), (0.026, 0.6, 0.66)), f"rigid:DEF-forearm.{side}", 0.7)
         grid, normals = [], []
 
-        for x in (0.15, 0.19, 0.245, 0.3):
+        for x in (0.15, 0.19, 0.24, 0.285):
             row, rn = [], []
 
             for k in range(6):
@@ -260,8 +282,9 @@ def elbows(arm):
 
 HEAD_C = Vector((0, 0.006, 0))
 KNEE = (1.16, 1.12)
+KNEE_Z = 0.589
 UV_BOOST = (("head", 2.6), ("helmet", 2.4), ("visor", 2.6), ("cup", 2.0), ("shroud", 2.4), ("rail", 1.6), ("plate", 1.7), ("magp", 1.9), ("bpouch", 1.7), ("idpanel", 2.4), ("backpatch", 2.4), ("sleevepatch", 2.6), ("shoulderpad", 1.6), ("strap", 1.6), ("kneecap", 2.0), ("boot", 1.6), ("shaft", 1.4), ("palm", 2.0), ("finger", 2.0), ("thumb", 2.0), ("knuckle", 2.0), ("holster", 1.6), ("buckle", 1.8), ("sole", 0.6))
-SHOULDER_THICK = 0.026
+SHOULDER_THICK = 0.016
 
 
 HEAD_TOP = 1.822
@@ -341,8 +364,17 @@ def helmet():
     tube("helmet_brim", ridge, [0] * 4, "rigid:DEF-head", False, False, False, 30)
 
     for side, sx in (("L", 1.0), ("R", -1.0)):
-        for k, (y, z, p) in enumerate(((-0.05, 1.716, 14), (0.02, 1.722, -4), (0.08, 1.708, -24))):
-            box(f"rail{side}{k}", (0.016, 0.07, 0.022), (sx * 0.113, y, z), "rigid:DEF-head", 0.005, pitch=math.radians(p))
+        rows = []
+
+        for k in range(7):
+            a = math.radians(lerp(-58, 66, k / 6))
+            rx, ry = 0.111, (0.131 if a < 0 else 0.12)
+            z = 1.712 + 0.006 * math.cos(a)
+            c = Vector((sx * abs(math.cos(a)) ** 0.86 * rx, 0.008 + math.copysign(abs(math.sin(a)) ** 0.86, math.sin(a)) * ry, z))
+            n = Vector((c.x, (c.y - 0.008) * (rx / ry) ** 2, 0)).normalized()
+            rows.append([c + n * dn + Z * dz for dn, dz in ((-0.002, -0.011), (0.012, -0.009), (0.012, 0.009), (-0.002, 0.011))])
+
+        tube("rail" + side, rows, [0] * len(rows), "rigid:DEF-head", True, True, True, 40)
 
         box("railclip" + side, (0.016, 0.022, 0.03), (sx * 0.12, -0.06, 1.71), "rigid:DEF-head", 0.004)
         outline = [(math.cos(math.tau * (i + 0.5) / 10) * 0.044, math.sin(math.tau * (i + 0.5) / 10) * 0.048) for i in range(10)]
@@ -352,8 +384,19 @@ def helmet():
         box("cuparm" + side, (0.014, 0.028, 0.06), (sx * 0.116, 0.022, 1.712), "rigid:DEF-head", 0.004)
         box("cupclip" + side, (0.006, 0.03, 0.046), (sx * 0.129, CUP_C[0], CUP_C[1]), "rigid:DEF-head", 0.003)
 
-    box("shroud", (0.072, 0.024, 0.06), (0, -0.142, 1.738), "rigid:DEF-head", 0.005, pitch=math.radians(-22))
-    box("shroud_window", (0.036, 0.012, 0.03), (0, -0.155, 1.736), "rigid:DEF-head", 0.003, pitch=math.radians(-22))
+    box("shroud", (0.066, 0.022, 0.066), (0, -0.14, 1.742), "rigid:DEF-head", 0.005, pitch=math.radians(-24))
+    box("shroud_window", (0.036, 0.012, 0.036), (0, -0.152, 1.742), "rigid:DEF-head", 0.003, pitch=math.radians(-24))
+    back = []
+
+    for k in range(11):
+        a = math.radians(lerp(96, 264, k / 10))
+        rx, ry = 0.114, 0.124
+        c = Vector((math.sin(a) * rx, 0.008 - math.cos(a) * ry, 1.672))
+        n = Vector((c.x / rx ** 2, (c.y - 0.008) / ry ** 2, 0)).normalized()
+        back.append([c + n * dn + Z * dz for dn, dz in ((0.0, -0.014), (0.006, -0.012), (0.006, 0.012), (0.0, 0.014))])
+
+    tube("helmet_strap", back, [0] * len(back), "rigid:DEF-head", False, False, True, 40)
+    box("helmet_buckle", (0.036, 0.012, 0.036), (0, 0.008 + 0.124 + 0.008, 1.672), "rigid:DEF-head", 0.004)
 
     for sx in (-1, 1):
         box(f"shroudarm{sx + 1}", (0.03, 0.01, 0.01), (sx * 0.04, -0.128, 1.722), "rigid:DEF-head", 0.003, yaw=sx * math.radians(-24), roll=sx * math.radians(-28))
@@ -389,10 +432,46 @@ def helmet():
         box("visor_frame" + side, (0.016, 0.024, z1 - z0 + 0.026), p + Vector((sx * 0.004, -0.004, -0.003)), "rigid:DEF-head", 0.005, yaw=sx * a)
 
 
-TINY = ("antenna", "bootlace", "buckle_bar", "slide_end", "drag", "gtab", "thenar", "knuckle", "visor_strap", "cupclip", "railclip", "shroudarm", "shroud_window", "helmet_top", "railrear", "hydro_pocket", "radio_body", "magp0_tab", "magp1_tab", "magp2_tab", "pmag_tab", "sidepouch_tab", "dump_tab", "ifak_tab", "sideL_tab", "sideR_tab", "legpouch_tab", "radio_tab", "bpouch0_tab", "bpouch1_tab", "bpouch2_tab", "backpatch", "bantenna", "bradio_tab", "boottongue", "gcuff", "lod2_mitt")
+def glove_armor():
+    for side, sx in (("L", 1.0), ("R", -1.0)):
+        palm = next(o for o in PARTS if o.name == "palm" + side)
+        pts = [v.co for v in palm.data.vertices]
+        hand = [p for p in pts if 0.735 < abs(p.x) < 0.8]
+        top = max(p.z for p in hand)
+        y0, y1 = min(p.y for p in hand), max(p.y for p in hand)
+        tip = max(abs(p.x) for p in pts)
+        print("HAND", side, round(top, 3), round(y0, 3), round(y1, 3), round(tip, 3))
+        yc = (y0 + y1) / 2
+        box("gplate" + side, (0.046, (y1 - y0) * 0.78, 0.01), (sx * 0.762, yc, top + 0.002), f"rigid:DEF-hand.{side}", 0.004)
+
+        for k in range(4):
+            y = lerp(y0 + 0.012, y1 - 0.012, k / 3)
+            box(f"gknuck{side}{k}", (0.018, (y1 - y0) * 0.2, 0.012), (sx * (tip - 0.028), y, top - 0.002), f"rigid:DEF-hand.{side}", 0.003)
+
+        box("cufftab" + side, (0.034, 0.03, 0.008), (sx * 0.668, 0.067, 1.441 + 0.064), f"rigid:DEF-forearm.{side}", 0.003)
 
 
-FAR = TINY + ("rail", "shroud", "hanger", "legbuckle", "kneestrap", "bootcollar", "admin", "sidepouch", "radio", "magp0_flap", "magp1_flap", "magp2_flap", "pmag", "dump_flap", "ifak_flap", "bpouch0_flap", "bpouch1_flap", "bpouch2_flap", "idpanel", "strappad", "visor_frame", "bradio", "sideL_flap", "sideR_flap", "legpouch", "platform", "holster_hood", "grip", "elbow", "kneesoft", "shoulderpad", "sleevepatch", "visor_gasket", "buckle", "finger", "thumb", "palm", "body_low_collar", "cummer")
+def boot_gear():
+    for side, sx in (("L", 1.0), ("R", -1.0)):
+        box("boottab" + side, (0.026, 0.012, 0.056), (sx * 0.1, 0.03 + 0.078 + 0.005, 0.282), f"boot:{side}", 0.003)
+
+
+def uniform_gear(leg):
+    box("zip", (0.012, 0.008, 0.02), (0, -0.112, 1.47), "rigid:DEF-spine.003", 0.003)
+
+    for side, sx in (("L", 1.0), ("R", -1.0)):
+        tree = tree_of(leg[side])
+        z = 0.41
+        r = reach(tree, Vector((sx * 0.098, 0.0, z)), X * sx) or 0.07
+        x = sx * (0.098 + r + 0.009)
+        box("body_low_pocket" + side, (0.016, 0.1, 0.13), (x - sx * 0.003, 0.004, z), f"rigid:DEF-shin.{side}", 0.006)
+        box("body_low_pocketflap" + side, (0.02, 0.106, 0.04), (x, 0.004, z + 0.052), f"rigid:DEF-shin.{side}", 0.005)
+
+
+TINY = ("dring", "gknuck", "zip", "cufftab", "helmet_buckle", "antenna", "bootlace", "buckle_bar", "slide_end", "drag", "gtab", "thenar", "knuckle", "visor_strap", "cupclip", "railclip", "shroudarm", "shroud_window", "helmet_top", "railrear", "hydro_pocket", "radio_body", "magp0_tab", "magp1_tab", "magp2_tab", "pmag_tab", "sidepouch_tab", "dump_tab", "ifak_tab", "sideL_tab", "sideR_tab", "legpouch_tab", "radio_tab", "bpouch0_tab", "bpouch1_tab", "bpouch2_tab", "backpatch", "bantenna", "bradio_tab", "boottongue", "gcuff", "lod2_mitt")
+
+
+FAR = TINY + ("helmet_strap", "gplate", "boottab", "body_low_pocketflap", "rail", "shroud", "hanger", "legbuckle", "kneestrap", "bootcollar", "admin", "sidepouch", "radio", "magp0_flap", "magp1_flap", "magp2_flap", "pmag", "dump_flap", "ifak_flap", "bpouch0_flap", "bpouch1_flap", "bpouch2_flap", "idpanel", "strappad", "visor_frame", "bradio", "sideL_flap", "sideR_flap", "legpouch", "platform", "holster_hood", "grip", "elbow", "kneesoft", "shoulderpad", "sleevepatch", "visor_gasket", "buckle", "finger", "thumb", "palm", "body_low_collar", "cummer")
 
 
 def main():
@@ -414,6 +493,9 @@ def main():
     jaw()
     helmet()
     ok.gloves(arm_ob)
+    glove_armor()
+    boot_gear()
+    uniform_gear(leg)
     assemble(arm_ob, B, "operator", WORK, OUT, (LOD0, LOD1, LOD2), TINY, FAR, lift_parts=operator_head.PARTS, lift=operator_head.LIFT, uv_boost=UV_BOOST, margin=0.006)
 
 
