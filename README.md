@@ -2,7 +2,7 @@
 
 ![Burnshot](docs/images/logo.png)
 
-# Burnshot
+# Wartrail
 
 A fast stylised FPS with vehicles, aircraft and swords, built in Zig with raylib for Linux and Android.
 
