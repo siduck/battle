@@ -389,6 +389,25 @@ def weights(meshy, src, rig):
             S[i] = 0.5 * W[i] + 0.5 * np.mean([W[j] for j, _ in nbr[i]], axis=0)
 
         W = S
+    lo, hi = FIT["ankle"]
+
+    for side, sgn in (("L", 1), ("R", -1)):
+        foot, shin, toe = col["DEF-foot." + side], col["DEF-shin." + side], col["DEF-toe." + side]
+        leg = (P[:, 0] * sgn > 0.05) & (P[:, 2] < hi + 0.2)
+        t = np.clip((P[:, 2] - lo) / (hi - lo), 0, 1)
+        total = W[leg][:, [foot, shin, toe]].sum(1)
+        low = leg & (P[:, 2] < hi)
+        share = (1 - t[low])
+        W[low, foot] = total[low[leg]] * share
+        W[low, toe] = 0
+        W[low, shin] = total[low[leg]] * (1 - share)
+
+    for side in ("L", "R"):
+        toe, foot = col["DEF-toe." + side], col["DEF-foot." + side]
+        moved = W[:, toe] * (1 - FIT["toe_keep"])
+        W[:, foot] += moved
+        W[:, toe] -= moved
+
     order = np.argsort(-W, axis=1)[:, :4]
     top = np.take_along_axis(W, order, 1)
     top /= np.maximum(top.sum(1, keepdims=True), 1e-6)
