@@ -7,6 +7,7 @@ const race = @import("race.zig");
 const route = @import("race_route.zig");
 const ramps = @import("ramps.zig");
 const racebot = @import("racebot.zig");
+const rush = @import("rush.zig");
 
 const Vec3 = math.Vec3;
 const dt: f32 = 1.0 / 60.0;
@@ -32,40 +33,60 @@ pub const Outcome = struct {
     barrel: bool = false,
     peak: f32 = 0,
     reach: f32 = 0,
+    bounce: bool = false,
 };
 
 pub const Watch = struct {
     rolls: usize = 0,
+    stray: usize = 0,
+    broken: usize = 0,
     turns: f32 = 0,
-    rate: f32 = 0,
-    pace: f32 = 0,
-    again: usize = 0,
-    short: usize = 0,
-    level: usize = 0,
-    air: f32 = 0,
-    landed: f32 = 99,
+    fastest: f32 = 0,
+    uneven: f32 = 0,
+    late: usize = 0,
+    tilted: f32 = 0,
+    planned: bool = false,
+    done: f32 = 0,
+    last: f32 = 0,
 
-    fn see(w: *Watch, car: vehicle.Vehicle, was: @import("rush.zig").Air, bank_before: f32) void {
+    fn see(w: *Watch, car: vehicle.Vehicle, was: rush.Air) void {
         const s = car.rush;
-        const turns = @abs(s.roll_goal + s.bank) / std.math.tau;
 
-        if (s.air != .none and was == .none and turns > 0.5) {
-            w.rolls += 1;
-            w.turns = @max(w.turns, turns);
+        if (s.air != .none and was == .none) {
+            const turns = @abs(s.roll_goal + s.bank) / std.math.tau;
 
-            if (w.landed < 0.5) w.again += 1;
-            if (@abs(bank_before) < 0.2 and @abs(s.bank) < 0.2) w.level += 1;
-            if (s.air_left < 1) w.short += 1;
+            w.planned = turns > 0.5;
+            w.done = 0;
+
+            if (w.planned) {
+                if (s.air == .barrel) w.rolls += 1 else w.stray += 1;
+                if (@abs(turns - @round(turns)) > 1e-3) w.broken += 1;
+
+                w.turns = @max(w.turns, turns);
+            }
         }
 
-        if (s.air != .none and turns > 0.5) {
-            w.air = s.air_time;
-            w.pace = @max(w.pace, turns * std.math.tau / @max(s.air_time + s.air_left, 0.01));
+        if (s.air == .none and !car.grounded and s.roll_goal != 0) w.stray += 1;
+
+        if (s.air != .none and !car.grounded) w.last = std.math.atan2(@sin(car.ground_roll + s.roll), @cos(car.ground_roll + s.roll));
+
+        if (s.air != .none and !car.grounded and w.planned) {
+            if (s.roll == s.roll_goal) {
+                w.done += dt;
+            } else {
+                const rate = @abs(s.roll - s.roll_prev) / dt;
+
+                w.fastest = @max(w.fastest, rate);
+                w.uneven = @max(w.uneven, @abs(rate - s.roll_rate) / @max(s.roll_rate, 0.01));
+            }
         }
 
-        if (!car.grounded) w.rate = @max(w.rate, @abs(s.roll - s.roll_prev) / dt);
+        if (was != .none and s.air == .none) {
+            if (w.planned and (s.roll_goal != s.roll or w.done < rush.roll_tail * 0.3)) w.late += 1;
 
-        w.landed = if (car.grounded and s.air == .none) w.landed + dt else 0;
+            w.tilted = @max(w.tilted, @abs(w.last));
+            w.planned = false;
+        }
     }
 };
 
@@ -116,7 +137,7 @@ pub fn run(c: Case) Outcome {
     var state = race.State.init(.{ .laps = 3 });
     var bots: racebot.Field = .{};
     var cars: [race.racer_count]vehicle.Vehicle = undefined;
-    var assist: @import("rush.zig").Field = .{};
+    var assist: rush.Field = .{};
 
     bots.init(state.config);
     state.phase = .running;
@@ -150,10 +171,9 @@ pub fn run(c: Case) Outcome {
         const before = car.pos;
         const was_air = car.rush.air != .none;
         const was_kind = car.rush.air;
-        const bank_before = car.ground_roll;
 
         vehicle.step(&car, input, world.pieces, dt);
-        watch.see(car, was_kind, bank_before);
+        watch.see(car, was_kind);
 
         state.racers[0].route_distance = t.project(car.pos, hint, 20).distance;
         state.racers[0].lateral = t.project(car.pos, hint, 20).lateral;
@@ -222,6 +242,7 @@ pub fn run(c: Case) Outcome {
             out.nose = @max(out.nose, @abs(car.pitch));
 
             if (time - landed_at > 0.5 and time - landed_at < 0.52) out.kept = car.speed / @max(takeoff, 1);
+            if (time - landed_at > 0.05 and time - landed_at < 1 and !car.grounded and car.rush.air == .none) out.bounce = true;
             if (time - landed_at > 1.8) break;
         }
     }
@@ -238,7 +259,8 @@ pub fn fault(o: Outcome) ?[]const u8 {
     if (o.outside > 0) return "lands off road";
     if (o.fell) return "bike fell";
     if (o.righted) return "reset";
-    if (o.unrolled > 0.35) return "lands rolled";
+    if (o.unrolled > 0.05) return "lands rolled";
+    if (o.bounce) return "bounces";
     if (o.wall > 0.45) return "hits wall";
     if (o.kept < 0.55 and o.wall > 0.2) return "loses speed";
 
@@ -282,7 +304,7 @@ test "every ramp takes cars and bikes cleanly" {
     try std.testing.expectEqual(@as(usize, 0), bad);
 }
 
-test "half on a ramp rolls by its tilt and lands wheels down" {
+test "half on a ramp: jump ramps never roll, barrel ramps roll whole turns and land level" {
     load(.t6);
 
     var rolled: usize = 0;
@@ -301,9 +323,10 @@ test "half on a ramp rolls by its tilt and lands wheels down" {
 
                 if (o.barrel) rolled += 1;
 
-                if (o.unrolled > 0.35 or o.fell or o.righted) std.debug.print("partial ramp {d} side {d:.0} {s}: unrolled {d:.2} fell {} righted {}\n", .{ i + 1, side, if (vehicle.specs[kind].class == .bike) "bike" else "car", o.unrolled, o.fell, o.righted });
+                if (o.unrolled > 0.05 or o.fell or o.righted or o.bounce or (o.barrel and r.kind != .barrel)) std.debug.print("partial ramp {d} side {d:.0} {s}: unrolled {d:.2} fell {} righted {} bounce {} barrel {}\n", .{ i + 1, side, if (vehicle.specs[kind].class == .bike) "bike" else "car", o.unrolled, o.fell, o.righted, o.bounce, o.barrel });
 
-                try std.testing.expect(o.unrolled <= 0.35 and !o.fell and !o.righted);
+                try std.testing.expect(o.unrolled <= 0.05 and !o.fell and !o.righted and !o.bounce);
+                try std.testing.expect(!o.barrel or r.kind == .barrel);
             }
         }
     }
@@ -314,8 +337,6 @@ test "half on a ramp rolls by its tilt and lands wheels down" {
 }
 
 test "nitro races keep every vehicle on the road" {
-    const rush = @import("rush.zig");
-
     for ([_]terrain.Map{ .t6, .speedway }) |map| {
         for ([_][2]bool{ .{ false, false }, .{ true, false }, .{ true, true } }) |mode| {
             const kind = race.carKind(0);
@@ -364,11 +385,10 @@ test "nitro races keep every vehicle on the road" {
                     if (mode[0]) field.botInput(&state, &cars, i, &input, bots.speed[route.track.indexAt(ahead)], dt);
 
                     const was = car.rush.air;
-                    const bank_before = car.ground_roll;
 
                     vehicle.step(car, input, world.pieces, dt);
 
-                    if (i == 0) watch.see(car.*, was, bank_before);
+                    if (i == 0) watch.see(car.*, was);
 
                     if (was != .none and car.rush.air == .none and terrain.rail(car.pos.x, car.pos.z) < -0.3) std.debug.print("  landed past barrier at {d:.0}\n", .{state.racers[i].route_distance});
 
@@ -428,7 +448,7 @@ fn corridor(pos: Vec3, hint: *usize) f32 {
     return @max(-p.lateral - s.left, p.lateral - s.width_right);
 }
 
-fn wild(kind: u8, tier: @import("rush.zig").Tier, pattern: usize, d0: f32, report: *Wild) void {
+fn wild(kind: u8, tier: rush.Tier, pattern: usize, d0: f32, report: *Wild) void {
     const t = &route.track;
     var hint: usize = t.indexAt(d0);
     var start = t.point(d0, 0);
@@ -472,10 +492,9 @@ fn wild(kind: u8, tier: @import("rush.zig").Tier, pattern: usize, d0: f32, repor
         }
 
         const was = car.rush.air;
-        const bank_before = car.ground_roll;
 
         vehicle.step(car, input, world.pieces, dt);
-        watch.see(car.*, was, bank_before);
+        watch.see(car.*, was);
         state.step(&cars, dt);
 
         const out = corridor(car.pos, &hint);
@@ -495,8 +514,6 @@ fn wild(kind: u8, tier: @import("rush.zig").Tier, pattern: usize, d0: f32, repor
 }
 
 test "hard steering at every speed never leaves a vehicle off the track" {
-    const rush = @import("rush.zig");
-
     load(.t6);
 
     var report: Wild = .{};
@@ -516,16 +533,18 @@ test "hard steering at every speed never leaves a vehicle off the track" {
 }
 
 fn calm(w: Watch) !void {
-    std.debug.print("  rolls {d}, most turns {d:.2}, peak rate {d:.2} turns/s, average {d:.2} turns/s, before settling {d}, level {d}, short air {d}\n", .{ w.rolls, w.turns, w.rate / std.math.tau, w.pace / std.math.tau, w.again, w.level, w.short });
+    std.debug.print("  rolls {d}, off barrel ramps {d}, broken {d}, most turns {d:.0}, peak rate {d:.2} turns/s, uneven {d:.3}, late {d}, touchdown tilt {d:.3}\n", .{ w.rolls, w.stray, w.broken, w.turns, w.fastest / std.math.tau, w.uneven, w.late, w.tilted });
 
-    try std.testing.expect(w.turns <= 2.001);
-    try std.testing.expect(w.pace <= std.math.tau * 1.05);
-    try std.testing.expect(w.again == 0);
-    try std.testing.expect(w.level == 0);
-    try std.testing.expect(w.short == 0);
+    try std.testing.expectEqual(@as(usize, 0), w.stray);
+    try std.testing.expectEqual(@as(usize, 0), w.broken);
+    try std.testing.expect(w.turns <= rush.roll_cap + 0.001);
+    try std.testing.expect(w.fastest <= std.math.tau / rush.roll_turn * 1.02);
+    try std.testing.expect(w.uneven <= 0.02);
+    try std.testing.expectEqual(@as(usize, 0), w.late);
+    try std.testing.expect(w.tilted <= 0.15);
 }
 
-test "barrel rolls stay whole, few and calm on every ramp, edge, speed and hop" {
+test "only barrel ramps roll: whole, even turns done before a level touchdown on every ramp, edge, speed and hop" {
     load(.t6);
 
     var landed_rolled: usize = 0;
@@ -545,7 +564,7 @@ test "barrel rolls stay whole, few and calm on every ramp, edge, speed and hop" 
 
                         runs += 1;
 
-                        if (o.launched and o.unrolled > 0.35) landed_rolled += 1;
+                        if (o.launched and o.unrolled > 0.05) landed_rolled += 1;
                     }
                 }
             }
@@ -555,6 +574,7 @@ test "barrel rolls stay whole, few and calm on every ramp, edge, speed and hop" 
     std.debug.print("ramp roll sweep: runs {d}, landed rolled {d}\n", .{ runs, landed_rolled });
 
     try calm(watch);
+    try std.testing.expect(watch.rolls > 0);
     try std.testing.expectEqual(@as(usize, 0), landed_rolled);
 
     watch = .{};
@@ -564,7 +584,7 @@ test "barrel rolls stay whole, few and calm on every ramp, edge, speed and hop" 
 
     while (d < route.track.length) : (d += 100) {
         for ([_]u8{ race.carKind(0), bikeKind() }) |kind| {
-            for ([_]@import("rush.zig").Tier{ .off, .shock }) |tier| {
+            for ([_]rush.Tier{ .off, .shock }) |tier| {
                 for (0..6) |pattern| wild(kind, tier, pattern, d, &report);
             }
         }

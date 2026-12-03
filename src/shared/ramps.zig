@@ -157,8 +157,9 @@ pub fn height(x: f32, z: f32, from: f32) ?f32 {
 
         const ground = terrain.height(x, z);
         const top = ground + r.lift(q[0], q[1]);
+        const back = @max(q[0] - deck_reach, 0);
 
-        if (@min(top, ground + r.lift(q[0], 0)) > from + step_up) continue;
+        if (ground + @min(r.lift(back, q[1]), r.lift(back, 0)) > from + step_up) continue;
 
         return top;
     }
@@ -167,6 +168,7 @@ pub fn height(x: f32, z: f32, from: f32) ?f32 {
 }
 
 const step_up: f32 = 0.62;
+const deck_reach: f32 = 2;
 
 pub fn blocked(prev: Vec3, next: Vec3, half: f32) bool {
     for (active()) |r| {
