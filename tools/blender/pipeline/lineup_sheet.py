@@ -3,35 +3,16 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from lineup_sheet_core import centres
+
 WORK, OUT = sys.argv[1:3]
 NAMES = sys.argv[3:]
 FONT = "/usr/share/fonts/noto/NotoSans-Regular.ttf"
 F = ImageFont.truetype(FONT, 30) if os.path.exists(FONT) else ImageFont.load_default()
 S = ImageFont.truetype(FONT, 24) if os.path.exists(FONT) else F
 BG = (14, 15, 22)
-
-
-def centres(im, count):
-    import numpy as np
-
-    a = np.asarray(im, np.float32)
-    h = a.shape[0]
-    band = a[int(h * 0.62) : int(h * 0.8)]
-    sand = np.median(band.reshape(-1, 3), 0)
-    hit = (np.abs(band - sand).max(2) > 45).sum(0) > 3
-    cols = np.flatnonzero(hit)
-
-    if len(cols) == 0:
-        return [im.width * (i + 0.5) / count for i in range(count)]
-
-    groups = np.split(cols, np.flatnonzero(np.diff(cols) > 12) + 1)
-    groups = sorted(groups, key=len, reverse=True)[:count]
-    found = sorted(float(g.mean()) for g in groups)
-
-    if len(found) != count:
-        return [im.width * (i + 0.5) / count for i in range(count)]
-
-    return found
 
 
 def caption(im, labels, title, xs=None):

@@ -533,7 +533,8 @@ def shrink(n, size):
 
 
 def normals():
-    raw = np.asarray(Image.open(os.path.join(WORK, "normal.png")).convert("RGB"), np.float32) / 255 * 2 - 1
+    size = int(BUDGET["normal"])
+    raw = np.asarray(Image.open(os.path.join(WORK, "normal.png")).convert("RGB").resize((size, size), Image.LANCZOS), np.float32) / 255 * 2 - 1
     n = unit(raw)
     bad = n[..., 2] < 0.35
     n[bad] = (0.0, 0.0, 1.0)
