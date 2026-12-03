@@ -587,6 +587,7 @@ const grid_rows = (@as(usize, @max(rosterCount(.car), rosterCount(.bike))) + car
 
 const Setup = struct {
     s: f32,
+    g: Grid,
     card: rl.Rectangle,
     tabs: rl.Rectangle,
     thumb: rl.Rectangle,
@@ -595,41 +596,43 @@ const Setup = struct {
     laps: rl.Rectangle,
     bots: rl.Rectangle,
     start: rl.Rectangle,
-
-    fn box(l: Setup, x: f32, y: f32, w: f32, h: f32) rl.Rectangle {
-        return .{ .x = @round(l.card.x + x * l.s), .y = @round(l.card.y + y * l.s), .width = @round(w * l.s), .height = @round(h * l.s) };
-    }
 };
+
+const setup_gap_u: f32 = 2;
+const setup_side_u: f32 = 5;
+const setup_tab_u: f32 = 8;
 
 fn setupLayout(v: View) Setup {
     const c = frame.chrome();
+    const g = Grid.of();
     const page = c.card;
     const keyed = v.keyed();
-    const s = @min(page.width / 736, page.height / @as(f32, if (keyed) 498 else 468));
-    const w = page.width / s;
-    const h = page.height / s;
+    const gap = g.n(setup_gap_u);
+    const left = page.x + g.n(setup_side_u);
+    const right = page.x + page.width - g.n(setup_side_u);
+    const mid = c.headerMiddle();
+    const tab_h = g.n(setup_tab_u);
+    const top = mid + tab_h / 2 + frame.headGap();
+    const bottom = page.y + page.height - g.n(if (keyed) 10 else 7);
+    const action_h = rowHeight(g);
+    const action_y = bottom - action_h;
+    const inner = right - left;
+    const stage_w = @floor(inner * 0.36 / g.u) * g.u;
+    const grid_w = inner - gap - stage_w;
+    const option_w = @floor((grid_w - gap) / 2);
+    const grid_h = action_y - gap - top;
     var l: Setup = undefined;
 
-    l.s = s;
+    l.s = @min(page.width / 736, page.height / @as(f32, if (keyed) 498 else 468));
+    l.g = g;
     l.card = page;
-
-    const action_h: f32 = if (keyed) 42 else 48;
-    const action_y = if (keyed) h - 91 else h - 52 * c.s / s - action_h;
-    const head_y = (c.headerMiddle() + 8 * c.s - page.y) / s;
-    const inner = w - 36 - 14;
-    const stage_w = @round(inner * 0.361);
-    const grid_w = inner - stage_w;
-    const stage_x = w - 16 - stage_w;
-    const option_w = (grid_w - 16) / 2;
-    const grid_h = action_y - (if (keyed) @as(f32, 25) else 18) - 87;
-
-    l.thumb = l.box(w - 100, head_y - 21.5, 78, 43);
-    l.tabs = l.box(w - 340, head_y - 20, 225, 40);
-    l.grid = l.box(20, 87, grid_w, grid_h);
-    l.stage = l.box(stage_x, 87, stage_w, grid_h);
-    l.laps = l.box(20, action_y, option_w, action_h);
-    l.bots = l.box(36 + option_w, action_y, option_w, action_h);
-    l.start = l.box(stage_x, action_y, stage_w, action_h);
+    l.thumb = .{ .x = right - g.n(15), .y = @round(mid - tab_h / 2), .width = g.n(15), .height = tab_h };
+    l.tabs = .{ .x = l.thumb.x - gap - g.n(48), .y = l.thumb.y, .width = g.n(48), .height = tab_h };
+    l.grid = .{ .x = left, .y = top, .width = grid_w, .height = grid_h };
+    l.stage = .{ .x = right - stage_w, .y = top, .width = stage_w, .height = grid_h };
+    l.laps = .{ .x = left, .y = action_y, .width = option_w, .height = action_h };
+    l.bots = .{ .x = left + option_w + gap, .y = action_y, .width = grid_w - option_w - gap, .height = action_h };
+    l.start = .{ .x = right - stage_w, .y = action_y, .width = stage_w, .height = action_h };
 
     return l;
 }
@@ -682,16 +685,16 @@ fn raceTabs(l: Setup, active: usize, focused: bool, a: f32) ?usize {
 
         if (on) {
             racePicked(r, s, if (focused) 2.6 else 1.4, a);
-            kit.fill(.{ .x = r.x + 6 * s, .y = r.y + r.height - 3 * s, .width = r.width - 12 * s, .height = 3 * s }, kit.yellow, a);
+            kit.fill(.{ .x = r.x + l.g.n(1), .y = r.y + r.height - 3 * s, .width = r.width - l.g.n(2), .height = 3 * s }, kit.yellow, a);
         }
 
-        const icon_w = 22 * s;
-        const between = 8 * s;
+        const icon_w = l.g.n(4);
+        const between = l.g.n(1);
         const word = frame.width(theme.bold, name, 11.5 * s);
         const x = r.x + (r.width - icon_w - between - word) / 2;
         const cy = r.y + r.height / 2;
 
-        if (i == 0) theme.icon(.car, x + icon_w / 2, cy, @round(icon_w), color) else raceBike(x + icon_w / 2, cy - s, icon_w, color);
+        if (i == 0) theme.icon(.car, x + icon_w / 2, cy, icon_w, color) else raceBike(x + icon_w / 2, cy, icon_w, color);
 
         frame.text(theme.bold, name, x + icon_w + between, cy, 11.5 * s, word + s, color);
     }
@@ -699,7 +702,7 @@ fn raceTabs(l: Setup, active: usize, focused: bool, a: f32) ?usize {
     return chosen;
 }
 
-fn raceStepper(key: u32, r: rl.Rectangle, s: f32, label: [:0]const u8, value: [:0]const u8, focused: bool, a: f32) i32 {
+fn raceStepper(key: u32, r: rl.Rectangle, g: Grid, s: f32, label: [:0]const u8, value: [:0]const u8, focused: bool, a: f32) i32 {
     const cut = @round(r.width * 0.3);
     const less: rl.Rectangle = .{ .x = r.x, .y = r.y, .width = cut, .height = r.height };
     const more: rl.Rectangle = .{ .x = r.x + cut, .y = r.y, .width = r.width - cut, .height = r.height };
@@ -710,11 +713,11 @@ fn raceStepper(key: u32, r: rl.Rectangle, s: f32, label: [:0]const u8, value: [:
     const cream = theme.fade(kit.cream, a);
 
     raceFace(r, s, focused, a);
-    theme.iconWeighted(.back, r.x + 22 * s, cy, @round(22 * s), 2.4 * s, theme.fade(if (kit.hovering(less)) kit.yellow else kit.cream, a));
-    theme.iconWeighted(.chevron, r.x + r.width - 22 * s, cy, @round(22 * s), 2.4 * s, theme.fade(if (kit.hovering(.{ .x = r.x + r.width - cut, .y = r.y, .width = cut, .height = r.height })) kit.yellow else kit.cream, a));
+    theme.iconWeighted(.back, r.x + g.n(4), cy, g.n(3), 2.4 * s, theme.fade(if (kit.hovering(less)) kit.yellow else kit.cream, a));
+    theme.iconWeighted(.chevron, r.x + r.width - g.n(4), cy, g.n(3), 2.4 * s, theme.fade(if (kit.hovering(.{ .x = r.x + r.width - cut, .y = r.y, .width = cut, .height = r.height })) kit.yellow else kit.cream, a));
 
     const cap = 12 * s;
-    const between = 13 * s;
+    const between = g.n(2);
     const first = frame.width(theme.bold, label, cap);
     const second = frame.width(theme.bold, value, cap);
     const x = r.x + (r.width - first - between - second) / 2;
@@ -752,34 +755,39 @@ fn raceName(name: [:0]const u8, cx: f32, cy: f32, room: f32, s: f32, color: rl.C
     frame.centred(theme.body, second, cx, cy + 8 * s, cap, room, color);
 }
 
-fn raceCard(r: rl.Rectangle, s: f32, kind: usize, chosen: bool, focused: bool, a: f32) void {
+fn raceCard(r: rl.Rectangle, g: Grid, s: f32, kind: usize, chosen: bool, focused: bool, a: f32) void {
     if (chosen) racePicked(r, s, if (focused) 2.4 else 1.3, a) else racePlate(r, s, if (kit.hovering(r)) kit.raised else kit.slab, a);
 
-    const shot_h = @round(r.height * 0.56);
+    const name_h = g.n(6);
+    const shot: rl.Rectangle = .{ .x = r.x + g.n(1), .y = r.y + g.n(2), .width = r.width - g.n(2), .height = @floor((r.height - g.n(2) - name_h) / g.u) * g.u };
 
-    garage.picture(kind, .{ .x = r.x + 2 * s, .y = @round(r.y + r.height * 0.11), .width = r.width - 4 * s, .height = shot_h }, a);
-    raceName(shared.vehicle.specs[kind].name, r.x + r.width / 2, r.y + r.height * 0.78, r.width - 8 * s, s, theme.fade(kit.cream, a));
+    garage.picture(kind, shot, a);
+    raceName(shared.vehicle.specs[kind].name, r.x + r.width / 2, r.y + r.height - g.n(2) - name_h / 2, r.width - g.n(2), s, theme.fade(kit.cream, a));
 }
 
 fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32) void {
     const s = l.s;
+    const g = l.g;
     const r = l.stage;
     const e = theme.reveal(1);
     const a = e.a;
     const right = r.x + r.width;
     const bottom = r.y + r.height;
+    const pad = g.n(2);
     const sheen = theme.fade(kit.cream, 0.03 * a);
 
     frame.framed(r, 9 * s, s, theme.fade(theme.mix(kit.navy, kit.line, 0.75), a), theme.fade(theme.mix(kit.navy, kit.cream, 0.05), a));
     frame.shape(&.{ frame.at(r.x + s, r.y + 10 * s), frame.at(r.x + 10 * s, r.y + s), frame.at(r.x + 62 * s, r.y + s), frame.at(r.x + s, r.y + 62 * s) }, sheen);
     frame.shape(&.{ frame.at(right - s, bottom - 62 * s), frame.at(right - s, bottom - 10 * s), frame.at(right - 10 * s, bottom - s), frame.at(right - 62 * s, bottom - s) }, sheen);
-    garage.preview(ride, .{ .x = r.x + 2 * s, .y = r.y + 26 * s, .width = r.width - 4 * s, .height = r.height - 64 * s }, rl.GetFrameTime(), turn, theme.reveal(1.5).a);
+    garage.preview(ride, .{ .x = r.x + g.n(1), .y = r.y + g.n(7), .width = r.width - g.n(2), .height = r.height - g.n(14) }, rl.GetFrameTime(), turn, theme.reveal(1.5).a);
 
     const hot = theme.fade(kit.red, a);
+    frame.slash(right - pad - 33 * s, r.y + pad, 13 * s, 18 * s, -21 * s, hot);
+    frame.slash(right - pad - 13 * s, r.y + pad, 13 * s, 18 * s, -20 * s, hot);
 
-    frame.slash(right - 35 * s, r.y + 8 * s, 13 * s, 18 * s, -21 * s, hot);
-    frame.slash(right - 15 * s, r.y + 8 * s, 13 * s, 18 * s, -20 * s, hot);
-    frame.text(theme.body, shared.vehicle.specs[ride].name, r.x + 20 * s, bottom - 24 * s, 16 * s, r.width - 40 * s, theme.fade(kit.cream, a));
+    const name_cap = 16 * s;
+
+    frame.text(theme.body, shared.vehicle.specs[ride].name, r.x + pad, bottom - pad - name_cap / 2, name_cap, r.width - 2 * pad, theme.fade(kit.cream, a));
 
     if (!records.kept(race_map)) return;
 
@@ -793,10 +801,10 @@ fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32) void {
     const label_w = @max(frame.width(theme.body, rows[0][0], 8.5 * s), frame.width(theme.body, rows[1][0], 8.5 * s));
 
     for (rows, 0..) |row, i| {
-        const cy = r.y + (17 + 15 * @as(f32, @floatFromInt(i))) * s;
+        const cy = r.y + pad + g.n(1.5) + g.n(3) * @as(f32, @floatFromInt(i));
 
-        frame.text(theme.body, row[0], r.x + 14 * s, cy, 8.5 * s, label_w + s, theme.fade(kit.muted, a));
-        frame.text(theme.bold, row[1], r.x + 22 * s + label_w, cy, 8.5 * s, r.width - label_w - 90 * s, theme.fade(kit.cream, a));
+        frame.text(theme.body, row[0], r.x + pad, cy, 8.5 * s, label_w + s, theme.fade(kit.muted, a));
+        frame.text(theme.bold, row[1], r.x + pad + label_w + g.n(1), cy, 8.5 * s, r.width - label_w - g.n(12), theme.fade(kit.cream, a));
     }
 }
 
@@ -876,8 +884,8 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     }
 
     const class = shared.vehicle.specs[ride.*].class;
-    const col_gap = @round(8 * s);
-    const row_gap = @round(11 * s);
+    const col_gap = l.g.n(setup_gap_u);
+    const row_gap = col_gap;
     const card_w = (l.grid.width - col_gap * (car_cols - 1)) / car_cols;
     const card_h = (l.grid.height - row_gap * (grid_rows - 1)) / grid_rows;
 
@@ -892,7 +900,7 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
         const f = e.move(.{ .x = x, .y = y, .width = @round(card_w), .height = @round(card_h) });
         const click = theme.press(theme.tag("racecar", kind), f);
 
-        raceCard(f, s, kind, kind == ride.*, focus.* == 0, e.a);
+        raceCard(f, l.g, s, kind, kind == ride.*, focus.* == 0, e.a);
 
         if (click) {
             ride.* = kind;
@@ -913,9 +921,9 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     var lap_buf: [8]u8 = undefined;
     const lap_text = std.fmt.bufPrintSentinel(&lap_buf, "{d}", .{lap_values[laps.*]}, 0) catch "";
     const le = theme.reveal(2.5);
-    const lap_step = raceStepper(theme.tag("raceopt", 0), le.move(l.laps), s, "Laps", lap_text, focus.* == 1, le.a);
+    const lap_step = raceStepper(theme.tag("raceopt", 0), le.move(l.laps), l.g, s, "Laps", lap_text, focus.* == 1, le.a);
     const de = theme.reveal(3);
-    const diff_step = raceStepper(theme.tag("raceopt", 1), de.move(l.bots), s, "Bots", difficulty_names[difficulty.*], focus.* == 2, de.a);
+    const diff_step = raceStepper(theme.tag("raceopt", 1), de.move(l.bots), l.g, s, "Bots", difficulty_names[difficulty.*], focus.* == 2, de.a);
     const go = raceStart(l, focus.* == 3, theme.reveal(3.5));
 
     if (lap_step != 0) {
@@ -1017,12 +1025,13 @@ fn keyFace(r: rl.Rectangle, s: f32, label: [:0]const u8, cap: f32, o: KeyLook, a
     frame.centred(theme.bold, label, r.x + r.width / 2, r.y + r.height / 2, cap, r.width - 10 * s, theme.fade(ink, a));
 }
 
-fn drawField(f: rl.Rectangle, s: f32, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8, trail: f32) void {
+fn drawField(f: rl.Rectangle, g: Grid, a: f32, focused: bool, hint: [:0]const u8, text: [:0]const u8, secret: bool, cap_text: [:0]const u8, trail: f32) void {
+    const s = g.s;
     const mid = f.y + f.height / 2;
-    const tx = f.x + 24 * s;
-    const right = f.x + f.width - 22 * s - trail;
+    const tx = f.x + g.n(2);
+    const right = f.x + f.width - g.n(2) - trail;
     const count_w = if (focused) frame.width(theme.body, cap_text, 14 * s) else 0;
-    const room = right - tx - (if (focused) count_w + 18 * s else 0);
+    const room = right - tx - (if (focused) count_w + g.n(2) else 0);
     const quiet = theme.mix(kit.cream, kit.muted, 0.75);
 
     frame.framed(f, 11 * s, (if (focused) @as(f32, 3) else 1.5) * s, theme.fade(if (focused) kit.cream else kit.line, a), theme.fade(theme.mix(kit.navy, kit.cream, 0.045), a));
@@ -1030,14 +1039,14 @@ fn drawField(f: rl.Rectangle, s: f32, a: f32, focused: bool, hint: [:0]const u8,
     var end = tx;
 
     if (secret) {
-        const d = 11 * s;
-        const step = d + 7 * s;
+        const d = g.n(1);
+        const step = d + g.n(1);
         const fits: usize = @intFromFloat(@max(0, (room - 8 * s) / step));
         const shown = @min(text.len, @min(14, fits));
 
         for (0..shown) |i| theme.dot(tx + @as(f32, @floatFromInt(i)) * step + d / 2, mid, d / 2, theme.fade(kit.cream, a));
 
-        if (shown > 0) end = tx + @as(f32, @floatFromInt(shown)) * step - 7 * s;
+        if (shown > 0) end = tx + @as(f32, @floatFromInt(shown)) * step - g.n(1);
     } else if (text.len > 0) {
         frame.text(theme.bold, text, tx, mid, 20 * s, room - 8 * s, theme.fade(kit.cream, a));
         end = tx + @min(room - 8 * s, frame.width(theme.bold, text, 20 * s));
@@ -1065,26 +1074,26 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
     const compact = v.cramped();
     const s = pageScale(v);
     const c = frame.chrome();
+    const g = Grid.of();
     const page = c.card;
-    const gap = @round(11 * s);
+    const gap = g.n(2);
     const rows: f32 = key_rows.len + 1;
-    const left = page.x + 34 * s;
-    const inner = page.width - 68 * s;
-    const field_h = @round(if (compact) 62 * s else 72 * s);
-    const head_h: f32 = if (!compact) 138 else if (err != null) 130 else 106;
-    const below = @round(page.y + head_h * s);
-    const keys_top = if (compact) below else below + field_h + 24 * s;
-    const bottom = page.y + page.height - if (v.keyed()) 76 * s else 56 * c.s;
-    const fit_h = (bottom - keys_top - gap * (rows - 1)) / rows;
-    const kh = @floor(@min(@max(78 * s, kit.reach(v)), fit_h));
-    const spare = bottom - keys_top - kh * rows - gap * (rows - 1);
-    const lift = if (compact) 0 else @floor(spare / 2);
-    const top = keys_top + lift;
-    const widest = @floor((inner - gap * (key_cols - 1)) / key_cols);
-    const kw = if (compact) widest else @min(@round(kh * 1.35), widest);
-    const span = kw * key_cols + gap * (key_cols - 1);
-    const kx = @round(left + (inner - span) / 2);
+    const field_h = if (compact) g.n(7) else rowHeight(g);
     const note: [:0]const u8 = err orelse (if (compact) "" else "A new name creates your account");
+    const note_h: f32 = if (compact and note.len > 0) g.n(3) else 0;
+    const below = if (compact) @round(c.middle() + field_h / 2 + gap) else page.y + g.n(head_u);
+    const keys_top = if (compact) below + note_h else below + field_h + gap;
+    const bottom = page.y + page.height - g.n(if (v.keyed()) 10 else 7);
+    const fit_h = (bottom - keys_top - gap * (rows - 1)) / rows;
+    const kh = @floor(@min(@max(g.n(9), kit.reach(v)), fit_h) / g.u) * g.u;
+    const spare = bottom - keys_top - kh * rows - gap * (rows - 1);
+    const lift = if (compact) 0 else @floor(spare / 2 / g.u) * g.u;
+    const top = keys_top + lift;
+    const inner = page.width - g.n(2 * setup_side_u);
+    const widest = @floor((inner - gap * (key_cols - 1)) / key_cols);
+    const kw = if (compact) widest else @min(@floor(kh * 1.35 / g.u) * g.u, widest);
+    const span = kw * key_cols + gap * (key_cols - 1);
+    const kx = @round(page.x + (page.width - span) / 2);
     const intro = theme.reveal(0);
     var press: ?usize = null;
 
@@ -1092,12 +1101,11 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
 
     back.* = pageHeadTint(v, "ACCOUNT", if (compact) "" else note, tint);
 
-    const field_x = if (compact) @round(frame.title(c.titleX(), c.middle(), c.s, "ACCOUNT", 0) + 14 * c.s) else kx;
-    const note_x = if (compact) field_x + 4 * s else c.titleX();
+    const field_x = if (compact) @round(frame.title(c.titleX(), c.middle(), c.s, "ACCOUNT", 0) + gap) else kx;
 
-    if (note.len > 0 and compact) frame.text(theme.body, note, note_x, page.y + 113 * s, 16 * s, left + inner - note_x, theme.fade(tint, intro.a));
+    if (note.len > 0 and compact) frame.text(theme.body, note, field_x + g.n(1), below + note_h / 2 - gap / 2, 16 * s, page.x + page.width - g.n(5) - field_x, theme.fade(tint, intro.a));
 
-    const field_w = if (compact) page.x + page.width - 140 * c.s - field_x else span;
+    const field_w = if (compact) page.x + page.width - g.n(17) - field_x else span;
     const field: rl.Rectangle = .{ .x = field_x, .y = if (compact) @round(c.middle() - field_h / 2) else below + lift, .width = field_w, .height = field_h };
     const e = theme.reveal(1);
     const f = e.move(field);
@@ -1109,10 +1117,10 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
     const name_count = std.fmt.bufPrintSentinel(&count_draw, "{d} / {d}", .{ entry.len, entry.text.len }, 0) catch "";
     const pass_count = std.fmt.bufPrintSentinel(&pass_draw_count, "{d}+", .{shared.login.pass_min}, 0) catch "";
 
-    const eye_size = @round(32 * s);
-    const eye_x = pass_box.x + pass_box.width - 22 * s - eye_size / 2;
+    const eye_size = g.n(4);
+    const eye_x = pass_box.x + pass_box.width - g.n(2) - eye_size / 2;
     const eye_y = pass_box.y + pass_box.height / 2;
-    const eye_side = @max(kit.reach(v), eye_size + 18 * s);
+    const eye_side = @max(kit.reach(v), eye_size + g.n(2));
     const eye_hit: rl.Rectangle = .{ .x = eye_x - eye_side / 2, .y = @min(eye_y - eye_side / 2, top - eye_side), .width = eye_side, .height = eye_side };
 
     if (theme.pointer.pressed and theme.settled()) {
@@ -1125,9 +1133,9 @@ fn nameScreen(v: View, entry: *NameEntry, back: *bool, err: ?[:0]const u8) ?usiz
         }
     }
 
-    drawField(name_box, s, e.a, entry.field == 0, "Name", shown, false, name_count, 0);
-    drawField(pass_box, s, e.a, entry.field == 1, "Password", hidden, !entry.reveal, pass_count, eye_size + 16 * s);
-    theme.iconWeighted(if (entry.reveal) .eye_off else .eye, eye_x, eye_y, eye_size, 2.8 * s, theme.fade(if (kit.hovering(eye_hit)) kit.cream else kit.muted, e.a));
+    drawField(name_box, g, e.a, entry.field == 0, "Name", shown, false, name_count, 0);
+    drawField(pass_box, g, e.a, entry.field == 1, "Password", hidden, !entry.reveal, pass_count, eye_size + g.n(2));
+    theme.iconWeighted(if (entry.reveal) .eye_off else .eye, eye_x, eye_y, eye_size, 2.8 * g.s, theme.fade(if (kit.hovering(eye_hit)) kit.cream else kit.muted, e.a));
 
     for (keyboard, 0..) |k, i| {
         const in = theme.reveal(1.4 + @as(f32, @floatFromInt(k.row)) * 0.5 + @as(f32, @floatFromInt(k.col)) * 0.06);

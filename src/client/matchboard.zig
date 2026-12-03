@@ -26,18 +26,19 @@ const Table = struct {
     per: usize,
     row: f32,
 
-    fn fit(count: usize, room: f32, s: f32) Table {
-        const single = @min(42 * s, room / @as(f32, @floatFromInt(@max(1, count))));
+    fn fit(count: usize, room: f32) Table {
+        const u = frame.unit();
+        const single = @min(5 * u, @floor(room / @as(f32, @floatFromInt(@max(1, count)))));
 
-        if (count <= 8 or single >= 34 * s) return .{ .columns = 1, .per = count, .row = single };
+        if (count <= 8 or single >= 4 * u) return .{ .columns = 1, .per = count, .row = single };
 
         const per = (count + 1) / 2;
 
-        return .{ .columns = 2, .per = per, .row = @min(46 * s, room / @as(f32, @floatFromInt(per))) };
+        return .{ .columns = 2, .per = per, .row = @min(5 * u, @floor(room / @as(f32, @floatFromInt(per)))) };
     }
 
-    fn width(t: Table, s: f32) f32 {
-        return (if (t.columns == 1) @as(f32, 760) else 1280) * s;
+    fn width(t: Table) f32 {
+        return frame.unit() * (if (t.columns == 1) @as(f32, 96) else 160);
     }
 
     fn height(t: Table) f32 {
@@ -46,18 +47,22 @@ const Table = struct {
 };
 
 fn rows(t: Table, list: []const Row, r: rl.Rectangle, top: f32, s: f32) void {
-    const between = 28 * s;
-    const left = r.x + 36 * s;
+    const u = frame.unit();
+    const between = 3 * u;
+    const left = r.x + frame.padX();
     const across: f32 = @floatFromInt(t.columns);
-    const w = (r.width - 72 * s - between * (across - 1)) / across;
+    const w = (r.width - 2 * frame.padX() - between * (across - 1)) / across;
     const cap = @min(17 * s, t.row * 0.46);
+    const kills_at = w - 18 * u;
+    const deaths_at = w - 7 * u;
+    const count_w = 10 * u;
 
     for (0..t.columns) |col| {
         const x = left + (w + between) * @as(f32, @floatFromInt(col));
 
-        frame.text(theme.bold, "PLAYER", x + 24 * s, top - 2 * frame.unit() - 6.5 * s, 13 * s, w / 2, kit.muted);
-        frame.centred(theme.bold, "KILLS", x + w - 150 * s, top - 2 * frame.unit() - 6.5 * s, 13 * s, 80 * s, kit.muted);
-        frame.centred(theme.bold, "DEATHS", x + w - 58 * s, top - 2 * frame.unit() - 6.5 * s, 13 * s, 80 * s, kit.muted);
+        frame.text(theme.bold, "PLAYER", x + 3 * u, top - 2 * u, 13 * s, w / 2, kit.muted);
+        frame.centred(theme.bold, "KILLS", x + kills_at, top - 2 * u, 13 * s, count_w, kit.muted);
+        frame.centred(theme.bold, "DEATHS", x + deaths_at, top - 2 * u, 13 * s, count_w, kit.muted);
     }
 
     for (list, 0..) |entry, i| {
@@ -73,10 +78,10 @@ fn rows(t: Table, list: []const Row, r: rl.Rectangle, top: f32, s: f32) void {
 
         if (entry.you) frame.selected(.{ .x = row.x, .y = row.y + s, .width = row.width, .height = row.height - 2 * s }, @min(s, row.height / 70), 1);
 
-        frame.text(theme.bold, print(&buf, "{d}", .{i + 1}), row.x + 24 * s, cy, cap, 36 * s, kit.muted);
-        frame.text(theme.bold, entry.name, row.x + 66 * s, cy, cap, w - 280 * s, kit.cream);
-        frame.centred(theme.bold, print(&kills, "{d}", .{entry.kills}), row.x + w - 150 * s, cy, cap, 80 * s, kit.cream);
-        frame.centred(theme.bold, print(&deaths, "{d}", .{entry.deaths}), row.x + w - 58 * s, cy, cap, 80 * s, kit.muted);
+        frame.text(theme.bold, print(&buf, "{d}", .{i + 1}), row.x + 3 * u, cy, cap, 4 * u, kit.muted);
+        frame.text(theme.bold, entry.name, row.x + 8 * u, cy, cap, kills_at - 5 * u - 8 * u, kit.cream);
+        frame.centred(theme.bold, print(&kills, "{d}", .{entry.kills}), row.x + kills_at, cy, cap, count_w, kit.cream);
+        frame.centred(theme.bold, print(&deaths, "{d}", .{entry.deaths}), row.x + deaths_at, cy, cap, count_w, kit.muted);
     }
 }
 
@@ -87,19 +92,25 @@ fn print(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
 pub fn board(list: []const Row, under: f32) rl.Rectangle {
     const v = theme.screenView();
     const s = frame.scale();
-    const top = @max(under + 8 * s, 14 * s);
-    const bottom = v.h - theme.bottomInset() - 10 * s;
-    const head = 128 * s;
-    const foot = 62 * s;
-    const t = Table.fit(list.len, bottom - top - head - foot, s);
+    const u = frame.unit();
+    const title = 34 * s;
+    const top = @max(under + u, 2 * u);
+    const bottom = v.h - theme.bottomInset() - 2 * u;
+    const head = frame.padY() + title + 7 * u;
+    const foot = frame.footPad(s, true);
+    const t = Table.fit(list.len, bottom - top - head - foot);
     const high = head + t.height() + foot;
-    var r = frame.middle(t.width(s), high);
+    var r = frame.middle(t.width(), high);
 
     r.y = @round(@max(top, r.y));
 
+    const left = r.x + frame.padX();
+    const right = r.x + r.width - frame.padX();
+    const title_cy = r.y + frame.padY() + title / 2;
+
     frame.dialog(r, s, 0.97);
-    _ = frame.title(r.x + 47 * s, r.y + 52 * s, s, "SCOREBOARD", 1);
-    frame.rule(r.x + 39 * s, r.x + r.width - 34 * s, r.y + 86 * s, s, 1);
+    _ = frame.title(left + u, title_cy, s, "SCOREBOARD", 1);
+    frame.rule(left, right, r.y + head - 5 * u, s, 1);
     rows(t, list, r, r.y + head, s);
 
     return r;
@@ -111,12 +122,12 @@ pub fn roundOver(list: []const Row, o: Result) void {
     const s = frame.scale();
     const u = frame.unit();
     const title = 34 * s;
-    const banner_h = 60 * s;
+    const banner_h = 7 * u;
     const chip = 36 * s;
-    const head = frame.padY() + title + frame.headGap() + banner_h + 3 * u + 13 * s + 2 * u;
+    const head = frame.padY() + title + frame.headGap() + banner_h + 5 * u;
     const foot = if (o.key != null) frame.footGap() + chip + frame.footPad(s, true) else frame.footPad(s, true);
-    const t = Table.fit(list.len, v.h - inset[1] - inset[3] - 20 * s - head - foot, s);
-    const r = frame.middle(t.width(s), head + t.height() + foot);
+    const t = Table.fit(list.len, v.h - inset[1] - inset[3] - 4 * u - head - foot);
+    const r = frame.middle(t.width(), head + t.height() + foot);
     const left = r.x + 5 * u;
     const right = r.x + r.width - 5 * u;
     const title_cy = r.y + frame.padY() + title / 2;
@@ -162,7 +173,7 @@ pub fn lost(note: [:0]const u8, resuming: bool) void {
     const line = 17 * s;
     const air = frame.padY() + u;
     const title: [:0]const u8 = if (resuming) "RECONNECTING" else "CONNECTION LOST";
-    const r = frame.middle(700 * s, air + 2 * ring + frame.headGap() + head + theme.gapAfter(title, head / theme.capRatio(theme.body)) + line + air);
+    const r = frame.middle(88 * u, air + 2 * ring + frame.headGap() + head + theme.gapAfter(title, head / theme.capRatio(theme.body)) + line + air);
     const cx = r.x + r.width / 2;
     const room = r.width - 10 * u;
     const wide = @min(frame.slantedWidth(theme.body, title, head), room);
