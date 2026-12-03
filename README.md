@@ -11,7 +11,9 @@ A fast stylised FPS with vehicles, aircraft and swords, built in Zig with raylib
 
 
 ## Racing mode (WIP)
+
 - You can use weapons
+  
 https://github.com/user-attachments/assets/5ce6d05a-b0dd-47b8-b947-84fffc02dd98
 
 
