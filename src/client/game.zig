@@ -3356,7 +3356,7 @@ pub const Game = struct {
         it.reset();
 
         while (it.next()) |tok| : (k += 1) {
-            const look = std.fmt.parseInt(u8, tok, 10) catch continue;
+            const pick = std.fmt.parseInt(u8, tok, 10) catch continue;
             const at = g.player.pos.add(fwd.scale(dist)).add(side.scale((k - (count - 1) / 2) * gap));
 
             g.bots.spawn(.{
@@ -3367,7 +3367,7 @@ pub const Game = struct {
                 .mag = 30,
                 .frozen = true,
                 .seen = 1,
-                .look = look,
+                .look = pick,
             });
         }
     }
