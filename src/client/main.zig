@@ -2237,6 +2237,12 @@ fn session(ui_dir: []const u8) bool {
         if (frozen_now and net.local and !net.active and !game.racing) net.localSync(&game, false);
 
         net.frame(&game, sim_dt);
+
+        if (net.gave_up) {
+            net.gave_up = false;
+            go_home = true;
+        }
+
         records.watch(&game);
         const sim_took: f32 = @floatCast(rl.GetTime() - sim_start);
 

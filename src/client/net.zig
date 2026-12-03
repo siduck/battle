@@ -70,6 +70,10 @@ const send_every: f64 = 1.0 / 30.0;
 const resend_every: f64 = 0.3;
 const give_up: f64 = 6;
 const lost_after: f64 = 4;
+const away_gap: f64 = 1;
+const resume_window: f64 = 10;
+const create_after: f64 = 9;
+const rejoin_give_up: f64 = 30;
 const ring = 32;
 const settle_after_exit: f64 = 3;
 const event_repeats: u8 = 4;
@@ -105,6 +109,8 @@ pub var map: u8 = 0;
 pub var slot: u8 = 0;
 pub var ping_ms: f32 = 0;
 pub var lost = false;
+pub var resuming = false;
+pub var gave_up = false;
 pub var length: u8 = net.default_minutes;
 pub var bots: u8 = 0;
 pub var clock: net.Clock = .{};
@@ -150,6 +156,10 @@ var kills: [5]Kill = undefined;
 var kill_count: usize = 0;
 var prng = std.Random.DefaultPrng.init(0x5eed);
 var rejoin_at: f64 = 0;
+var lost_since: f64 = 0;
+var prev_frame: f64 = 0;
+var resume_until: f64 = 0;
+var creator = false;
 var in_match = false;
 var outbox: [24]Outgoing = undefined;
 var outbox_count: usize = 0;
@@ -417,12 +427,33 @@ fn begin(kind: Ask) void {
 
 pub fn create(m: u8) void {
     ask_map = m;
+    creator = true;
+    gave_up = false;
     begin(.create);
 }
 
 pub fn join(room: u16) void {
     code = room;
+    creator = false;
+    gave_up = false;
     begin(.join);
+}
+
+fn rejoin(room: u16) void {
+    code = room;
+    begin(.join);
+}
+
+fn awayBetween(prev: f64, t: f64) bool {
+    return prev > 0 and t - prev > away_gap;
+}
+
+fn rejoinAction(is_creator: bool, waited: f64) enum { retry, create, give_up } {
+    if (waited > rejoin_give_up) return .give_up;
+
+    if (is_creator and waited > create_after) return .create;
+
+    return .retry;
 }
 
 pub fn cancel() void {
@@ -1391,6 +1422,16 @@ pub fn frame(g: *Game, dt: f32) void {
 
     const t = now();
 
+    if (awayBetween(prev_frame, t)) {
+        last_recv = t;
+        lost = false;
+        resume_until = t + resume_window;
+        send_at = 0;
+    }
+
+    prev_frame = t;
+    resuming = t < resume_until;
+
     for (kills[0..kill_count]) |*k| k.life -= dt;
 
     while (kill_count > 0 and kills[0].life <= 0) {
@@ -1399,6 +1440,8 @@ pub fn frame(g: *Game, dt: f32) void {
     }
 
     if (status == .joined and t - last_recv > lost_after) lost = true;
+
+    if (!lost) lost_since = 0 else if (lost_since == 0) lost_since = t;
 
     if (lost) {
         reconnect(t);
@@ -1488,6 +1531,14 @@ pub fn frame(g: *Game, dt: f32) void {
 }
 
 fn reconnect(t: f64) void {
+    const action = rejoinAction(creator, t - lost_since);
+
+    if (action == .give_up) {
+        gave_up = true;
+
+        return;
+    }
+
     if (status == .waiting) return;
 
     if (t < rejoin_at) return;
@@ -1496,13 +1547,13 @@ fn reconnect(t: f64) void {
 
     if (status == .rejected and loginFailure(reason)) return;
 
-    if (status == .rejected and reason == .no_room) {
+    if (status == .rejected and reason == .no_room and action == .create) {
         create(map);
 
         return;
     }
 
-    join(code);
+    rejoin(code);
 }
 
 const Drive = enum { unset, off, shoot, walk, watch, rocket, nade, cruise };
@@ -1705,7 +1756,7 @@ pub fn matchCells(g: Game, text: *[112]u8, cells: *[4]kit.Cell) []const kit.Cell
     if (!active and !local) return &.{};
 
     if (lost) {
-        cells[0] = .{ .text = "Connection lost, reconnecting", .color = kit.red, .dot = kit.red };
+        cells[0] = .{ .text = if (resuming) "Reconnecting" else "Connection lost, reconnecting", .color = kit.red, .dot = kit.red };
 
         return cells[0..1];
     }
@@ -1863,5 +1914,23 @@ fn drawRoundPreview() void {
 }
 
 fn drawLost() void {
-    matchboard.lost(if (status == .rejected and reason == .no_room) "Room closed, opening a new one" else "Reconnecting to the server");
+    const closed = status == .rejected and reason == .no_room;
+    const note: [:0]const u8 = if (closed and creator and lost_since > 0) "Room closed, opening a new one" else if (closed) "Looking for your room" else "Reconnecting to the server";
+
+    matchboard.lost(note, resuming);
+}
+
+test "a long gap between frames counts as a suspend, a short one does not" {
+    try std.testing.expect(awayBetween(10, 25));
+    try std.testing.expect(!awayBetween(10, 10.05));
+    try std.testing.expect(!awayBetween(0, 500));
+}
+
+test "a lost room is only recreated by its creator after the grace" {
+    try std.testing.expectEqual(.retry, rejoinAction(false, 12));
+    try std.testing.expectEqual(.retry, rejoinAction(true, 3));
+    try std.testing.expectEqual(.create, rejoinAction(true, 12));
+    try std.testing.expectEqual(.retry, rejoinAction(false, 29));
+    try std.testing.expectEqual(.give_up, rejoinAction(false, 31));
+    try std.testing.expectEqual(.give_up, rejoinAction(true, 31));
 }

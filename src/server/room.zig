@@ -22,8 +22,8 @@ extern "c" fn send(fd: c_int, buf: [*]const u8, len: usize, flags: c_int) isize;
 const max_hp: f32 = 100;
 const regen_delay: f32 = 5;
 const regen_rate: f32 = 14;
-const human_timeout: f64 = 20;
-const room_idle: f64 = 45;
+const human_timeout: f64 = 60;
+const room_idle: f64 = 300;
 const history = 64;
 const bot_reaction: f32 = 0.45;
 var chases: nav.Pool(8) = .{ .per_field = 1500, .per_tick = 3000 };
@@ -266,6 +266,16 @@ const Room = struct {
         }
 
         return n;
+    }
+
+    fn expired(r: *Room, t: f64) bool {
+        if (r.humans() > 0) {
+            r.empty_since = t;
+
+            return false;
+        }
+
+        return t - r.empty_since > room_idle;
     }
 
     fn bots(r: Room) u8 {
@@ -1304,7 +1314,7 @@ pub fn worker(map: terrain.Map, udp: c_int, fd: c_int, fill: u8) void {
 
                 if (r.tick % net.snapshot_every == 0) r.snapshot(udp, t);
 
-                if (r.humans() > 0) r.empty_since = t else if (t - r.empty_since > room_idle) closeRoom(@intCast(code));
+                if (r.expired(t)) closeRoom(@intCast(code));
             }
         }
 
@@ -2714,4 +2724,46 @@ test "lobby fill retires dead and idle bots before one a player is fighting" {
 
     try std.testing.expect(!r.ents[fighting].used);
     try std.testing.expect(!r.trim);
+}
+
+test "a silent player keeps the slot for a minute and returns to it" {
+    const r = try testRoom(7, 10);
+
+    defer dropTestRoom(r);
+
+    const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+    const slot = r.join(addr, @as([net.name_len]u8, @splat(0)), 0, 1, 0) orelse return error.TestUnexpectedResult;
+    const token = r.ents[slot].token;
+
+    enter(r, slot, 0);
+
+    var t: f64 = 0;
+
+    while (t < 30) : (t += 1.0 / 30.0) r.step(t);
+
+    try std.testing.expect(r.ents[slot].used);
+    try std.testing.expect(!r.expired(30));
+
+    enter(r, slot, 30);
+    r.step(30.04);
+
+    try std.testing.expect(r.ents[slot].used);
+    try std.testing.expectEqual(token, r.ents[slot].token);
+    try std.testing.expectEqual(@as(u8, 1), r.humans());
+}
+
+test "a room whose players all went quiet stays open and rejoinable" {
+    const r = try testRoom(8, 10);
+
+    defer dropTestRoom(r);
+
+    const addr: Addr = .{ .port = 1000, .addr = 0x0100007f };
+    _ = r.join(addr, @as([net.name_len]u8, @splat(0)), 0, 1, 0) orelse return error.TestUnexpectedResult;
+
+    try std.testing.expect(!r.expired(10));
+
+    r.ents[0] = .{};
+
+    try std.testing.expect(!r.expired(10 + room_idle - 1));
+    try std.testing.expect(r.expired(10 + room_idle + 1));
 }

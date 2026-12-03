@@ -154,16 +154,16 @@ pub fn roundOver(list: []const Row, o: Result) void {
     if (o.key) |key| frame.hints(r.x + r.width / 2, r.y + r.height - frame.footPad(s, true) - chip / 2, r.width - 260 * s, s, &.{.{ .key = key, .label = "Menu" }}, 1);
 }
 
-pub fn lost(note: [:0]const u8) void {
+pub fn lost(note: [:0]const u8, resuming: bool) void {
     const s = frame.scale();
     const u = frame.unit();
     const ring = 40 * s;
     const head = 38 * s;
     const line = 17 * s;
     const air = frame.padY() + u;
-    const r = frame.middle(700 * s, air + 2 * ring + frame.headGap() + head + theme.gapAfter("CONNECTION LOST", head / theme.capRatio(theme.body)) + line + air);
+    const title: [:0]const u8 = if (resuming) "RECONNECTING" else "CONNECTION LOST";
+    const r = frame.middle(700 * s, air + 2 * ring + frame.headGap() + head + theme.gapAfter(title, head / theme.capRatio(theme.body)) + line + air);
     const cx = r.x + r.width / 2;
-    const title: [:0]const u8 = "CONNECTION LOST";
     const room = r.width - 10 * u;
     const wide = @min(frame.slantedWidth(theme.body, title, head), room);
 
@@ -171,5 +171,5 @@ pub fn lost(note: [:0]const u8) void {
     frame.dialog(r, s, 1);
     mapselect.spinner(cx, r.y + air + ring, ring, 1);
     frame.slanted(theme.body, title, cx - wide / 2, r.y + air + 2 * ring + frame.headGap() + head / 2, head, room, kit.cream);
-    frame.centred(theme.body, note, cx, r.y + air + 2 * ring + frame.headGap() + head + theme.gapAfter("CONNECTION LOST", head / theme.capRatio(theme.body)) + line / 2, line, room, theme.mix(kit.cream, kit.muted, 0.5));
+    frame.centred(theme.body, note, cx, r.y + air + 2 * ring + frame.headGap() + head + theme.gapAfter(title, head / theme.capRatio(theme.body)) + line / 2, line, room, theme.mix(kit.cream, kit.muted, 0.5));
 }
