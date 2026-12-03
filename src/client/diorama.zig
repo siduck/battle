@@ -28,8 +28,6 @@ const atlas_w = soft_size * 2;
 const tau = std.math.tau;
 const mote_count = 18;
 const mist_count = 2;
-const petal_count = 90;
-const ground_petal_count = 26;
 
 const Stage = enum { idle, world, chunks, ground, props, ready, failed };
 
@@ -47,7 +45,7 @@ var loading_props = false;
 var dir_buf: [1024]u8 = undefined;
 var dir: []const u8 = "";
 var stand: Vec3 = .{};
-var map: terrain.Map = .japan;
+var map: terrain.Map = .desert;
 var spot: Spot = .{ .x = -1.5, .z = -34, .heading = 0.5, .y = 3.2 };
 var age: f32 = 0;
 var seen_at: f64 = -10;
@@ -146,7 +144,7 @@ fn begin() void {
         return;
     }
 
-    map = if (std.c.getenv("DF_MENUMAP")) |name| std.meta.stringToEnum(terrain.Map, std.mem.sliceTo(name, 0)) orelse .japan else .japan;
+    map = if (std.c.getenv("DF_MENUMAP")) |name| std.meta.stringToEnum(terrain.Map, std.mem.sliceTo(name, 0)) orelse .desert else .desert;
     spot = preset(map);
 
     if (std.c.getenv("DF_MENUSPOT")) |text| {
@@ -332,10 +330,6 @@ fn frameAt(local: Vec3, turn: f32, lift: f32) Frame {
     return .{ .eye = stand.sub(right.scale(local.x)).sub(up.scale(local.y)).sub(ahead.scale(local.z)), .ahead = ahead, .right = right, .up = up };
 }
 
-const View = struct { unit: f32, f: f32, cx: f32, w: f32 };
-
-const petal_tones = [3][3]f32{ .{ 255, 244, 247 }, .{ 255, 214, 228 }, .{ 248, 186, 208 } };
-
 fn quad(c: Vec3, a: Vec3, b: Vec3, rgb: [3]f32, alpha: f32, cell: f32) void {
     const left_u = cell * 0.5;
     const right_u = left_u + 0.5;
@@ -353,63 +347,11 @@ fn quad(c: Vec3, a: Vec3, b: Vec3, rgb: [3]f32, alpha: f32, cell: f32) void {
     }
 }
 
-fn tone(k: usize) [3]f32 {
-    const t = hash(k, 21.0) * 2;
-    const lo = petal_tones[@min(1, @as(usize, @intFromFloat(t)))];
-    const hi = petal_tones[@min(2, @as(usize, @intFromFloat(t)) + 1)];
-    const m = t - @floor(t);
-
-    return .{ lo[0] + (hi[0] - lo[0]) * m, lo[1] + (hi[1] - lo[1]) * m, lo[2] + (hi[2] - lo[2]) * m };
-}
-
 fn billboard(base: Frame, c: Vec3, w: f32, h: f32, rgb: [3]f32, alpha: f32, cell: f32) void {
     quad(c, base.right.scale(w * 0.5), base.up.scale(h * 0.5), rgb, alpha, cell);
 }
 
-fn petalsDraw(base: Frame, vw: View, clock: f32) void {
-    for (0..petal_count) |i| {
-        const k: f32 = @floatFromInt(i);
-        const life = 11 + 7 * hash(i, 8.0);
-        const phase = @mod(clock / life + hash(i, 9.0), 1.0);
-        const t = phase * life;
-        const near_k = hash(i, 10.0);
-        const depth = 2.6 + 30 * near_k * near_k;
-        const spread = (hash(i, 11.0) - 0.62) * 2 * depth * 0.85;
-        const top = 3 + 6 * hash(i, 12.0) + depth * 0.1;
-        const wind = 0.55 + 0.5 * hash(i, 14.0);
-        const sway = @sin(t * 1.3 + k) * 0.6 + @sin(t * 0.7 + k * 3) * 0.3;
-        const lateral = spread - t * wind + sway;
-        const at = base.eye.add(base.ahead.scale(depth)).add(base.right.scale(lateral)).add(base.up.scale(top - phase * (top + 5) + @sin(t * 2.4 + k * 2) * 0.1));
-        const sx = vw.cx + lateral / depth * vw.f;
-        const veil = 1 - 0.85 * ease((sx / vw.w - 0.56) / 0.12);
-        const alpha = ease(phase * 7) * ease((1 - phase) * 7) * 235 * veil;
-
-        if (alpha < 2) continue;
-
-        const size = (0.011 + 0.02 * hash(i, 13.0)) * depth * vw.unit * (1 + 1.2 * (1 - near_k));
-        const flutter = 0.32 + 0.68 * @abs(@cos(t * (1.6 + hash(i, 15.0)) + k));
-        const spin = t * (0.9 + 1.4 * hash(i, 16.0)) * (if (hash(i, 17.0) > 0.5) @as(f32, 1) else -1) + k;
-        const a = base.right.scale(@cos(spin) * size * 0.5 * flutter).add(base.up.scale(@sin(spin) * size * 0.5 * flutter));
-        const b = base.right.scale(-@sin(spin) * size * 0.5).add(base.up.scale(@cos(spin) * size * 0.5));
-
-        quad(at, a, b, tone(i), alpha, 1);
-    }
-
-    for (0..ground_petal_count) |i| {
-        const ang = hash(i, 31.0) * tau;
-        const away = 0.7 + 4.4 * hash(i, 32.0);
-        const x = stand.x + @cos(ang) * away * 1.2 + base.ahead.x * 0.8;
-        const z = stand.z + @sin(ang) * away * 1.2 + base.ahead.z * 0.8;
-        const size = 0.1 + 0.1 * hash(i, 33.0);
-        const yaw = hash(i, 34.0) * tau;
-        const a: Vec3 = .{ .x = @cos(yaw) * size * 0.5, .z = @sin(yaw) * size * 0.5 };
-        const b: Vec3 = .{ .x = -@sin(yaw) * size * 0.5, .z = @cos(yaw) * size * 0.5 };
-
-        quad(.{ .x = x, .y = terrain.height(x, z) + 0.035, .z = z }, a, b, tone(i + 40), 230, 1);
-    }
-}
-
-fn sprites(r: *gfx.Renderer, base: Frame, clock: f32, view_scale: View) void {
+fn sprites(r: *gfx.Renderer, base: Frame, clock: f32) void {
     const tex = soft orelse return;
 
     rlgl.rlDisableDepthMask();
@@ -428,7 +370,7 @@ fn sprites(r: *gfx.Renderer, base: Frame, clock: f32, view_scale: View) void {
         const ground = terrain.height(at.x, at.z);
         const veil = ease(phase * 7) * ease((1 - phase) * 7);
 
-        quad(.{ .x = at.x, .y = ground + 5 + 2 * k, .z = at.z }, base.right.scale(17), .{ .y = 5 }, .{ 236, 214, 224 }, 34 * veil, 0);
+        quad(.{ .x = at.x, .y = ground + 5 + 2 * k, .z = at.z }, base.right.scale(17), .{ .y = 5 }, .{ 236, 232, 226 }, 34 * veil, 0);
     }
 
     for (0..mote_count) |i| {
@@ -445,8 +387,6 @@ fn sprites(r: *gfx.Renderer, base: Frame, clock: f32, view_scale: View) void {
 
         billboard(base, at, size, size, .{ 255, 246, 214 }, alpha, 0);
     }
-
-    petalsDraw(base, view_scale, clock);
 
     rlgl.rlEnd();
     rlgl.rlSetTexture(0);
@@ -542,7 +482,7 @@ pub fn draw(r: *gfx.Renderer, rect: rl.Rectangle, feet: Vec3, clock: f32, dt: f3
     render.chunk_near = 32;
     render.chunk_things = 260;
     render.panorama(r, s, &scenery, .{ .eye = view.eye, .forward = view.ahead, .right = view.right, .up = view.up, .muzzle = view.eye });
-    if (render.skip & 8192 == 0) sprites(r, base, clock, .{ .unit = h / f, .f = f, .cx = cx, .w = w });
+    if (render.skip & 8192 == 0) sprites(r, base, clock);
     r.end();
     propart.reuse_every = 1;
     propart.coarse = 1;
