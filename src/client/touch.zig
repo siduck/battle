@@ -1042,6 +1042,8 @@ pub const Touch = struct {
             if (p.x >= bar.x and p.x < bar.x + bar.width and p.y >= bar.y - l.unit) {
                 const index: u8 = @intFromFloat((p.x - bar.x) / bar.width * slots);
 
+                if (game_mod.sniper_only) return .{ .slot = 0 };
+
                 return .{ .slot = @min(index, slots - 1) };
             }
         }

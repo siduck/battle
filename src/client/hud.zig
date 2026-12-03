@@ -740,9 +740,11 @@ fn dock(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h
 
     var i: u8 = 0;
 
-    while (i < touch.slots) : (i += 1) slotCard(g, icons, u, i, l.slot(i), true);
+    const shown: u8 = if (game_mod.sniper_only) 1 else touch.slots;
 
-    if (l.pack) |rect| touch.drawPack(rect, 1);
+    while (i < shown) : (i += 1) slotCard(g, icons, u, i, l.slot(i), true);
+
+    if (l.pack) |rect| if (!game_mod.sniper_only) touch.drawPack(rect, 1);
 }
 
 fn vitals(g: Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, wide: ?f32) void {
@@ -808,7 +810,7 @@ fn inventoryRect(i: u8, u: f32, w: f32, h: f32) rl.Rectangle {
     const slot_w = 84 * u;
     const slot_h = 42 * u;
     const gap = 4 * u;
-    const row_x = right - slot_w * 5 - gap * 4;
+    const row_x = if (game_mod.sniper_only) right - slot_w else right - slot_w * 5 - gap * 4;
 
     return .{ .x = row_x + @as(f32, @floatFromInt(i)) * (slot_w + gap), .y = h - 36 * u - slot_h, .width = slot_w, .height = slot_h };
 }
@@ -821,7 +823,7 @@ pub fn slotAt(p: rl.Vector2) ?u8 {
     const u = @min(h / 900, w / 1500);
     var i: u8 = 0;
 
-    while (i <= game_mod.knife_slot) : (i += 1) {
+    while (i <= (if (game_mod.sniper_only) @as(u8, 0) else game_mod.knife_slot)) : (i += 1) {
         if (rl.CheckCollisionPointRec(p, inventoryRect(i, u, w, h))) return i;
     }
 
@@ -836,7 +838,7 @@ fn inventory(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f
 fn inventoryRow(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h: f32, buf: []u8) void {
     var i: u8 = 0;
 
-    while (i <= game_mod.knife_slot) : (i += 1) {
+    while (i <= (if (game_mod.sniper_only) @as(u8, 0) else game_mod.knife_slot)) : (i += 1) {
         const rect = inventoryRect(i, u, w, h);
         const key = print(buf, "{d}", .{i + 1});
 

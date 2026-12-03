@@ -960,6 +960,20 @@ fn routePreview(l: Setup, map: Map) void {
     mapselect.picture(map, l.thumb, @round(6 * l.s), kit.navy, theme.reveal(1).a);
 }
 
+fn sniperRow(r: rl.Rectangle, g: Grid, focused: bool, knob: f32, a: f32) bool {
+    const s = g.s;
+    const x = r.x + g.n(pad_u);
+    const right = r.x + r.width - g.n(pad_u);
+    const mid = r.y + r.height / 2;
+    const inner = if (focused) theme.mix(kit.navy, kit.red, 0.14) else theme.mix(kit.navy, kit.cream, if (kit.hovering(r)) 0.08 else 0.045);
+
+    frame.framed(r, g.u, (if (focused) @as(f32, 3.5) else 1.5) * s, theme.fade(if (focused) kit.red else kit.line, a), theme.fade(inner, a));
+    frame.text(theme.bold, "Sniper only", x, mid, 20 * s, right - x - 90 * s, theme.fade(kit.cream, a));
+    sart.toggle(right, mid, knob, s, a);
+
+    return theme.press(theme.tag("sniperonly", 0), r);
+}
+
 fn botsRow(r: rl.Rectangle, g: Grid, focused: bool, drag: *bool, count: u8, a: f32) u8 {
     const s = g.s;
     const x = r.x + g.n(pad_u);
@@ -1365,6 +1379,14 @@ fn connecting(v: View, joining: bool) Connect {
 const Code = enum { none, start, close };
 
 fn roomClock(buf: []u8) [:0]const u8 {
+    const base = roomClockBase(buf[0..48]);
+
+    if (!net.sniper_only) return base;
+
+    return std.fmt.bufPrintSentinel(buf[48..], "{s} \xc2\xb7 Sniper only", .{base}, 0) catch base;
+}
+
+fn roomClockBase(buf: []u8) [:0]const u8 {
     var time: [16]u8 = undefined;
 
     if (!net.clockKnown()) return std.fmt.bufPrintSentinel(buf, "{d} min rounds", .{net_shared.matchMinutes(net.length)}, 0) catch "";
@@ -1435,7 +1457,7 @@ fn codeScreen(v: View, joining: bool) Code {
         frame.centred(theme.bold, one[0..1 :0], cell.x + cell_w / 2, cell.y + cell_w / 2, cell_w * 0.5, cell_w, theme.fade(kit.cream, in.a));
     }
 
-    var info_buf: [48]u8 = undefined;
+    var info_buf: [112]u8 = undefined;
     const info = roomClock(&info_buf);
     const info_in = theme.reveal(2.5);
     const urgent = net.clockKnown() and net.clock.phase == .live and net.timeLeft() <= 30;
@@ -1578,7 +1600,9 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     var race_diff_sel: usize = @backingInt(race.config.difficulty);
     var online_sel: usize = 0;
     var length_sel: usize = 0;
-    var bots_focus = false;
+    var length_row: u8 = 0;
+    var sniper_sel = std.c.getenv("DF_SNIPER") != null;
+    var sniper_knob: f32 = if (sniper_sel) 1 else 0;
     var bots_drag = false;
     var digits: [3]u8 = undefined;
     var typed: usize = 0;
@@ -1837,37 +1861,38 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                         focus = 0;
                     } else {
                         next = .length;
-                        bots_focus = false;
+                        length_row = 0;
                     }
                 }
             },
             .length => {
-                if (theme.pointer.moved or theme.pointer.pressed) bots_focus = false;
+                if (theme.pointer.moved or theme.pointer.pressed) length_row = 0;
 
-                if (in.dy != 0) bots_focus = in.dy > 0;
+                if (in.dy != 0) length_row = @intCast(std.math.clamp(@as(i32, length_row) + (if (in.dy > 0) @as(i32, 1) else -1), 0, 2));
 
-                if (!bots_focus and in.dx != 0) length_sel = @intCast(@mod(@as(i32, @intCast(length_sel)) + in.dx, @as(i32, length_options.len)));
+                if (length_row == 0 and in.dx != 0) length_sel = @intCast(@mod(@as(i32, @intCast(length_sel)) + in.dx, @as(i32, length_options.len)));
 
                 const back = pageHead(v, "MATCH LENGTH", "When the clock runs out, a new round starts in the same room");
                 const g = Grid.of();
                 const gap = g.n(gap_u);
                 const bots_h = rowHeight(g);
-                const row = cardRow(v, length_options.len, gap + bots_h);
-                var shown: usize = if (bots_focus) length_options.len else length_sel;
+                const row = cardRow(v, length_options.len, (gap + bots_h) * 2);
+                var shown: usize = if (length_row != 0) length_options.len else length_sel;
                 const click = cards(&length_options, &shown, row);
                 const be = theme.reveal(3);
+                const se = theme.reveal(3.5);
 
                 if (shown < length_options.len) {
                     length_sel = shown;
-                    bots_focus = false;
+                    length_row = 0;
                 }
 
                 const bots_max: i32 = net_shared.max_room_bots;
                 var count: i32 = @min(settings.room_bots, net_shared.max_room_bots);
 
-                if (bots_focus) count = std.math.clamp(count + in.dx, 0, bots_max);
+                if (length_row == 1) count = std.math.clamp(count + in.dx, 0, bots_max);
 
-                count = botsRow(be.move(.{ .x = row.x, .y = row.y + row.height + gap, .width = row.width, .height = bots_h }), g, bots_focus, &bots_drag, @intCast(count), be.a);
+                count = botsRow(be.move(.{ .x = row.x, .y = row.y + row.height + gap, .width = row.width, .height = bots_h }), g, length_row == 1, &bots_drag, @intCast(count), be.a);
 
                 if (count != settings.room_bots) {
                     audio.ui(.toast);
@@ -1875,13 +1900,27 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     settings.save();
                 }
 
+                sniper_knob += ((if (sniper_sel) @as(f32, 1) else 0) - sniper_knob) * @min(1, dt * 18);
+
+                const sniper_rect = se.move(.{ .x = row.x, .y = row.y + row.height + gap + bots_h + gap, .width = row.width, .height = bots_h });
+                const flipped = sniperRow(sniper_rect, g, length_row == 2, sniper_knob, se.a);
+
+                if (flipped or (length_row == 2 and in.ok)) {
+                    audio.ui(.toast);
+                    sniper_sel = !sniper_sel;
+                } else if (length_row == 2 and in.dx != 0) {
+                    audio.ui(.toast);
+                    sniper_sel = in.dx > 0;
+                }
+
                 pageHints(v);
 
                 if (in.back or back) {
                     next = .online;
-                } else if (click or in.ok) {
+                } else if (click or (in.ok and length_row != 2)) {
                     audio.ui(.toast);
                     net.length = net_shared.round_lengths[length_sel];
+                    net.sniper_want = sniper_sel;
                     pick = true;
                 }
             },
@@ -2181,6 +2220,7 @@ fn auto(spec: []const u8) ?Map {
         if (it.next()) |mins| net.length = net_shared.matchMinutes(std.fmt.parseInt(u8, mins, 10) catch net_shared.default_minutes);
 
         net.bots = settings.room_bots;
+        net.sniper_want = std.c.getenv("DF_SNIPER") != null;
         net.create(@backingInt(m));
     } else {
         net.join(std.fmt.parseInt(u16, arg, 10) catch 0);

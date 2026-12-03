@@ -382,7 +382,7 @@ pub const Loadout = struct {
     }
 
     pub fn drawButton(l: *const Loadout, pad: bool, hidden: f32) void {
-        if (l.t > 0.99 or hidden > 0.99) return;
+        if (l.t > 0.99 or hidden > 0.99 or game_mod.sniper_only) return;
 
         menu.pauseButton(0, .blaster, "LOADOUT", if (pad) "LB" else "L", 1 - (1 - l.t) * (1 - hidden));
     }

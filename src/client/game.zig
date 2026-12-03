@@ -553,6 +553,8 @@ pub const View = struct {
     steady: Vec3 = .{},
 };
 
+pub var sniper_only = false;
+
 pub const Arsenal = struct {
     slots: [gun_slots]?Held = .{ Held.fresh(weapons.indexOf("Liner"), .common), Held.fresh(weapons.indexOf("Nine"), .common), null, null },
     blade: Held = Held.fresh(weapons.knife, .common),
@@ -588,7 +590,28 @@ pub const Arsenal = struct {
     }
 
     fn has(a: Arsenal, slot: u8) bool {
+        if (sniper_only) return slot == 0;
+
         return slot == knife_slot or (slot < gun_slots and a.slots[slot] != null);
+    }
+
+    pub fn lockSniper(a: *Arsenal) void {
+        const gun = weapons.sniper_only_gun;
+        const ready = if (a.slots[0]) |h| h.weapon == gun else false;
+
+        if (!ready) {
+            a.slots[0] = Held.fresh(gun, .common);
+            a.active = 0;
+            a.reloading = 0;
+            a.switching = switch_time;
+            a.cooldown = 0;
+            a.shown = 2.5;
+        }
+
+        for (a.slots[1..]) |*s| s.* = null;
+
+        a.active = 0;
+        a.grenades = 0;
     }
 
     pub fn equip(a: *Arsenal, slot: u8) void {
@@ -1216,6 +1239,8 @@ pub const Game = struct {
 
         g.near_drop = null;
 
+        if (sniper_only) return;
+
         for (g.drops.items, 0..) |d, i| {
             if (!d.active) continue;
 
@@ -1264,6 +1289,8 @@ pub const Game = struct {
 
     fn updateArsenal(g: *Game, dt: f32, c: Controls, v: View) void {
         const a = &g.arsenal;
+
+        if (sniper_only) a.lockSniper();
 
         a.cooldown = weapons.cool(a.cooldown, dt);
         a.kick = @max(0, a.kick - dt * 8);

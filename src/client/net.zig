@@ -112,6 +112,8 @@ pub var resuming = false;
 pub var gave_up = false;
 pub var length: u8 = net.default_minutes;
 pub var bots: u8 = 0;
+pub var sniper_want = false;
+pub var sniper_only = false;
 pub var clock: net.Clock = .{};
 
 var token: u32 = 0;
@@ -369,7 +371,7 @@ fn sendAsk() void {
 
             for (sealed) |b| w.u8v(b);
 
-            if (ask == .create and bots > 0) w.u8v(bots);
+            if (ask == .create and (bots > 0 or sniper_want)) w.u8v(bots | if (sniper_want) net.sniper_only_bit else 0);
         },
     }
 
@@ -460,6 +462,8 @@ pub fn cancel() void {
     if (status == .joined) leave();
 
     status = .idle;
+    sniper_only = false;
+    game_mod.sniper_only = false;
 }
 
 pub fn leave() void {
@@ -477,6 +481,8 @@ pub fn leave() void {
 pub fn reset() void {
     leave();
     status = .idle;
+    sniper_only = false;
+    game_mod.sniper_only = false;
     active = false;
     lost = false;
     in_match = false;
@@ -630,13 +636,17 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
     const m = r.u8v();
     const n = r.u32v();
     const k = net.Clock.read(r);
+    const complete = r.ok;
+    const rules = r.u8v();
 
-    if (!r.ok or status != .waiting or n != nonce) return;
+    if (!complete or status != .waiting or n != nonce) return;
 
     code = h.code;
     token = h.token;
     slot = s;
     map = m;
+    sniper_only = rules & 1 != 0;
+    game_mod.sniper_only = sniper_only;
     status = .joined;
     confirmLogin(&tried);
     last_recv = now();
