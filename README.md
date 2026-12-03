@@ -16,7 +16,10 @@ A fast stylised FPS with vehicles, aircraft and swords, built in Zig with raylib
   
  
 
-Uploading choke_boomer_1080.mp4…
+ 
+
+https://github.com/user-attachments/assets/f7c867fd-1bc7-4a48-80f5-967dd43cc606
+
 
 
 
