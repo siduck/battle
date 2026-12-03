@@ -43,4 +43,5 @@ pub const heroes = [_]Hero{
     .{ .kind = 20, .dir = "artura", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[20][0], .rear = shared.vehicle.axles[20][1], .rear_spin = 0.908 },
     .{ .kind = 21, .dir = "gt3rs", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[21][0], .rear = shared.vehicle.axles[21][1], .rear_spin = 1.0 },
     .{ .kind = 22, .dir = "centenario", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[22][0], .rear = shared.vehicle.axles[22][1], .rear_spin = 0.901 },
+    .{ .kind = 23, .dir = "trevita", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[23][0], .rear = shared.vehicle.axles[23][1], .rear_spin = 0.936 },
 };

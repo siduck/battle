@@ -67,3 +67,8 @@ This work is based on "Porsche GT3 RS" (https://sketchfab.com/3d-models/e738eae8
 removed, engine baked into the rear glass, lamp internals baked into the lamp lenses, maps baked from the full model onto one
 body atlas and two wheel atlases (tools/blender/vehicles/fleet/centeroadbake.py, centeroadpaint.py). Exposed carbon kept. Badges kept.
 This work is based on "Lamborghini Centenario Roadster SDC" (https://sketchfab.com/3d-models/938d3e3642cf4ea895c62c2a4bf6fc08) by SDC PERFORMANCE™️ (https://sketchfab.com/Lambo_SC04) licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/).
+"Trevita" (trevita) is based on "a8 koenigsegg ccxr trevita" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
+(https://sketchfab.com/3d-models/a8-koenigsegg-ccxr-trevita-91847e70bda54f48af1f1bcf2acb2d14), CC-BY-4.0. Source mesh kept,
+headlight glow cards removed, lamp internals baked into the lamp lenses, maps baked from the model onto one body atlas and
+two wheel atlases (tools/blender/vehicles/fleet/trevitabake.py, trevitapaint.py). Source carbon weave kept. Badges kept.
+This work is based on "a8 koenigsegg ccxr trevita" (https://sketchfab.com/3d-models/a8-koenigsegg-ccxr-trevita-91847e70bda54f48af1f1bcf2acb2d14) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
