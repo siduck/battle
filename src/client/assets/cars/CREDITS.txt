@@ -57,3 +57,8 @@ painted out; scanned wheels and front forks replaced with modelled ones.
 hidden parts removed, interior baked into the glass, maps baked from the full model onto one body atlas and two wheel atlases
 (tools/blender/vehicles/fleet/arturabake.py, arturapaint.py). Badges kept.
 This work is based on "2023 McLaren Artura" (https://sketchfab.com/3d-models/2023-mclaren-artura-d393abd807f04d62b96b1bd82119b5d4) by Ddiaz Design (https://sketchfab.com/ddiaz-design) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"GT3 RS" (gt3rs) is based on "Porsche GT3 RS" by Black Snow (https://sketchfab.com/BlackSnow02)
+(https://sketchfab.com/3d-models/e738eae819c34d19a31dd066c45e0f3d), CC-BY-4.0. Reduced with meshoptimizer, hidden parts
+removed, interior baked into the glass, lamp internals baked into the lamp lenses, maps baked from the full model onto one
+body atlas and two wheel atlases (tools/blender/vehicles/fleet/gt3rsbake.py, gt3rspaint.py). Repainted Shark Blue. Badges kept.
+This work is based on "Porsche GT3 RS" (https://sketchfab.com/3d-models/e738eae819c34d19a31dd066c45e0f3d) by Black Snow (https://sketchfab.com/BlackSnow02) licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/).
