@@ -72,6 +72,32 @@ const art_slots = 128;
 
 pub const Icon = enum { play, signal, gear, exit, back, flag, join, pin, blaster, home, check, chevron, rank, shield, hexagon, crosshair, target, ratio, heart, clock, flame, star, trophy, calendar, refresh, person, bars, down, close, eye, eye_off, gamepad, gamepad_solid, joystick, monitor, volume, volume_solid, pointer, rotate, mouse, locate, swap, palette, expand, camera, gauge, map, bulb, scan, magnet, zoom, vibrate, activity, dashed, spline, dotted, curve, zap, sparkles, shadow, scaling, telescope, wand, grid, maximize, timer, waves, click, blend, car, ruler, tilt, axis, flip, pencil };
 
+pub var hidpi: f32 = 1;
+pub var look_comp: f32 = 1;
+
+pub fn syncDpi() void {
+    if (!rl.IsWindowState(rl.FLAG_WINDOW_HIGHDPI)) return;
+
+    const sw: f32 = @floatFromInt(@max(1, rl.GetScreenWidth()));
+    const rw: f32 = @floatFromInt(@max(1, rl.GetRenderWidth()));
+
+    hidpi = std.math.clamp(rw / sw, 1, 4);
+    look_comp = if (@import("builtin").os.tag == .windows) hidpi else 1;
+}
+
+pub fn mouseDelta() rl.Vector2 {
+    const d = rl.GetMouseDelta();
+
+    return .{ .x = d.x * look_comp, .y = d.y * look_comp };
+}
+
+pub fn screenshot(path: [*c]const u8) void {
+    const image = rl.LoadImageFromScreen();
+
+    _ = rl.ExportImage(image, path);
+    rl.UnloadImage(image);
+}
+
 pub var body: rl.Font = undefined;
 pub var bold: rl.Font = undefined;
 pub var heavy: rl.Font = undefined;
@@ -83,7 +109,7 @@ const Sized = struct {
     px: c_int = 0,
 
     fn get(s: *Sized, px: f32) rl.Font {
-        const want: c_int = @intFromFloat(std.math.clamp(@ceil(px), 64, 420));
+        const want: c_int = @intFromFloat(std.math.clamp(@ceil(px * hidpi), 64, 420));
 
         if (s.font) |f| {
             if (s.px >= want and s.px < want * 2) return f;
@@ -697,6 +723,8 @@ fn anim(id: u32) *Anim {
 }
 
 pub fn begin(dt: f32) void {
+    syncDpi();
+
     const d = rl.GetMouseDelta();
 
     delta = @min(dt, 0.05);
@@ -881,7 +909,7 @@ pub fn iconWeighted(which: Icon, cx: f32, cy: f32, size: f32, thick: f32, color:
 
     if (want < 1 or color.a == 0) return;
 
-    const side = std.math.clamp(want, 8, icon_cap);
+    const side = std.math.clamp(@round(want * hidpi), 8, icon_cap);
     const weight = thick * side / want;
     const art = baked(which, @intFromFloat(side), @intFromFloat(@round(weight * 8)));
 

@@ -380,7 +380,7 @@ pub fn pick(mode: shared.maps.Mode) ?Map {
 
             if (shot_frames == 200) {
                 rlgl.rlDrawRenderBatchActive();
-                rl.TakeScreenshot(shot);
+                theme.screenshot(shot);
                 std.c.exit(0);
             }
         }
@@ -469,7 +469,7 @@ pub fn loading(label: [:0]const u8, progress: f32) void {
     if (std.c.getenv("DF_LOADSHOT")) |shot| {
         if (p >= 0.5) {
             rlgl.rlDrawRenderBatchActive();
-            rl.TakeScreenshot(shot);
+            theme.screenshot(shot);
             std.c.exit(0);
         }
     }

@@ -1117,8 +1117,8 @@ fn scopeBox(width: c_int, height: c_int) void {
 fn sceneTarget() ?rl.RenderTexture2D {
     if (sceneScale() >= 0.99 and shared.terrain.current != .prism and !nitroview.racing) return null;
 
-    const w: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenWidth())) * sceneScale()));
-    const h: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenHeight())) * sceneScale()));
+    const w: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenWidth())) * sceneScale() * theme.hidpi));
+    const h: c_int = @intFromFloat(@max(64, @as(f32, @floatFromInt(rl.GetScreenHeight())) * sceneScale() * theme.hidpi));
 
     if (scene_rt) |rt| {
         if (rt.texture.width == w and rt.texture.height == h) return rt;
@@ -1261,7 +1261,9 @@ pub fn main() void {
         const unfocused: c_uint = if (std.c.getenv("DF_TEST") != null) rl.FLAG_WINDOW_UNFOCUSED else 0;
         const hidden: c_uint = if (std.c.getenv("DF_HIDDEN") != null) rl.FLAG_WINDOW_HIDDEN else 0;
 
-        rl.SetConfigFlags(@intCast(vsync | rl.FLAG_WINDOW_RESIZABLE | msaa | unfocused | hidden));
+        const dpi_aware: c_uint = if (builtin.os.tag == .macos or builtin.os.tag == .windows) rl.FLAG_WINDOW_HIGHDPI else 0;
+
+        rl.SetConfigFlags(@intCast(vsync | rl.FLAG_WINDOW_RESIZABLE | msaa | unfocused | hidden | dpi_aware));
         openSessionLog();
         defer logLine("exit normal", .{});
         rl.InitWindow(winSize(0, 1280), winSize(1, 720), if (std.c.getenv("DF_TEST") != null) "dronefire-test" else "dronefire");
@@ -1292,6 +1294,7 @@ pub fn main() void {
     gfx.shadow_res = if (assets.mobile) @min(1024, settings.shadowRes()) else settings.shadowRes();
     applyLive();
 
+    theme.syncDpi();
     theme.init();
     memlog.at("theme");
     @import("calib.zig").run();
@@ -2133,7 +2136,7 @@ fn session(ui_dir: []const u8) bool {
 
         const captured = playing and rl.IsCursorHidden();
         const pad_frame: Frame = if (playing) readPad(&pad, frame_dt, game.arsenal.active == game_mod.knife_slot, game.zooming(), shared.weapons.isMelee(game.arsenal.spec())) else .{};
-        const mouse = rl.GetMouseDelta();
+        const mouse = theme.mouseDelta();
 
         if (!playing or menu.open or loadout.open) pad.active = theme.pad_live and pad.id != null;
 
@@ -2476,7 +2479,7 @@ fn session(ui_dir: []const u8) bool {
             if (if (std.c.getenv("DF_SHOTSIM")) |at| game.time >= (std.fmt.parseFloat(f32, std.mem.sliceTo(at, 0)) catch 10) else shot_frames == shotFrame()) {
                 rlgl.rlDrawRenderBatchActive();
                 if (track.active()) std.debug.print("track chunks {d} tris {d} lods {any} draws {d} all_tris {d}\n", .{ track.visible_chunks, track.visible_tris, track.lod_hist, gfx.draw_calls, gfx.draw_tris });
-                rl.TakeScreenshot(shot_path);
+                theme.screenshot(shot_path);
                 std.c.exit(0);
             }
         }

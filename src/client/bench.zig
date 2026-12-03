@@ -493,7 +493,7 @@ pub fn sample(s: Sample, bots: usize) void {
             var name: [64]u8 = undefined;
             const file = std.fmt.bufPrintSentinel(&name, "at_{d}.png", .{frame}, 0) catch "at.png";
 
-            rl.TakeScreenshot(file.ptr);
+            theme.screenshot(file.ptr);
         }
     }
 
@@ -517,7 +517,7 @@ pub fn sample(s: Sample, bots: usize) void {
         var name: [64]u8 = undefined;
         const file = std.fmt.bufPrintSentinel(&name, "{s}_{d}.png", .{ @tagName(list[state.next].map), frame }, 0) catch "shot.png";
 
-        rl.TakeScreenshot(file.ptr);
+        theme.screenshot(file.ptr);
     }
 
     frame += 1;
@@ -771,7 +771,7 @@ pub fn results() void {
     shown += 1;
 
     if (!assets.mobile and shown == 40 and std.c.getenv("DF_BENCH_SHOTS") != null) {
-        rl.TakeScreenshot("results.png");
+        theme.screenshot("results.png");
         std.c.exit(0);
     }
 

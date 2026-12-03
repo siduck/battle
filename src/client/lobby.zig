@@ -2135,7 +2135,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
             shot_frame += 1;
 
             if (shot_frame == 300) {
-                rl.TakeScreenshot(shot_path);
+                theme.screenshot(shot_path);
 
                 return null;
             }
