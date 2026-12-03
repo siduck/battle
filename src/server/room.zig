@@ -919,6 +919,8 @@ const Room = struct {
 
         if (!los or b.seen < bot_reaction * b.mind.persona.react or b.fire_cd > 0 or !b.mind.aim) return;
 
+        if (!b.mind.scoped(spec)) return;
+
         if (b.mag == 0) {
             b.reload = spec.reload * 1.2;
 
@@ -946,12 +948,13 @@ const Room = struct {
             const along = std.math.clamp(aim_at.sub(eye).dot(shot_dir), 0, reach);
             const closest = eye.add(shot_dir.scale(along));
 
-            if (closest.distance(aim_at) < 0.5 and along < reach) r.botHit(slot, t, spec, along);
+            if (closest.distance(aim_at) < 0.5 and along < reach) r.botHit(slot, t, spec, along, closest.y - victim.pos.y);
         }
     }
 
-    fn botHit(r: *Room, shooter: usize, target: usize, spec: weapons.Spec, dist: f32) void {
-        const amount = botmind.shotDamage(spec, dist);
+    fn botHit(r: *Room, shooter: usize, target: usize, spec: weapons.Spec, dist: f32, rel_y: f32) void {
+        const victim = r.ents[target];
+        const amount = if (victim.bot) botmind.shotDamage(spec, dist) else botmind.zoneDamage(spec, dist, rel_y, victim.hp);
 
         if (amount <= 0) return;
 
@@ -1341,6 +1344,46 @@ test "rewind" {
     try std.testing.expect(@abs(p.x - 23) < 0.2);
 }
 
+test "a lag compensated hit lands for every interpolation buffer the client may report" {
+    const r = try testRoom(17, 10);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 91, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 92, 2, 0).?;
+    const speed: f32 = 0.04;
+
+    enter(r, a, 0);
+    enter(r, b, 0);
+
+    var i: u64 = 40;
+
+    while (i <= 120) : (i += 1) {
+        r.tick = i;
+        r.ents[b].hist[i % history] = .{ .time = r.time(), .pos = .{ .x = speed * @as(f32, @floatFromInt(r.time())), .y = 0 } };
+    }
+
+    r.ents[b].pos = .{ .x = speed * @as(f32, @floatFromInt(r.time())) };
+
+    const buffers = [_]u32{ 50, 90, 130, 130, 110, 90, 70, 67, 50 };
+
+    for (buffers) |buffer| {
+        const view = r.time() - buffer;
+        const seen: Vec3 = .{ .x = speed * @as(f32, @floatFromInt(view)) };
+        var claim: net.Hit = .{ .id = 1, .target = @intCast(b), .amount = 10, .at = seen.add(.{ .y = 1 }), .head = false, .splash = false, .view = view };
+
+        r.ents[a].pos = seen.add(.{ .z = 1 });
+
+        try std.testing.expect(r.validHit(a, claim));
+
+        claim.view = r.time() - 130 - 40;
+        claim.at = (Vec3{ .x = speed * @as(f32, @floatFromInt(r.time() - 90)), .y = 1 });
+        r.ents[a].pos = claim.at.sub(.{ .y = 1 }).add(.{ .z = 1 });
+
+        try std.testing.expect(!r.validHit(a, claim));
+    }
+}
+
 test "session counters do not wrap and streaks reset on death" {
     var r: Room = .{ .code = 1, .empty_since = 0, .prng = std.Random.DefaultPrng.init(1), .fill = 0 };
 
@@ -1620,7 +1663,7 @@ test "a bot hit removes the same health as a human body hit at the same range" {
 
         for ([_]f32{ spec.range * 0.25, spec.range * 0.75, spec.range + 1 }) |dist| {
             r.ents[b].hp = 1000;
-            r.botHit(a, b, spec, dist);
+            r.botHit(a, b, spec, dist, 0.3);
 
             const by_bot = 1000 - r.ents[b].hp;
             const amount = weapons.bodyHit(spec, weapons.gunDamage(spec, .common, 1), dist);
@@ -1695,6 +1738,51 @@ test "one sniper torso or head hit downs a full health player and scores the kil
     }
 
     try std.testing.expect(snipers >= 3);
+}
+
+test "a sniper bot aims up before it fires and one torso hit downs a human, a rifle bot does not" {
+    world.reset(std.heap.page_allocator);
+
+    for ([_]u8{ comptime weapons.indexOf("Ranger"), comptime weapons.indexOf("Liner") }) |weapon| {
+        const s = try sceneRoom(40);
+
+        defer dropTestRoom(s.r);
+
+        const r = s.r;
+        const at: Vec3 = .{ .x = 0, .y = terrain.height(0, 0), .z = 0 };
+        const far: Vec3 = .{ .x = 0, .y = terrain.height(0, 23), .z = 23 };
+        const b = placeBot(r, at, far);
+        var t: f32 = 0;
+        var first: f32 = -1;
+        var shots = r.ents[b].shots;
+        var downed: u32 = 0;
+
+        r.ents[b].weapon = weapon;
+        r.ents[b].mag = weapons.specs[weapon].mag;
+
+        while (t < 180) : (t += movement.dt) {
+            placeHuman(r, s.h, far);
+            r.ents[s.h].loud = 0;
+            sceneStep(r, s.h, t);
+
+            if (r.ents[b].shots != shots) {
+                shots = r.ents[b].shots;
+
+                if (first < 0) first = t;
+            }
+
+            if (!r.ents[s.h].alive) downed += 1;
+        }
+
+        try std.testing.expect(first >= 0);
+
+        if (weapons.specs[weapon].class == .sniper) {
+            try std.testing.expect(first >= botmind.scope_s);
+            try std.testing.expect(downed > 0);
+        } else {
+            try std.testing.expectEqual(@as(u32, 0), downed);
+        }
+    }
 }
 
 test "a Ranger leg hit leaves a full health player standing" {

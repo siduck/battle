@@ -65,7 +65,6 @@ fn recvBytes(buf: []u8) isize {
 }
 
 pub const default_server = "144.24.200.37";
-const interp_ms: f64 = 110;
 const send_every: f64 = 1.0 / 30.0;
 const resend_every: f64 = 0.3;
 const give_up: f64 = 6;
@@ -135,6 +134,7 @@ var last_recv: f64 = 0;
 var send_at: f64 = 0;
 var keep_at: f64 = 0;
 var offset: f64 = 0;
+var interp: net.Interp = .{};
 var have_offset = false;
 var snaps: [ring]net.Snapshot = undefined;
 var snap_count: usize = 0;
@@ -491,6 +491,7 @@ fn resetMatch() void {
     snap_count = 0;
     snap_head = 0;
     have_offset = false;
+    interp.reset();
     claim_count = 0;
     my_known = false;
     known = @splat(false);
@@ -677,6 +678,7 @@ fn store(s: net.Snapshot) void {
     snaps[snap_head] = s;
     snap_head = (snap_head + 1) % ring;
     snap_count = @min(snap_count + 1, ring);
+    interp.snapshot((now() - epoch) * 1000, @floatFromInt(s.time));
     syncClock(s.clock);
 
     const sample = @as(f64, @floatFromInt(s.time)) - (now() - epoch) * 1000;
@@ -843,7 +845,7 @@ fn serverNow() f64 {
 }
 
 fn renderTime() u32 {
-    return @intFromFloat(@max(0, serverNow() - interp_ms));
+    return @intFromFloat(@max(0, serverNow() - interp.ms));
 }
 
 pub fn hit(index: usize, amount: f32, at: Vec3, head: bool, splash: bool) void {
@@ -1425,6 +1427,7 @@ pub fn frame(g: *Game, dt: f32) void {
     if (awayBetween(prev_frame, t)) {
         last_recv = t;
         lost = false;
+        interp.reset();
         resume_until = t + resume_window;
         send_at = 0;
     }
@@ -1476,6 +1479,9 @@ pub fn frame(g: *Game, dt: f32) void {
     }
 
     deliver(g);
+
+    if (newest()) |latest| interp.step(dt, serverNow() - @as(f64, @floatFromInt(latest.time)));
+
     applyOthers(g, dt);
 
     if (t - send_at < send_every) return;
@@ -1791,6 +1797,7 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) v
 
     if (std.c.getenv("DF_LOSTVIEW") != null) drawLost();
     if (std.c.getenv("DF_ROUNDVIEW") != null) drawRoundPreview();
+    if (std.c.getenv("DF_BOARDVIEW") != null) drawBoardPreview();
 
     if ((!active and !local) or paused) return;
 
@@ -1809,6 +1816,8 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) v
 
         kit.infoBar(@round(w / 2 - total / 2), y, u, cells);
 
+        if (active and netstatOn()) drawNetStat(w, y + 40 * u, u);
+
         if (touch_ui and !dialogUp()) board_rect = touch.boardButton(w / 2 + total / 2, y + 17 * u, board_open);
 
         drawKills(font, u, hud.left_edge orelse if (touch_ui) touch.feedLeft(w, h) else 36 * u);
@@ -1817,6 +1826,22 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) v
     if (over()) drawResults(pad) else if (!lost and (scoreboardHeld(pad) or board_open)) drawBoard(if (board_rect) |r| @max(y + 34 * u, r.y + r.height * 0.86) else y + 34 * u);
 
     if (lost) drawLost();
+}
+
+fn netstatOn() bool {
+    return c.getenv("DF_NETSTAT") != null;
+}
+
+fn drawNetStat(w: f32, y: f32, u: f32) void {
+    var text: [4][32]u8 = undefined;
+    const cells = [_]kit.Cell{
+        .{ .text = print(&text[0], "JITTER {d:.1} MS", .{interp.jitter}) },
+        .{ .text = print(&text[1], "BUFFER {d:.0} MS", .{interp.ms}), .dot = if (interp.degraded) kit.red else null },
+        .{ .text = print(&text[2], "{d:.0} SNAP/S", .{interp.rate}) },
+        .{ .text = print(&text[3], "{d} STARVED", .{interp.starved}) },
+    };
+
+    kit.infoBar(@round(w / 2 - kit.infoWidth(u, &cells) / 2), y, u, &cells);
 }
 
 fn drawKills(font: rl.Font, u: f32, x: f32) void {
@@ -1899,6 +1924,16 @@ fn drawBoard(under: f32) void {
     var list: [net.max_slots]matchboard.Row = undefined;
 
     board_dialog = matchboard.board(boardRows(order[0..n], &text, &list), under);
+}
+
+fn drawBoardPreview() void {
+    const sample = [_][:0]const u8{ "You", "Falcon", "Moss", "Ridge", "Talon", "Nova", "Quinn", "Onyx", "Cruz", "Kilo", "Jett", "Rook", "Vex", "Zane", "Ace", "Bolt" };
+    const count = if (std.c.getenv("DF_BOARDVIEW")) |t| std.math.clamp(std.fmt.parseInt(usize, std.mem.sliceTo(t, 0), 10) catch 6, 1, sample.len) else 6;
+    var rows: [sample.len]matchboard.Row = undefined;
+
+    for (0..count) |i| rows[i] = .{ .name = sample[i], .kills = @intCast(20 - i), .deaths = @intCast(2 + i), .you = i == 0 };
+
+    _ = matchboard.board(rows[0..count], 90 * theme.layoutScale());
 }
 
 fn drawRoundPreview() void {

@@ -829,3 +829,243 @@ test "a packet from an older protocol reads as a version reject" {
     try std.testing.expectEqual(Kind.reject, h.kind);
     try std.testing.expectEqual(@as(u32, 0xFFFF_FFFF), h.token);
 }
+
+pub const Interp = struct {
+    pub const interval: f64 = tick_ms * snapshot_every;
+    pub const fixed_ms: f64 = 110;
+    pub const start_ms: f64 = 90;
+    pub const floor_ms: f64 = 50;
+    pub const ceil_ms: f64 = 130;
+    pub const margin_ms: f64 = interval * 2;
+    pub const late_k: f64 = 0.75;
+    pub const grow_per_s: f64 = 120;
+    pub const shrink_per_s: f64 = 20;
+    pub const warm_samples: u32 = 60;
+    pub const loss_high: f64 = 0.05;
+    pub const loss_low: f64 = 0.03;
+    pub const window_s: f64 = 1.5;
+    pub const starve_bump_ms: f64 = 6;
+    pub const starve_cap_ms: f64 = 30;
+    pub const starve_decay_per_s: f64 = 1;
+
+    ms: f64 = start_ms,
+    jitter: f64 = 0,
+    prev_transit: f64 = 0,
+    prev_time: f64 = 0,
+    have_prev: bool = false,
+    samples: u32 = 0,
+    age_now: f64 = 0,
+    age_old: f64 = 0,
+    window_t: f64 = 0,
+    heard: f64 = 0,
+    lost: f64 = 0,
+    degraded: bool = false,
+    bonus: f64 = 0,
+    starved: u32 = 0,
+    starving: bool = false,
+    rate: f64 = 0,
+    rate_count: u32 = 0,
+    rate_at: f64 = 0,
+
+    pub fn reset(i: *Interp) void {
+        i.* = .{};
+    }
+
+    pub fn snapshot(i: *Interp, arrival_ms: f64, time_ms: f64) void {
+        const transit = arrival_ms - time_ms;
+
+        if (!i.have_prev) {
+            i.have_prev = true;
+            i.prev_transit = transit;
+            i.prev_time = time_ms;
+            i.rate_at = arrival_ms;
+            i.samples = 1;
+
+            return;
+        }
+
+        const slots = @max(1, @round((time_ms - i.prev_time) / interval));
+        const keep = std.math.pow(f64, 0.99, slots);
+
+        i.heard = i.heard * keep + 1;
+        i.lost = i.lost * keep + (slots - 1);
+
+        const loss = i.lossRate();
+
+        if (loss > loss_high) i.degraded = true else if (loss < loss_low) i.degraded = false;
+
+        i.jitter += (@abs(transit - i.prev_transit) - i.jitter) / 16;
+        i.prev_transit = transit;
+        i.prev_time = time_ms;
+        i.samples +|= 1;
+        i.rate_count += 1;
+
+        if (arrival_ms - i.rate_at >= 1000) {
+            i.rate = @as(f64, @floatFromInt(i.rate_count)) * 1000 / (arrival_ms - i.rate_at);
+            i.rate_count = 0;
+            i.rate_at = arrival_ms;
+        }
+    }
+
+    pub fn lossRate(i: Interp) f64 {
+        return if (i.heard + i.lost > 0) i.lost / (i.heard + i.lost) else 0;
+    }
+
+    pub fn worstAge(i: Interp) f64 {
+        return @max(i.age_now, i.age_old);
+    }
+
+    pub fn target(i: Interp) f64 {
+        if (i.samples < warm_samples) return start_ms;
+
+        if (i.degraded) return fixed_ms;
+
+        const late = @max(0, i.worstAge() - interval);
+
+        return std.math.clamp(margin_ms + late_k * late + i.bonus, floor_ms, ceil_ms);
+    }
+
+    pub fn step(i: *Interp, dt: f64, age_ms: f64) void {
+        const span = std.math.clamp(dt, 0, 0.1);
+        const starved = age_ms > i.ms;
+
+        i.window_t += span;
+
+        if (i.window_t >= window_s) {
+            i.age_old = i.age_now;
+            i.age_now = 0;
+            i.window_t = 0;
+        }
+
+        i.age_now = @max(i.age_now, age_ms);
+
+        if (starved and !i.starving) {
+            i.starved +|= 1;
+            i.bonus = @min(starve_cap_ms, i.bonus + starve_bump_ms);
+        }
+
+        i.starving = starved;
+        i.bonus = @max(0, i.bonus - starve_decay_per_s * span);
+
+        const goal = i.target();
+
+        if (goal > i.ms) i.ms = @min(goal, i.ms + grow_per_s * span) else i.ms = @max(goal, i.ms - shrink_per_s * span);
+    }
+};
+
+const InterpSim = struct {
+    interp: Interp = .{},
+    clock: f64 = 0,
+    prng: std.Random.DefaultPrng,
+    queue: [64]struct { at: f64, time: f64 } = undefined,
+    queued: usize = 0,
+    newest: f64 = 0,
+    sent: f64 = 0,
+
+    fn run(s: *InterpSim, seconds: f64, jitter: f64, loss: f64) void {
+        const rng = s.prng.random();
+        const frame = 1.0 / 60.0;
+        const end = s.clock + seconds;
+
+        while (s.clock < end) : (s.clock += frame) {
+            const now_ms = s.clock * 1000;
+
+            while (s.sent + Interp.interval <= now_ms) {
+                s.sent += Interp.interval;
+
+                if (rng.float(f64) < loss or s.queued == s.queue.len) continue;
+
+                s.queue[s.queued] = .{ .at = s.sent + 60 + (rng.float(f64) * 2 - 1) * jitter, .time = s.sent };
+                s.queued += 1;
+            }
+
+            var keep: usize = 0;
+
+            for (s.queue[0..s.queued]) |q| {
+                if (q.at <= now_ms) {
+                    s.interp.snapshot(q.at, q.time);
+                    s.newest = @max(s.newest, q.time);
+                } else {
+                    s.queue[keep] = q;
+                    keep += 1;
+                }
+            }
+
+            s.queued = keep;
+            s.interp.step(frame, now_ms - 60 - s.newest);
+        }
+    }
+};
+
+test "interp starts at 90 and settles near two snapshots on a clean link" {
+    var s: InterpSim = .{ .prng = std.Random.DefaultPrng.init(1) };
+
+    try std.testing.expectEqual(Interp.start_ms, s.interp.ms);
+
+    s.run(20, 2, 0);
+
+    try std.testing.expect(s.interp.ms >= 66 and s.interp.ms < 80);
+}
+
+test "interp grows with jitter and stays inside the clamp" {
+    var s: InterpSim = .{ .prng = std.Random.DefaultPrng.init(2) };
+
+    s.run(20, 2, 0);
+
+    const clean = s.interp.ms;
+
+    s.run(30, 12, 0.01);
+
+    const wifi = s.interp.ms;
+
+    try std.testing.expect(wifi > clean and wifi <= Interp.ceil_ms);
+
+    s.run(30, 80, 0.01);
+
+    try std.testing.expect(s.interp.ms <= Interp.ceil_ms);
+    try std.testing.expect(s.interp.ms >= wifi);
+}
+
+test "interp falls back to 110 under heavy loss and recovers" {
+    var s: InterpSim = .{ .prng = std.Random.DefaultPrng.init(3) };
+
+    s.run(30, 3, 0.15);
+
+    try std.testing.expect(s.interp.degraded);
+    try std.testing.expectApproxEqAbs(Interp.fixed_ms, s.interp.ms, 0.5);
+
+    s.run(40, 3, 0);
+
+    try std.testing.expect(!s.interp.degraded);
+    try std.testing.expect(s.interp.ms < 90);
+}
+
+test "interp shrinks no faster than the slew rate" {
+    var i: Interp = .{ .samples = 1000, .ms = 120 };
+    var prev = i.ms;
+
+    for (0..600) |_| {
+        i.step(1.0 / 60.0, 10);
+
+        try std.testing.expect(prev - i.ms <= Interp.shrink_per_s / 60.0 + 1e-9);
+        prev = i.ms;
+    }
+
+    try std.testing.expect(i.ms < 120);
+}
+
+test "interp counts a starvation once and resets on reconnect" {
+    var i: Interp = .{ .samples = 1000 };
+
+    i.step(0.016, 200);
+    i.step(0.016, 200);
+    i.step(0.016, 10);
+    i.step(0.016, 200);
+
+    try std.testing.expectEqual(@as(u32, 2), i.starved);
+
+    i.reset();
+
+    try std.testing.expectEqual(Interp.start_ms, i.ms);
+    try std.testing.expectEqual(@as(u32, 0), i.starved);
+}
