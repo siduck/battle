@@ -116,17 +116,17 @@ fn streaks(g: Game, v: theme.View) void {
 
     const count: usize = switch (s.tier) {
         .off => 22,
-        .yellow => 10,
-        .blue => 14,
-        .orange => 16,
+        .yellow => 26,
+        .blue => 28,
+        .orange => 30,
         .shock => 18,
     };
     const strength: f32 = switch (s.tier) {
         .off => 0.22 * speed_level,
-        .yellow => 0.2,
-        .blue => 0.26,
-        .orange => 0.28,
-        .shock => 0.85 * smear_level,
+        .yellow => 0.6,
+        .blue => 0.62,
+        .orange => 0.66,
+        .shock => 0.85 * smear_level * smoothstep(0.15, 1.1, smear_since),
     };
     const surge: f32 = if (s.tier == .off) 1 else (1 + 0.8 * @exp(-s.since * 4)) * std.math.clamp(s.since / 0.12, 0, 1);
     const cx = focus_x * v.w;
@@ -151,10 +151,10 @@ fn streaks(g: Game, v: theme.View) void {
         const phase = @mod(clock * (1.6 + r0 * 1.6) + r1 * 7, 1);
         const start = edge * (0.68 + phase * 0.3);
         const shock: f32 = if (s.tier == .shock) 1 else 0;
-        const len = edge * (0.07 + 0.08 * r1 + shock * (0.16 + 0.14 * r0)) * @min(surge, 1.4);
-        const wide = v.sp((0.8 + r0 * 1.2) * (1 - shock * 0.35));
+        const len = edge * (0.07 + 0.08 * r1 + (if (s.tier == .off) @as(f32, 0) else 0.08 + 0.12 * r0) + shock * (0.08 + 0.04 * r0)) * @min(surge, 1.4);
+        const wide = v.sp((0.8 + r0 * 1.2) * (if (s.tier == .off) @as(f32, 1) else 0.75));
         const a = @min(1, (1 - phase) * phase * 3.4) * strength * @min(surge, 1.3);
-        const color = if (s.tier == .off) rgb(255, 250, 244, a) else if (s.tier == .shock) (if (r1 > 0.45) rgb(255, 236, 250, a) else rgb(255, 110, 205, a)) else if (r1 > 0.62) pale(s.tier, a) else hue(s.tier, a);
+        const color = if (s.tier == .off) rgb(255, 250, 244, a) else if (s.tier == .shock) (if (r1 > 0.45) rgb(255, 236, 250, a) else rgb(255, 110, 205, a)) else if (r1 > 0.66) rgb(250, 244, 255, a) else if (r1 > 0.33) rgb(190, 150, 255, a) else rgb(255, 130, 230, a);
         const tip = point(cx + dx * start, cy + dy * start);
         const end = cx + dx * (start + len);
         const end_y = cy + dy * (start + len);
@@ -213,8 +213,8 @@ fn rays(g: Game, v: theme.View) void {
         const edge = @min(tx, ty);
         const start = edge * (0.58 + 0.2 * smoothstep(0.1, 0.5, t) + 0.05 * r0);
         const len = edge * (0.2 + 0.1 * r0);
-        const wide = v.sp(1.0 + r0 * 1.6);
-        const a = env * (0.45 + 0.3 * r0);
+        const wide = v.sp(0.5 + r0 * 0.5);
+        const a = env * (0.2 + 0.15 * r0);
         const color = if (i % 3 == 1) rgb(255, 150, 226, a) else rgb(255, 246, 255, a);
         const tip = point(cx + dx * start, cy + dy * start);
         const mid = start + len * 0.55;
@@ -230,6 +230,8 @@ fn rays(g: Game, v: theme.View) void {
     }
 }
 
+var violet_now: f32 = 0;
+var sun_side: f32 = 0;
 var smear_level: f32 = 0;
 var burst_level: f32 = 0;
 var smear_since: f32 = 9;
@@ -332,12 +334,6 @@ pub fn heroTarget(w: c_int, h: c_int) rl.RenderTexture2D {
     return rt;
 }
 
-pub fn release() void {
-    if (hero_rt) |rt| rl.UnloadRenderTexture(rt);
-
-    hero_rt = null;
-}
-
 pub fn heroComposite(graded: bool) void {
     const rt = hero_rt orelse return;
 
@@ -431,15 +427,27 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\
     ;
     const split = if (kind == .shock or kind == .dome)
-        \\    float split = min(1.0, look.x * tr * 0.9);
+        \\    float split = min(1.0, look.x * tr * 1.6);
         \\    c.r = mix(c.r, b.r, split);
         \\    c.b = mix(c.b, a.b, split);
         \\    float lum = dot(c, vec3(0.299, 0.587, 0.114));
         \\    float sky = (1.0 - smoothstep(0.04, 0.46, p.y)) * look.y;
-        \\    c = mix(c, c * vec3(0.78, 0.86, 1.02), sky);
-        \\    float gw = look.y * (0.55 + 0.45 * clamp(tr * 1.5, 0.0, 1.0)) * (1.0 - 0.8 * sky / max(look.y, 0.001));
-        \\    vec3 tone = mix(vec3(0.84, 0.87, 1.1), vec3(1.1, 0.99, 0.86), smoothstep(0.2, 0.7, lum));
-        \\    c = mix(c, clamp((c * tone - 0.5) * 1.14 + 0.5, 0.0, 1.0), gw);
+        \\    c = mix(c, c * vec3(0.64, 0.74, 0.96), sky);
+        \\    float gw = look.y * 0.45 * clamp(tr * 1.5, 0.0, 1.0) * (1.0 - 0.8 * sky / max(look.y, 0.001));
+        \\    vec3 tone = mix(vec3(0.94, 0.9, 1.12), vec3(1.2, 1.02, 0.9), smoothstep(0.2, 0.7, lum));
+        \\    c = mix(c, clamp((c * tone - 0.5) * 1.08 + 0.53 + vec3(0.03, 0.0, 0.02), 0.0, 1.0), gw);
+        \\    float bright = smoothstep(0.72, 0.92, dot(c, vec3(0.333)));
+        \\    float sunw = smoothstep(0.15, 0.85, ef.x > 0.0 ? p.x : 1.0 - p.x) * abs(ef.x) * clamp(tr * 1.6, 0.0, 1.0);
+        \\    float vio = ef.w * (1.0 - 0.35 * (1.0 - smoothstep(0.04, 0.46, p.y))) * (0.7 + 0.3 * keep) * (1.0 - bright) * (1.0 - sunw);
+        \\    c = mix(c, c * vec3(0.52, 0.42, 0.8) + vec3(0.05, 0.0, 0.09), vio);
+        \\    c = mix(c, 1.0 - (1.0 - c) * (1.0 - vec3(0.92, 0.62, 0.52) * 0.55), sunw * ef.w);
+        \\    highp vec2 cell = gl_FragCoord.xy / look.w;
+        \\    vec2 q = fract(vec2(cell.x + cell.y, cell.y - cell.x) * 0.7071) - 0.5;
+        \\    float even = 1.0 - smoothstep(0.04, 0.16, abs(dot(a.rgb - b, vec3(0.333))));
+        \\    float dots = (1.0 - smoothstep(0.08, 0.15, length(q))) * tb * even * ef.w * (1.0 - smoothstep(0.35, 0.6, dot(c, vec3(0.333))));
+        \\    c += (vec3(1.0, 0.5, 0.95) - c) * dots * 0.2;
+        \\    vec3 lit = c * 1.22 + vec3(0.07, 0.045, 0.0);
+        \\    c = mix(c, lit + max(lit - 0.72, 0.0) * vec3(0.9, 0.75, 0.5), look.z * (0.6 + 0.4 * keep));
         \\
     else
         "";
@@ -528,7 +536,8 @@ fn flarer() Flare {
 }
 
 pub fn feed(t: Tier, since: f32, fill: f32, speed: f32, racing_now: bool, dt: f32) void {
-    const want: f32 = if (t == .shock) @import("nitrofx.zig").ebbing(fill) * smoothstep(0, 0.25, since) else 0;
+    const ending = 1 - smoothstep(1.9, 2.6, since);
+    const want: f32 = if (t == .shock) @import("nitrofx.zig").ebbing(fill) * smoothstep(0, 0.25, since) * ending else 0;
     const rate: f32 = if (want > smear_level) 12 else 5;
     const pace = @abs(speed) / shared.vehicle.racing_handling.top;
     const rise = smoothstep(0.4, 1.0, pace);
@@ -542,7 +551,7 @@ pub fn feed(t: Tier, since: f32, fill: f32, speed: f32, racing_now: bool, dt: f3
 
     racing = racing_now;
     smear_level += (want - smear_level) * @min(1, dt * rate);
-    burst_level += ((if (t == .shock) @import("nitrofx.zig").ebbing(fill) else 0) - burst_level) * @min(1, dt * 30);
+    burst_level += ((if (t == .shock) @import("nitrofx.zig").ebbing(fill) * ending else 0) - burst_level) * @min(1, dt * (if (t == .shock and since < 1.9) @as(f32, 30) else 4));
     speed_level += (fast - speed_level) * @min(1, dt * 4);
     calm_cap += ((if (t == .yellow or t == .blue or t == .orange) @as(f32, 0.65) else 0.4) - calm_cap) * @min(1, dt * 4);
     smear_since = if (t == .shock) since else smear_since + dt;
@@ -654,7 +663,7 @@ const grid_x = 32;
 const grid_y = 18;
 const smear_inner: f32 = 0.08;
 const smear_outer: f32 = 0.55;
-const smear_pull: f32 = 0.21;
+const smear_pull: f32 = 0.27;
 const calm_inner: f32 = 0.36;
 const calm_outer: f32 = 0.72;
 
@@ -705,7 +714,7 @@ fn kindOf(nodes: [4]Node, round: bool) Kind {
         if (n.reach > 0.002) moved = true;
     }
 
-    return if (tinted) .shock else if (moved) .smear else .plain;
+    return if (tinted or violet_now > 0.003) .shock else if (moved) .smear else .plain;
 }
 
 fn covered(f: Field, i: usize, j: usize) bool {
@@ -766,7 +775,7 @@ fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32) void {
             const fo = [4]f32{ f.focus[0], f.focus[1], inner, outside - inner };
             const bx = [4]f32{ mid[0], mid[1], @max((f.box[2] - f.box[0]) * 0.62, 0.01), @max((f.box[3] - f.box[1]) * 0.62, 0.01) };
             const lv = [4]f32{ f.level, 0.65 * (1 - f.share), f.front, smear_pull };
-            const ef = [4]f32{ f.edge, f.dots, f.haze, if (kind == .shock and f.outer) 1 else 0 };
+            const ef = [4]f32{ sun_side, f.dots, f.haze, if (kind == .shock or kind == .dome) violet_now else 0 };
 
             rl.SetShaderValue(p.shader, p.fo, &fo, rl.SHADER_UNIFORM_VEC4);
             rl.SetShaderValue(p.shader, p.bx, &bx, rl.SHADER_UNIFORM_VEC4);
@@ -849,19 +858,24 @@ pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.m
         const strong = smear_level * (0.85 + 0.15 * punch) * (1 + 0.3 * peak);
         const calm = speed_level * 0.85 * calm_cap;
         const level = if (smear_on) @max(strong, calm) else 0;
-        const grade = if (grade_on) live * smoothstep(0.18, 0.4, since) * (1 - 0.45 * smoothstep(1.2, 2.6, since)) else 0;
-        const dome = if (nitro.skip & 262144 == 0 and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
+        const grade = if (grade_on) live * smoothstep(0.04, 0.3, since) * (1 - 0.45 * smoothstep(1.2, 2.6, since)) else 0;
+        const dome = if (false and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
         const shell = bubble(g, cam, w, h, since, dome);
+
+        const sd = (sun.x * -lz + sun.z * lx) / span;
+
+        sun_side = std.math.clamp(sd * 2.5, -1, 1);
+        violet_now = if (grade_on) live * smoothstep(0.0, 0.12, since) * (1 - smoothstep(1.0, 1.7, since)) * 0.85 else 0;
         const field = Field{
             .focus = .{ focus_x, focus_y },
             .box = if (level > 0 or grade > 0 or dome > 0) carBox(g, cam, w, h) else .{ -2, -2, -2, -2 },
             .level = level,
             .share = if (strong >= calm) smoothstep(0, 0.6, smear_level) else 0,
             .edge = if (grade_on) live * smoothstep(0.06, 0.25, since) * (1 - 0.3 * smoothstep(0.8, 1.7, since)) else 0,
-            .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 1.1 else 0,
+            .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 0 else 0,
             .front = 0.1 + 0.75 * smoothstep(0.1, 0.36, since),
             .dots = if (nitro.skip & 524288 == 0) live * smoothstep(0.25, 0.45, since) * (1 - 0.6 * smoothstep(0.7, 1.4, since)) else 0,
-            .look = .{ if (grade_on) live * smoothstep(0.08, 0.3, since) * (1 - 0.4 * smoothstep(0.9, 1.6, since)) else 0, grade, grade * 0.6 * smoothstep(0.4, 0.8, since), @max(w * 0.0062, 5) },
+            .look = .{ if (grade_on) live * smoothstep(0.08, 0.3, since) * (1 - 0.4 * smoothstep(0.9, 1.6, since)) else 0, grade, live * smoothstep(0.9, 1.5, since) * (1 - smoothstep(2.2, 2.9, since)), @max(w * 0.0062, 5) },
             .dome = shell[0],
             .bowl = shell[1],
             .pace = if (nitro.skip & 268435456 == 0) live * smoothstep(0.03, 0.2, since) else 0,
