@@ -17,6 +17,7 @@ const kit = @import("kit.zig");
 const creds = @import("creds.zig");
 const netblock = @import("netblock.zig");
 const matchboard = @import("matchboard.zig");
+const raceonline = @import("raceonline.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -115,6 +116,9 @@ pub var bots: u8 = 0;
 pub var sniper_want = false;
 pub var sniper_only = false;
 pub var clock: net.Clock = .{};
+pub var race_room = false;
+pub var race_rules: u8 = 0;
+pub var race_want = false;
 
 var token: u32 = 0;
 var fd: Sock = no_sock;
@@ -390,7 +394,7 @@ fn onChallenge(r: *net.Reader) void {
     if (!r.ok or status != .waiting or phase != .hello or n != nonce) return;
 
     var session = login.clientKey(keys, spub, chal, nonce, my_name) orelse return;
-    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .minutes = net.matchMinutes(length), .pass_len = @intCast(pass_len) };
+    var req: login.Request = .{ .intent = if (ask == .create) .create else .join, .code = code, .map = ask_map, .minutes = if (race_want and ask == .create) race_rules else net.matchMinutes(length), .pass_len = @intCast(pass_len) };
 
     @memcpy(req.pass[0..pass_len], pass[0..pass_len]);
 
@@ -490,6 +494,9 @@ pub fn reset() void {
     kill_count = 0;
     drive_mode = .unset;
     placed = false;
+    race_room = false;
+    race_want = false;
+    raceonline.reset();
     resetMatch();
 }
 
@@ -638,8 +645,13 @@ fn onJoined(r: *net.Reader, h: net.Header) void {
     const k = net.Clock.read(r);
     const complete = r.ok;
     const rules = r.u8v();
+    const race_byte = r.u8v();
 
     if (!complete or status != .waiting or n != nonce) return;
+
+    race_room = rules & 2 != 0;
+
+    if (race_room) race_rules = race_byte;
 
     code = h.code;
     token = h.token;
@@ -749,6 +761,36 @@ fn onSnapshot(r: *net.Reader, h: net.Header) void {
     }
 }
 
+fn onRaceState(r: *net.Reader, h: net.Header) void {
+    if (h.token != token or status != .joined) return;
+
+    const s = shared.raceroom.State.read(r);
+
+    if (!r.ok) return;
+
+    last_recv = now();
+    lost = false;
+    raceonline.onState(s, now());
+}
+
+pub fn wallNow() f64 {
+    return now();
+}
+
+pub fn clockMs() u32 {
+    return ms();
+}
+
+pub fn sendRace(in: shared.raceroom.Input) void {
+    if (token == 0) return;
+
+    var w: net.Writer = .{};
+
+    w.start(.{ .kind = .race_input, .code = code, .token = token });
+    in.write(&w);
+    sendBytes(w.bytes());
+}
+
 fn onRoster(r: *net.Reader, h: net.Header) void {
     if (h.token != token) return;
 
@@ -819,6 +861,8 @@ pub fn pump() void {
             .challenge => onChallenge(&r),
             .snapshot => onSnapshot(&r, h),
             .roster => onRoster(&r, h),
+            .race_state => onRaceState(&r, h),
+            .race_roster => if (h.token == token and status == .joined) raceonline.onRoster(shared.raceroom.Roster.read(&r)),
             else => {},
         }
     }
@@ -1468,6 +1512,8 @@ pub fn frame(g: *Game, dt: f32) void {
 
     if (status != .joined) return;
 
+    if (race_room) return raceonline.frame(g, dt);
+
     if (round_fresh) {
         round_fresh = false;
         driving.exit(g);
@@ -1810,6 +1856,12 @@ pub fn draw(g: Game, font: rl.Font, pad: ?c_int, touch_ui: bool, paused: bool) v
     if (std.c.getenv("DF_BOARDVIEW") != null) drawBoardPreview();
 
     if ((!active and !local) or paused) return;
+
+    if (race_room) {
+        if (lost) drawLost();
+
+        return;
+    }
 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());

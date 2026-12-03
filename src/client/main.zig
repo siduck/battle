@@ -63,6 +63,7 @@ const keyrepeat = @import("keyrepeat.zig");
 const adslog = @import("adslog.zig");
 const tags = @import("tags.zig");
 const race = @import("race.zig");
+const raceonline = @import("raceonline.zig");
 const memlog = @import("memlog.zig");
 
 const Game = game_mod.Game;
@@ -1414,6 +1415,11 @@ fn session(ui_dir: []const u8) bool {
         shared.terrain.current = chosen;
         race.active = race.pending and race.isRaceMap(chosen);
         race.pending = false;
+
+        if (net.active and net.race_room) {
+            raceonline.configure(net.race_rules);
+            race.active = true;
+        }
         show_loading = true;
     }
 
@@ -1682,7 +1688,9 @@ fn session(ui_dir: []const u8) bool {
     var want_cars: [shared.vehicle.count]bool = @splat(true);
     const any_car = std.c.getenv("DF_GARAGE") != null or std.c.getenv("DF_CAR") != null or std.c.getenv("DF_DRIVE") != null or std.c.getenv("DF_SHOWCASE") != null or std.c.getenv("DF_JETSHOW") != null;
 
-    if (race.active) {
+    if (raceonline.active) {
+        raceonline.wanted(&want_cars);
+    } else if (race.active) {
         want_cars = @splat(false);
 
         for (game.vehicles[0..shared.race.racer_count]) |v| want_cars[v.kind] = true;
@@ -1978,16 +1986,18 @@ fn session(ui_dir: []const u8) bool {
         }
 
         const showing_results = game.racing and game.race.phase == .results;
+        const race_lobby = game.racing and raceonline.lobbyUp();
+        const free_cursor = showing_results or race_lobby;
 
         menu_mod.race_pause = game.racing;
 
-        if (showing_results != race_results_open) {
-            race_results_open = showing_results;
+        if (free_cursor != race_results_open) {
+            race_results_open = free_cursor;
 
-            if (showing_results) rl.EnableCursor() else rl.DisableCursor();
+            if (free_cursor) rl.EnableCursor() else rl.DisableCursor();
         }
 
-        if (!playing or showing_results or menu.open or loadout.open or bench.active) theme.begin(frame_dt);
+        if (!playing or free_cursor or menu.open or loadout.open or bench.active) theme.begin(frame_dt);
 
         const menu_was_open = menu.open;
         const loadout_was_open = loadout.open;
@@ -2069,7 +2079,7 @@ fn session(ui_dir: []const u8) bool {
             loadout.show(&game, true);
         } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(1))) {
             driving.horn_pulse = 0.4;
-        } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and raceRestartWanted(pad.id)) {
+        } else if (game.racing and !net.active and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and raceRestartWanted(pad.id)) {
             game.startRace(race.config);
             playing = true;
             settle = 3;
@@ -2269,7 +2279,7 @@ fn session(ui_dir: []const u8) bool {
 
         bench.hold = game.racing and game.race.phase == .countdown;
 
-        const step_dt: f32 = if (game.racing and !playing) 0 else if (game.racing and !bench.active) sim_dt * nitro.timeScale(sim_dt) else sim_dt;
+        const step_dt: f32 = if (game.racing and !playing and !net.active) 0 else if (game.racing and !bench.active and !net.active) sim_dt * nitro.timeScale(sim_dt) else sim_dt;
 
         game.simulate(step_dt, controls);
 
@@ -2430,7 +2440,11 @@ fn session(ui_dir: []const u8) bool {
             net.draw(game, font, pad.id, touch_mod.active() and playing and !(pad.id != null and pad.active), !playing or bench.screen);
             if (uncovered and net.board_dialog == null and !hud.scopeFilled(&game)) hints.draw(&game, pad.active and pad.id != null);
 
-            if (showing_results) {
+            if (game.racing and raceonline.active) raceonline.draw(&game, cam, pad.active and pad.id != null, uncovered);
+
+            if (showing_results and raceonline.active) {
+                if (raceonline.results(&game, pad.active and pad.id != null) == .leave) go_home = true;
+            } else if (showing_results) {
                 switch (hud.raceResults(game, font, pad.active and pad.id != null)) {
                     .none => {},
                     .restart => game.startRace(race.config),
@@ -2452,7 +2466,7 @@ fn session(ui_dir: []const u8) bool {
         if (!playing and !hud.asking) {
             if (game.racing) {
                 if (!showing_results and !menu.open) {
-                    menu_mod.pauseButton(0, .refresh, "RESTART", if (pad.active and pad.id != null) "LB" else "L", menu.t);
+                    if (!net.active) menu_mod.pauseButton(0, .refresh, "RESTART", if (pad.active and pad.id != null) "LB" else "L", menu.t);
                     menu_mod.pauseButton(4, .target, if (driving.camera == .chase) "HOOD VIEW" else "CHASE VIEW", "C", menu.t);
                     menu_mod.pauseButton(5, .signal, "HORN", "H", menu.t);
                     menu_mod.pauseButton(7, .blaster, "LOADOUT", if (pad.active and pad.id != null) "L3" else "B", menu.t);
@@ -2479,6 +2493,7 @@ fn session(ui_dir: []const u8) bool {
 
         if (game.racing) brawl.capture(&game);
         if (game.racing) nitro.capture(&game);
+        if (game.racing) raceonline.capture();
 
         if (std.c.getenv("DF_SHOT")) |shot_path| {
             shot_frames += 1;

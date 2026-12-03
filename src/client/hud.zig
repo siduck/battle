@@ -203,7 +203,7 @@ fn raceHud(g: Game, icons: *const icons_mod.Icons, playing: bool, pad: bool) voi
         var last_buf: [32]u8 = undefined;
         var best_buf: [32]u8 = undefined;
         const lap = print(&lap_buf, "{d}/{d}", .{ state.currentLap(player), state.config.laps });
-        const pos = print(&pos_buf, "{d}/{d}", .{ state.position(player), race_rules.racer_count });
+        const pos = print(&pos_buf, "{d}/{d}", .{ state.position(player), @import("raceonline.zig").racers() });
         const current = raceTime(&current_buf, state.racers[player].current_lap);
         const total = raceTime(&total_buf, state.racers[player].total);
         const last = raceTime(&last_buf, state.racers[player].last_lap);
