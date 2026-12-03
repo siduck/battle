@@ -1,6 +1,8 @@
 const std = @import("std");
 const brawlview = @import("brawlview.zig");
 const nitroview = @import("nitroview.zig");
+const speedfeel = @import("speedfeel.zig");
+const nitro = @import("nitro.zig");
 const rl = @import("raylib");
 const shared = @import("shared");
 const ui = @import("ui.zig");
@@ -191,6 +193,8 @@ fn raceHud(g: Game, icons: *const icons_mod.Icons, playing: bool, pad: bool) voi
     const state = &g.race;
 
     if (!playing) return pause(g, pad, rideOf(g));
+
+    if (nitro.skip & 64 == 0) speedfeel.lines(g.vehicles[shared.race.player_slot]);
 
     nitroview.under(g);
 

@@ -307,7 +307,7 @@ pub fn rotateBasis(b: Basis, axis: Vec3, angle: f32) Basis {
     return .{ .x = rotate(b.x, axis, angle), .y = rotate(b.y, axis, angle), .z = rotate(b.z, axis, angle) };
 }
 
-const sway_pitch: f32 = 0.03;
+const sway_pitch: f32 = 0.06;
 const sway_roll: f32 = 0.04;
 
 pub fn bodyBasis(v: vehicle.Vehicle) Basis {

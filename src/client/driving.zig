@@ -7,10 +7,10 @@ const render = @import("render.zig");
 const ride = @import("ride.zig");
 const brawl = @import("brawl.zig");
 const nitro = @import("nitro.zig");
-const nitroview = @import("nitroview.zig");
 const assets = @import("assets.zig");
 const mesh = @import("mesh.zig");
 const haptics = @import("haptics.zig");
+const speedfeel = @import("speedfeel.zig");
 
 const vehicle = shared.vehicle;
 const movement = shared.movement;
@@ -363,8 +363,9 @@ fn raceTick(g: *Game, c: Controls) void {
         roll_want = v.rush.horizon() + if (v.twoWheeled()) 0 else std.math.clamp(v.yaw_rate * v.speed * 0.0025, -0.05, 0.05);
         const rough: f32 = if (!v.paved and v.grounded) math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 0.08 else 0;
 
-        speed_fov = nitroview.calm_feel * 10 + nitro.fov();
-        cam_shake = @max(cam_shake * @exp(-dt * 7), @max(@max(v.impact * 0.6, nitro.shake(v)), rough));
+        speedfeel.tick(v, dt);
+        speed_fov = speedfeel.fov() + nitro.fov();
+        cam_shake = @max(cam_shake * @exp(-dt * 7), @max(@max(v.impact * 0.6, nitro.shake(v)), @max(rough, speedfeel.rumble(v))));
         g.player.pos = seatPoint(v, 1, place).sub(.{ .y = 0.9 });
         g.player.vel = v.forward().scale(v.speed);
         g.player.grounded = true;
@@ -749,6 +750,7 @@ pub fn resetRace() void {
     look_idle = 0;
     lean = 0;
     lean_hold = 0;
+    speedfeel.reset();
 }
 
 pub fn recenterRace(v: vehicle.Vehicle) void {
@@ -764,6 +766,7 @@ pub fn recenterRace(v: vehicle.Vehicle) void {
     boost_view = false;
     look_idle = 0;
     last_yaw = v.yaw;
+    speedfeel.reset();
 }
 
 fn enter(g: *Game) void {
@@ -868,7 +871,7 @@ pub fn view(g: Game) ?View {
 
     const pace = math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1));
     const settle: f32 = if (g.racing) nitroview.calm_feel else 0;
-    const dist = (chaseDistance(s, pace) + settle * 0.45) * (if (g.racing) nitro.pull() else 1) * (1 - out) + 3.3 * out;
+    const dist = (chaseDistance(s, pace) + settle * 0.45 + (if (g.racing) speedfeel.back() else 0)) * (if (g.racing) nitro.pull() else 1) * (1 - out) + 3.3 * out;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - @as(f32, if (place == 0) 0.07 else 0.14));
     var reach = dist;
 
@@ -889,7 +892,7 @@ pub fn view(g: Game) ?View {
 
     eye.y = @max(eye.y, clearOfBody(v, pos, target, eye.y, reach));
 
-    if (g.racing) eye.y -= nitro.drop() + settle * 0.14 * (1 - out) - nitro.raise();
+    if (g.racing) eye.y -= nitro.drop() + speedfeel.low() * (1 - out) - nitro.raise();
     cam_focus = target;
 
     const edge = terrain.play - 1;
