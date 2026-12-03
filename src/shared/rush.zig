@@ -40,30 +40,20 @@ pub const start_fill: f32 = 0.45;
 pub const full: f32 = 0.985;
 pub const shock_need: f32 = 0.7;
 pub const orange_need: f32 = 0.2;
-pub const air_gravity: f32 = 0.55;
 pub const spin_time: f32 = 0.62;
 pub const spin_cool: f32 = 2.2;
 pub const guard_time: f32 = 2;
 pub const wreck_hold: f32 = race.respawn_time + 0.3;
+pub const knock_time: f32 = 1.1;
+pub const knock_guard: f32 = 2.6;
 const clear_time: f32 = 0.3;
-const flight_speed: f32 = 44;
-const jump_time: f32 = 1.65;
-const roll_tilt: f32 = 0.2;
-const roll_least: f32 = 0.75;
-const tilt_spin: f32 = 0.58;
-const barrel_gravity: f32 = 0.45;
-const roll_rate: f32 = tau;
-const roll_most: f32 = 2;
-const roll_long: f32 = 2;
-const roll_margin: f32 = 0.15;
-const roll_settle: f32 = 0.5;
+pub const roll_turn: f32 = 0.6;
+pub const roll_tail: f32 = 0.22;
+pub const roll_cap: f32 = 3;
 const horizon_lean: f32 = 0.22;
 const bike_track: f32 = 0.6;
 const bot_spin_after: f32 = 10;
-const bike_time: f32 = 1.5;
-const jump_peak: f32 = 3.2;
 const steady_time: f32 = 0.12;
-const landing_speed: f32 = 42;
 const passive_refill: f32 = 0.05;
 const passive_delay: f32 = 1.5;
 const gravity: f32 = 22;
@@ -83,6 +73,7 @@ pub const State = struct {
     serial: u8 = 0,
     idle: f32 = 0,
     wreck: f32 = 0,
+    stun: f32 = 0,
     guard: f32 = 0,
     air: Air = .none,
     air_time: f32 = 0,
@@ -90,6 +81,7 @@ pub const State = struct {
     roll: f32 = 0,
     roll_prev: f32 = 0,
     roll_goal: f32 = 0,
+    roll_rate: f32 = 0,
     bank: f32 = 0,
     spin: f32 = 0,
     spin_prev: f32 = 0,
@@ -106,11 +98,6 @@ pub const State = struct {
     squash_prev: f32 = 0,
     settle: f32 = 0,
     heading: f32 = 0,
-    carry: f32 = 0,
-    lift: f32 = air_gravity,
-    tilt_rate: f32 = 0,
-    tilt_last: f32 = 0,
-    steady: f32 = 0,
     hint: u32 = 0,
     blast: bool = false,
     blast_by: u8 = 0,
@@ -119,6 +106,10 @@ pub const State = struct {
 
     pub fn wrecked(s: State) bool {
         return s.wreck > 0;
+    }
+
+    pub fn stunned(s: State) bool {
+        return s.stun > 0;
     }
 
     pub fn immune(s: State) bool {
@@ -140,10 +131,6 @@ pub const State = struct {
         const amount = @min(1, @abs(s.roll_goal) / tau);
 
         return std.math.sign(s.roll_goal) * horizon_lean * amount * @sin(progress * std.math.pi);
-    }
-
-    pub fn gravityScale(s: State) f32 {
-        return if (s.air == .none) 1 else s.lift;
     }
 
     pub fn clearing(s: State) bool {
@@ -219,6 +206,7 @@ pub fn control(v: *Vehicle, input: vehicle.Input, dt: f32) void {
     s.since += dt;
     s.guard = @max(0, s.guard - dt);
     s.spin_wait = @max(0, s.spin_wait - dt);
+    s.stun = @max(0, s.stun - dt);
     v.boost_start = @max(0, v.boost_start - dt);
 
     if (s.wreck > 0) {
@@ -264,8 +252,8 @@ pub fn control(v: *Vehicle, input: vehicle.Input, dt: f32) void {
 
 fn predict(v: Vehicle) f32 {
     const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
-    const g = gravity * v.rush.lift;
-    const step: f32 = 1.0 / 20.0;
+    const g = gravity;
+    const step: f32 = 1.0 / 30.0;
     var t: f32 = step;
 
     while (t < 4) : (t += step) {
@@ -286,27 +274,18 @@ pub fn after(v: *Vehicle, dt: f32) void {
 
     if (s.air == .none) {
         if (v.speed > 6) {
-            if (ramps.launched(v.prev, v.pos)) |r| launch(v, r) else {
-                if (v.grounded) magnet(v, dt) else takeoff(v);
+            if (ramps.launched(v.prev, v.pos)) |r| launch(v, r, dt) else {
+                if (v.grounded) magnet(v, dt);
 
-                if (s.air == .none) tip(v, dt);
+                tip(v, dt);
             }
-        }
-
-        if (v.grounded) {
-            if (s.steady > 0) s.tilt_rate += ((v.ground_roll - s.tilt_last) / dt - s.tilt_rate) * @min(1, dt * 20) else s.tilt_rate = 0;
-
-            s.tilt_last = v.ground_roll;
         }
     } else if (!v.grounded) {
         s.air_time += dt;
         s.air_left = predict(v.*);
         s.sink = -v.vy;
-        v.ground_pitch = std.math.clamp(v.ground_pitch, -0.26, 0.28);
         v.yaw_rate *= @exp(-dt * 9);
         v.side *= @exp(-dt * 3);
-
-        if (v.speed > flight_speed) v.speed = math.approach(v.speed, flight_speed, 24 * dt);
 
         if (s.air_time < steady_time) {
             const off = std.math.atan2(@sin(s.heading - v.yaw), @cos(s.heading - v.yaw));
@@ -325,34 +304,24 @@ pub fn after(v: *Vehicle, dt: f32) void {
         s.lands +%= 1;
         s.air = .none;
         s.air_left = 0;
-        s.squash_v = -std.math.clamp(s.sink * 0.2, 0.5, 2.4);
+        s.squash_v = -landingSquash(s.sink);
         s.settle = 0.9;
-        v.speed = @max(v.speed, @min(s.carry, landing_speed));
-        s.carry = 0;
-        v.body_pitch_v -= 0.25;
-        v.ground_pitch *= 0.4;
         v.yaw_kick = 0;
     }
 
     s.settle = @max(0, s.settle - dt);
     s.squash_prev = s.squash;
-    s.squash_v += (-s.squash * 190 - s.squash_v * 15) * dt;
-    s.squash = std.math.clamp(s.squash + s.squash_v * dt, -0.2, 0.12);
+    s.squash_v += (-s.squash * 190 - s.squash_v * 26) * dt;
+    s.squash = std.math.clamp(s.squash + s.squash_v * dt, -0.12, 0.12);
 
     if (s.roll != s.roll_goal) {
         var rate: f32 = 12;
 
         if (!v.grounded) {
-            const left = @abs(s.roll_goal - s.roll);
-            const time = @max(s.air_left, 0.05);
-
-            if (left > std.math.pi and left > roll_rate * 1.25 * time) {
-                s.roll_goal -= std.math.sign(s.roll_goal - s.roll) * @as(f32, tau);
-            }
-
             const rest = @abs(s.roll_goal - s.roll);
+            const time = @max(s.air_left - roll_tail * 0.5, 0.05);
 
-            rate = @min(rest / time, roll_rate * (if (rest > std.math.pi) @as(f32, 1.25) else 2.5));
+            rate = @max(s.roll_rate, rest / time);
         } else if (@abs(s.roll_goal - s.roll) > std.math.pi) {
             s.roll_goal -= if (s.roll_goal > s.roll) @as(f32, tau) else -tau;
         }
@@ -366,13 +335,10 @@ pub fn after(v: *Vehicle, dt: f32) void {
         s.roll = 0;
         s.roll_prev = 0;
         s.roll_goal = 0;
+        s.roll_rate = 0;
         s.bank = 0;
         v.ground_roll = 0;
     }
-
-    const settled = v.grounded and s.air == .none and s.roll == 0 and s.roll_goal == 0;
-
-    s.steady = if (settled) s.steady + dt else 0;
 
     if (s.spin_goal != 0) {
         const left = @abs(s.spin_goal - s.spin);
@@ -384,7 +350,8 @@ pub fn after(v: *Vehicle, dt: f32) void {
             s.spin = 0;
             s.spin_prev = 0;
             s.spin_goal = 0;
-            s.spins +%= 1;
+
+            if (s.stun <= 0) s.spins +%= 1;
         }
     }
 }
@@ -420,15 +387,16 @@ fn follow(v: *Vehicle, dt: f32) void {
     const s = &v.rush;
     const lead = std.math.clamp(s.air_left, 0.3, 0.9);
     const pace = @max(v.speed, 8);
-    const here = t.project(v.pos.add(v.forward().scale(pace * lead)), s.hint, 24);
+    const now = t.project(v.pos, s.hint, 24);
+    const here = t.project(v.pos.add(v.forward().scale(pace * lead)), now.index, 32);
     const sample = t.at(here.index);
-    const lateral = std.math.clamp(here.lateral, @min(-sample.left + 2.4, 0), @max(sample.width_right - 2.4, 0));
+    const lateral = std.math.clamp(now.lateral, @min(-sample.left + 2.4, 0), @max(sample.width_right - 2.4, 0));
     const to = t.point(here.distance, lateral).sub(v.pos);
     const want = std.math.atan2(to.x, to.z);
     const off = std.math.atan2(@sin(want - v.yaw), @cos(want - v.yaw));
     const ease = std.math.clamp((s.air_time - steady_time) * 4, 0, 1);
 
-    s.hint = @intCast(t.project(v.pos, s.hint, 24).index);
+    s.hint = @intCast(now.index);
 
     if (@abs(off) > 0.9) return;
 
@@ -461,7 +429,7 @@ fn magnet(v: *Vehicle, dt: f32) void {
     }
 }
 
-fn launch(v: *Vehicle, r: *const ramps.Ramp) void {
+fn launch(v: *Vehicle, r: *const ramps.Ramp, dt: f32) void {
     const s = &v.rush;
 
     v.side = 0;
@@ -471,95 +439,45 @@ fn launch(v: *Vehicle, r: *const ramps.Ramp) void {
     const ahead = std.math.atan2(r.fwd.x, r.fwd.z);
 
     s.heading = ahead + std.math.clamp(std.math.atan2(@sin(v.yaw - ahead), @cos(v.yaw - ahead)), -0.05, 0.05);
-    s.carry = v.speed;
 
     const climb = climbRates(v.*, r.*);
-    const tilt = deckTilt(v.*, r.*, v.spec().length * 0.3);
-    const tilted = s.steady >= roll_settle and (@abs(tilt) > roll_tilt or @abs(v.ground_roll) > roll_tilt or @abs(climb.roll) > 0.4);
 
-    s.air = if (tilted) .barrel else .jump;
+    s.air = if (r.kind == .barrel) .barrel else .jump;
     s.hint = if (route.track.count > 0) @intCast(route.track.indexAt(r.distance + r.length)) else 0;
     v.grounded = false;
+    v.vy = @max(climb.up, 0);
+    v.pos.y = v.prev.y + v.vy * dt;
     s.air_time = 0;
+    s.air_left = predict(v.*);
     s.spin = 0;
     s.spin_goal = 0;
-    s.launches +%= 1;
-
-    if (s.air == .barrel) {
-        const flat = std.math.clamp(v.speed, 6, flight_speed);
-        const g = gravity * barrel_gravity;
-        const reach = @max(r.clear - 6, 10);
-        const most = g * reach / (2 * flat);
-        const vy = std.math.clamp(climb.up, 2, @max(most, 2));
-
-        s.lift = barrel_gravity;
-        v.vy = vy;
-        s.air_left = predict(v.*);
-        s.bank = v.ground_roll;
-        s.roll = 0;
-        s.roll_prev = 0;
-        s.roll_goal = rollGoal(s.bank, tiltRate(s.bank, climb.roll, v.speed), s.air_left);
-    } else {
-        const flat = std.math.clamp(v.speed, 6, flight_speed);
-        const want: f32 = if (v.twoWheeled()) bike_time else jump_time;
-        const g = 8 * jump_peak / (want * want);
-        const time = std.math.clamp((r.clear - 4) / flat, 0.8, want);
-        const end = v.pos.add(v.forward().scale(flat * time));
-        const drop = terrain.height(end.x, end.z) - v.pos.y;
-        const rise = std.math.clamp((drop + 0.5 * g * time * time) / time, 3, 13);
-        const pull = std.math.clamp(2 * (rise * time - drop) / (time * time), g * 0.6, gravity);
-
-        s.lift = pull / gravity;
-        v.vy = rise;
-        s.air_left = predict(v.*);
-
-        if (@abs(v.ground_roll) > 0.02) {
-            s.bank = v.ground_roll;
-            s.roll = 0;
-            s.roll_prev = 0;
-            s.roll_goal = -s.bank;
-        }
-    }
-}
-
-pub fn tiltRate(bank: f32, rate: f32, speed: f32) f32 {
-    const lean = bank * @abs(speed) * tilt_spin;
-
-    if (@abs(rate) > 0.4 and rate * bank >= 0) return rate + lean * 0.5;
-
-    if (@abs(rate) > 0.4) return rate;
-
-    return lean;
-}
-
-fn takeoff(v: *Vehicle) void {
-    const s = &v.rush;
-    const bank = v.ground_roll;
-    const rate = s.tilt_rate;
-
-    if (@abs(bank) < roll_tilt or s.steady < roll_settle) return;
-
-    const time = predict(v.*);
-
-    if (time < 0.55) return;
-
-    const goal = rollGoal(bank, tiltRate(bank, rate, v.speed), time);
-
-    if (@abs(goal + bank) < 1) return;
-
-    s.air = .barrel;
-    s.lift = 1;
-    s.heading = v.yaw;
-    s.carry = v.speed;
-    s.air_time = 0;
-    s.air_left = time;
-    s.spin = 0;
-    s.spin_goal = 0;
-    s.launches +%= 1;
-    s.bank = bank;
     s.roll = 0;
     s.roll_prev = 0;
-    s.roll_goal = goal;
+    s.launches +%= 1;
+    s.bank = v.ground_roll;
+
+    const side = if (@abs(v.ground_roll) > 0.05) std.math.sign(v.ground_roll) else if (@abs(climb.roll) > 0.1) std.math.sign(climb.roll) else r.side;
+    const plan = if (s.air == .barrel) rollPlan(v.ground_roll * side, s.air_left) else Plan{ .turns = 0, .rate = 0 };
+    const window = @max(s.air_left - roll_tail, 0.1);
+
+    s.roll_goal = side * plan.turns * tau - s.bank;
+    s.roll_rate = if (plan.turns > 0) plan.rate else @abs(s.bank) / window;
+}
+
+pub const Plan = struct { turns: f32, rate: f32 };
+
+pub fn rollPlan(tilt: f32, time: f32) Plan {
+    const window = time - roll_tail;
+    const fast = tau / roll_turn;
+    const turns = @min(roll_cap, @floor((window * fast + tilt) / tau));
+
+    if (window <= 0 or turns < 1) return .{ .turns = 0, .rate = 0 };
+
+    return .{ .turns = turns, .rate = (turns * tau - tilt) / window };
+}
+
+pub fn landingSquash(sink: f32) f32 {
+    return std.math.clamp(sink * 0.06, 0, 1);
 }
 
 pub const Climb = struct { up: f32, roll: f32 };
@@ -572,7 +490,7 @@ pub fn climbRates(v: Vehicle, r: ramps.Ramp) Climb {
     const left = surfaceSlope(r, u - reach);
     const right = surfaceSlope(r, u + reach);
 
-    return .{ .up = v.speed * surfaceSlope(r, u), .roll = v.speed * (right - left) / track };
+    return .{ .up = v.speed * (left + right) * 0.5, .roll = v.speed * (right - left) / track };
 }
 
 fn surfaceSlope(r: ramps.Ramp, u: f32) f32 {
@@ -584,18 +502,7 @@ fn surfaceSlope(r: ramps.Ramp, u: f32) f32 {
     return terrain.height(lip.x, lip.z) - terrain.height(before.x, before.z);
 }
 
-pub fn rollGoal(bank: f32, rate: f32, time: f32) f32 {
-    const turn = bank + rate * time;
-    const room = @min(roll_most, @floor(@max(time - roll_margin, 0) * roll_rate / tau));
-    const most = if (time < roll_long) @min(room, 1) else room;
-    const whole = @min(@round(@abs(turn) / tau), most);
-
-    if (@abs(turn) < roll_least * tau or whole == 0) return -bank;
-
-    return std.math.sign(turn) * whole * tau - bank;
-}
-
-pub const EventKind = enum(u8) { boost, wreck, pickup, near, launch, land, spin, stray };
+pub const EventKind = enum(u8) { boost, wreck, pickup, near, launch, land, spin, stray, knock };
 pub const Cause = enum(u8) { shock, spin, ram, shot };
 
 fn destroy(state: *race.State, v: *Vehicle, slot: usize) bool {
@@ -617,6 +524,34 @@ fn destroy(state: *race.State, v: *Vehicle, slot: usize) bool {
     if (v.twoWheeled()) vehicle.fall(v);
 
     return true;
+}
+
+fn stun(v: *Vehicle, side: f32) void {
+    const s = &v.rush;
+
+    s.stun = knock_time;
+    s.guard = @max(s.guard, knock_guard);
+    s.tier = .off;
+    v.boosting = false;
+    v.speed *= 0.62;
+    v.side += side * 7.5;
+    v.impact = 1;
+
+    if (v.twoWheeled()) {
+        v.lean += side * 0.5;
+        vehicle.fall(v);
+
+        return;
+    }
+
+    v.yaw_kick += side * 1.6;
+    v.jolt_roll = side * 0.25;
+
+    if (s.air == .none and s.roll_goal == 0) {
+        s.spin = 0;
+        s.spin_prev = 0;
+        s.spin_goal = side * tau;
+    }
 }
 
 pub fn blow(state: *race.State, v: *Vehicle, slot: usize, by: usize, vel: Vec3) bool {
@@ -936,7 +871,9 @@ pub const Field = struct {
         const a = &cars[att];
         const b = &cars[vic];
 
-        const cause: Cause = if (a.rush.tier == .shock) .shock else if (a.rush.spinning()) .spin else .ram;
+        if (a.rush.tier == .shock) return f.knock(state, cars, att, vic, n);
+
+        const cause: Cause = if (a.rush.spinning()) .spin else .ram;
         const vel = velocity(a.*).scale(0.5).add(velocity(b.*).scale(0.45)).add(n.scale(7));
         const at = b.center();
 
@@ -945,6 +882,23 @@ pub const Field = struct {
         a.nitro = @min(1, a.nitro + 0.28);
         f.knockdowns[att] += 1;
         f.emit(.{ .kind = .wreck, .from = @intCast(att), .to = @intCast(vic), .at = at, .vel = vel, .tier = a.rush.tier, .cause = cause });
+    }
+
+    pub fn knock(f: *Field, state: *race.State, cars: []Vehicle, att: usize, vic: usize, n: Vec3) void {
+        const a = &cars[att];
+        const b = &cars[vic];
+
+        if (!state.racing(vic) or state.crashed(vic) or b.rush.wrecked() or b.rush.stunned()) return;
+
+        const at = b.center();
+        const across = n.dot(b.right());
+        const side: f32 = if (across >= 0) 1 else -1;
+        const vel = velocity(a.*).scale(0.5).add(velocity(b.*).scale(0.45)).add(n.scale(7));
+
+        stun(b, side);
+        a.nitro = @min(1, a.nitro + 0.28);
+        f.knockdowns[att] += 1;
+        f.emit(.{ .kind = .knock, .from = @intCast(att), .to = @intCast(vic), .at = at, .vel = vel, .tier = .shock, .cause = .shock });
     }
 
     fn roll(f: *const Field, slot: usize, salt: u32) f32 {
@@ -1065,6 +1019,8 @@ fn extent(v: Vehicle, n: Vec3) f32 {
 }
 
 fn power(v: Vehicle, mine: Vec3, theirs: Vec3, toward: Vec3) u8 {
+    if (v.rush.stunned()) return 0;
+
     if (v.rush.tier == .shock) return 3;
 
     if (v.rush.spinning()) return 2;
@@ -1198,60 +1154,101 @@ fn airborne(roll: f32, rise: f32) Vehicle {
     v.grounded = false;
     v.vy = 2;
     v.ground_roll = roll;
-    v.rush.steady = 1;
 
     return v;
 }
 
-test "roll goals stay whole, at most two turns and one per second of air" {
-    for ([_]f32{ -0.5, -0.25, 0.25, 0.5 }) |bank| {
-        for ([_]f32{ -40, -12, -3, 0, 3, 12, 40 }) |rate| {
-            for ([_]f32{ 0.3, 0.8, 1.0, 1.4, 1.9, 2.2, 3, 4 }) |time| {
-                const turns = @abs(rollGoal(bank, rate, time) + bank) / tau;
-                const most: f32 = if (time < 1.15) 0 else if (time < 2.15) 1 else 2;
+test "roll plans are whole turns, even, fast and done before touchdown" {
+    for ([_]f32{ -0.5, 0, 0.3, 0.6 }) |tilt| {
+        var time: f32 = 0.3;
 
-                try std.testing.expectApproxEqAbs(@round(turns), turns, 0.001);
-                try std.testing.expect(turns <= most);
+        while (time < 4) : (time += 0.05) {
+            const plan = rollPlan(tilt, time);
+
+            try std.testing.expectEqual(@round(plan.turns), plan.turns);
+            try std.testing.expect(plan.turns <= roll_cap);
+
+            if (plan.turns == 0) {
+                try std.testing.expect((time - roll_tail) * tau / roll_turn + tilt < tau + 1e-3);
+
+                continue;
             }
+
+            try std.testing.expect(plan.rate <= tau / roll_turn + 1e-3);
+            try std.testing.expectApproxEqAbs(time - roll_tail, (plan.turns * tau - tilt) / plan.rate, 1e-3);
+        }
+    }
+
+    try std.testing.expectEqual(@as(f32, 0), rollPlan(0.5, 0.7).turns);
+    try std.testing.expectEqual(@as(f32, 1), rollPlan(0.5, 1.2).turns);
+    try std.testing.expect(rollPlan(0.5, 1.9).turns >= 2);
+}
+
+test "leaving the ground off a crest never starts a roll" {
+    for ([_]f32{ -0.5, -0.2, 0, 0.1, 0.4, 0.5 }) |bank| {
+        for ([_]f32{ 0.3, 2, 6 }) |rise| {
+            var v = airborne(bank, rise);
+
+            for (0..90) |_| after(&v, 1.0 / 60.0);
+
+            try std.testing.expectEqual(Air.none, v.rush.air);
+            try std.testing.expectEqual(@as(f32, 0), v.rush.roll_goal);
+            try std.testing.expectEqual(@as(f32, 0), v.rush.roll);
         }
     }
 }
 
-test "no new roll before the vehicle settles on the ground" {
-    var bounce = airborne(0.5, 6);
+test "a shockwave knocks a rival aside and never wrecks it" {
+    var cars: [slots]Vehicle = undefined;
 
-    bounce.rush.steady = 0.1;
-    bounce.rush.tilt_rate = 9;
-    after(&bounce, 1.0 / 60.0);
+    for (&cars, 0..) |*c, i| {
+        c.* = testCar(30);
+        c.pos = .{ .x = @as(f32, @floatFromInt(i)) * 60, .z = 500 };
+    }
 
-    try std.testing.expectEqual(Air.none, bounce.rush.air);
-    try std.testing.expectEqual(@as(f32, 0), bounce.rush.roll_goal);
-}
+    cars[0].pos = .{};
+    cars[0].rush.tier = .shock;
+    cars[0].nitro = 0.5;
+    cars[1].pos = .{ .x = cars[1].spec().width + 0.1 };
 
-test "leaving the ground tilted rolls whole turns and lands wheels down" {
-    var v = airborne(0.4, 6);
+    var state: race.State = .{};
 
-    after(&v, 1.0 / 60.0);
+    state.phase = .running;
 
-    try std.testing.expectEqual(Air.barrel, v.rush.air);
+    var f: Field = .{};
+    var cursor: u32 = 0;
 
-    const turns = (v.rush.roll_goal + v.rush.bank) / tau;
+    f.meet(&state, &cars, 0, 1);
 
-    try std.testing.expect(@abs(turns) >= 1);
-    try std.testing.expectApproxEqAbs(@round(turns), turns, 0.001);
-    try std.testing.expect(turns * 0.4 > 0);
-}
+    try std.testing.expect(!state.crashed(1));
+    try std.testing.expect(!cars[1].rush.wrecked());
+    try std.testing.expect(cars[1].rush.stunned());
+    try std.testing.expect(cars[1].rush.spinning());
+    try std.testing.expect(cars[1].right().scale(cars[1].side).x > 3);
+    try std.testing.expectEqual(@as(u16, 1), f.knockdowns[0]);
+    try std.testing.expect(cars[0].nitro > 0.7);
 
-test "a level or slightly tilted takeoff does not roll" {
-    var level = airborne(0, 6);
-    var slight = airborne(0.1, 6);
-    var hop = airborne(0.4, 0.3);
+    const e = f.event(&cursor).?;
 
-    after(&level, 1.0 / 60.0);
-    after(&slight, 1.0 / 60.0);
-    after(&hop, 1.0 / 60.0);
+    try std.testing.expectEqual(EventKind.knock, e.kind);
+    try std.testing.expectEqual(@as(u8, 1), e.to);
 
-    try std.testing.expectEqual(Air.none, level.rush.air);
-    try std.testing.expectEqual(Air.none, slight.rush.air);
-    try std.testing.expectEqual(Air.none, hop.rush.air);
+    f.meet(&state, &cars, 0, 1);
+    try std.testing.expectEqual(@as(u16, 1), f.knockdowns[0]);
+
+    var t: f32 = 0;
+
+    while (t < 1.5) : (t += 1.0 / 60.0) {
+        control(&cars[1], .{ .throttle = 1 }, 1.0 / 60.0);
+        after(&cars[1], 1.0 / 60.0);
+    }
+
+    try std.testing.expect(!cars[1].rush.stunned());
+    try std.testing.expect(!cars[1].rush.spinning());
+    try std.testing.expect(!state.crashed(1));
+    try std.testing.expect(f.event(&cursor) == null);
+
+    cars[1].nitro = 1;
+    hold(&cars[1], true, 0.05);
+    try std.testing.expect(cars[1].rush.tier != .off);
 }

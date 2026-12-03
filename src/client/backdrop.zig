@@ -13,6 +13,7 @@ const plate = @import("plate.zig");
 const kit = @import("kit.zig");
 const soldier = @import("soldier.zig");
 const mips = @import("mips.zig");
+const memlog = @import("memlog.zig");
 
 const Map = shared.terrain.Map;
 const Vec3 = shared.math.Vec3;
@@ -123,6 +124,7 @@ pub fn step() void {
             }
 
             assets.tick = null;
+            memlog.at("backdrop renderer");
             stage = .ground;
         },
         .ground => {
@@ -155,6 +157,7 @@ pub fn step() void {
                 renderer.endShadow();
             }
 
+            memlog.at("backdrop ground");
             stage = .operator;
         },
         .operator => {
@@ -165,6 +168,7 @@ pub fn step() void {
             assets.tick = null;
             pack.release();
             mesh.releaseScratch();
+            memlog.at("backdrop operator");
             stage = .warm;
         },
         .warm => stage = .ready,

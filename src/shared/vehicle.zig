@@ -788,7 +788,7 @@ fn hull(pieces: []const map.Piece, v: Vehicle, at: Vec3, dir_sign: f32) bool {
 }
 
 pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
-    const input: Input = if (v.rush.wrecked()) .{} else raw;
+    const input: Input = if (v.rush.wrecked() or v.rush.stunned()) .{} else raw;
 
     for (&v.flat) |*t| t.* = @max(0, t.* - dt);
 
@@ -1023,7 +1023,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     }
 
     if (!v.grounded) {
-        v.vy -= gravity * v.rush.gravityScale() * dt;
+        v.vy -= gravity * dt;
         v.pos.y += v.vy * dt;
 
         if (v.pos.y <= ground) {
@@ -1037,7 +1037,9 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
             if (v.racing and v.rush.air == .none) straighten(v);
 
-            if (landing > 3 and v.rush.air == .none) {
+            if (v.racing and v.rush.air == .none) {
+                v.rush.squash_v = @min(v.rush.squash_v, -rush.landingSquash(landing));
+            } else if (landing > 3 and v.rush.air == .none) {
                 v.body_pitch_v -= landing * 0.05;
                 v.speed *= 1 - @min(0.25, landing * 0.015);
                 v.impact = @max(v.impact, @min(1, landing / 14));
@@ -1049,10 +1051,10 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         v.ground_pitch += (touch.pitch - v.ground_pitch) * @min(1, dt * 12);
         v.ground_roll += (touch.roll - v.ground_roll) * @min(1, dt * 12);
     } else {
-        const glide = std.math.clamp(std.math.atan2(v.vy, @max(@abs(v.speed), 4)) * 0.6, -0.5, 0.4);
+        const glide = std.math.clamp(std.math.atan2(v.vy, @max(@abs(v.speed), 4)) * 0.8, -0.45, 0.45);
 
-        v.ground_pitch += (glide - v.ground_pitch) * @min(1, dt * 1.5);
-        v.ground_roll += (0 - v.ground_roll) * @min(1, dt * 1.5);
+        v.ground_pitch += (glide - v.ground_pitch) * @min(1, dt * 3);
+        v.ground_roll += (0 - v.ground_roll) * @min(1, dt * 3);
     }
 
     const soft_body: f32 = 0.012;

@@ -265,9 +265,17 @@ A hit counts when the bodies are within 0.3 m of each other.
 | Blue or orange nitro, closing at 3.5 m/s or more | rivals not spinning or in shockwave |
 | Yellow or no nitro | nobody |
 
-A shockwave and the 2 s after a respawn are immune to knockdowns and race combat damage. A wrecked
+A shockwave, a knocked rival and the 2 s after a respawn are immune to knockdowns and race combat damage. A wrecked
 racer goes through `race.State.crash`, so it respawns at its last gate after `respawn_time`. Cars and
 bikes break apart; a bike rider is also thrown. Wrecked vehicles do not collide.
+
+A shockwave never wrecks anyone. `rush.Field.knock` knocks the rival aside instead: it is stunned for
+`knock_time` (1.1 s, no input, no nitro, no knockdown power), loses 38% of its speed, is pushed 7.5 m/s
+sideways away from the attacker and makes one visual flat spin (a bike falls and its rider is thrown,
+then both recover on their own). It never crashes, respawns, loses hull or counts as a kill; it gets
+`knock_guard` (2.6 s) of protection. The attacker still gets the knockdown, +28% nitro and the
+KNOCKDOWN callout; the victim sees KNOCKED. The event is `.knock`, drawn as a pink spark burst
+without debris. The test "a shockwave knocks a rival aside and never wrecks it" in `rush.zig` covers it.
 
 ### 360 spin and air roll
 
@@ -286,43 +294,45 @@ wheels.
 774 m). Every spot passes `src/shared/rampsim.zig`,
 which `zig build test-net` runs as an optimised build: a car and a bike hit each ramp at 14, 28, 44 and 54 m/s from
 five approach angles and must take off, fly and land with no height snap, sideways jump, sinking,
-landing off the road, wall hit, fall, reset or unfinished roll. The same file runs full nitro races
+landing off the road, wall hit, fall, reset, bounce or unfinished roll. A second sweep checks that
+only barrel ramps roll, in whole, evenly paced turns that end before a level touchdown. The same file runs full nitro races
 and fails if any vehicle drops below the ground. To add a ramp, add a spot and run that test.
 
-- Straight ramps (`kind = .jump`, yellow) give a clean level jump: no spin and no roll. A vehicle
-  that leaves one tilted (one side on the deck) eases level in the air. Nothing spins unless the
-  driver or bot pressed the 360 input, on the ground.
-- Only curved ramps (`kind = .barrel`, magenta) roll, and the roll is physical, not scripted. The
-  deck is twisted (`twist`, one side rises 1.8 times the centre, the other 0.2 times), so a vehicle
-  driving up it banks (`rush.tip`) and the two wheel lines climb at different rates. At the lip
-  (`rush.climbRates`):
-  - climb rate of a wheel line at lateral `u`: `vy(u) = v * slope(u)`, `slope` = height gained over
-    the last metre of the deck at `u` (the road's own slope where `u` is off the deck);
-  - roll rate `w = (vy(right) - vy(left)) / track`, track 0.8 x body width for cars, 0.6 m for bikes;
-  - lift-off speed `vy(centre)`, capped so the flight ends inside the ramp's clear length;
-  - air time `T` from that `vy` under gravity 0.45 x game gravity (9.9 m/s2), no torque in the air;
-  - physical rotation `phi = bank + w * T`; turns `n = round(phi / 2pi)`, none when `phi` is under
-    0.75 of a turn (the vehicle then levels out before landing); the rate is nudged to land at
-    `n * 2pi`, by the least needed. The roll axis runs through the body centre and its direction
-    follows the tilt.
+- Every jump is plain ballistics. At the lip (`rush.launch`) the vehicle keeps the vertical speed
+  it already has from driving up the deck, `vy = v * slope`, where `slope` is the height the deck
+  gains over its last metre under the two wheel lines (`rush.climbRates`, about 0.29 on a straight
+  ramp). The height in the launch step continues the climb exactly, so there is no pop. In the air
+  gravity is the game's normal 22 m/s2, horizontal speed is not touched, and the nose follows the
+  flight path (pitch eases to 0.8 x the path angle). Air time and distance grow with speed: on a
+  straight ramp about 0.7 s and 12 m at 100 km/h, 0.9 s and 23 m at 150, 1.15 s and 44 m at 220,
+  1.5 s and 77 m at 300 (speedometer km/h).
+- A deck point is accepted as ground when the deck 2 m behind it is within the step-up height of
+  the vehicle (`ramps.height`), so fast vehicles ride the deck instead of dropping their front
+  contacts and lagging below it.
+- Straight ramps (`kind = .jump`) never roll. A vehicle that leaves one tilted (one side on the
+  deck) levels out at a constant rate before touchdown. Terrain hops (crests, kerbs, impacts) never
+  start a roll either; their tilt eases out in the air.
+- Only curved ramps (`kind = .barrel`) roll. The deck is twisted (`twist`, one side rises 1.8 times
+  the centre, the other 0.2 times), so a vehicle driving up it banks (`rush.tip`). At the lip
+  `rush.rollPlan` picks the number of whole turns from the predicted air time: the roll runs
+  about the length axis at one constant rate from the lip and ends `roll_tail` (0.22 s) before
+  touchdown, never faster than one turn in `roll_turn` (0.6 s), at most `roll_cap` (3) turns. Short
+  flights give none (the bank levels out instead), a centred car gets one turn from about
+  150 km/h and two near 300 km/h. The direction follows the tilt. If the landing comes earlier than
+  predicted the rate rises just enough to finish; a touchdown that is still rolled completes the
+  last part on the ground.
 - Near the foot of a ramp a vehicle that is roughly lined up is steered onto it, unless the driver
   holds a clear steering angle.
 - The sides are walls: touching the high part of a ramp from the side slides the vehicle along it.
-- A straight jump is planned at take-off: 1.65 s and about 3.2 m up (bikes 1.5 s), shorter when
-  the clear length (`clear`) needs it. Its launch speed and air gravity are solved from that plan
-  and the landing height, so downhill landings do not turn into long drops. Horizontal speed eases down to 44 m/s in the air (never cut
-  in one step) and is given back on landing, up to 42 m/s.
 - For the first 0.12 s the vehicle takes the ramp's heading, then it follows the road's curve ahead
   at its current offset (`rush.follow`), so it never flies straight over the outside barrier.
 - In the air the chase camera moves in to 84% of its distance and follows the car's height with a
   lag, so the car rises in frame and the camera catches up, as in Asphalt. Boost widens the field
   of view and pulls the camera in so the car stays large in the lower centre.
 - Barriers do not stop a vehicle more than 1.2 m up.
-- The roll rate is recomputed every step from the remaining predicted air time, which keeps it
-  constant unless the landing comes earlier or later than predicted, so the vehicle finishes wheels
-  down. If it touches down early it completes or reverses the last part on the ground.
-- Landing compresses the body on a damped spring. For 0.9 s after it, an untouched wheel is steered
-  back along the road.
+- Landing keeps the speed. The wheels take the ground pitch at once and the body dips on a nearly
+  critically damped spring (dip scales with the sink speed, no rebound). For 0.9 s after it, an
+  untouched wheel is steered back along the road.
 - Bikes follow the same rules as cars: level jumps off straight ramps, the physical barrel roll off
   curved ones, the rider stays seated and rolls with the bike, and they do not fall on landing.
 - Bots press the 360 only after the first 10 s of a race, and decide once per check rather than
@@ -364,6 +374,7 @@ Shockwave round 5 (exhaust and camera):
 
 - The shockwave exhaust is drawn only by `beams()` in `nitrofx.zig`: per outlet one soft violet tail and one white core, both as small glow sprites along a short line, plus two thin streak ribbons. Sizes are fractions of the car width: tail 0.44 to 0.32, core 0.22 to 0.13, length 0.7 to 1.15 car widths growing with speed and shrinking as the bar empties. Colour runs white, lilac, violet. `flames()` draws nothing for the shockwave tier, and the ground wash, the 5 m pool and the tail halo are removed, so the two plumes stay separate and the bumper and road stay visible.
 - The shockwave exhaust is pink, not white: body (255,104,208) fading to violet (226,84,255) at the tip, a small pale-pink hot core (255,176,232) in the first 30 percent only, a faint wider pink edge; every layer's alpha is capped so the stacked sprites stay under 2 percent fully clipped pixels. The wake lines around the car are shorter (8 to 13 m), softer (alpha falls to 0 at the end, no white inner line) and the car shell line wobble is a smooth sine instead of a noise texture tap. The screen pass computes its streak coordinates (t0, t1, pv) in the vertex shader again (round 4 computed them per fragment, which cost about 1.5 FPS on the A21s through dependent texture reads); the edge cast is weaker (0.09, 0.06, 0.12) and the road gets a lilac lift.
+- Shockwave round 8: `bumper()` in `nitrofx.zig` draws a soft pink glow band across the whole rear bumper (slightly above the pipes, brighter at both tail ends) with a glow between the plume roots. Plume and band colours keep green low so the additive stack stays pale pink and never clips to white, also over the yellow paint. The screen pass grade turns the top of the frame violet-blue and the edges (by the edge weight) pink-lilac from luminance, holding until about 2.6 s. The car outline is a 0.034 m pink core with a 0.11 m shoulder.
 - The shockwave camera keeps follow distance 0.86 and FOV -8, with `nitro.raise` at 0.3 m (was 0.6), measured against Asphalt on the Sunline straight (spec `p0.1@700@0@36,f1.5,d2.0`).
 
 

@@ -1,4 +1,5 @@
 const std = @import("std");
+const memlog = @import("memlog.zig");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
@@ -417,6 +418,8 @@ pub fn load(tag: []const u8) void {
 
     defer rl.UnloadFileData(raw);
 
+    memlog.at("near.bin read");
+
     if (!programs_ready) {
         if (assets.mobile) {
             var prop: [92]u8 = @splat(0);
@@ -440,6 +443,8 @@ pub fn load(tag: []const u8) void {
 
         return;
     }
+
+    memlog.at("near textures");
 
     parse(raw[0..@intCast(size)]) catch |e| {
         std.log.err("trackside {s}: {s}", .{ tag, @errorName(e) });

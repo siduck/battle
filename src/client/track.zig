@@ -1,4 +1,5 @@
 const std = @import("std");
+const memlog = @import("memlog.zig");
 const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
@@ -157,8 +158,10 @@ pub fn load(tag: []const u8) void {
         return;
     };
     loaded = true;
+    memlog.at("track parsed");
     assets.pace();
     trackside.load(tag);
+    memlog.at("track loaded");
 }
 
 fn parse(tag: []const u8) !void {

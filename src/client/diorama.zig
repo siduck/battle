@@ -11,6 +11,7 @@ const plate = @import("plate.zig");
 const models = @import("models.zig");
 const render = @import("render.zig");
 const backdrop = @import("backdrop.zig");
+const memlog = @import("memlog.zig");
 
 const Vec3 = shared.math.Vec3;
 const terrain = shared.terrain;
@@ -76,6 +77,7 @@ pub fn step() void {
 
             chunking = false;
             set = models.sceneryFinish();
+            memlog.at("dio chunks done");
             bakeGround();
 
             break;
@@ -86,6 +88,7 @@ pub fn step() void {
 
             scenery.loadEnd(std.heap.page_allocator);
             pack.release();
+            memlog.at("dio props done");
             makeSoft();
             age = 0;
             stage = .ready;
@@ -176,6 +179,7 @@ fn buildWorld() void {
 }
 
 fn afterWorld() void {
+    memlog.at("dio world built");
     if (job) |t| t.join();
 
     job = null;
@@ -208,6 +212,7 @@ fn bakeGround() void {
 }
 
 fn afterGround() void {
+    memlog.at("dio ground done");
     if (job) |t| t.join();
 
     job = null;
@@ -226,6 +231,7 @@ fn fail() void {
 }
 
 pub fn release() void {
+    memlog.at("dio release start");
     const gpa = std.heap.page_allocator;
 
     if (job) |t| t.join();
@@ -259,6 +265,7 @@ pub fn release() void {
     terrain.configure();
     stage = .idle;
     picture_dropped = false;
+    memlog.at("dio release end");
 }
 
 fn makeSoft() void {

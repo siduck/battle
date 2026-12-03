@@ -1,4 +1,5 @@
 const std = @import("std");
+const memlog = @import("memlog.zig");
 const rl = @import("raylib");
 const mips = @import("mips.zig");
 const assets = @import("assets.zig");
@@ -140,20 +141,27 @@ pub const Models = struct {
 
         buildBlobs();
         assets.pace();
+        memlog.at("blobs");
 
         if (shared.maps.current() != null or shared.terrain.current == .conquest or shared.terrain.current == .valley or shared.terrain.current == .facility) buildChunks();
 
         assets.pace();
+        memlog.at("chunks");
         models.world = buildWorld();
+        memlog.at("world mesh");
         assets.pace();
         models.backdrop = buildBackdrop();
         assets.pace();
         models.clouds = buildClouds();
         assets.pace();
 
+        memlog.at("clouds");
+
         for (&models.guns, weapons.specs) |*g, s| {
             g.* = buildGun(s);
         }
+
+        memlog.at("gun meshes");
 
         for (&models.bands, &models.beams, palette.rarity_paint) |*band, *beam, p| {
             band.* = buildBand(p);

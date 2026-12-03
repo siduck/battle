@@ -332,6 +332,29 @@ fn drain(g: *Game) void {
                 haptics.play(.spin, 1);
             },
             .stray => {},
+            .knock => {
+                audio.cue(.crash_metal, e.at, 0.8, 0.95);
+                audio.cue(.boom2, e.at, 0.45, 1.3);
+
+                const near = g.vehicles[me].pos.sub(e.at).flatLength();
+
+                if (mine) {
+                    nitroview.callout(.knockdown, 0);
+                    slow_left = slow_time;
+                    jolt = @max(jolt, 0.55);
+                    haptics.play(.knockdown, 1);
+                    audio.cue(.headshot, null, 0.8, 0.8);
+                } else if (hit) {
+                    nitroview.callout(.knocked, 0);
+                    jolt = 0.8;
+                    haptics.play(.wreck, 0.7);
+                } else if (near < 30) {
+                    const to = e.at.sub(g.vehicles[me].pos);
+
+                    jolt = @max(jolt, 0.3 * (1 - near / 30));
+                    haptics.blast(2.5, near, haptics.bearing(to.x, to.z, g.yaw));
+                }
+            },
         }
     }
 }
@@ -345,7 +368,7 @@ pub fn update(g: *Game, dt: f32) void {
         .yellow => 1.04,
         .blue => 1.06,
         .orange => 1.08,
-        .shock => 0.79,
+        .shock => 0.87,
     };
 
     punch_view = if (tier == .shock) punch(s.since + g.accumulator) else @max(0, punch_view - dt * 2);
@@ -482,6 +505,7 @@ pub fn pose(v: vehicle.Vehicle, alpha: f32, pos: *Vec3, basis: *mesh.Basis) void
 
 pub fn release() void {
     nitrofx.release();
+    nitroview.release();
 }
 
 var record_frame: u32 = 0;

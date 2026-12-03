@@ -12,7 +12,7 @@ const rush = shared.rush;
 const race = shared.race;
 const Tier = rush.Tier;
 
-pub const Call = enum { knockdown, wrecked, near, air, roll, spin };
+pub const Call = enum { knockdown, knocked, wrecked, near, air, roll, spin };
 
 const Note = struct { kind: Call = .near, value: f32 = 0, age: f32 = 9 };
 
@@ -119,14 +119,14 @@ fn streaks(g: Game, v: theme.View) void {
         .yellow => 10,
         .blue => 14,
         .orange => 16,
-        .shock => 40,
+        .shock => 18,
     };
     const strength: f32 = switch (s.tier) {
         .off => 0.22 * speed_level,
         .yellow => 0.2,
         .blue => 0.26,
         .orange => 0.28,
-        .shock => 0.75 * smear_level,
+        .shock => 0.85 * smear_level,
     };
     const surge: f32 = if (s.tier == .off) 1 else (1 + 0.8 * @exp(-s.since * 4)) * std.math.clamp(s.since / 0.12, 0, 1);
     const cx = focus_x * v.w;
@@ -151,10 +151,10 @@ fn streaks(g: Game, v: theme.View) void {
         const phase = @mod(clock * (1.6 + r0 * 1.6) + r1 * 7, 1);
         const start = edge * (0.68 + phase * 0.3);
         const shock: f32 = if (s.tier == .shock) 1 else 0;
-        const len = edge * (0.07 + 0.08 * r1 + shock * 0.06) * @min(surge, 1.4);
-        const wide = v.sp((0.8 + r0 * 1.2) * (1 + shock * (0.5 + phase)));
+        const len = edge * (0.07 + 0.08 * r1 + shock * (0.16 + 0.14 * r0)) * @min(surge, 1.4);
+        const wide = v.sp((0.8 + r0 * 1.2) * (1 - shock * 0.35));
         const a = @min(1, (1 - phase) * phase * 3.4) * strength * @min(surge, 1.3);
-        const color = if (s.tier == .off) rgb(255, 250, 244, a) else if (s.tier == .shock) (if (r1 > 0.55) rgb(255, 214, 246, a) else rgb(255, 92, 196, a)) else if (r1 > 0.62) pale(s.tier, a) else hue(s.tier, a);
+        const color = if (s.tier == .off) rgb(255, 250, 244, a) else if (s.tier == .shock) (if (r1 > 0.45) rgb(255, 236, 250, a) else rgb(255, 110, 205, a)) else if (r1 > 0.62) pale(s.tier, a) else hue(s.tier, a);
         const tip = point(cx + dx * start, cy + dy * start);
         const end = cx + dx * (start + len);
         const end_y = cy + dy * (start + len);
@@ -180,10 +180,10 @@ fn streaks(g: Game, v: theme.View) void {
         const end = cx + dx * (start + len);
         const end_y = cy + dy * (start + len);
 
-        rl.DrawTriangle(tip, point(end - dy * wide * 2.4, end_y + dx * wide * 2.4), point(end + dy * wide * 2.4, end_y - dx * wide * 2.4), rgb(255, 170, 90, a * 0.35));
-        rl.DrawTriangle(tip, point(end + dy * wide * 2.4, end_y - dx * wide * 2.4), point(end - dy * wide * 2.4, end_y + dx * wide * 2.4), rgb(255, 170, 90, a * 0.35));
-        rl.DrawTriangle(tip, point(end - dy * wide, end_y + dx * wide), point(end + dy * wide, end_y - dx * wide), rgb(255, 236, 190, a));
-        rl.DrawTriangle(tip, point(end + dy * wide, end_y - dx * wide), point(end - dy * wide, end_y + dx * wide), rgb(255, 236, 190, a));
+        rl.DrawTriangle(tip, point(end - dy * wide * 2.4, end_y + dx * wide * 2.4), point(end + dy * wide * 2.4, end_y - dx * wide * 2.4), rgb(255, 120, 210, a * 0.3));
+        rl.DrawTriangle(tip, point(end + dy * wide * 2.4, end_y - dx * wide * 2.4), point(end - dy * wide * 2.4, end_y + dx * wide * 2.4), rgb(255, 120, 210, a * 0.3));
+        rl.DrawTriangle(tip, point(end - dy * wide, end_y + dx * wide), point(end + dy * wide, end_y - dx * wide), rgb(255, 240, 250, a));
+        rl.DrawTriangle(tip, point(end + dy * wide, end_y - dx * wide), point(end - dy * wide, end_y + dx * wide), rgb(255, 240, 250, a));
     }
 }
 
@@ -332,6 +332,12 @@ pub fn heroTarget(w: c_int, h: c_int) rl.RenderTexture2D {
     return rt;
 }
 
+pub fn release() void {
+    if (hero_rt) |rt| rl.UnloadRenderTexture(rt);
+
+    hero_rt = null;
+}
+
 pub fn heroComposite(graded: bool) void {
     const rt = hero_rt orelse return;
 
@@ -400,8 +406,11 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\    vec3 fa = vec3(0.0);
         \\    float wn = 1.0;
         \\    float wf = 0.0;
+        \\    highp vec2 span = dd * vec2(textureSize(texture0, 0));
+        \\    float taps = clamp(floor(length(span) * 0.4), 3.0, 11.0);
         \\    for (int i = 1; i < 12; i++) {
-        \\        float k = float(i) / 11.0;
+        \\        if (float(i) > taps) break;
+        \\        float k = float(i) / taps;
         \\        float w = 1.0 - 0.5 * k;
         \\        vec3 t = texture(texture0, uv + dd * k).rgb * w;
         \\        if (k < 0.5) {
@@ -425,16 +434,12 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\    float split = min(1.0, look.x * tr * 0.9);
         \\    c.r = mix(c.r, b.r, split);
         \\    c.b = mix(c.b, a.b, split);
-        \\    float ew = look.y * tr * tr;
-        \\    c = c * (1.0 - vec3(0.0, 0.14, 0.06) * ew) + vec3(0.2, 0.08, 0.15) * ew * (1.0 - c * 0.5);
-        \\    float sky = (1.0 - smoothstep(0.0, 0.42, p.y)) * look.y;
-        \\    c = c * (1.0 - vec3(0.06, 0.1, -0.06) * sky) + vec3(0.07, 0.02, 0.12) * sky;
-        \\    float road = clamp((p.y - fo.y - 0.02) * 3.6, 0.0, 1.0) * clamp(1.9 - abs(p.x - fo.x) * 3.1, 0.0, 1.0) * keep;
-        \\    c = c * (1.0 + vec3(0.06, -0.04, 0.12) * look.z * road) + vec3(0.1, 0.05, 0.12) * look.z * road;
-        \\    highp vec2 cell = gl_FragCoord.xy / look.w;
-        \\    vec2 q = fract(vec2(cell.x + cell.y, cell.y - cell.x) * 0.7071) - 0.5;
-        \\    float dots = (1.0 - smoothstep(0.14, 0.24, length(q))) * tb * (1.0 - road);
-        \\    c += (vec3(1.0, 0.76, 0.95) - c) * dots * 0.045;
+        \\    float lum = dot(c, vec3(0.299, 0.587, 0.114));
+        \\    float sky = (1.0 - smoothstep(0.04, 0.46, p.y)) * look.y;
+        \\    c = mix(c, c * vec3(0.78, 0.86, 1.02), sky);
+        \\    float gw = look.y * (0.55 + 0.45 * clamp(tr * 1.5, 0.0, 1.0)) * (1.0 - 0.8 * sky / max(look.y, 0.001));
+        \\    vec3 tone = mix(vec3(0.84, 0.87, 1.1), vec3(1.1, 0.99, 0.86), smoothstep(0.2, 0.7, lum));
+        \\    c = mix(c, clamp((c * tone - 0.5) * 1.14 + 0.5, 0.0, 1.0), gw);
         \\
     else
         "";
@@ -554,6 +559,10 @@ pub var feel: f32 = 0;
 pub var calm_feel: f32 = 0;
 var cruise: f32 = 0;
 
+pub fn heroWanted() bool {
+    return smear_level > 0 or burst_level > 0 or smear_since < 3.6;
+}
+
 fn smearing() bool {
     return smear_level > 0 or speed_level > 0;
 }
@@ -645,7 +654,7 @@ const grid_x = 32;
 const grid_y = 18;
 const smear_inner: f32 = 0.08;
 const smear_outer: f32 = 0.55;
-const smear_pull: f32 = 0.15;
+const smear_pull: f32 = 0.21;
 const calm_inner: f32 = 0.36;
 const calm_outer: f32 = 0.72;
 
@@ -840,7 +849,7 @@ pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.m
         const strong = smear_level * (0.85 + 0.15 * punch) * (1 + 0.3 * peak);
         const calm = speed_level * 0.85 * calm_cap;
         const level = if (smear_on) @max(strong, calm) else 0;
-        const grade = if (grade_on) live * smoothstep(0.18, 0.4, since) * (1 - 0.32 * smoothstep(0.6, 1.6, since)) else 0;
+        const grade = if (grade_on) live * smoothstep(0.18, 0.4, since) * (1 - 0.45 * smoothstep(1.2, 2.6, since)) else 0;
         const dome = if (nitro.skip & 262144 == 0 and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
         const shell = bubble(g, cam, w, h, since, dome);
         const field = Field{
@@ -1136,6 +1145,7 @@ fn calls(v: theme.View) void {
 
         const text: [:0]const u8 = switch (n.kind) {
             .knockdown => if (n.value > 1) (std.fmt.bufPrintSentinel(&buf, "KNOCKDOWN  x{d}", .{@as(u32, @intFromFloat(n.value))}, 0) catch "KNOCKDOWN") else "KNOCKDOWN",
+            .knocked => "KNOCKED",
             .wrecked => "WRECKED",
             .near => "NEAR MISS",
             .air => std.fmt.bufPrintSentinel(&buf, "AIR TIME  {d:.1} s", .{n.value}, 0) catch "AIR TIME",
@@ -1144,7 +1154,7 @@ fn calls(v: theme.View) void {
         };
         const accent = switch (n.kind) {
             .knockdown => hue(.shock, 1),
-            .wrecked => kit.red,
+            .knocked, .wrecked => kit.red,
             .near => kit.yellow,
             .air => hue(.blue, 1),
             .roll => hue(.orange, 1),
@@ -1187,8 +1197,11 @@ pub fn under(g: Game) void {
 
     if (g.race.phase == .results or nitro.skip & 64 != 0) return;
 
+    rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+
     if (nitro.skip & 2097152 == 0) rays(g, v);
 
     streaks(g, v);
+    rl.EndBlendMode();
     calls(v);
 }

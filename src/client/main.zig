@@ -63,6 +63,7 @@ const keyrepeat = @import("keyrepeat.zig");
 const adslog = @import("adslog.zig");
 const tags = @import("tags.zig");
 const race = @import("race.zig");
+const memlog = @import("memlog.zig");
 
 const Game = game_mod.Game;
 const Controls = game_mod.Controls;
@@ -737,16 +738,39 @@ fn pausePressed(r: rl.Rectangle) bool {
 var slot_wanted = false;
 var replaced_weapon: ?u8 = null;
 var slot_frames: u32 = 0;
-var combat_slot: ?u8 = null;
 
-fn combatSlotWanted(playing_now: bool) bool {
-    if (combat_slot != null) return true;
+var open_wanted = false;
+
+fn packClicked() bool {
+    if (!rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) return false;
+
+    return touch_mod.packAt(@floatFromInt(rl.GetScreenWidth()), @floatFromInt(rl.GetScreenHeight()), rl.GetMousePosition());
+}
+
+fn combatSlotWanted(playing_now: bool, g: *Game) bool {
+    if (open_wanted) {
+        open_wanted = false;
+
+        return true;
+    }
 
     if (playing_now or !rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) return false;
 
-    combat_slot = hud.slotAt(rl.GetMousePosition());
+    if (packClicked()) {
+        touch_mod.pack_press = 1;
 
-    return combat_slot != null;
+        return true;
+    }
+
+    if (hud.slotAt(rl.GetMousePosition())) |picked| g.arsenal.equip(picked);
+
+    return false;
+}
+
+fn raceGunClick() void {
+    if (!brawlview.gun_on) return;
+
+    if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT) and rl.CheckCollisionPointRec(rl.GetMousePosition(), brawlview.gun_rect)) brawl.collect(.{ .cycle = 1 });
 }
 
 fn raceLoadoutWanted(pad: ?c_int) bool {
@@ -758,7 +782,9 @@ fn raceLoadoutWanted(pad: ?c_int) bool {
         return true;
     }
 
-    if (brawlview.gun_on and pausePressed(brawlview.gun_rect)) return true;
+    raceGunClick();
+
+    if (packClicked()) return true;
 
     if (pad) |id| {
         if (rl.IsGamepadButtonPressed(id, rl.GAMEPAD_BUTTON_LEFT_THUMB)) return true;
@@ -1200,6 +1226,7 @@ fn releaseHeap() void {
 }
 
 pub fn main() void {
+    memlog.at("main");
     walkcam.lodSwitch();
 
     pack.install();
@@ -1247,7 +1274,9 @@ pub fn main() void {
     }
     defer rl.CloseWindow();
 
+    memlog.at("window");
     audio.init();
+    memlog.at("audio");
     defer audio.deinit();
 
     _ = rl.SetGamepadMappings(controller_db);
@@ -1264,6 +1293,7 @@ pub fn main() void {
     applyLive();
 
     theme.init();
+    memlog.at("theme");
     @import("calib.zig").run();
     @import("touchedit.zig").load();
 
@@ -1276,6 +1306,7 @@ pub fn main() void {
 
     if (assets.mobile) pinMain();
 
+    memlog.at("before sessions");
     while (session(ui_dir)) {}
 }
 
@@ -1310,6 +1341,7 @@ fn threadsWanted() bool {
 fn session(ui_dir: []const u8) bool {
     var carried: ?gfx.Renderer = null;
     const first = first_session;
+    memlog.at("session start");
 
     first_session = false;
     go_home = false;
@@ -1364,6 +1396,7 @@ fn session(ui_dir: []const u8) bool {
         const picked = lobby.run(ui_dir, &applyLive);
 
         carried = backdrop.finish();
+        memlog.at("lobby done");
 
         const chosen = picked orelse {
             if (carried) |r| kept_renderer = r;
@@ -1393,6 +1426,7 @@ fn session(ui_dir: []const u8) bool {
 
     shared.terrain.configure();
     buildWorldAnimated();
+    memlog.at("world built");
 
     if (std.c.getenv("DF_WORLDHASH") != null) {
         const h = shared.worldhash.hashes();
@@ -1432,6 +1466,7 @@ fn session(ui_dir: []const u8) bool {
     }
 
     const models = models_mod.Models.build();
+    memlog.at("models");
 
     defer models_mod.dropModels(models);
 
@@ -1443,6 +1478,7 @@ fn session(ui_dir: []const u8) bool {
     menustage.finishArts(gun_dir);
 
     const arts = kept_arts.?;
+    memlog.at("arts");
     var sky_buf: [1024]u8 = undefined;
     const sky_path = assets.file(&sky_buf, "sky/sky.hdr");
     const reused = carried orelse kept_renderer;
@@ -1553,6 +1589,7 @@ fn session(ui_dir: []const u8) bool {
     const props_dir = assets.dir(&props_buf, "props");
     loadStep("Loading props", 0.65);
     scenery_store.load(std.heap.page_allocator, props_dir);
+    memlog.at("props");
     pack.release();
 
     if (std.c.getenv("DF_SEENGEN")) |out| {
@@ -1577,6 +1614,7 @@ fn session(ui_dir: []const u8) bool {
 
     var rig = kept_rig.?;
 
+    memlog.at("rig");
     defer kept_rig = rig;
 
     renderer.enableSkinning(&rig.model);
@@ -1652,6 +1690,7 @@ fn session(ui_dir: []const u8) bool {
     }
 
     const cars = vehicleart.Art.build(cars_dir, &want_cars);
+    memlog.at("cars");
 
     defer cars.unload();
     defer nitro.release();
@@ -1960,12 +1999,21 @@ fn session(ui_dir: []const u8) bool {
             slot_frames += 1;
 
             if (slot_frames == (std.fmt.parseInt(u32, std.mem.sliceTo(at, 0), 10) catch 30)) {
+                const pack_hook = std.c.getenv("DF_PACKCLICK") != null;
+                const picked: u8 = if (std.c.getenv("DF_SLOTNUM")) |n| std.fmt.parseInt(u8, std.mem.sliceTo(n, 0), 10) catch 2 else 2;
+
                 if (game.racing) {
-                    playing = false;
-                    slot_wanted = true;
-                    rl.EnableCursor();
+                    if (pack_hook) {
+                        playing = false;
+                        slot_wanted = true;
+                        rl.EnableCursor();
+                    } else {
+                        brawl.collect(.{ .cycle = 1 });
+                    }
+                } else if (pack_hook) {
+                    open_wanted = true;
                 } else {
-                    combat_slot = if (std.c.getenv("DF_SLOTNUM")) |n| std.fmt.parseInt(u8, std.mem.sliceTo(n, 0), 10) catch 2 else 2;
+                    game.arsenal.equip(picked);
                 }
             }
 
@@ -2004,16 +2052,12 @@ fn session(ui_dir: []const u8) bool {
 
                 go_home = true;
             }
-        } else if (!game.racing and !loadout_busy and !menu_was_open and !menu.open and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing))) {
+        } else if (!game.racing and !loadout_busy and !menu_was_open and !menu.open and (loadout.wantsOpen(!playing, pad.id) or combatSlotWanted(playing, &game))) {
             const from_game = playing;
 
             playing = false;
             rl.EnableCursor();
             loadout.show(&game, from_game);
-
-            if (combat_slot) |picked| loadout.focusSlot(&game, picked);
-
-            combat_slot = null;
         } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and pausePressed(menu_mod.raceExtraRect(0))) {
             driving.camera = if (driving.camera == .chase) .hood else .chase;
         } else if (game.racing and !showing_results and !loadout_busy and !menu_was_open and !menu.open and !playing and confirm.what == null and raceLoadoutWanted(pad.id)) {
@@ -2173,14 +2217,14 @@ fn session(ui_dir: []const u8) bool {
                 rl.EnableCursor();
             }
 
-            if (tap.open_slot) |picked| {
-                if (!loadout.open and !game.racing) combat_slot = picked;
-            }
-
-            if (tap.loadout and game.racing and !loadout.open) {
-                playing = false;
-                slot_wanted = true;
-                rl.EnableCursor();
+            if (tap.loadout and !loadout.open) {
+                if (game.racing) {
+                    playing = false;
+                    slot_wanted = true;
+                    rl.EnableCursor();
+                } else {
+                    open_wanted = true;
+                }
             }
 
             controls = merge(controls, tap.controls);
@@ -2310,7 +2354,7 @@ fn session(ui_dir: []const u8) bool {
             const scene_start = rl.GetTime();
 
             gputime.mark(0);
-            nitrofx.pass = if (game.racing and nitro.skip & 8192 == 0 and render.skip & 512 == 0 and !(driving.camera == .hood and driving.place == 0) and driving.seat != null and !game.vehicles[driving.seat.?].rush.wrecked()) .world else .all;
+            nitrofx.pass = if (game.racing and nitroview.heroWanted() and nitro.skip & 8192 == 0 and render.skip & 512 == 0 and !(driving.camera == .hood and driving.place == 0) and driving.seat != null and !game.vehicles[driving.seat.?].rush.wrecked()) .world else .all;
             rl.BeginTextureMode(rt);
             renderer.begin(cam, game.time);
             if (boxed) scopeBox(rt.texture.width, rt.texture.height);
