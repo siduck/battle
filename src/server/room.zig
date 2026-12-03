@@ -149,6 +149,7 @@ const Room = struct {
     prng: std.Random.DefaultPrng,
     fill: u8,
     wanted_bots: u8 = 0,
+    sniper_only: bool = false,
     trim: bool = false,
     hits_ok: u32 = 0,
     hits_bad: u32 = 0,
@@ -514,6 +515,10 @@ const Room = struct {
         server.log("room {d}: {s} downed {s}", .{ r.code, net.nameSlice(&a), net.nameSlice(&e.name) });
     }
 
+    fn hitAllowed(r: *const Room, in: net.Input) bool {
+        return !r.sniper_only or in.weapon == weapons.sniper_only_gun;
+    }
+
     fn validHit(r: *Room, shooter: usize, h: net.Hit) bool {
         if (h.target >= r.ents.len or h.target == shooter) return false;
 
@@ -563,7 +568,7 @@ const Room = struct {
 
             e.hit_ack = h.id;
 
-            if (r.validHit(slot, h)) {
+            if (r.hitAllowed(in) and r.validHit(slot, h)) {
                 r.hits_ok += 1;
                 const head = h.head and !h.splash;
 
@@ -579,7 +584,7 @@ const Room = struct {
             e.ev_ack = ev.seq;
             e.ev_known = true;
 
-            if (!ev.valid() or r.phase == .results) continue;
+            if (!ev.valid() or r.phase == .results or r.sniper_only) continue;
 
             var out = ev;
 
@@ -637,7 +642,7 @@ const Room = struct {
         e.vel = in.vel;
         e.yaw = in.yaw;
         e.pitch = in.pitch;
-        e.weapon = if (in.weapon < weapons.specs.len) in.weapon else 0;
+        e.weapon = if (r.sniper_only) weapons.sniper_only_gun else if (in.weapon < weapons.specs.len) in.weapon else 0;
         e.aiming = in.flags & net.InFlag.aiming != 0;
         e.grounded = in.flags & net.InFlag.grounded != 0;
         e.look = in.look;
@@ -1106,6 +1111,8 @@ fn turnToward(current: f32, target: f32, max_step: f32) f32 {
 }
 
 fn botWeapon(r: *Room) u8 {
+    if (r.sniper_only) return weapons.sniper_only_gun;
+
     var tries: u32 = 0;
 
     while (tries < 40) : (tries += 1) {
@@ -1135,6 +1142,7 @@ fn joined(addr: Addr, r: *Room, slot: usize, nonce: u32) void {
     w.u8v(@backingInt(terrain.current));
     w.u32v(nonce);
     r.clock().write(&w);
+    w.u8v(@intFromBool(r.sniper_only));
     server.sendTo(udp_fd, addr, w.bytes());
 }
 
@@ -1214,12 +1222,13 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
             const name = rd.name();
             const acct = rd.u32v();
             const minutes = net.matchMinutes(rd.u8v());
-            const wanted = @min(rd.u8v(), net.max_room_bots);
+            const raw = rd.u8v();
+            const wanted = net.roomBots(raw);
 
             if (rooms[h.code] == null) {
                 const r = std.heap.page_allocator.create(Room) catch return refuse(addr, 0, .busy, nonce);
 
-                r.* = .{ .code = h.code, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to, .minutes = minutes, .wanted_bots = wanted };
+                r.* = .{ .code = h.code, .empty_since = now, .prng = std.Random.DefaultPrng.init(seed_rng.random().int(u64)), .fill = fill_to, .minutes = minutes, .wanted_bots = wanted, .sniper_only = net.roomSniperOnly(raw) };
                 rooms[h.code] = r;
             }
 
@@ -1683,6 +1692,77 @@ test "a bot hit removes the same health as a human body hit at the same range" {
             try std.testing.expectApproxEqAbs(by_bot, 1000 - r.ents[b].hp, 0.101);
         }
     }
+}
+
+test "a sniper only room forces the sniper and refuses other weapons, hits from them and projectile events" {
+    const r = try testRoom(61, 10);
+
+    defer dropTestRoom(r);
+
+    r.sniper_only = true;
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 31, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 32, 2, 0).?;
+    const rifle = comptime weapons.indexOf("Liner");
+
+    enter(r, a, 0);
+    enter(r, b, 0);
+
+    var in: net.Input = .{ .time = 2, .pos = r.ents[a].pos, .weapon = rifle };
+
+    in.hits[0] = .{ .id = 1, .target = @intCast(b), .amount = 20, .at = r.ents[b].pos.add(.{ .y = 1 }), .head = false, .splash = false, .view = r.time() };
+    in.hit_count = 1;
+    in.events[0] = .{ .seq = 1, .kind = .fire, .pos = r.ents[a].pos };
+    in.event_count = 1;
+
+    const before = r.ents[b].hp;
+    const events = r.event_total;
+
+    r.onInput(a, r.ents[a].addr, in, 0.1);
+
+    try std.testing.expectEqual(weapons.sniper_only_gun, r.ents[a].weapon);
+    try std.testing.expectEqual(before, r.ents[b].hp);
+    try std.testing.expectEqual(events, r.event_total);
+
+    in.time = 3;
+    in.weapon = weapons.sniper_only_gun;
+    in.hits[0].id = 2;
+    in.event_count = 0;
+    r.onInput(a, r.ents[a].addr, in, 0.2);
+
+    try std.testing.expectEqual(weapons.sniper_only_gun, r.ents[a].weapon);
+    try std.testing.expect(r.ents[b].hp < before);
+
+    for (0..8) |_| r.addBot();
+
+    for (r.ents) |e| {
+        if (e.used and e.bot) try std.testing.expectEqual(weapons.sniper_only_gun, e.weapon);
+    }
+}
+
+test "a normal room keeps the chosen weapon and accepts its hits" {
+    const r = try testRoom(62, 10);
+
+    defer dropTestRoom(r);
+
+    const a = r.join(.{ .port = 1000, .addr = 0x0100007f }, net.nameOf("Alpha"), 33, 1, 0).?;
+    const b = r.join(.{ .port = 1001, .addr = 0x0100007f }, net.nameOf("Bravo"), 34, 2, 0).?;
+    const rifle = comptime weapons.indexOf("Liner");
+
+    enter(r, a, 0);
+    enter(r, b, 0);
+
+    var in: net.Input = .{ .time = 2, .pos = r.ents[a].pos, .weapon = rifle };
+
+    in.hits[0] = .{ .id = 1, .target = @intCast(b), .amount = 20, .at = r.ents[b].pos.add(.{ .y = 1 }), .head = false, .splash = false, .view = r.time() };
+    in.hit_count = 1;
+
+    const before = r.ents[b].hp;
+
+    r.onInput(a, r.ents[a].addr, in, 0.1);
+
+    try std.testing.expectEqual(rifle, r.ents[a].weapon);
+    try std.testing.expect(r.ents[b].hp < before);
 }
 
 test "one sniper torso or head hit downs a full health player and scores the kill" {

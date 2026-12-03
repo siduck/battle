@@ -194,7 +194,7 @@ fn admit(addr: Addr, go: gate_mod.Go) void {
 
     if (go.intent == .create) {
         w.u8v(go.minutes);
-        w.u8v(go.bots);
+        w.u8v(go.bots | if (go.sniper_only) net.sniper_only_bit else 0);
     }
 
     deliver(addr, w.buf[0..w.len]);

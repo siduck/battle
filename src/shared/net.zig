@@ -625,6 +625,16 @@ pub const bot_respawn_s: f32 = 4;
 pub const bot_fill: u8 = 6;
 pub const offline_bots: u8 = max_slots - 1;
 pub const max_room_bots: u8 = max_slots - 1;
+pub const sniper_only_bit: u8 = 0x80;
+
+pub fn roomBots(b: u8) u8 {
+    return @min(b & ~sniper_only_bit, max_room_bots);
+}
+
+pub fn roomSniperOnly(b: u8) bool {
+    return b & sniper_only_bit != 0;
+}
+
 pub const foe_pick_s: f32 = 0.6;
 
 pub fn foeScore(dist: f32, current: bool, revenge: bool, jitter: f32) f32 {

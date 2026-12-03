@@ -17,6 +17,7 @@ pub const Go = struct {
     map: u8,
     minutes: u8 = net.default_minutes,
     bots: u8 = 0,
+    sniper_only: bool = false,
     nonce: u32,
     account: u32,
     name: [net.name_len]u8,
@@ -172,7 +173,7 @@ pub const Gate = struct {
 
                 if (req.intent != .profile) g.auth.noteLogin(account.id, wall);
 
-                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .minutes = net.matchMinutes(req.minutes), .bots = bots, .nonce = nonce, .account = account.id, .name = account.name };
+                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .minutes = net.matchMinutes(req.minutes), .bots = net.roomBots(bots), .sniper_only = net.roomSniperOnly(bots), .nonce = nonce, .account = account.id, .name = account.name };
 
                 return .{ .go = p.go };
             },
@@ -252,7 +253,7 @@ test "the bot choice is an optional trailing byte of the login packet" {
 
     var g: Gate = .{ .auth = a };
 
-    for ([_]?u8{ null, 1 }, 0..) |extra, i| {
+    for ([_]?u8{ null, 1, net.sniper_only_bit | 5 }, 0..) |extra, i| {
         const port: u16 = @intCast(2000 + i);
         const c: Client = .{ .kp = login.newKeyPair(), .nonce = @as(u32, port) * 7 + 1, .name = net.nameOf("Rex") };
         var hello_pkt = c.helloPacket();
@@ -274,7 +275,8 @@ test "the bot choice is an optional trailing byte of the login packet" {
         const res = g.login_(1, port, &lr, 1, 5000, &out);
 
         try std.testing.expect(res == .go);
-        try std.testing.expectEqual(extra orelse 0, res.go.bots);
+        try std.testing.expectEqual((extra orelse 0) & ~net.sniper_only_bit, res.go.bots);
+        try std.testing.expectEqual(net.roomSniperOnly(extra orelse 0), res.go.sniper_only);
     }
 }
 

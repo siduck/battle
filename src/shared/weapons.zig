@@ -308,6 +308,8 @@ fn std_eql(a: []const u8, b: []const u8) bool {
 
 pub const knife = indexOf("Edge");
 
+pub const sniper_only_gun = indexOf("Longshot");
+
 pub const swords = [_]u8{ indexOf("Scimitar"), indexOf("Machete") };
 
 pub const grenade = Spec{
