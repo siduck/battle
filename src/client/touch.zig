@@ -509,7 +509,7 @@ const Plan = struct {
 
 fn plan(place: Place) Plan {
     return switch (place) {
-        .foot => .{ .right = .{ .core = .fire, .list = &.{ .aim, .jump, .reload, .swap, .grenade, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
+        .foot => .{ .right = .{ .core = .fire, .list = &.{ .aim, .jump, .reload, .swap, .grenade, .camera, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
         .ride => .{ .right = .{ .core = .fire, .list = &.{ .aim, .reload, .swap, .grenade, .seat, .use } }, .left = .{ .stick = true, .list = &.{.fire2} }, .aims = true },
         .jet => .{ .right = .{ .core = .fire, .list = &.{ .boost, .aim, .use } }, .aims = true },
         .car => .{ .right = .{ .core = .gas, .list = &.{ .brake, .boost, .jump, .horn, .seat, .camera, .flip, .use } } },
@@ -669,6 +669,7 @@ const foot_spots = [_]FootSpot{
     .{ .b = .reload, .x = 12.0, .y = 34.1 },
     .{ .b = .swap, .x = 30.0, .y = 8.7 },
     .{ .b = .grenade, .x = 40.6, .y = 8.7 },
+    .{ .b = .camera, .x = 51.2, .y = 8.7 },
     .{ .b = .sprint, .x = 18.2, .y = 10.0 },
     .{ .b = .aim, .x = 34.7, .y = 25.2 },
     .{ .b = .use, .x = 8.3, .y = 13.7 },
@@ -1183,7 +1184,11 @@ pub const Touch = struct {
                         out.controls.interact = true;
                     },
                     .pause => out.pause = true,
-                    .camera => out.controls.camera = true,
+                    .camera => if (state.mode == .foot) {
+                        out.controls.third = true;
+                    } else {
+                        out.controls.camera = true;
+                    },
                     .flip => out.controls.reset = true,
                     .kick => out.controls.kick = true,
                     .spin => out.controls.trick = true,

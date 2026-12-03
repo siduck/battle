@@ -15,6 +15,7 @@ const race_rules = shared.race;
 const nitro = @import("nitro.zig");
 const brawl = @import("brawl.zig");
 const driving = @import("driving.zig");
+const thirdcam = @import("thirdcam.zig");
 const vehicleart = @import("vehicleart.zig");
 const air = @import("air.zig");
 const jobs = @import("jobs.zig");
@@ -532,6 +533,7 @@ pub const Controls = struct {
     horn: bool = false,
     kick: bool = false,
     camera: bool = false,
+    third: bool = false,
     seat: ?u8 = null,
     strike: [2]bool = .{ false, false },
     strike_down: [2]bool = .{ false, false },
@@ -554,6 +556,7 @@ pub const View = struct {
 };
 
 pub var sniper_only = false;
+pub var third_person = false;
 
 pub const Arsenal = struct {
     slots: [gun_slots]?Held = .{ Held.fresh(weapons.indexOf("Liner"), .common), Held.fresh(weapons.indexOf("Nine"), .common), null, null },
@@ -660,6 +663,7 @@ pub const Game = struct {
     recoil: f32 = 0,
     recoil_yaw: f32 = 0,
     ads: f32 = 0,
+    tps: f32 = 0,
     hp: f32 = max_hp,
     since_hurt: f32 = 10,
     dead: f32 = 0,
@@ -1083,6 +1087,15 @@ pub const Game = struct {
         const reach = 0.32 + g.arsenal.spec().reach();
         const steady = math.lookDir(g.yaw + g.recoil_yaw + g.sway_x, std.math.clamp(g.pitch + g.recoil + g.sway_y, -1.55, 1.55));
 
+        if (g.tps > 0.5) return .{
+            .eye = eye,
+            .forward = forward,
+            .right = right,
+            .up = up,
+            .muzzle = eye.add(right.scale(0.22)).add(up.scale(-0.12)).add(forward.scale(0.75)),
+            .steady = steady,
+        };
+
         return .{
             .eye = eye,
             .forward = forward,
@@ -1096,6 +1109,7 @@ pub const Game = struct {
     pub fn update(g: *Game, dt: f32, c: Controls, v: View) void {
         if (g.racing) {
             g.time += dt;
+            g.tps = 0;
             driving.update(g, dt, c);
             brawl.update(g, dt);
             nitro.update(g, dt);
@@ -1104,6 +1118,10 @@ pub const Game = struct {
         }
 
         g.time += dt;
+
+        if (c.third) third_person = !third_person;
+
+        g.tps = thirdcam.blend(g.tps, third_person and g.dead <= 0 and !c.aim and g.ads < 0.02, dt);
         g.hit_marker = @max(0, g.hit_marker - dt);
         g.hurt_flash = @max(0, g.hurt_flash - dt);
         g.banner = @max(0, g.banner - dt);
