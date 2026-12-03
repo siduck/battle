@@ -57,6 +57,7 @@ pub const specs = [_]Spec{
     .{ .name = "Classic 900", .class = .bike, .length = 2.05, .width = 0.62, .height = 1.16, .seat = 0.78, .wheel = 0.300, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 7.8, .hp = 320 },
     .{ .name = "Artura", .length = 4.54, .width = 1.98, .height = 1.19, .seat = 0.34, .wheel = 0.342, .top_speed = 45.5, .accel = 14.8, .steer = 0.5, .grip = 10.3, .hp = 640 },
     .{ .name = "GT3 RS", .length = 4.57, .width = 1.90, .height = 1.32, .seat = 0.36, .wheel = 0.388, .top_speed = 44.0, .accel = 14.6, .steer = 0.5, .grip = 10.8, .hp = 640 },
+    .{ .name = "Centenario", .length = 4.92, .width = 2.06, .height = 1.14, .seat = 0.33, .wheel = 0.336, .top_speed = 46.5, .accel = 15.2, .steer = 0.5, .grip = 10.5, .hp = 770 },
 };
 
 pub const Handling = struct {
@@ -177,6 +178,7 @@ pub const axles = [_][2]Vec3{
     .{ .{ .x = 0, .y = 0.3000, .z = 0.7300 }, .{ .x = 0, .y = 0.3300, .z = -0.6300 } },
     .{ .{ .x = -0.826, .y = 0.326, .z = 1.172 }, .{ .x = -0.805, .y = 0.358, .z = -1.468 } },
     .{ .{ .x = -0.772, .y = 0.388, .z = 1.242 }, .{ .x = -0.772, .y = 0.388, .z = -1.214 } },
+    .{ .{ .x = -0.839, .y = 0.336, .z = 1.210 }, .{ .x = -0.840, .y = 0.373, .z = -1.449 } },
 };
 
 pub const flat_time: f32 = 3;

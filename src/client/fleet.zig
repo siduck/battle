@@ -42,4 +42,5 @@ pub const heroes = [_]Hero{
     .{ .kind = 19, .dir = "classic", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[19][0], .rear = shared.vehicle.axles[19][1], .rear_spin = 0.909, .fit = .{ .saddle = vec(0, 0.765, -0.30), .left = vec(0.26, 0.88, 0.17), .right = vec(-0.22, 1.10, 0.44), .peg = vec(0.22, 0.33, -0.15), .pillion = vec(0, 0.79, -0.61), .pillion_peg = vec(0.21, 0.42, -0.45), .lean = 0.52 }, .two_sided = true },
     .{ .kind = 20, .dir = "artura", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[20][0], .rear = shared.vehicle.axles[20][1], .rear_spin = 0.908 },
     .{ .kind = 21, .dir = "gt3rs", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[21][0], .rear = shared.vehicle.axles[21][1], .rear_spin = 1.0 },
+    .{ .kind = 22, .dir = "centenario", .scale = 1, .ground = 0.0000, .split = true, .flip = false, .front = shared.vehicle.axles[22][0], .rear = shared.vehicle.axles[22][1], .rear_spin = 0.901 },
 };

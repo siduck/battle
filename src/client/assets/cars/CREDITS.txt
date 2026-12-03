@@ -62,3 +62,8 @@ This work is based on "2023 McLaren Artura" (https://sketchfab.com/3d-models/202
 removed, interior baked into the glass, lamp internals baked into the lamp lenses, maps baked from the full model onto one
 body atlas and two wheel atlases (tools/blender/vehicles/fleet/gt3rsbake.py, gt3rspaint.py). Repainted Shark Blue. Badges kept.
 This work is based on "Porsche GT3 RS" (https://sketchfab.com/3d-models/e738eae819c34d19a31dd066c45e0f3d) by Black Snow (https://sketchfab.com/BlackSnow02) licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/).
+"Centenario" (centenario) is based on "Lamborghini Centenario Roadster SDC" by SDC PERFORMANCE (https://sketchfab.com/Lambo_SC04)
+(https://sketchfab.com/3d-models/938d3e3642cf4ea895c62c2a4bf6fc08), CC-BY-4.0. Reduced with meshoptimizer, hidden parts
+removed, engine baked into the rear glass, lamp internals baked into the lamp lenses, maps baked from the full model onto one
+body atlas and two wheel atlases (tools/blender/vehicles/fleet/centeroadbake.py, centeroadpaint.py). Exposed carbon kept. Badges kept.
+This work is based on "Lamborghini Centenario Roadster SDC" (https://sketchfab.com/3d-models/938d3e3642cf4ea895c62c2a4bf6fc08) by SDC PERFORMANCE™️ (https://sketchfab.com/Lambo_SC04) licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/).
