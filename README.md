@@ -1,9 +1,14 @@
-# Dronefire
+<div align="center">
+
+![Burnshot](docs/images/logo.png)
+
+# Burnshot
 
 A fast stylised FPS with vehicles, aircraft and swords, built in Zig with raylib for Linux and Android.
- 
 
-https://github.com/user-attachments/assets/7edd6388-6e4b-402d-acd7-944b4ffa8512
+![Burnshot gameplay on Android](docs/images/gameplay.webp)
+
+</div>
 
 
 
