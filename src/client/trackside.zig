@@ -22,14 +22,14 @@ const lod_count = 3;
 const lod_reach = [lod_count - 1]f32{ 14, 56 };
 const reach: f32 = 2000;
 const stride = 20;
-const max_chunks = 1024;
+const max_chunks = 2048;
 
 const Kind = enum(u8) { road, ground, solid, cutout, decal };
 const kind_count = 5;
 
 const Set = enum { ground, solid, alpha };
 
-const layer_count = [3]usize{ 8, 9, 7 };
+const layer_count = [3]usize{ 15, 9, 8 };
 const prefix = [3]u8{ 'g', 's', 'a' };
 
 const Part = struct {
@@ -81,12 +81,14 @@ const vs =
     \\out float fog;
     \\out float sunVis;
     \\out float sheen;
-    \\const float tile[8] = float[8](0.36, 0.36, 0.42, 0.36, 0.55, 0.8, 0.26, 0.24);
+    \\out float wet;
+    \\out highp vec3 eyeDir;
+    \\const float tile[16] = float[16](0.36, 0.36, 0.42, 0.36, 0.55, 0.8, 0.26, 0.24, 0.3, 0.3, 0.3, 0.2, 0.26, 0.3, 0.42, 0.3);
     \\void main() {
     \\    highp vec3 world = origin.xyz + vertexPosition * origin.w;
     \\    highp vec2 own = vertexUv / 512.0 + uvBase;
-    \\    uv0 = vertexAux.y > 0.5 ? own : world.xz * tile[int(vertexLayer.x) & 7];
-    \\    uv1 = vertexAux.y > 0.5 ? own : world.xz * tile[int(vertexLayer.y) & 7];
+    \\    uv0 = vertexAux.y > 0.5 ? own : world.xz * tile[int(vertexLayer.x) & 15];
+    \\    uv1 = vertexAux.y > 0.5 ? own : world.xz * tile[int(vertexLayer.y) & 15];
     \\    uv2 = own;
     \\    layer = vertexLayer;
     \\    tint = vertexColor;
@@ -97,6 +99,8 @@ const vs =
     \\    float graze = 1.0 - clamp(toEye.y / max(dist, 0.1), 0.0, 1.0);
     \\    float g2 = graze * graze;
     \\    sheen = g2 * g2 * g2 * 0.34;
+    \\    wet = vertexAux.z;
+    \\    eyeDir = toEye / max(dist, 0.1);
     \\    gl_Position = mvp * vec4(world, 1.0);
     \\}
 ;
@@ -111,6 +115,8 @@ const fs_head =
     \\in float fog;
     \\in float sunVis;
     \\in float sheen;
+    \\in float wet;
+    \\in highp vec3 eyeDir;
     \\uniform mediump sampler2DArray maps;
     \\uniform vec3 fogColor;
     \\uniform vec3 sunDir;
@@ -123,10 +129,18 @@ const fs_road = fs_head ++
     \\    vec3 a = texture(maps, vec3(uv0, layer.x)).rgb;
     \\    float broad = texture(maps, vec3(uv0.yx * 0.137, layer.x)).g;
     \\    vec3 c = a * tint.rgb * 3.0 * (0.72 + broad * 0.56);
-    \\    if (layer.x < 0.5) {
+    \\    if (layer.x < 0.5 || (layer.x > 7.5 && layer.x < 10.5)) {
     \\        vec2 slope = texture(maps, vec3(uv0, 1.0)).xy * 2.0 - 1.0;
     \\        c *= 1.0 + (slope.x * sunDir.x - slope.y * sunDir.z) * sunVis * 0.85;
     \\        c = mix(c, fogColor * 0.92, sheen * (0.55 + a.g * 0.9));
+    \\    }
+    \\    if (wet > 0.01) {
+    \\        vec3 v = normalize(eyeDir);
+    \\        float graze = 1.0 - clamp(v.y, 0.0, 1.0);
+    \\        vec3 r = vec3(-v.x, v.y, -v.z);
+    \\        float glint = pow(max(dot(r, sunDir), 0.0), 24.0) * sunVis;
+    \\        c = mix(c * (1.0 - 0.38 * wet), fogColor * 1.08, wet * (0.1 + 0.72 * graze * graze));
+    \\        c += vec3(1.0, 0.95, 0.85) * glint * wet * 1.8;
     \\    }
     \\    finalColor = vec4(mix(c, fogColor, fog), 1.0);
     \\}
@@ -139,6 +153,10 @@ const fs_ground = fs_head ++
     \\    float k = clamp((tint.a * 2.0 - 1.0 + (b.g - a.g) * 1.3) * 1.7 + 0.5, 0.0, 1.0);
     \\    vec3 c = mix(a, b, k) * tint.rgb * 3.0 * (0.72 + broad * 0.56);
     \\    if (layer.x + layer.y < 0.5) c = mix(c, fogColor * 0.92, sheen * (0.55 + a.g * 0.9));
+    \\    if (wet > 0.01) {
+    \\        float graze = 1.0 - clamp(normalize(eyeDir).y, 0.0, 1.0);
+    \\        c = mix(c * (1.0 - 0.3 * wet), fogColor * 1.05, wet * (0.1 + 0.5 * graze * graze));
+    \\    }
     \\    finalColor = vec4(mix(c, fogColor, fog), 1.0);
     \\}
 ;

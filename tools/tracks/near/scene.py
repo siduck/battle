@@ -84,7 +84,7 @@ class Scene:
         self.contact = 0.0
         self.saturation = 1.0
 
-    def add(self, kind, lods, pos, tris, uv, tint, normal=None, layer=0, layer_b=None, weight=1.0, ao=1.0, glow=False, key=None, own=False):
+    def add(self, kind, lods, pos, tris, uv, tint, normal=None, layer=0, layer_b=None, weight=1.0, ao=1.0, glow=False, key=None, own=False, wet=0.0):
         pos = np.asarray(pos, np.float64).reshape(-1, 3)
         n = len(pos)
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
@@ -107,6 +107,7 @@ class Scene:
             "ao": np.broadcast_to(np.asarray(ao, np.float64), (n,)).copy(),
             "glow": np.full(n, bool(glow)),
             "own": np.full(n, bool(own)),
+            "wet": np.broadcast_to(np.asarray(wet, np.float64), (n,)).copy(),
         }
 
         if key is None:
@@ -305,6 +306,7 @@ class Scene:
             vertex["c"][:, 3] = np.clip(w * 255 + 0.5, 0, 255)
             vertex["a"][:, 0] = np.clip(vis * 255, 0, 255)
             vertex["a"][:, 1] = np.where(np.concatenate([g[0]["own"] for g in group]), 255, 0)
+            vertex["a"][:, 2] = np.clip(np.concatenate([g[0].get("wet", np.zeros(len(g[0]["pos"]))) for g in group]) * 255 + 0.5, 0, 255)
             head = struct.pack("<I4f2fII", kind, *origin, scale, *uvbase, len(pos), tris.size)
             body = vertex.tobytes() + tris.astype("<u2").tobytes()
             body += b"\0" * (-len(body) % 4)
