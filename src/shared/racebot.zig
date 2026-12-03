@@ -641,7 +641,7 @@ pub fn soloLap(map: terrain.Map, kind: u8) !f32 {
 }
 
 test "every vehicle laps t6 at the same pace" {
-    for ([_]terrain.Map{ .t6, .speedway }) |map| {
+    for ([_]terrain.Map{ .t6, .speedway, .frostline }) |map| {
         var fastest: f32 = 1e9;
         var slowest: f32 = 0;
 

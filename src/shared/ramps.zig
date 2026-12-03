@@ -92,10 +92,10 @@ const speedway = [_]Spot{
 };
 
 const roadkit = [_]Spot{
-    .{ .distance = 220, .lateral = -2.5, .kind = .jump, .clear = 100 },
-    .{ .distance = 545, .lateral = 1.0, .kind = .barrel, .side = 1, .clear = 84 },
-    .{ .distance = 1500, .lateral = -2.5, .kind = .jump, .clear = 100 },
-    .{ .distance = 3050, .lateral = -2, .kind = .barrel, .side = -1, .clear = 90 },
+    .{ .distance = 224, .lateral = -2.5, .kind = .jump, .clear = 100 },
+    .{ .distance = 600, .lateral = 1.0, .kind = .barrel, .side = 1, .clear = 84 },
+    .{ .distance = 1690, .lateral = -2.5, .kind = .jump, .clear = 100 },
+    .{ .distance = 2570, .lateral = -2, .kind = .barrel, .side = -1, .clear = 90 },
 };
 
 pub fn spots(map: terrain.Map) []const Spot {

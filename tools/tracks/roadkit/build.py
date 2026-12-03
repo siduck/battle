@@ -26,9 +26,9 @@ from scene import CUTOUT, DECAL, GROUND, ROAD, SOLID, Occluders, Scene
 SPACING = 2.0
 HALF_ROAD = 8.0
 LIM = HALF_ROAD + 3.0
-FIELD_HALF = 660.0
+FIELD_HALF = 720.0
 FIELD_STEP = 2.5
-RAIL_HALF = 660.0
+RAIL_HALF = 720.0
 RAIL_STEP = 1.25
 CELL = 48.0
 FAR_CELL = 290.0
@@ -1454,7 +1454,7 @@ def main():
     print("length", T.length, "n", T.n, "bank", T.bank.min(), T.bank.max(), "prof", T.prof.min(), T.prof.max())
     rng = np.random.default_rng(7)
     cell = 0.5
-    ox, oz = 720.0, 520.0
+    ox, oz = 800.0, 580.0
     xs = np.arange(-ox, ox, cell)
     zs = np.arange(-oz, oz, cell)
     gx, gz = np.meshgrid(xs, zs)
