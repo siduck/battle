@@ -10,7 +10,8 @@ A fast stylised FPS with vehicles, aircraft and swords, built in Zig with raylib
 
 </div>
 
-
+# Communities
+- Discord https://discord.gg/rem7qYxSqA
 
 ## Build
 
