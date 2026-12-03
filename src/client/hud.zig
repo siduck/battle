@@ -741,6 +741,8 @@ fn dock(g: Game, font: rl.Font, icons: *const icons_mod.Icons, u: f32, w: f32, h
     var i: u8 = 0;
 
     while (i < touch.slots) : (i += 1) slotCard(g, icons, u, i, l.slot(i), true);
+
+    if (l.pack) |rect| touch.drawPack(rect, 1);
 }
 
 fn vitals(g: Game, font: rl.Font, u: f32, x: f32, base: f32, buf: []u8, wide: ?f32) void {

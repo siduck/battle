@@ -591,7 +591,7 @@ pub const Arsenal = struct {
         return slot == knife_slot or (slot < gun_slots and a.slots[slot] != null);
     }
 
-    fn equip(a: *Arsenal, slot: u8) void {
+    pub fn equip(a: *Arsenal, slot: u8) void {
         if (slot == a.active or !a.has(slot)) return;
 
         a.previous = a.active;
@@ -958,6 +958,8 @@ pub const Game = struct {
 
             return;
         };
+        if ((nav_frame +% @as(@TypeOf(nav_frame), @intCast(i))) & 1 == 1) return;
+
         const to = at.sub(eye);
         const dist = @max(to.length(), 0.01);
 
@@ -3003,6 +3005,8 @@ pub const Game = struct {
 
             if (!los or b.seen < botReaction() * b.mind.persona.react or b.fire_cd > 0 or !b.mind.aim) continue;
 
+            if (difficulty != .easy and !b.mind.scoped(spec)) continue;
+
             if (b.mag == 0) {
                 b.reload = spec.reload * 1.2;
 
@@ -3046,7 +3050,8 @@ pub const Game = struct {
                 g.tracers.spawn(.{ .from = muzzle, .to = if (closest.distance(aim_at) < 0.5) end else muzzle.add(shot_dir.scale(reach)), .life = 0.07 });
 
                 if (closest.distance(aim_at) < 0.5 and along < reach) {
-                    const amount = shared.botmind.shotDamage(spec, along) * botDamage();
+                    const one_shot = b.foe == you and difficulty != .easy;
+                    const amount = if (one_shot) shared.botmind.zoneDamage(spec, along, closest.y - (aim_at.y - movement.height / 2), g.hp) else shared.botmind.shotDamage(spec, along) * botDamage();
 
                     b.mind.dealt(b.foe, amount);
 

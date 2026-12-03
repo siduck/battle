@@ -56,6 +56,7 @@ pub var cells: [rules.category_count]rl.Rectangle = undefined;
 pub var cell_count: usize = 0;
 pub var gun_on = false;
 pub var gun_chevrons = false;
+pub var pack_rect: rl.Rectangle = .{ .x = 0, .y = 0, .width = 0, .height = 0 };
 pub var gun_zones: slotzones.Zones = std.mem.zeroes(slotzones.Zones);
 pub var gun_rect: rl.Rectangle = .{ .x = 0, .y = 0, .width = 0, .height = 0 };
 
@@ -256,6 +257,7 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
     cells = @splat(.{ .x = 0, .y = 0, .width = 0, .height = 0 });
     gun_on = false;
     gun_chevrons = false;
+    pack_rect = .{ .x = 0, .y = 0, .width = 0, .height = 0 };
 
     const me = brawl.fighter(race.player_slot);
     var buf: [48]u8 = undefined;
@@ -266,6 +268,8 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
     const right = v.w - v.sp(28);
     const bottom = if (touching) strip.y + size else v.h - v.sp(96);
     const order = [_]rules.Category{ .blunt, .blade, .guns, .fists };
+
+    if (touching) pack_rect = .{ .x = strip.x - 2 * touch.pxPerMm() - strip.height, .y = strip.y, .width = strip.height, .height = strip.height };
 
     for (order, 0..) |c, i| {
         if (!bike and c != .guns) continue;
@@ -341,6 +345,8 @@ fn rack(v: theme.View, icons: *const icons_mod.Icons, bike: bool) void {
             }
         }
     }
+
+    if (touching) touch.drawPack(pack_rect, startlights.hud_alpha);
 }
 
 fn gunPlace(me: rules.Fighter, tool: rules.Tool) u32 {

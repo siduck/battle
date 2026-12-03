@@ -18,6 +18,8 @@ const sniper = @import("sniper.zig");
 
 const Controls = game_mod.Controls;
 
+pub var pack_press: f32 = 0;
+
 pub const Button = enum { fire, fire2, aim, jump, boost, reload, swap, grenade, use, pause, gas, brake, horn, camera, flip, seat, kick, grab, right, block, target, spin, steer_l, steer_r, sprint };
 
 const buttons = std.enums.values(Button);
@@ -74,6 +76,7 @@ const Role = union(enum) {
     look,
     board,
     slot: u8,
+    pack,
     gun: slotzones.Hit,
     button: Button,
     spent,
@@ -110,6 +113,7 @@ pub const Layout = struct {
     buttons: [buttons.len]?Circle,
     stick: Circle,
     bar: ?rl.Rectangle,
+    pack: ?rl.Rectangle = null,
     armed: bool,
     dock: f32,
     slot_gap: f32 = 0,
@@ -131,7 +135,6 @@ pub const Result = struct {
     look_y: f32 = 0,
     pause: bool = false,
     loadout: bool = false,
-    open_slot: ?u8 = null,
 };
 
 var forced: ?bool = null;
@@ -295,6 +298,79 @@ const full_zone: f32 = 0.85;
 const leash: f32 = 1.35;
 const race_dead: f32 = 0.06;
 const race_full: f32 = 0.5;
+
+pub fn packZone(l: Layout) ?rl.Rectangle {
+    if (state.dead) return null;
+
+    const r = if (state.mode == .race) (if (brawlview.gun_on and brawlview.pack_rect.width > 0) brawlview.pack_rect else return null) else (l.pack orelse return null);
+    const want = 7 * pxPerMm();
+    const grow = @max(0, want - r.width);
+
+    return .{ .x = r.x - grow, .y = r.y - grow, .width = r.width + grow, .height = r.height + grow * 0.5 };
+}
+
+pub fn packAt(w: f32, h: f32, p: rl.Vector2) bool {
+    const zone = packZone(layout(w, h)) orelse return false;
+
+    return rl.CheckCollisionPointRec(p, zone);
+}
+
+const crate_base = rl.Color{ .r = 84, .g = 132, .b = 94, .a = 255 };
+const crate_light = rl.Color{ .r = 112, .g = 160, .b = 120, .a = 255 };
+const crate_dark = rl.Color{ .r = 62, .g = 104, .b = 74, .a = 255 };
+
+fn paintCrate(tile: rl.Rectangle) void {
+    const side = @min(tile.width, tile.height) * 0.8;
+    const g = side / 24;
+    const ox = tile.x + (tile.width - side) / 2;
+    const oy = tile.y + (tile.height - side) / 2;
+    const body: rl.Rectangle = .{ .x = ox + 2 * g, .y = oy + 4.5 * g, .width = 20 * g, .height = 16 * g };
+    const round = 3 * g / (@min(body.width, body.height) / 2);
+    const top: i32 = @intFromFloat(@round(body.y));
+    const cut_top: i32 = @intFromFloat(@round(oy + 10 * g));
+    const cut_low: i32 = @intFromFloat(@round(oy + 17.5 * g));
+    const bottom: i32 = @intFromFloat(@round(body.y + body.height));
+    const left: i32 = @intFromFloat(@round(body.x));
+    const right: i32 = @intFromFloat(@round(body.x + body.width));
+    const notch_l: i32 = @intFromFloat(@round(ox + 9 * g));
+    const notch_r: i32 = @intFromFloat(@round(ox + 15 * g));
+
+    rl.BeginScissorMode(left, top, notch_l - left, cut_top - top);
+    rl.DrawRectangleRounded(body, round, 8, crate_light);
+    rl.EndScissorMode();
+
+    rl.BeginScissorMode(notch_r, top, right - notch_r, cut_top - top);
+    rl.DrawRectangleRounded(body, round, 8, crate_light);
+    rl.EndScissorMode();
+
+    rl.BeginScissorMode(left, @intFromFloat(@round(oy + 6.6 * g)), notch_r - notch_l, cut_top - @as(i32, @intFromFloat(@round(oy + 6.6 * g))));
+    rl.DrawRectangleRounded(body, round, 8, crate_light);
+    rl.EndScissorMode();
+
+    rl.BeginScissorMode(left, cut_top, right - left, cut_low - cut_top);
+    rl.DrawRectangleRounded(body, round, 8, crate_base);
+    rl.EndScissorMode();
+
+    rl.BeginScissorMode(left, cut_low, right - left, bottom - cut_low);
+    rl.DrawRectangleRounded(body, round, 8, crate_dark);
+    rl.EndScissorMode();
+
+    rl.DrawRectangleRec(.{ .x = ox + 6.5 * g, .y = oy + 10.5 * g, .width = 11 * g, .height = 3.3 * g }, kit.cream);
+    rl.DrawTriangle(.{ .x = ox + 13.8 * g, .y = oy + 13.8 * g }, .{ .x = ox + 14.2 * g, .y = oy + 18 * g }, .{ .x = ox + 16.6 * g, .y = oy + 18 * g }, kit.cream);
+    rl.DrawTriangle(.{ .x = ox + 13.8 * g, .y = oy + 13.8 * g }, .{ .x = ox + 16.6 * g, .y = oy + 18 * g }, .{ .x = ox + 17.5 * g, .y = oy + 13.8 * g }, kit.cream);
+}
+
+pub fn drawPack(rect: rl.Rectangle, fade: f32) void {
+    if (state.dead) return;
+
+    const grown = 1 - 0.1 * pack_press;
+    const box: rl.Rectangle = .{ .x = rect.x + rect.width * (1 - grown) / 2, .y = rect.y + rect.height * (1 - grown) / 2, .width = rect.width * grown, .height = rect.height * grown };
+    const round = @min(1, 10 / @max(1, @min(box.width, box.height)));
+
+    rl.DrawRectangleRounded(box, round, 6, ui.fade(if (pack_press > 0.05) kit.raised else kit.navy, (0.38 + 0.3 * pack_press) * fade));
+    rl.DrawRectangleRoundedLinesEx(box, round, 6, 1, ui.fade(if (pack_press > 0.05) kit.cream else kit.line, (0.7 + 0.25 * pack_press) * fade));
+    paintCrate(box);
+}
 
 pub fn pxPerMm() f32 {
     return dpi() / 25.4;
@@ -753,12 +829,17 @@ fn arrange(w: f32, h: f32) Layout {
 
     const count: f32 = @floatFromInt(slots);
     const space = @round(btn_gap * bu);
-    const cell = @floor((half * 2 - space * (count - 1)) / count);
-    const tall = @round(@min(5.3 * bu, cell * 0.72));
+    const first = @floor((half * 2 - space * (count - 1)) / count);
+    const tall = @round(@min(5.3 * bu, first * 0.72));
+    const sep = space * 2;
+    const lead = tall + sep;
+    const cell = @floor((half * 2 - lead - space * (count - 1)) / count);
     const wide = cell * count + space * (count - 1);
+    const left = @round(w / 2 - (wide + lead) / 2);
 
     l.slot_gap = space;
-    l.bar = .{ .x = @round(w / 2 - wide / 2), .y = @round(floor - space - tall), .width = wide, .height = tall };
+    l.bar = .{ .x = left + lead, .y = @round(floor - space - tall), .width = wide, .height = tall };
+    l.pack = .{ .x = left, .y = l.bar.?.y, .width = tall, .height = tall };
     l.dock = l.bar.?.y;
 
     return l;
@@ -935,6 +1016,10 @@ pub const Touch = struct {
             if (rl.CheckCollisionPointRec(p, r)) return .board;
         }
 
+        if (packZone(l)) |zone| {
+            if (rl.CheckCollisionPointRec(p, zone)) return .pack;
+        }
+
         if (nearest(l, p)) |b| return .{ .button = b };
 
         if (state.pads() and p.y > h * 0.45 and (p.x < w * 0.3 or p.x > w * 0.7)) return .{ .button = if (p.x < w / 2) .steer_l else .steer_r };
@@ -970,6 +1055,7 @@ pub const Touch = struct {
         const l = layout(w, h);
         const reach = l.stick.r;
         var out: Result = .{};
+
         const emulate = !assets.mobile and rl.GetTouchPointCount() == 0 and rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT);
         const count: usize = if (emulate) 1 else @intCast(rl.GetTouchPointCount());
 
@@ -1004,7 +1090,7 @@ pub const Touch = struct {
 
                 switch (finger.role) {
                     .move => t.knob = p,
-                    .board, .slot, .gun, .spent => {},
+                    .board, .slot, .pack, .gun, .spent => {},
                     .look => {
                         out.look_x += dx;
                         out.look_y += dy;
@@ -1060,13 +1146,17 @@ pub const Touch = struct {
                 },
                 .look, .spent => {},
                 .board => net.board_open = !net.board_open,
-                .slot => |index| if (state.mode == .foot) {
-                    out.open_slot = index;
-                } else {
-                    out.controls.select = index;
+                .slot => |index| out.controls.select = index,
+                .pack => {
+                    out.loadout = true;
+                    pack_press = 1;
                 },
                 .gun => |part| switch (part) {
-                    .open => out.loadout = true,
+                    .open => if (state.bike and !state.gun) {
+                        out.controls.select = @intFromEnum(shared.brawl.Category.guns);
+                    } else {
+                        out.controls.cycle = 1;
+                    },
                     .prev => out.controls.cycle = -1,
                     .next => out.controls.cycle = 1,
                     .none => {},
@@ -1115,6 +1205,8 @@ pub const Touch = struct {
 
         for (&t.press) |*p| p.* = @max(0, p.* - fade);
 
+        pack_press = @max(0, pack_press - fade * 0.8);
+
         t.moving = false;
 
         var lean: f32 = 0;
@@ -1133,7 +1225,7 @@ pub const Touch = struct {
 
             switch (finger.role) {
                 .move => t.moving = true,
-                .look, .board, .slot, .gun, .spent => {},
+                .look, .board, .slot, .pack, .gun, .spent => {},
                 .button => |b| {
                     t.press[@backingInt(b)] = 1;
 
