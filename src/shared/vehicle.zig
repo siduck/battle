@@ -108,7 +108,7 @@ pub const racing_handling: Handling = .{
     .mass = 1,
     .offroad_top = 0.6,
     .offroad_drag = 12,
-    .corner_scrub = 6,
+    .corner_scrub = 3,
     .slide_scrub = 0.35,
     .handbrake_decel = 1.2,
     .drift = true,
@@ -218,15 +218,22 @@ pub const Input = struct {
     assist: f32 = 0,
 };
 
-pub const race_knee: f32 = 0.78;
-pub const race_climb: f32 = 0.12;
-pub const race_climb_shape: f32 = 0.6;
-pub const race_nitro_drive: f32 = 5;
+pub const race_drive: f32 = 4.4;
+pub const race_launch: f32 = 5;
+pub const race_launch_end: f32 = 20;
+pub const race_settle: f32 = 0.6;
 
-pub fn raceCurve(speed: f32, base: f32, ratio: f32) f32 {
-    const launch = std.math.pow(f32, math.clamp01(1 - speed / @max(base * race_knee, 1)), 0.7);
+pub fn raceDrive(speed: f32, top: f32) f32 {
+    const pace = @max(speed, 0) / @max(top, 1);
+    const pace4 = pace * pace * pace * pace;
 
-    return @max(launch, race_climb * std.math.pow(f32, 1 - ratio, race_climb_shape));
+    return @max(0, race_drive * (1 - pace4)) + race_launch * math.clamp01(1 - speed / race_launch_end);
+}
+
+pub fn nitroDrive(speed: f32, top: f32, force: f32) f32 {
+    const pace = @max(speed, 0) / @max(top, 1);
+
+    return force * @max(0, 1 - pace * pace * pace * pace);
 }
 
 pub const nitro_burn: f32 = 3.2;
@@ -281,6 +288,7 @@ pub const Vehicle = struct {
     thrown: bool = false,
     racing: bool = false,
     drift_dir: f32 = 0,
+    drift_time: f32 = 0,
     show_roll: f32 = 0,
     rush: rush.State = .{},
     flat: [4]f32 = @splat(0),
@@ -634,7 +642,10 @@ const unstick_push: f32 = 3;
 const unstick_turn: f32 = 2.2;
 const drift_angle: f32 = 0.44;
 const drift_range: f32 = 0.2;
-const drift_gain: f32 = 3;
+const drift_gain: f32 = 2.4;
+const drift_entry: f32 = 0.3;
+const drift_entry_scrub: f32 = 6;
+const drift_scrub: f32 = 0.08;
 const drift_spin: f32 = 1.8;
 const drift_catch: f32 = 0.12;
 const drift_hold: f32 = 4;
@@ -677,7 +688,7 @@ fn raceTurn(v: Vehicle, input: Input, handbrake: bool, lat_max: f32) Turn {
         const lean = steer * into;
         const want = -into * (drift_angle + drift_range * lean);
         const glide = lat_max * 1.2 / @max(@sqrt(v.speed * v.speed + v.side * v.side), 4);
-        const course = into * @min(limit, glide) * (0.95 + 0.35 * lean);
+        const course = into * @min(limit, glide) * (1.05 + 0.45 * lean);
         const over = math.clamp01((@abs(slip) - @abs(want)) / drift_catch);
         const gain = drift_gain + drift_hold * math.clamp01((@abs(slip) - @abs(want) * 0.8) / drift_catch);
         const rate = std.math.clamp(course + (slip - want) * gain, -drift_spin, drift_spin);
@@ -864,20 +875,28 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const boost_top: f32 = if (v.racing) rush.tune(v.rush.tier).top else 1.35;
     const ease = math.clamp01(v.rush.since / 0.35);
     const swell: f32 = if (v.racing and v.rush.tier == .shock) ease * ease * (3 - 2 * ease) else 1;
-    const boost_push: f32 = (if (v.racing) rush.tune(v.rush.tier).push * race_nitro_drive else 1.6) * swell;
     const top = (if (v.boosting) h.top * boost_top else h.top) * surface;
     const before = v.speed;
     var long_accel: f32 = 0;
 
     if (v.grounded) {
         const ratio = math.clamp01(v.speed / top);
-        const curve = if (v.racing) raceCurve(v.speed, h.top * surface, ratio) else std.math.pow(f32, 1 - ratio, 0.7);
+        const curve = std.math.pow(f32, 1 - ratio, 0.7);
 
-        if (v.boosting) v.speed += h.accel * boost_push * dt * curve;
+        if (v.boosting and v.racing) {
+            const t = rush.tune(v.rush.tier);
+            const kick = if (v.rush.since <= rush.kick_time) @min(rush.kick_cap, t.kick * @max(0, top - v.speed)) / rush.kick_time else 0;
+
+            v.speed += (nitroDrive(v.speed, top, t.force) * swell + kick) * dt;
+        } else if (v.boosting) {
+            v.speed += h.accel * 1.6 * dt * curve;
+        }
 
         if (throttle > 0) {
             if (v.speed < -0.5) {
                 v.speed = math.approach(v.speed, 0, brake_decel * throttle * dt);
+            } else if (v.racing) {
+                v.speed += throttle * raceDrive(v.speed, h.top * surface) * dt;
             } else {
                 v.speed += throttle * h.accel * dt * curve;
             }
@@ -897,7 +916,11 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
         v.speed = math.approach(v.speed, 0, (soft * 1.5 + v.speed * v.speed * 0.0004 * air) * dt);
 
-        if (v.speed > top) v.speed = math.approach(v.speed, top, @max(h.accel * 0.6, if (v.paved) 0 else h.offroad_drag) * dt);
+        if (v.speed > top) {
+            const ease_down = if (v.racing) (v.speed - top) * (1 - @exp(-dt / race_settle)) / dt else h.accel * 0.6;
+
+            v.speed = math.approach(v.speed, top, @max(ease_down, if (v.paved) 0 else h.offroad_drag) * dt);
+        }
     }
 
     const steer_limit = h.steer / (1 + @abs(v.speed) / 16);
@@ -913,6 +936,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     var drift_grip: ?f32 = null;
 
     if (v.racing) latchDrift(v, input.steer, handbrake);
+
+    v.drift_time = if (v.drift_dir != 0 and handbrake) v.drift_time + dt else 0;
 
     if (v.grounded) {
         if (v.racing) {
@@ -953,14 +978,19 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     if (v.grounded) {
         const counter = v.side * v.steer < 0;
         const base_grip = lat_max * h.bike_grip;
-        const lat_grip: f32 = drift_grip orelse if (handbrake) lat_max * 0.22 else if (counter) base_grip * 1.3 else base_grip;
         const slide = @abs(v.side);
+        const lat_grip: f32 = drift_grip orelse if (handbrake) lat_max * 0.22 else if (counter) base_grip * 1.3 else base_grip;
+        const drifting = handbrake and v.racing;
 
         v.side = math.approach(v.side, 0, lat_grip * dt);
 
-        if (slide > 1) v.speed = math.approach(v.speed, 0, slide * h.slide_scrub * (if (handbrake and v.racing) @as(f32, 0.4) else 1) * dt);
+        if (drifting and v.drift_dir != 0) {
+            v.speed = math.approach(v.speed, 0, (if (v.drift_time < drift_entry) drift_entry_scrub else slide * drift_scrub) * dt);
+        } else if (slide > 1) {
+            v.speed = math.approach(v.speed, 0, slide * h.slide_scrub * (if (drifting) @as(f32, 0.4) else 1) * dt);
+        }
 
-        const overdrive = math.clamp01((@abs(v.speed * v.yaw_rate) / lat_max - 0.95) / 0.2);
+        const overdrive = math.clamp01((@abs(v.speed * v.yaw_rate) / lat_max - (if (v.racing) @as(f32, 1.0) else 0.95)) / 0.2);
 
         if (overdrive > 0) v.speed = math.approach(v.speed, 0, h.corner_scrub * overdrive * dt);
     }
