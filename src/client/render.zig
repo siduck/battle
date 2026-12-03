@@ -87,7 +87,7 @@ pub fn camera(g: Game, v: View) rl.Camera3D {
         .position = v3(from),
         .target = v3(at),
         .up = v3(rotate(v.up, v.forward, c.roll)),
-        .fovy = (base_fov + driving.fov_extra - close * 12) / g.zoom(),
+        .fovy = (base_fov + driving.fov_extra + (if (away > 0) thirdcam.fov_extra * thirdcam.eased(g.tps) else 0) - close * 12) / g.zoom(),
         .projection = rl.CAMERA_PERSPECTIVE,
     };
 }

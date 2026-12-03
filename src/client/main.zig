@@ -630,6 +630,7 @@ fn openSessionLog() void {
 var ads_test = false;
 var tps_yaw: ?f32 = null;
 var tps_walk: f32 = 0;
+var tps_run = false;
 var fire_test = false;
 var fire_log: u32 = 0;
 var gun_test_frames: u32 = 240;
@@ -1810,6 +1811,7 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_HOOD") != null) driving.camera = .hood;
     if (std.c.getenv("DF_TPS") != null) game_mod.third_person = true;
     if (std.c.getenv("DF_TPSWALK")) |t| tps_walk = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0;
+    tps_run = std.c.getenv("DF_TPSRUN") != null;
     if (std.c.getenv("DF_TPSYAW")) |t| tps_yaw = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     if (std.c.getenv("DF_SEAT")) |pick| driving.start_place = std.fmt.parseInt(u8, std.mem.sliceTo(pick, 0), 10) catch 0;
     if (vehicle_art) if (std.c.getenv("DF_DRIVE")) |pick| driving.start(&game, std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch 0);
@@ -2166,6 +2168,11 @@ fn session(ui_dir: []const u8) bool {
         if (ads_test) controls.aim = true;
         if (tps_yaw) |y| game.yaw = y;
 
+        if (tps_run) {
+            controls.forward = 1;
+            controls.sprint = true;
+        }
+
         if (tps_walk != 0 and game.time > 1) {
             game.player.pos = game.player.pos.add(shared.math.lookDir(game.yaw, 0).scale(tps_walk));
             game.prev_pos = game.player.pos;
@@ -2493,7 +2500,6 @@ fn session(ui_dir: []const u8) bool {
             if (if (std.c.getenv("DF_SHOTSIM")) |at| game.time >= (std.fmt.parseFloat(f32, std.mem.sliceTo(at, 0)) catch 10) else shot_frames == shotFrame()) {
                 rlgl.rlDrawRenderBatchActive();
                 if (track.active()) std.debug.print("track chunks {d} tris {d} lods {any} draws {d} all_tris {d}\n", .{ track.visible_chunks, track.visible_tris, track.lod_hist, gfx.draw_calls, gfx.draw_tris });
-                std.debug.print("POS {d:.1} {d:.1} {d:.1} yaw {d:.2} tps {d:.2} d {d:.2}\n", .{ game.player.pos.x, game.player.pos.y, game.player.pos.z, game.yaw, game.tps, render.thirdDistance(game, game.view()) });
                 theme.screenshot(shot_path);
                 std.c.exit(0);
             }

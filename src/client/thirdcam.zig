@@ -1,13 +1,14 @@
 const std = @import("std");
 
-pub const back: f32 = 2.3;
-pub const side: f32 = 0.5;
-pub const rise: f32 = 0.25;
+pub const back: f32 = 2.2;
+pub const side: f32 = 0.75;
+pub const rise: f32 = 0.2;
 pub const margin: f32 = 0.25;
 pub const fold_start: f32 = 0.3;
 pub const fold_end: f32 = 0.6;
 pub const shown_from: f32 = 0.3;
 pub const blend_s: f32 = 0.18;
+pub const fov_extra: f32 = 8;
 
 pub fn offsetLength() f32 {
     return @sqrt(back * back + side * side + rise * rise);
