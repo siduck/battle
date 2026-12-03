@@ -1734,6 +1734,10 @@ fn session(ui_dir: []const u8) bool {
 
     soldier.old_soldiers = std.c.getenv("DF_OLDCHAR") != null;
 
+    if (std.c.getenv("DF_SHOWCLIP")) |t| soldier.show_clip = std.meta.stringToEnum(soldier.Clip, std.mem.sliceTo(t, 0));
+
+    if (std.c.getenv("DF_SHOWTIME")) |t| soldier.show_time = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0;
+
     if (std.c.getenv("DF_CHARPX")) |t| soldier.near_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch soldier.near_pixels;
 
     if (std.c.getenv("DF_CHARFAR")) |t| soldier.far_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch soldier.far_pixels;

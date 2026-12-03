@@ -41,6 +41,8 @@ pub var near_cap: usize = 4;
 pub var hysteresis: f32 = 0.15;
 pub var old_soldiers = false;
 pub var test_colors: u16 = 0;
+pub var show_clip: ?Clip = null;
+pub var show_time: f32 = 0;
 
 pub const Swatch = struct {
     name: [:0]const u8,
@@ -671,7 +673,11 @@ fn posedModel(rig: *const Rig, n: usize) rl.Model {
 fn pose(job: *const Posing, n: usize) void {
     const rig = job.rig;
 
-    compose(rig, &rig.gaits[job.shown[n] % rig.gaits.len], poses[n].joints[0..rig.tier.len]);
+    if (show_clip) |clip| {
+        sample(rig, clip, show_time, poses[n].joints[0..rig.tier.len]);
+    } else {
+        compose(rig, &rig.gaits[job.shown[n] % rig.gaits.len], poses[n].joints[0..rig.tier.len]);
+    }
 
     if (job.skin) skin(rig, posedModel(rig, n), n);
 }
