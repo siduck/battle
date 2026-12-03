@@ -57,7 +57,7 @@ The simplified guns have no texture, so painted details (stripes, small decals) 
 
 ## Soldiers
 
-Soldiers wear one of ten operators from `soldier.looks`: swat, volt, shade, vagrant, block, ace, apex, relay, warden, moss. Each is one skinned mesh with one material, so each soldier is still one draw. Every operator shares the old soldier's skeleton, so the animations load once from `characters/soldier.glb` and drive all of them.
+Soldiers wear one of eleven operators from `soldier.looks`: swat, hazmat, storm, helm, crimson_ronin, diver, ember_nomad, ironclad, neon_gunslinger, neon_revenant, signal. Each is one skinned mesh with one material, so each soldier is still one draw. Every operator shares the old soldier's skeleton, so the animations load once from `characters/soldier.glb` and drive all of them.
 
 To add an operator (the loaded mask in `soldier.Rig` holds up to 16):
 

@@ -70,7 +70,7 @@ pub var player_name: [16]u8 = @splat(0);
 pub var known_name: [16]u8 = @splat(0);
 pub var known_level: u16 = 0;
 pub var character: u8 = 0;
-pub const character_count = 23;
+pub const character_count = 11;
 pub var colors: [character_count]u16 = @splat(0);
 pub var portrait: u8 = 0;
 pub const portrait_count = 25;
@@ -308,28 +308,16 @@ fn fields() [60 + character_count]Field {
         .{ .name = "character", .ptr = .{ .u = &character } },
         .{ .name = "portrait", .ptr = .{ .u = &portrait } },
         .{ .name = "colors_swat", .ptr = .{ .w = &colors[0] } },
-        .{ .name = "colors_volt", .ptr = .{ .w = &colors[1] } },
-        .{ .name = "colors_shade", .ptr = .{ .w = &colors[2] } },
-        .{ .name = "colors_vagrant", .ptr = .{ .w = &colors[3] } },
-        .{ .name = "colors_block", .ptr = .{ .w = &colors[4] } },
-        .{ .name = "colors_ace", .ptr = .{ .w = &colors[5] } },
-        .{ .name = "colors_apex", .ptr = .{ .w = &colors[6] } },
-        .{ .name = "colors_relay", .ptr = .{ .w = &colors[7] } },
-        .{ .name = "colors_warden", .ptr = .{ .w = &colors[8] } },
-        .{ .name = "colors_moss", .ptr = .{ .w = &colors[9] } },
-        .{ .name = "colors_hazmat", .ptr = .{ .w = &colors[10] } },
-        .{ .name = "colors_storm", .ptr = .{ .w = &colors[11] } },
-        .{ .name = "colors_helm", .ptr = .{ .w = &colors[12] } },
-        .{ .name = "colors_hazmat13", .ptr = .{ .w = &colors[13] } },
-        .{ .name = "colors_storm8", .ptr = .{ .w = &colors[14] } },
-        .{ .name = "colors_helm8", .ptr = .{ .w = &colors[15] } },
-        .{ .name = "colors_crimson_ronin", .ptr = .{ .w = &colors[16] } },
-        .{ .name = "colors_diver", .ptr = .{ .w = &colors[17] } },
-        .{ .name = "colors_ember_nomad", .ptr = .{ .w = &colors[18] } },
-        .{ .name = "colors_ironclad", .ptr = .{ .w = &colors[19] } },
-        .{ .name = "colors_neon_gunslinger", .ptr = .{ .w = &colors[20] } },
-        .{ .name = "colors_neon_revenant", .ptr = .{ .w = &colors[21] } },
-        .{ .name = "colors_signal", .ptr = .{ .w = &colors[22] } },
+        .{ .name = "colors_hazmat", .ptr = .{ .w = &colors[1] } },
+        .{ .name = "colors_storm", .ptr = .{ .w = &colors[2] } },
+        .{ .name = "colors_helm", .ptr = .{ .w = &colors[3] } },
+        .{ .name = "colors_crimson_ronin", .ptr = .{ .w = &colors[4] } },
+        .{ .name = "colors_diver", .ptr = .{ .w = &colors[5] } },
+        .{ .name = "colors_ember_nomad", .ptr = .{ .w = &colors[6] } },
+        .{ .name = "colors_ironclad", .ptr = .{ .w = &colors[7] } },
+        .{ .name = "colors_neon_gunslinger", .ptr = .{ .w = &colors[8] } },
+        .{ .name = "colors_neon_revenant", .ptr = .{ .w = &colors[9] } },
+        .{ .name = "colors_signal", .ptr = .{ .w = &colors[10] } },
     };
 }
 
