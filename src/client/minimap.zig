@@ -227,8 +227,6 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
     const dot = v.sp(8);
     const edge = size / 2 - dot;
 
-    pads(cx, cy, edge, metres, at, ahead, right, v.sp(7));
-
     for (g.bots.items, 0..) |b, i| {
         if (!b.alive()) {
             pings[i].at = -1000;
@@ -252,38 +250,8 @@ pub fn combat(g: *const Game) ?rl.Rectangle {
 
     const tip = v.sp(12);
 
-    rl.DrawTriangle(.{ .x = cx, .y = cy - tip }, .{ .x = cx - tip * 0.7, .y = cy + tip * 0.6 }, .{ .x = cx + tip * 0.7, .y = cy + tip * 0.6 }, kit.yellow);
+    rl.DrawTriangle(.{ .x = cx, .y = cy - tip }, .{ .x = cx - tip * 0.7, .y = cy + tip * 0.6 }, .{ .x = cx + tip * 0.7, .y = cy + tip * 0.6 }, kit.cream);
     return r;
-}
-
-fn wound(a: rl.Vector2, b: rl.Vector2, c: rl.Vector2, color: rl.Color) void {
-    const turn = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-
-    if (turn < 0) rl.DrawTriangle(a, b, c, color) else rl.DrawTriangle(a, c, b, color);
-}
-
-fn pads(cx: f32, cy: f32, edge: f32, metres: f32, at: Vec3, ahead: Vec3, right: Vec3, s: f32) void {
-    for (shared.jumppads.list()) |p| {
-        const away = p.pos().sub(at);
-        const x = away.dot(right) / metres;
-        const y = -away.dot(ahead) / metres;
-
-        if (@max(@abs(x), @abs(y)) > edge) continue;
-
-        const d = p.dir();
-        const fx = d.dot(right);
-        const fy = -d.dot(ahead);
-        const px = cx + x;
-        const py = cy + y;
-        const tip: rl.Vector2 = .{ .x = px + fx * s, .y = py + fy * s };
-        const l: rl.Vector2 = .{ .x = px - fx * s * 0.6 - fy * s * 0.8, .y = py - fy * s * 0.6 + fx * s * 0.8 };
-        const r: rl.Vector2 = .{ .x = px - fx * s * 0.6 + fy * s * 0.8, .y = py - fy * s * 0.6 - fx * s * 0.8 };
-        const notch: rl.Vector2 = .{ .x = px - fx * s * 0.15, .y = py - fy * s * 0.15 };
-
-        square(px, py, s * 1.9, theme.fade(kit.navy, 0.85));
-        wound(tip, l, notch, kit.yellow);
-        wound(tip, notch, r, kit.yellow);
-    }
 }
 
 pub fn raceSize() f32 {
