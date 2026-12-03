@@ -581,6 +581,7 @@ pub fn capture(g: *const Game) void {
 var script_spec: ?[]const u8 = null;
 var script_lane: ?f32 = null;
 var script_read = false;
+var boomed: f32 = -1;
 
 fn put(g: *Game, slot: usize, distance: f32, lateral: f32, speed: f32) void {
     const t = &shared.race.route.track;
@@ -667,6 +668,15 @@ fn script(g: *Game, input: *vehicle.Input) void {
             },
             'n' => if (t >= at and t < at + 0.05) {
                 g.vehicles[race.player_slot].nitro = std.fmt.parseFloat(f32, fields.next() orelse "1") catch 1;
+            },
+            'e' => if (t >= at and t < at + 0.025 and boomed != at) {
+                boomed = at;
+                const distance = std.fmt.parseFloat(f32, fields.next() orelse "0") catch 0;
+                const lateral = std.fmt.parseFloat(f32, fields.next() orelse "0") catch 0;
+                var pos = shared.race.route.track.point(distance, lateral);
+
+                pos.y = shared.terrain.height(pos.x, pos.z) + 0.8;
+                nitrofx.wreckBlast(pos, .{});
             },
             'p', 'q', 'r' => if (t >= at and t < at + 0.025) {
                 const distance = std.fmt.parseFloat(f32, fields.next() orelse "0") catch 0;
