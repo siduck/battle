@@ -43,6 +43,7 @@ const Wrap = struct {
     scale: c_int,
     lines: c_int,
     body: c_int,
+    lamp: c_int,
 };
 
 var wrap_state: ?Wrap = null;
@@ -81,6 +82,7 @@ const wrap_fs =
     \\uniform vec3 hot;
     \\uniform float lines;
     \\uniform vec3 body;
+    \\uniform vec4 lamp;
     \\float thin(highp float x, float px) {
     \\    float d = 0.5 - abs(fract(x) - 0.5);
     \\    return 1.0 - smoothstep(px * 0.5, px * 1.5, d / max(fwidth(x), 0.0001));
@@ -94,7 +96,7 @@ const wrap_fs =
     \\    float outer = max(smoothstep(0.78, 0.92, abs(lp.x) / (body.x * 0.5)), smoothstep(1.18, 1.3, lp.y / body.y));
     \\    float neon = smoothstep(0.6, 1.0, lines);
     \\    float waver = 0.7 + 0.6 * texture(texture0, vec2(lp.x * 0.21 + lp.z * 0.13, lp.y * 0.4 - wrap.x * 1.1)).r;
-    \\    float edge = smoothstep(0.78, 0.96, rim) * outer * mix(waver, 1.0, neon);
+    \\    float edge = smoothstep(0.78, 0.96, rim) * outer * mix(waver, 1.0, neon) * max(neon, step(0.001, wrap.w));
     \\    float sil = 1.0 - smoothstep(gl_FrontFacing ? 0.9 : 0.4, gl_FrontFacing ? 1.0 : 0.75, rim);
     \\    vec3 n = normalize(ln);
     \\    float top = smoothstep(0.45, 0.8, n.y);
@@ -118,7 +120,8 @@ const wrap_fs =
     \\    vec3 glow = tone.rgb * (edge * (0.95 - 0.75 * lines) + halo * 0.15 + line * 0.2) + hot * sweep + vec3(1.0, 0.5, 0.88) * core * 0.3;
     \\    glow += vec3(1.0, 0.28, 0.76) * (line * 1.8 + halo * 0.9);
     \\    glow += vec3(1.0, 0.32, 0.82) * (1.0 - smoothstep(0.2, 0.8, lp.y / body.y)) * (0.4 + 0.6 * back) * tone.a * 1.3 * neon;
-    \\    finalColor = vec4(tone.rgb * cover * (0.62 + rim * 0.5) + glow * tone.a + hot * ripple * 0.09, max(cover, line * 0.75 * tone.a)) * sil;
+    \\    float heat = lamp.a * smoothstep(0.55, 0.95, -lp.z / (body.z * 0.5)) * (1.0 - smoothstep(0.0, 0.75, lp.y / body.y)) * smoothstep(0.45, 0.9, -n.z) * (1.0 - 0.6 * smoothstep(0.4, 0.95, abs(lp.x) / (body.x * 0.5)));
+    \\    finalColor = vec4(tone.rgb * cover * (0.62 + rim * 0.5) + glow * tone.a + hot * ripple * 0.09 + lamp.rgb * heat * 0.45, max(max(cover, line * 0.75 * tone.a), heat * 0.3)) * sil;
     \\}
 ;
 
@@ -152,8 +155,8 @@ fn shape(t: Tier) Aura {
     return switch (t) {
         .off => .{},
         .yellow => .{ .color = tierColor(t), .hot = hotColor(t), .length = 1.5, .width = 0.34, .fill = 0, .strength = 0, .lines = 0 },
-        .blue => .{ .color = tierColor(t), .hot = hotColor(t), .length = 2.9, .width = 0.54, .fill = 0.05, .strength = 0.68, .lines = 0.25 },
-        .orange => .{ .color = tierColor(t), .hot = hotColor(t), .length = 3.4, .width = 0.64, .fill = 0.02, .strength = 0.48, .lines = 0.15 },
+        .blue => .{ .color = tierColor(t), .hot = hotColor(t), .length = 2.9, .width = 0.54, .fill = 0, .strength = 0.68, .lines = 0.25 },
+        .orange => .{ .color = tierColor(t), .hot = hotColor(t), .length = 3.4, .width = 0.64, .fill = 0, .strength = 0.48, .lines = 0.15 },
         .shock => .{ .color = tierColor(t), .hot = hotColor(t), .length = 1.7, .width = 0.42, .fill = 0, .strength = 0.1, .lines = 1 },
     };
 }
@@ -1417,6 +1420,7 @@ fn wrapper() Wrap {
         .scale = rl.GetShaderLocation(shader, "wrapScale"),
         .lines = rl.GetShaderLocation(shader, "lines"),
         .body = rl.GetShaderLocation(shader, "body"),
+        .lamp = rl.GetShaderLocation(shader, "lamp"),
     };
 
     return wrap_state.?;
@@ -1784,35 +1788,35 @@ fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void
     const back = f.basis.z.neg();
     const count: usize = if (car.twoWheeled()) 1 else 2;
     const cw = car.spec().width;
+    const ch = car.spec().height;
     const swell: f32 = 1 + 0.3 * @exp(-car.rush.since * 6);
-    const pace = 0.75 + 0.25 * cruise(car);
-    const length: f32 = switch (tier) {
-        .yellow => 1.05,
-        .blue => 0.9,
-        else => 1.5,
+    const pace = 0.8 + 0.2 * cruise(car);
+    const reach: f32 = swell * pace * switch (tier) {
+        .yellow => cw * 0.95,
+        .blue => ch * 1.3,
+        else => ch * 2.1,
     };
-    const fat: f32 = switch (tier) {
-        .yellow => 0.19,
-        .blue => 0.2,
-        else => 0.22,
+    const root: f32 = cw * switch (tier) {
+        .yellow => @as(f32, 0.17),
+        .blue => 0.11,
+        else => 0.14,
     };
-    const reach = cw * length * pace * swell;
-    const wide = cw * fat * swell;
     const body: Rgb = switch (tier) {
-        .yellow => .{ 255, 140, 40 },
-        .blue => .{ 30, 110, 255 },
-        else => .{ 255, 76, 22 },
+        .yellow => .{ 255, 170, 70 },
+        .blue => .{ 40, 90, 235 },
+        else => .{ 240, 84, 46 },
     };
     const core: Rgb = switch (tier) {
-        .yellow => .{ 255, 236, 180 },
+        .yellow => .{ 255, 240, 200 },
         .blue => .{ 200, 236, 255 },
-        else => .{ 255, 214, 150 },
+        else => .{ 255, 190, 140 },
     };
     const ball: f32 = switch (tier) {
         .yellow => 0.75,
         .blue => 1.35,
-        else => 0.9,
+        else => 0.45,
     };
+    const own = slot == driving.seat;
 
     for (0..count) |p| {
         const side: f32 = if (count == 1) 0 else if (p == 0) -1 else 1;
@@ -1822,14 +1826,21 @@ fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void
         const curl = f.basis.x.scale(@sin(clock * 41 + ph) * 0.02 * cw).add(f.basis.y.scale(@sin(clock * 67 + ph) * 0.01 * cw));
         const base = tip.sub(back.scale(cw * 0.03));
         const end = base.add(back.scale(reach * flick)).add(curl);
-        const mid = base.add(back.scale(reach * flick * 0.55)).add(curl.scale(0.5));
-        const trail = base.add(back.scale(reach * 1.8)).sub(f.basis.y.scale(cw * 0.06));
 
-        ribbon(v, .streak, base, trail, wide * 1.8, wide * 1.2, body, 0.16 * level, 0);
-        ribbon(v, .flame, base, end, wide * 1.6, wide * 1.6, body, 0.55 * level, 0.55 * level);
-        ribbon(v, .flame, base, end, wide, wide, mix(body, core, 0.35), 0.85 * level, 0.85 * level);
-        ribbon(v, .flame, base, mid, wide * 0.6, wide * 0.6, core, level, level);
-        const own = slot == driving.seat;
+        if (tier == .yellow) {
+            const mid = base.add(back.scale(reach * flick * 0.55)).add(curl.scale(0.5));
+
+            ribbon(v, .flame, base, end, root * 1.6, root * 1.6, body, 0.5 * level, 0.5 * level);
+            ribbon(v, .flame, base, end, root, root, mix(body, core, 0.4), 0.85 * level, 0.85 * level);
+            ribbon(v, .flame, base, mid, root * 0.6, root * 0.6, core, level, level);
+        } else {
+            const hot = base.add(back.scale(reach * 0.28 * flick)).add(curl.scale(0.3));
+            const fade = base.add(back.scale(reach * 0.75 * flick)).add(curl.scale(0.7));
+
+            ribbon(v, .ribbon, base, end, root * 2.6, root * 1.6, body, 0.35 * level, 0);
+            ribbon(v, .ribbon, base, fade, root * 1.1, root * 0.7, body, 0.95 * level, 0.25 * level);
+            ribbon(v, .ribbon, base, hot, root * 0.6, root * 0.45, core, level, 0.2 * level);
+        }
 
         if (own) {
             rlgl.rlDrawRenderBatchActive();
@@ -1851,7 +1862,7 @@ fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void
     const s = car.spec();
     const pool = f.pos.add(back.scale(s.length * 0.5)).add(.{ .y = 0.08 });
 
-    plane(.glow, pool.add(back.scale(0.15)), pool.add(back.scale(reach * 1.6 + 0.8)), f.basis.x, s.width * 1.1, s.width * 1.4, body, 0.12 * level, 0.0);
+    plane(.glow, pool.add(back.scale(0.15)), pool.add(back.scale(reach + 0.8)), f.basis.x, s.width * 1.1, s.width * 1.4, body, 0.12 * level, 0.0);
 }
 
 fn skin(car: vehicle.Vehicle, f: Frame, seed: f32, i: f32) Vec3 {
@@ -2393,7 +2404,6 @@ fn wraps(art: *const vehicleart.Art, g: *const Game, v: View) void {
         const s = car.rush;
 
         if (!drawn(i) or s.wrecked() or auras[i].level <= 0.01) continue;
-        if (auras[i].tier != .shock and charge(s) <= 0) continue;
 
         const gap = car.pos.sub(v.eye).length();
 
@@ -2435,7 +2445,6 @@ fn wraps(art: *const vehicleart.Art, g: *const Game, v: View) void {
         const aura = auras[slot];
         const col = aura.color;
         const hot = aura.hot;
-        const wipe = std.math.clamp(s.since / 0.3, 0, 1);
         const flash = @exp(-@max(0, s.since - 0.18) * 6) * smooth(0, 0.06, s.since);
         const shock = aura.tier == .shock;
         const ebb: f32 = if (shock) ebbing(car.nitro) else 1;
@@ -2445,8 +2454,7 @@ fn wraps(art: *const vehicleart.Art, g: *const Game, v: View) void {
         const mixed: f32 = if (shock) std.math.clamp(1 - s.since / 0.22, 0, 1) else 0;
         const tone = [4]f32{ col[0] / 255, col[1] / 255, col[2] / 255, strength };
         const bright = [3]f32{ hot[0] / 255 + (cold[0] - hot[0] / 255) * mixed, hot[1] / 255 + (cold[1] - hot[1] / 255) * mixed, hot[2] / 255 + (cold[2] - hot[2] / 255) * mixed };
-        const reach = car.spec().length * 0.62;
-        const state = [4]f32{ @mod(clock + @as(f32, @floatFromInt(slot)), 64), if (shock) 1e3 else reach - wipe * reach * 2.4, fill + (if (shock) @as(f32, 0) else flash * 0.08), charge(s) * aura.level };
+        const state = [4]f32{ @mod(clock + @as(f32, @floatFromInt(slot)), 64), 1e3, fill, charge(s) * aura.level };
         const scale = hero.scale;
         const grow: f32 = 1.032;
         const base = f.pos.add(f.basis.y.scale(-hero.ground - car.spec().height * 0.5 * (grow - 1)));
@@ -2460,6 +2468,15 @@ fn wraps(art: *const vehicleart.Art, g: *const Game, v: View) void {
         const dims = [3]f32{ car.spec().width, car.spec().height, car.spec().length };
 
         rl.SetShaderValue(w.shader, w.body, &dims, rl.SHADER_UNIFORM_VEC3);
+
+        const lamp: [4]f32 = switch (aura.tier) {
+            .orange => .{ 1.0, 0.28, 0.12, 1.3 * aura.level },
+            .blue => .{ 0.2, 0.45, 1.0, 0.6 * aura.level },
+            .yellow => .{ 1.0, 0.62, 0.25, 0.6 * aura.level },
+            else => .{ 0, 0, 0, 0 },
+        };
+
+        rl.SetShaderValue(w.shader, w.lamp, &lamp, rl.SHADER_UNIFORM_VEC4);
         rl.SetShaderValue(w.shader, w.lines, &lines, rl.SHADER_UNIFORM_FLOAT);
 
         for (0..@intCast(model.meshCount)) |i| {
