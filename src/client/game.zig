@@ -3342,7 +3342,7 @@ pub const Game = struct {
         });
     }
 
-    pub fn lineup(g: *Game, list: []const u8, dist: f32, turn: f32, gap: f32) void {
+    pub fn lineup(g: *Game, list: []const u8, dist: f32, facing: f32, gap: f32) void {
         var count: f32 = 0;
         var it = std.mem.tokenizeScalar(u8, list, ',');
 
@@ -3362,7 +3362,7 @@ pub const Game = struct {
             g.bots.spawn(.{
                 .body = movement.Player.spawn(.{ .x = at.x, .y = terrain.height(at.x, at.z), .z = at.z }),
                 .prev = at,
-                .yaw = g.yaw + std.math.pi + turn,
+                .yaw = g.yaw + std.math.pi + facing,
                 .weapon = comptime weapons.indexOf("Liner"),
                 .mag = 30,
                 .frozen = true,
