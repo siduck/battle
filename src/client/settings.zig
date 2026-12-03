@@ -70,7 +70,7 @@ pub var player_name: [16]u8 = @splat(0);
 pub var known_name: [16]u8 = @splat(0);
 pub var known_level: u16 = 0;
 pub var character: u8 = 0;
-pub const character_count = 10;
+pub const character_count = 12;
 pub var colors: [character_count]u16 = @splat(0);
 pub var portrait: u8 = 0;
 pub const portrait_count = 25;
@@ -317,6 +317,8 @@ fn fields() [60 + character_count]Field {
         .{ .name = "colors_relay", .ptr = .{ .w = &colors[7] } },
         .{ .name = "colors_warden", .ptr = .{ .w = &colors[8] } },
         .{ .name = "colors_moss", .ptr = .{ .w = &colors[9] } },
+        .{ .name = "colors_hazmat", .ptr = .{ .w = &colors[10] } },
+        .{ .name = "colors_storm", .ptr = .{ .w = &colors[11] } },
     };
 }
 

@@ -3342,6 +3342,36 @@ pub const Game = struct {
         });
     }
 
+    pub fn lineup(g: *Game, list: []const u8, dist: f32, turn: f32, gap: f32) void {
+        var count: f32 = 0;
+        var it = std.mem.tokenizeScalar(u8, list, ',');
+
+        while (it.next()) |_| count += 1;
+
+        const fwd = math.flatDir(g.yaw);
+        const side: Vec3 = .{ .x = fwd.z, .z = -fwd.x };
+        var k: f32 = 0;
+
+        g.bots_off = true;
+        it.reset();
+
+        while (it.next()) |tok| : (k += 1) {
+            const look = std.fmt.parseInt(u8, tok, 10) catch continue;
+            const at = g.player.pos.add(fwd.scale(dist)).add(side.scale((k - (count - 1) / 2) * gap));
+
+            g.bots.spawn(.{
+                .body = movement.Player.spawn(.{ .x = at.x, .y = terrain.height(at.x, at.z), .z = at.z }),
+                .prev = at,
+                .yaw = g.yaw + std.math.pi + turn,
+                .weapon = comptime weapons.indexOf("Liner"),
+                .mag = 30,
+                .frozen = true,
+                .seen = 1,
+                .look = look,
+            });
+        }
+    }
+
     fn spawnSpot(g: *Game) Vec3 {
         var at: Vec3 = g.player.pos;
         var found = false;

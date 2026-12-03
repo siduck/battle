@@ -1714,6 +1714,14 @@ fn session(ui_dir: []const u8) bool {
 
     if (vehicle_art and std.c.getenv("DF_SHOWCASE") != null) game.showcase(0, if (std.c.getenv("DF_SHOWDIST")) |d| std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch 3.2 else 3.2);
 
+    if (std.c.getenv("DF_LINEUP")) |list| {
+        const dist = if (std.c.getenv("DF_SHOWDIST")) |d| std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch 3 else 3;
+        const turn = if (std.c.getenv("DF_LINETURN")) |d| std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch 0 else 0;
+        const gap = if (std.c.getenv("DF_LINEGAP")) |d| std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch 1.1 else 1.1;
+
+        game.lineup(std.mem.sliceTo(list, 0), dist, turn, gap);
+    }
+
     if (std.c.getenv("DF_LOOK")) |look| {
         const pick = std.fmt.parseInt(u8, std.mem.sliceTo(look, 0), 10) catch 0;
 
