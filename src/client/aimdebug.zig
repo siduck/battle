@@ -39,7 +39,10 @@ fn drawBarrel(w: f32, h: f32) void {
     rl.DrawLineEx(.{ .x = w / 2 - 22, .y = h / 2 }, .{ .x = w / 2 + 22, .y = h / 2 }, 2, white);
     rl.DrawLineEx(.{ .x = w / 2, .y = h / 2 - 22 }, .{ .x = w / 2, .y = h / 2 + 22 }, 2, white);
 
-    const line = std.fmt.bufPrintSentinel(&buf, "barrel at 30 m: {d:.1} px from centre", .{@sqrt((b.x - w / 2) * (b.x - w / 2) + (b.y - h / 2) * (b.y - h / 2))}, 0) catch return;
+    const miss = @sqrt((b.x - w / 2) * (b.x - w / 2) + (b.y - h / 2) * (b.y - h / 2));
+    const line = std.fmt.bufPrintSentinel(&buf, "barrel at 30 m: {d:.1} px from centre", .{miss}, 0) catch return;
+
+    std.debug.print("BARREL {d:.1} {d:.1} {d:.1} {d:.1} {d:.1}\n", .{ miss, a.x, a.y, b.x, b.y });
 
     rl.DrawText(line.ptr, 16, 64, 20, white);
 }

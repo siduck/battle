@@ -29,6 +29,10 @@ pub const Tuning = struct {
     sprint_tip: f32 = 0.38,
     sprint_cant: f32 = 0.32,
     sprint_rate: f32 = 7,
+    sprint_out_rate: f32 = 10,
+    sprint_fire_hold: f32 = 0.15,
+    move_start: f32 = 0.8,
+    move_full: f32 = 1.6,
     air_lag: f32 = 0.0045,
     air_max: f32 = 0.03,
     land_dip: f32 = 0.006,
@@ -89,6 +93,7 @@ pub const State = struct {
     recoil: kick_mod.State = .{},
     stride: f32 = 0,
     sprint: f32 = 0,
+    dash: f32 = 0,
     ads: f32 = 0,
     time: f32 = 0,
     last_yaw: f32 = 0,
@@ -120,6 +125,7 @@ pub const State = struct {
         const speed = in.vel.flatLength();
         const ground: f32 = if (in.grounded) 1 else 0;
         const running = math.clamp01((speed - movement.walk_speed - 0.3) / 1.5) * math.clamp01(ahead / speed * 1.5) * ground * (1 - in.ads);
+        const moving = math.clamp01((speed - t.move_start) / t.move_full) * ground * (1 - in.ads);
         const air = std.math.clamp(-in.vel.y * t.air_lag * (1 - ground), -t.air_max, t.air_max);
 
         s.last_yaw = in.yaw;
@@ -127,7 +133,12 @@ pub const State = struct {
         s.time += dt;
         s.ads = in.ads;
         s.stride += (math.clamp01(speed / movement.walk_speed) * ground - s.stride) * (1 - @exp(-dt * 10));
-        s.sprint += (running - s.sprint) * (1 - @exp(-dt * t.sprint_rate));
+        const firing = s.recoil.idle < s.recoil.last.hold + t.sprint_fire_hold;
+        const goal = if (firing) 0 else moving;
+        const rate = if (goal < s.sprint) t.sprint_out_rate else t.sprint_rate;
+
+        s.sprint += (goal - s.sprint) * (1 - @exp(-dt * rate));
+        s.dash += (running - s.dash) * (1 - @exp(-dt * t.sprint_rate));
 
         s.sway_yaw.step(std.math.clamp(turn_yaw * t.sway_gain, -t.sway_max, t.sway_max), t.sway_hz, t.sway_damping, dt);
         s.sway_pitch.step(std.math.clamp(turn_pitch * t.sway_gain, -t.sway_max, t.sway_max), t.sway_hz, t.sway_damping, dt);
@@ -235,7 +246,7 @@ pub fn gun(s: State, phase: f32) Offset {
     const t = tuning;
     const k = s.recoil.out(s.ads);
     const calm = 1 - (1 - t.ads_keep) * s.ads;
-    const swing = s.stride * (1 + (t.sprint_bob - 1) * s.sprint) * calm;
+    const swing = s.stride * (1 + (t.sprint_bob - 1) * s.dash) * calm;
     const idle = (1 - s.stride) * calm;
     const breath = @sin(s.time * t.breath_rate);
     const across = @cos(phase);

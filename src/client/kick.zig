@@ -64,7 +64,7 @@ pub fn profile(h: Heft, interval: f32, recoil: f32, auto: bool) Profile {
         .yaw = b.yaw,
         .roll = b.roll,
         .hz = settleHz(settle),
-        .climb = if (auto) b.climb * scale else 0,
+        .climb = if (auto) b.climb * scale * 0.25 else 0,
         .climb_step = if (auto) std.math.clamp(interval * 1.6, 0.06, 0.25) else 0,
         .hold = @max(interval * 1.5, 0.12),
     };
