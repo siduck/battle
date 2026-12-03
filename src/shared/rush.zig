@@ -49,16 +49,23 @@ pub const knock_guard: f32 = 2.6;
 pub const fling_time: f32 = 2.2;
 pub const fling_up: f32 = 19;
 const clear_time: f32 = 0.3;
-pub const roll_turn: f32 = 0.6;
-pub const roll_tail: f32 = 0.22;
+pub const roll_spin: f32 = 5.76;
+pub const roll_cap_rate: f32 = 5.24;
+pub const roll_settle: f32 = 1.2;
+const roll_deck: f32 = 1.22;
+const pre_roll: f32 = 1.2;
+const pre_reach: f32 = 5;
+pub const roll_tail: f32 = 0.04;
 pub const roll_cap: f32 = 3;
+pub const air_gravity: f32 = 12.1;
+const reach_room: f32 = 0.85;
+const tick: f32 = 1.0 / 60.0;
 const horizon_lean: f32 = 0.22;
 const bike_track: f32 = 0.6;
 const bot_spin_after: f32 = 10;
 const steady_time: f32 = 0.12;
 const passive_refill: f32 = 0.05;
 const passive_delay: f32 = 1.5;
-const gravity: f32 = 22;
 const tau = std.math.tau;
 
 pub const State = struct {
@@ -254,17 +261,31 @@ pub fn control(v: *Vehicle, input: vehicle.Input, dt: f32) void {
 
 fn predict(v: Vehicle) f32 {
     const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
-    const g = gravity;
     const step: f32 = 1.0 / 30.0;
     var t: f32 = step;
 
     while (t < 4) : (t += step) {
-        const y = v.pos.y + v.vy * t - 0.5 * g * t * t;
+        if (above(v, vel, t) > 0) continue;
 
-        if (y <= terrain.height(v.pos.x + vel.x * t, v.pos.z + vel.z * t)) return t;
+        var lo = t - step;
+        var hi = t;
+
+        for (0..7) |_| {
+            const mid = (lo + hi) * 0.5;
+
+            if (above(v, vel, mid) > 0) lo = mid else hi = mid;
+        }
+
+        return hi;
     }
 
     return 4;
+}
+
+fn above(v: Vehicle, vel: Vec3, t: f32) f32 {
+    const y = v.pos.y + v.vy * t - 0.5 * air_gravity * t * (t + tick);
+
+    return y - terrain.height(v.pos.x + vel.x * t, v.pos.z + vel.z * t);
 }
 
 pub fn after(v: *Vehicle, dt: f32) void {
@@ -321,9 +342,9 @@ pub fn after(v: *Vehicle, dt: f32) void {
 
         if (!v.grounded) {
             const rest = @abs(s.roll_goal - s.roll);
-            const time = @max(s.air_left - roll_tail * 0.5, 0.05);
+            const time = s.air_left - roll_tail;
 
-            rate = @max(s.roll_rate, rest / time);
+            rate = if (time > dt) @max(@min(roll_settle * rest, roll_cap_rate), rest / time) else rest / dt;
         } else if (@abs(s.roll_goal - s.roll) > std.math.pi) {
             s.roll_goal -= if (s.roll_goal > s.roll) @as(f32, tau) else -tau;
         }
@@ -372,7 +393,8 @@ fn tip(v: *Vehicle, dt: f32) void {
 
         if (q[0] < 0 or q[0] > r.length or @abs(q[1]) > r.width * 0.5 + v.spec().width * 0.5) continue;
 
-        const want = deckTilt(v.*, r, 0);
+        const lead = std.math.clamp((q[0] - r.length + pre_reach) / pre_reach, 0, 1);
+        const want = deckTilt(v.*, r, 0) * (1 + if (r.kind == .barrel) pre_roll * lead * lead * (3 - 2 * lead) else 0);
         const entry = std.math.clamp(q[0] / 1.5, 0, 1) * @min(1, dt * 60);
 
         v.ground_roll += (want - v.ground_roll) * entry;
@@ -448,6 +470,12 @@ fn launch(v: *Vehicle, r: *const ramps.Ramp, dt: f32) void {
     s.hint = if (route.track.count > 0) @intCast(route.track.indexAt(r.distance + r.length)) else 0;
     v.grounded = false;
     v.vy = @max(climb.up, 0);
+
+    const reach = r.clear * reach_room;
+    var tries: usize = 0;
+
+    while (tries < 6 and v.speed * predict(v.*) > reach) : (tries += 1) v.vy *= reach / (v.speed * predict(v.*));
+
     v.pos.y = v.prev.y + v.vy * dt;
     s.air_time = 0;
     s.air_left = predict(v.*);
@@ -470,12 +498,13 @@ pub const Plan = struct { turns: f32, rate: f32 };
 
 pub fn rollPlan(tilt: f32, time: f32) Plan {
     const window = time - roll_tail;
-    const fast = tau / roll_turn;
-    const turns = @min(roll_cap, @floor((window * fast + tilt) / tau));
+    const turns = @min(roll_cap, @floor((window * roll_spin + @max(tilt, roll_deck)) / tau));
 
     if (window <= 0 or turns < 1) return .{ .turns = 0, .rate = 0 };
 
-    return .{ .turns = turns, .rate = (turns * tau - tilt) / window };
+    const rest = turns * tau - tilt;
+
+    return .{ .turns = turns, .rate = @max(@min(roll_settle * rest, roll_cap_rate), rest / window) };
 }
 
 pub fn landingSquash(sink: f32) f32 {
@@ -1173,8 +1202,8 @@ fn airborne(roll: f32, rise: f32) Vehicle {
     return v;
 }
 
-test "roll plans are whole turns, even, fast and done before touchdown" {
-    for ([_]f32{ -0.5, 0, 0.3, 0.6 }) |tilt| {
+test "roll plans are whole turns that spin at the asphalt rate and ease to level at touchdown" {
+    for ([_]f32{ -0.5, 0, 0.3, 0.6, 1.2 }) |tilt| {
         var time: f32 = 0.3;
 
         while (time < 4) : (time += 0.05) {
@@ -1184,19 +1213,28 @@ test "roll plans are whole turns, even, fast and done before touchdown" {
             try std.testing.expect(plan.turns <= roll_cap);
 
             if (plan.turns == 0) {
-                try std.testing.expect((time - roll_tail) * tau / roll_turn + tilt < tau + 1e-3);
+                try std.testing.expect((time - roll_tail) * roll_spin + @max(tilt, roll_deck) < tau + 1e-3);
 
                 continue;
             }
 
-            try std.testing.expect(plan.rate <= tau / roll_turn + 1e-3);
-            try std.testing.expectApproxEqAbs(time - roll_tail, (plan.turns * tau - tilt) / plan.rate, 1e-3);
+            const rest = plan.turns * tau - tilt;
+
+            try std.testing.expect(plan.rate * (time - roll_tail) >= rest - 1e-3);
+            try std.testing.expect(plan.rate <= @max(roll_cap_rate, rest / (time - roll_tail)) + 1e-4);
         }
     }
 
-    try std.testing.expectEqual(@as(f32, 0), rollPlan(0.5, 0.7).turns);
-    try std.testing.expectEqual(@as(f32, 1), rollPlan(0.5, 1.2).turns);
-    try std.testing.expect(rollPlan(0.5, 1.9).turns >= 2);
+    const deck: f32 = std.math.degreesToRadians(70);
+    const short = rollPlan(deck, 0.98 + roll_tail);
+    const long = rollPlan(deck, 1.94 + roll_tail);
+    const tall = rollPlan(deck, 2.46 + roll_tail);
+
+    try std.testing.expectEqual(@as(f32, 1), short.turns);
+    try std.testing.expectEqual(@as(f32, 1), long.turns);
+    try std.testing.expectEqual(@as(f32, 2), tall.turns);
+    try std.testing.expectApproxEqAbs(@as(f32, 300), std.math.radiansToDegrees(long.rate), 15);
+    try std.testing.expectApproxEqAbs(@as(f32, 300), std.math.radiansToDegrees(tall.rate), 1);
 }
 
 test "leaving the ground off a crest never starts a roll" {

@@ -34,6 +34,8 @@ pub const Outcome = struct {
     peak: f32 = 0,
     reach: f32 = 0,
     bounce: bool = false,
+    turns: f32 = 0,
+    touch: f32 = 0,
 };
 
 pub const Watch = struct {
@@ -48,6 +50,7 @@ pub const Watch = struct {
     planned: bool = false,
     done: f32 = 0,
     last: f32 = 0,
+    pace: f32 = 0,
 
     fn see(w: *Watch, car: vehicle.Vehicle, was: rush.Air) void {
         const s = car.rush;
@@ -57,6 +60,7 @@ pub const Watch = struct {
 
             w.planned = turns > 0.5;
             w.done = 0;
+            w.pace = 0;
 
             if (w.planned) {
                 if (s.air == .barrel) w.rolls += 1 else w.stray += 1;
@@ -77,7 +81,10 @@ pub const Watch = struct {
                 const rate = @abs(s.roll - s.roll_prev) / dt;
 
                 w.fastest = @max(w.fastest, rate);
-                w.uneven = @max(w.uneven, @abs(rate - s.roll_rate) / @max(s.roll_rate, 0.01));
+
+                if (w.pace > 0) w.uneven = @max(w.uneven, (rate - w.pace) / w.pace);
+
+                w.pace = rate;
             }
         }
 
@@ -214,6 +221,7 @@ pub fn run(c: Case) Outcome {
         if (!was_air and car.rush.air != .none) {
             out.launched = true;
             out.barrel = car.rush.air == .barrel and car.rush.roll_goal + car.rush.bank != 0;
+            out.turns = @abs(car.rush.roll_goal + car.rush.bank) / std.math.tau;
             takeoff = car.speed;
             from = car.pos;
         }
@@ -227,6 +235,7 @@ pub fn run(c: Case) Outcome {
             out.air = car.rush.flown;
             out.reach = car.pos.sub(from).flatLength();
             out.unrolled = @abs(car.rush.roll_goal - car.rush.roll);
+            out.touch = @sqrt(car.speed * car.speed + car.side * car.side) / @max(takeoff, 1);
 
             const sample = t.at(here.index);
 
@@ -334,6 +343,44 @@ test "half on a ramp: jump ramps never roll, barrel ramps roll whole turns and l
     std.debug.print("partial ramp launches {d}, rolled {d}\n", .{ launched, rolled });
 
     try std.testing.expect(rolled > 0);
+}
+
+fn dial(kmh: f32) f32 {
+    return kmh / 5.76;
+}
+
+fn rampOf(kind: ramps.Kind, nth: usize) usize {
+    var seen: usize = 0;
+
+    for (ramps.list[0..ramps.count], 0..) |r, i| {
+        if (r.kind != kind) continue;
+        if (seen == nth) return i;
+
+        seen += 1;
+    }
+
+    unreachable;
+}
+
+test "asphalt numbers: 190 km/h on a straight ramp flies 1.89 s, barrel ramps roll one or two whole turns and land level at full speed" {
+    load(.t6);
+
+    const car = race.carKind(0);
+    const straight = run(.{ .ramp = rampOf(.jump, 0), .kind = car, .speed = dial(190), .angle = 0, .offset = 0 });
+
+    std.debug.print("straight 190: air {d:.2} peak {d:.1} reach {d:.0} kept {d:.3}\n", .{ straight.air, straight.peak, straight.reach, straight.touch });
+
+    try std.testing.expect(@abs(straight.air - 1.89) <= 1.89 * 0.05);
+    try std.testing.expect(straight.turns == 0 and !straight.bounce and straight.touch >= 0.97);
+
+    for ([_][2]f32{ .{ 190, 1 }, .{ 260, 2 } }) |c| {
+        const o = run(.{ .ramp = rampOf(.barrel, 1), .kind = car, .speed = dial(c[0]), .angle = 0, .offset = 0 });
+
+        std.debug.print("barrel {d:.0}: air {d:.2} turns {d:.2} unrolled {d:.3} kept {d:.3}\n", .{ c[0], o.air, o.turns, o.unrolled, o.touch });
+
+        try std.testing.expectApproxEqAbs(c[1], @round(o.turns), 0.01);
+        try std.testing.expect(o.unrolled <= 0.02 and !o.bounce and o.touch >= 0.97);
+    }
 }
 
 test "nitro races keep every vehicle on the road" {
@@ -538,13 +585,13 @@ fn calm(w: Watch) !void {
     try std.testing.expectEqual(@as(usize, 0), w.stray);
     try std.testing.expectEqual(@as(usize, 0), w.broken);
     try std.testing.expect(w.turns <= rush.roll_cap + 0.001);
-    try std.testing.expect(w.fastest <= std.math.tau / rush.roll_turn * 1.02);
-    try std.testing.expect(w.uneven <= 0.02);
+    try std.testing.expect(w.fastest <= std.math.degreesToRadians(386));
+    try std.testing.expect(w.uneven <= 0.03);
     try std.testing.expectEqual(@as(usize, 0), w.late);
     try std.testing.expect(w.tilted <= 0.15);
 }
 
-test "only barrel ramps roll: whole, even turns done before a level touchdown on every ramp, edge, speed and hop" {
+test "only barrel ramps roll: whole turns that never speed up, done before a level touchdown on every ramp, edge, speed and hop" {
     load(.t6);
 
     var landed_rolled: usize = 0;

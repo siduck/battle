@@ -385,7 +385,7 @@ pub fn update(g: *Game, dt: f32) void {
 
     height_view = height;
 
-    lag_y += (height - lag_y) * ease(dt, if (flying) 2.4 else 7);
+    lag_y += (height - lag_y) * ease(dt, if (flying) 8 else 7);
     air_view += ((if (flying) @as(f32, 1) else 0) - air_view) * ease(dt, if (flying) 3 else 6);
     const wide: f32 = switch (tier) {
         .off => 0,

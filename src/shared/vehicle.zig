@@ -1053,7 +1053,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     }
 
     if (!v.grounded) {
-        v.vy -= gravity * dt;
+        v.vy -= (if (v.racing) rush.air_gravity else gravity) * dt;
         v.pos.y += v.vy * dt;
 
         if (v.pos.y <= ground) {

@@ -676,6 +676,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 const chase_idle: f32 = 0.7;
 const chase_follow: f32 = 4.5;
 const chase_course: f32 = 0.6;
+const air_look: f32 = 0.22;
 const chase_lead: f32 = 0.1;
 
 fn chaseYaw(v: vehicle.Vehicle) f32 {
@@ -710,8 +711,10 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
         const want = chaseYaw(v);
         const diff = std.math.atan2(@sin(want - g.yaw), @cos(want - g.yaw));
 
+        const air = if (v.rush.air != .none and !v.grounded) math.clamp01(v.rush.air_time / 0.4) else 0;
+
         g.yaw += diff * @min(1, dt * chase_follow);
-        g.pitch += (-0.12 - g.pitch) * @min(1, dt * 2);
+        g.pitch += (-0.12 - air_look * air - g.pitch) * @min(1, dt * 2);
     }
 
     if (leaning) g.yaw = v.yaw + gunArc(g.yaw - v.yaw, dt);

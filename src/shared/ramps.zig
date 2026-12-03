@@ -138,7 +138,7 @@ pub fn place(s: Spot) Ramp {
         .lateral = s.lateral,
         .length = length,
         .width = 5.2,
-        .rise = 1.9,
+        .rise = if (s.kind == .jump) 2.05 else 1.9,
         .side = s.side,
         .clear = s.clear,
     };

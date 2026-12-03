@@ -1346,7 +1346,8 @@ fn tierInk(t: shared.rush.Tier) rl.Color {
 fn raceSpeed(v: shared.vehicle.Vehicle) void {
     const view = theme.view();
     const dt = @min(rl.GetFrameTime(), 0.1);
-    const kmh = @abs(v.speed) * 3.6 * race_dial;
+    const fall = if (v.grounded) 0 else v.vy;
+    const kmh = @sqrt(v.speed * v.speed + fall * fall) * 3.6 * race_dial;
 
     dial_speed += (kmh - dial_speed) * @min(1, dt * (if (kmh > dial_speed) @as(f32, 14) else 10));
 
