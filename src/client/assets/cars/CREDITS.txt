@@ -52,3 +52,8 @@ All bikes: original materials baked onto one atlas with normal and roughness/met
 "Classic 900" (classic) is based on "Triumph motorbike" by alban (https://sketchfab.com/alban)
 (https://sketchfab.com/3d-models/triumph-motorbike-b4141e61ada9458f9d6c2acaebea6ee8), CC-BY-4.0. Badges and plate
 painted out; scanned wheels and front forks replaced with modelled ones.
+"Artura" (artura) is based on "2023 McLaren Artura" by Ddiaz Design (https://sketchfab.com/ddiaz-design)
+(https://sketchfab.com/3d-models/2023-mclaren-artura-d393abd807f04d62b96b1bd82119b5d4), CC-BY-4.0. Reduced with meshoptimizer,
+hidden parts removed, interior baked into the glass, maps baked from the full model onto one body atlas and two wheel atlases
+(tools/blender/vehicles/fleet/arturabake.py, arturapaint.py). Badges kept.
+This work is based on "2023 McLaren Artura" (https://sketchfab.com/3d-models/2023-mclaren-artura-d393abd807f04d62b96b1bd82119b5d4) by Ddiaz Design (https://sketchfab.com/ddiaz-design) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

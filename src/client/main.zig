@@ -1419,6 +1419,9 @@ fn session(ui_dir: []const u8) bool {
 
     gunart.tick = &loadTick;
     vehicleart.tick = &loadTick;
+
+    if (std.c.getenv("DF_CARSTEER")) |d| vehicleart.pose_steer = std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch null;
+
     assets.tick = &loadTick;
 
     defer assets.tick = null;

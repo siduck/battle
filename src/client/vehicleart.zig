@@ -26,6 +26,7 @@ const HeroArt = struct {
     body: rl.Model,
     mid: ?rl.Model = null,
     far: ?rl.Model = null,
+    distant: ?rl.Model = null,
     glass: ?rl.Model = null,
     wheel: ?rl.Model = null,
     rear: ?rl.Model = null,
@@ -77,6 +78,7 @@ pub const Art = struct {
         } else {
             art.mid = lod(cars_dir, h.dir, "body.lod1", body, h);
             art.far = lod(cars_dir, h.dir, "body.lod2", body, h);
+            art.distant = lod(cars_dir, h.dir, "body.lod3", body, null);
         }
 
         art.glass = lod(cars_dir, h.dir, "glass", body, null);
@@ -114,7 +116,7 @@ pub const Art = struct {
         for (a.models) |slot| {
             const art = slot orelse continue;
 
-            for ([_]?rl.Model{ art.mid, art.far, art.glass }, 0..) |l, k| {
+            for ([_]?rl.Model{ art.mid, art.far, art.glass, art.distant }, 0..) |l, k| {
                 const m = l orelse continue;
 
                 if (art.own_lods and k < 2) {
@@ -433,12 +435,15 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, v: vehicle.Vehicle, alpha: f32) v
     const far2 = pos.sub(eye).dot(pos.sub(eye));
 
     const shadow = r.phase == .shadow;
-    const level: u8 = if (shadow) 2 else capped(v, sizeLevel(&car_level[v.kind], gfx.pixelSize(pos, v.spec().length), car_full_px, car_mid_px));
+    const px = gfx.pixelSize(pos, v.spec().length);
+    const level: u8 = if (shadow) 2 else capped(v, sizeLevel(&car_level[v.kind], px, car_full_px, car_mid_px));
+    const tiny = shadow or px < car_far_px;
     const body = switch (level) {
         0 => ha.body,
         1 => ha.mid orelse ha.body,
-        else => ha.far orelse ha.mid orelse ha.body,
+        else => (if (tiny) ha.distant else null) orelse ha.far orelse ha.mid orelse ha.body,
     };
+    const whole = ha.distant != null and body.meshes == ha.distant.?.meshes;
 
     if (!shadow and far2 < soft_reach * soft_reach) contactShadow(pos.add(basis.y.scale(h.ground)), nitro.spun(v, alpha), h);
 
@@ -460,6 +465,8 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, v: vehicle.Vehicle, alpha: f32) v
         if (!shadow and far2 < 14 * 14) r.drawModelLit(g, mesh.transform(shell, tilt, h.scale));
     }
 
+    if (whole) return r.setSurface(.{ .roughness = 0.5 });
+
     if (ha.wheel) |w| {
         var front: [2]rl.Matrix = undefined;
         var rear: [4]rl.Matrix = undefined;
@@ -471,7 +478,7 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, v: vehicle.Vehicle, alpha: f32) v
 
                 if (side < 0) fixed = rotateBasis(fixed, axle_basis.y, std.math.pi);
 
-                if (axle == 0) fixed = rotateBasis(fixed, axle_basis.y, -v.steer);
+                if (axle == 0) fixed = rotateBasis(fixed, axle_basis.y, -(pose_steer orelse v.steer));
 
                 const spot = at(axle_pos, axle_basis, vec(base.x * side, base.y, base.z));
                 const spin = if (axle == 1) v.spin * h.rear_spin else v.spin;
@@ -516,6 +523,8 @@ const bike_full_px: f32 = 70;
 const bike_mid_px: f32 = 32;
 pub var car_full_px: f32 = 70;
 pub var car_mid_px: f32 = 30;
+pub var car_far_px: f32 = 14;
+pub var pose_steer: ?f32 = null;
 const lod_hyst: f32 = 0.12;
 
 pub var near_cap: usize = 4;
