@@ -81,8 +81,24 @@ def build(low, ctx, targets, name, out):
     mod.object = fit
     drive(fit, rig)
     rest = bake_copy(low, "Rest")
-    clear(fit)
     bad, E = stretch(low, rest)
+    rounds = 0
+
+    while os.environ.get("READY", "0") == "1" and bad.any() and rounds < 30:
+        moved = follow_limb(low, E[bad])
+
+        if moved == 0:
+            break
+
+        bpy.data.objects.remove(rest)
+        bpy.context.view_layer.update()
+        rest = bake_copy(low, "Rest")
+        bad, E = stretch(low, rest)
+        rounds += 1
+        print("BRIDGE round", rounds, "moved", moved, "still", int(bad.sum()), flush=True)
+
+    REPORT["bridge_rounds"] = rounds
+    clear(fit)
     REPORT["dropped_faces"] = drop_stretched(rest, bad, E) if os.environ.get("READY", "0") != "1" else 0
     bpy.data.objects.remove(fit)
     bpy.data.objects.remove(proxy)
@@ -573,6 +589,32 @@ def welded_islands(me, wid):
     _, lab = np.unique(roots[wid], return_inverse=True)
 
     return lab.ravel()
+
+
+def follow_limb(ob, edges):
+    names = [g.name for g in ob.vertex_groups]
+    limb = ("DEF-hand", "DEF-forearm", "DEF-upper_arm", "DEF-f_", "DEF-thumb")
+
+    def share(i):
+        return sum(g.weight for g in ob.data.vertices[i].groups if names[g.group].startswith(limb))
+
+    moved = 0
+
+    for a, b in edges:
+        src, dst = (a, b) if share(a) >= share(b) else (b, a)
+
+        if share(src) < 0.5:
+            continue
+
+        for g in list(ob.data.vertices[dst].groups):
+            ob.vertex_groups[g.group].remove([int(dst)])
+
+        for g in ob.data.vertices[src].groups:
+            ob.vertex_groups[g.group].add([int(dst)], g.weight, "REPLACE")
+
+        moved += 1
+
+    return moved
 
 
 def neck_gap(ob, neck):
