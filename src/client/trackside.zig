@@ -138,9 +138,9 @@ const fs_road = fs_head ++
     \\        vec3 v = normalize(eyeDir);
     \\        float graze = 1.0 - clamp(v.y, 0.0, 1.0);
     \\        vec3 r = vec3(-v.x, v.y, -v.z);
-    \\        float glint = pow(max(dot(r, sunDir), 0.0), 24.0) * sunVis;
+    \\        float glint = pow(max(dot(r, sunDir), 0.0), 12.0) * sunVis;
     \\        c = mix(c * (1.0 - 0.38 * wet), fogColor * 1.08, wet * (0.1 + 0.72 * graze * graze));
-    \\        c += vec3(1.0, 0.95, 0.85) * glint * wet * 1.8;
+    \\        c += vec3(1.0, 0.95, 0.85) * glint * wet * 0.55;
     \\    }
     \\    finalColor = vec4(mix(c, fogColor, fog), 1.0);
     \\}

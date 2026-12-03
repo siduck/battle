@@ -39,7 +39,7 @@ KITS = {
         "landmark": [("lookout", 2, (1.1, 1.3)), ("spire", 2, (2.5, 4.0)), ("well", 1, (1.0, 1.0))],
         "start": [("lights", 1, (1.0, 1.0)), ("kiosk", 1, (1.0, 1.0)), ("lantern", 1, (1.0, 1.0))],
         "far": [("oak", 3, (2.2, 3.2)), ("maple", 3, (2.2, 3.2)), ("spire", 1, (4.0, 7.0)), ("boulder", 1, (3.0, 6.0))],
-        "sectors": [(0.0, "start"), (0.06, "forest"), (0.20, "open"), (0.30, "forest"), (0.43, "village"), (0.52, "rocks"), (0.62, "forest"), (0.80, "open"), (0.97, "start")],
+        "sectors": [(0.0, "start"), (0.06, "forest"), (0.43, "village"), (0.52, "rocks"), (0.60, "forest"), (0.97, "start")],
         "line": None,
     },
 }
@@ -212,7 +212,7 @@ def dress(T, ev, theme, rng, taken, lim, half, occ):
         z = float(rng.uniform(-700, 700))
         d = float(T.nearest(np.array([x]), np.array([z]))[0][0])
 
-        if d < 60 or d > 520:
+        if d < 110 or d > 560:
             continue
 
         kind, s = pick(rng, K["far"])

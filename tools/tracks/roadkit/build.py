@@ -1324,14 +1324,14 @@ def forests(T, scene, occ, rng, taken, theme):
     mask = near.value_noise(gx, gz, 0.0075, 31)
     mask2 = near.value_noise(gx, gz, 0.03, 32)
     density = np.clip((mask - 0.36) * 3.0, 0, 1) * (0.55 + 0.6 * mask2) * F["density"]
-    keep = (d > 75) & (d < 900) & (y < 140) & (rng.random(gx.size) < density * 0.6)
+    keep = (d > F.get("near", 75)) & (d < 900) & (y < 160) & (rng.random(gx.size) < density * 0.6)
     nrm = T.ground_normal(gx[keep], gz[keep])
     keep_idx = np.nonzero(keep)[0][nrm[:, 1] > 0.84]
     total = 0
 
     for k in keep_idx:
         x, z, dist = float(gx[k]), float(gz[k]), float(d[k])
-        spacing = 8.0 if dist < 160 else 13.0
+        spacing = (6.0 if dist < 60 else 8.0) if dist < 160 else 13.0
         ci, cj = int(x // 12), int(z // 12)
 
         if any((x - ox) ** 2 + (z - oz) ** 2 < spacing**2 for di in (-1, 0, 1) for dj in (-1, 0, 1) for ox, oz in cells.get((ci + di, cj + dj), [])):
@@ -1340,7 +1340,10 @@ def forests(T, scene, occ, rng, taken, theme):
         cells.setdefault((ci, cj), []).append((x, z))
         height = float(rng.uniform(8.0, 15.0)) * (1.0 if dist < 300 else 1.4)
         key = (1000 + int(np.floor(x / FAR_CELL)), 1000 + int(np.floor(z / FAR_CELL)))
-        props.far_tree(scene, x, float(y[k]), z, height, rng, key, False, F["cards"] == "broad")
+        if dist < 70:
+            props.broadleaf(scene, occ, x, float(y[k]), z, height, rng, False) if F["cards"] == "broad" else props.spruce(scene, occ, x, float(y[k]), z, height, rng, False)
+        else:
+            props.far_tree(scene, x, float(y[k]), z, height, rng, key, False, F["cards"] == "broad")
         total += 1
 
     print("far trees", total)
