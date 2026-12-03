@@ -2371,17 +2371,6 @@ fn session(ui_dir: []const u8) bool {
             bench.split = .{ @floatCast((sim_start - frame_start) * 1000), @as(f32, @floatCast((scene_start - sim_start) * 1000)) - sim_took * 1000, @floatCast((rl.GetTime() - scene_start) * 1000) };
 
             if (shared.terrain.current == .prism) prism_glow.process(rt.texture);
-        }
-
-        rl.BeginDrawing();
-
-        if (target != null) rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
-
-        if (target) |rt| {
-            const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rt.texture.width), .height = @floatFromInt(-rt.texture.height) };
-            const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
-
-            if (render.skip & 512 == 0 and !nitroview.blit(rt.texture, cam, &game, renderer.sun_dir)) rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
 
             if (nitrofx.pass == .world) {
                 const hero_rt = nitroview.heroTarget(rt.texture.width, rt.texture.height);
@@ -2394,8 +2383,26 @@ fn session(ui_dir: []const u8) bool {
                 render.hero(&renderer, &cars, game, now);
                 renderer.end();
                 renderer.keep_color = false;
+                dropDepth(false);
                 rl.EndTextureMode();
-                nitroview.heroComposite(shared.terrain.current == .t6 and nitro.skip & 65536 == 0);
+            }
+
+            nitroview.process(rt.texture, cam, &game, renderer.sun_dir, render.skip & 512 == 0);
+        }
+
+        rl.BeginDrawing();
+
+        if (target != null) rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
+
+        if (target) |rt| {
+            const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rt.texture.width), .height = @floatFromInt(-rt.texture.height) };
+            const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
+
+            if (render.skip & 512 == 0 and !nitroview.blit(rt.texture, cam, &game, renderer.sun_dir, nitrofx.pass == .hero)) rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
+
+            if (nitrofx.pass == .hero) {
+                if (!nitroview.folded()) nitroview.heroComposite(shared.terrain.current == .t6 and nitro.skip & 65536 == 0);
+
                 nitrofx.pass = .all;
             }
 

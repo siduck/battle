@@ -240,12 +240,12 @@ var calm_cap: f32 = 0.4;
 var focus_x: f32 = 0.5;
 var focus_y: f32 = 0.42;
 
-const Pass = struct { shader: rl.Shader, aim: c_int, look: c_int, dome: c_int, bowl: c_int, pace: c_int, fo: c_int, bx: c_int, lv: c_int, ef: c_int };
-const Flare = struct { shader: rl.Shader, sun: c_int };
+const Pass = struct { shader: rl.Shader, aim: c_int, look: c_int, dome: c_int, bowl: c_int, pace: c_int, fo: c_int, bx: c_int, lv: c_int, ef: c_int, hero: c_int, hero_on: c_int };
+const Flare = struct { shader: rl.Shader, sun: c_int, hero: c_int, cover: c_int };
 
 const Kind = enum { plain, smear, shock, dome };
 
-var passes: [4][2]?Pass = @splat(@splat(null));
+var passes: [3][4][2]?Pass = @splat(@splat(@splat(null)));
 var flare_state: ?Flare = null;
 
 const flare_vs =
@@ -334,6 +334,12 @@ pub fn heroTarget(w: c_int, h: c_int) rl.RenderTexture2D {
     return rt;
 }
 
+fn heroTexture() ?rl.Texture2D {
+    const rt = hero_rt orelse return null;
+
+    return rt.texture;
+}
+
 pub fn heroComposite(graded: bool) void {
     const rt = hero_rt orelse return;
 
@@ -355,7 +361,9 @@ pub fn heroComposite(graded: bool) void {
     rl.EndShaderMode();
 }
 
-fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
+const Stage = enum { whole, early, late };
+
+fn passSource(comptime kind: Kind, comptime graded: bool, comptime stage: Stage) [:0]const u8 {
     const head =
         \\#version 330
         \\in highp vec2 uv;
@@ -374,6 +382,8 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\uniform vec4 bx;
         \\uniform vec4 lv;
         \\uniform vec4 ef;
+        \\uniform sampler2D hero;
+        \\uniform float heroOn;
         \\void main() {
         \\
     ;
@@ -441,9 +451,17 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\    float vio = ef.w * (1.0 - 0.35 * (1.0 - smoothstep(0.04, 0.46, p.y))) * (0.7 + 0.3 * keep) * (1.0 - bright) * (1.0 - sunw);
         \\    c = mix(c, c * vec3(0.52, 0.42, 0.8) + vec3(0.05, 0.0, 0.09), vio);
         \\    c = mix(c, 1.0 - (1.0 - c) * (1.0 - vec3(0.92, 0.62, 0.52) * 0.55), sunw * ef.w);
+        \\
+    else
+        "";
+    const even = if (kind == .shock or kind == .dome)
+        \\    float even = 1.0 - smoothstep(0.04, 0.16, abs(dot(a.rgb - b, vec3(0.333))));
+        \\
+    else
+        "";
+    const dots = if (kind == .shock or kind == .dome)
         \\    highp vec2 cell = gl_FragCoord.xy / look.w;
         \\    vec2 q = fract(vec2(cell.x + cell.y, cell.y - cell.x) * 0.7071) - 0.5;
-        \\    float even = 1.0 - smoothstep(0.04, 0.16, abs(dot(a.rgb - b, vec3(0.333))));
         \\    float dots = (1.0 - smoothstep(0.08, 0.15, length(q))) * tb * even * ef.w * (1.0 - smoothstep(0.35, 0.6, dot(c, vec3(0.333))));
         \\    c += (vec3(1.0, 0.5, 0.95) - c) * dots * 0.2;
         \\    vec3 lit = c * 1.22 + vec3(0.07, 0.045, 0.0);
@@ -478,29 +496,65 @@ fn passSource(comptime kind: Kind, comptime graded: bool) [:0]const u8 {
         \\
     else
         "";
-    const tail = if (kind == .shock or kind == .dome)
-        \\    finalColor = vec4(mix(clamp(c, 0.0, 1.0), vec3(0.95, 0.96, 1.0), ta), 1.0);
+    const out = if (kind == .shock or kind == .dome)
+        \\    vec3 outc = mix(clamp(c, 0.0, 1.0), vec3(0.95, 0.96, 1.0), ta);
+        \\
+    else
+        \\    vec3 outc = c;
+        \\
+    ;
+    const tail = if (stage == .late)
+        \\    vec4 hh = texture(hero, uv) * heroOn;
+        \\    vec3 hc = hh.rgb;
+        \\
+        ++ (if (graded)
+            \\    vec3 hg = (hc * 1.508 - dot(hc, vec3(0.074, 0.2489, 0.0251))) * vec3(1.035, 1.0, 0.9475);
+            \\    hg = hg * (0.7 + hg * (0.9 - 0.6 * hg));
+            \\    hc = mix(hc, max(hg, 0.0), hh.a);
+            \\
+        else
+            "") ++
+        \\    finalColor = vec4(hc + clamp(outc, 0.0, 1.0) * (1.0 - hh.a), 1.0);
         \\}
     else
-        \\    finalColor = vec4(c, 1.0);
+        \\    finalColor = vec4(outc, 1.0);
         \\}
     ;
+    const early_out = if (kind == .shock)
+        \\    finalColor = vec4(c, even);
+        \\}
+    else
+        \\    finalColor = vec4(c, 0.0);
+        \\}
+    ;
+    const late_in =
+        \\    vec4 e = texture(texture0, uv);
+        \\    vec3 c = e.rgb;
+        \\    float even = e.a;
+        \\
+    ;
 
-    return head ++ field ++ bend ++ split ++ glass ++ tone ++ punch ++ tail;
+    return switch (stage) {
+        .whole => head ++ field ++ bend ++ split ++ even ++ dots ++ glass ++ tone ++ punch ++ out ++ tail,
+        .early => head ++ field ++ bend ++ split ++ even ++ early_out,
+        .late => head ++ field ++ late_in ++ dots ++ tone ++ punch ++ out ++ tail,
+    };
 }
 
-fn passer(kind: Kind, graded: bool) Pass {
-    const slot = &passes[@intFromEnum(kind)][@intFromBool(graded)];
+fn passer(kind: Kind, graded: bool, stage: Stage) Pass {
+    const slot = &passes[@intFromEnum(stage)][@intFromEnum(kind)][@intFromBool(graded)];
 
     if (slot.*) |p| return p;
 
     const sh = switch (kind) {
         inline else => |k| switch (graded) {
-            inline else => |g| @import("gfx.zig").mediumShader(pass_vs, comptime passSource(k, g)),
+            inline else => |g| switch (stage) {
+                inline else => |st| @import("gfx.zig").mediumShader(pass_vs, comptime passSource(k, g, st)),
+            },
         },
     };
 
-    slot.* = .{ .shader = sh, .aim = rl.GetShaderLocation(sh, "aim"), .look = rl.GetShaderLocation(sh, "look"), .dome = rl.GetShaderLocation(sh, "dome"), .bowl = rl.GetShaderLocation(sh, "bowl"), .pace = rl.GetShaderLocation(sh, "pace"), .fo = rl.GetShaderLocation(sh, "fo"), .bx = rl.GetShaderLocation(sh, "bx"), .lv = rl.GetShaderLocation(sh, "lv"), .ef = rl.GetShaderLocation(sh, "ef") };
+    slot.* = .{ .shader = sh, .aim = rl.GetShaderLocation(sh, "aim"), .look = rl.GetShaderLocation(sh, "look"), .dome = rl.GetShaderLocation(sh, "dome"), .bowl = rl.GetShaderLocation(sh, "bowl"), .pace = rl.GetShaderLocation(sh, "pace"), .fo = rl.GetShaderLocation(sh, "fo"), .bx = rl.GetShaderLocation(sh, "bx"), .lv = rl.GetShaderLocation(sh, "lv"), .ef = rl.GetShaderLocation(sh, "ef"), .hero = rl.GetShaderLocation(sh, "hero"), .hero_on = rl.GetShaderLocation(sh, "heroOn") };
 
     return slot.*.?;
 }
@@ -512,6 +566,8 @@ const flare_fs =
     \\out vec4 finalColor;
     \\uniform sampler2D texture0;
     \\uniform vec4 sun;
+    \\uniform sampler2D hero;
+    \\uniform vec3 cover;
     \\void main() {
     \\    vec2 at = vec2(sun.x, 1.0 - sun.y);
     \\    vec2 o = vec2(sun.z, 0.0);
@@ -521,7 +577,8 @@ const flare_fs =
     \\    vec2 u = sp * 2.0 - 1.0;
     \\    float r = length(u);
     \\    float a = exp(-r * r * 4.0) * (1.0 - smoothstep(0.85, 1.0, r)) + sun.w * exp(-(r - 0.82) * (r - 0.82) * 300.0);
-    \\    finalColor = vec4(tint.rgb * a * tint.a * seen, 1.0);
+    \\    float under = 1.0 - texture(hero, gl_FragCoord.xy / cover.xy).a * cover.z;
+    \\    finalColor = vec4(tint.rgb * a * tint.a * seen * under, 1.0);
     \\}
 ;
 
@@ -530,7 +587,7 @@ fn flarer() Flare {
 
     const sh = @import("gfx.zig").shader(flare_vs, flare_fs);
 
-    flare_state = .{ .shader = sh, .sun = rl.GetShaderLocation(sh, "sun") };
+    flare_state = .{ .shader = sh, .sun = rl.GetShaderLocation(sh, "sun"), .hero = rl.GetShaderLocation(sh, "hero"), .cover = rl.GetShaderLocation(sh, "cover") };
 
     return flare_state.?;
 }
@@ -618,7 +675,7 @@ fn quad(x: f32, y: f32, half: f32, w: f32, h: f32, col: [4]u8) void {
     rlgl.rlVertex2f((x + half) * w, y * h - half * w);
 }
 
-fn flare(scene: rl.Texture2D, cam: rl.Camera3D, sun: shared.math.Vec3, w: f32, h: f32) void {
+fn flare(scene: rl.Texture2D, cam: rl.Camera3D, sun: shared.math.Vec3, w: f32, h: f32, hero: ?rl.Texture2D) void {
     const look = shared.math.Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
 
     if (look.normalize().dot(sun) < 0.3 or nitro.skip & 32768 != 0) return;
@@ -641,8 +698,12 @@ fn flare(scene: rl.Texture2D, cam: rl.Camera3D, sun: shared.math.Vec3, w: f32, h
         .{ .t = 1.6, .size = 0.09, .col = .{ 210, 140, 255, 30 } },
     };
 
+    const cover = [3]f32{ w, h, if (hero != null) 1 else 0 };
+
     rl.SetShaderValue(fl.shader, fl.sun, &values, rl.SHADER_UNIFORM_VEC4);
+    rl.SetShaderValue(fl.shader, fl.cover, &cover, rl.SHADER_UNIFORM_VEC3);
     rl.BeginShaderMode(fl.shader);
+    rl.SetShaderValueTexture(fl.shader, fl.hero, hero orelse scene);
     rl.BeginBlendMode(rl.BLEND_ADDITIVE);
     rlgl.rlSetTexture(scene.id);
     rlgl.rlBegin(rlgl.RL_QUADS);
@@ -737,7 +798,7 @@ fn flat(x: f32, y: f32) Node {
     return .{ .x = x, .y = y, .spread = 0, .reach = 0, .edge = 0, .dots = 0, .haze = 0, .keep = 1, .d = 0 };
 }
 
-fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32) void {
+fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32, stage: Stage, hero: ?rl.Texture2D) void {
     var nodes: [grid_y + 1][grid_x + 1]Node = undefined;
     var kinds: [grid_y][grid_x]Kind = @splat(@splat(.plain));
     const moving = f.level > 0 or f.edge > 0 or f.haze > 0 or f.dots > 0 or f.dome[3] > 0;
@@ -756,7 +817,7 @@ fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32) void {
     rlgl.rlDisableColorBlend();
 
     for ([_]Kind{ .plain, .smear, .shock, .dome }) |kind| {
-        const p = passer(kind, graded);
+        const p = passer(kind, graded, stage);
 
         const aim = [2]f32{ f.focus[0], 1 - f.focus[1] };
 
@@ -789,6 +850,14 @@ fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32) void {
         }
 
         rl.BeginShaderMode(p.shader);
+
+        if (stage == .late) {
+            const on: f32 = if (hero != null) 1 else 0;
+
+            rl.SetShaderValue(p.shader, p.hero_on, &on, rl.SHADER_UNIFORM_FLOAT);
+            rl.SetShaderValueTexture(p.shader, p.hero, hero orelse scene);
+        }
+
         rlgl.rlSetTexture(scene.id);
         rlgl.rlBegin(rlgl.RL_QUADS);
 
@@ -828,7 +897,116 @@ fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32) void {
     rlgl.rlEnableColorBlend();
 }
 
-pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3) bool {
+fn fieldFor(cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, w: f32, h: f32) Field {
+    const lx = cam.target.x - cam.position.x;
+    const lz = cam.target.z - cam.position.z;
+    const span = @max(@sqrt(lx * lx + lz * lz), 0.001);
+    const ahead = rl.Vector3{ .x = cam.position.x + lx / span * 400, .y = cam.position.y, .z = cam.position.z + lz / span * 400 };
+    const vp = rl.GetWorldToScreen(ahead, cam);
+
+    focus_x = std.math.clamp(vp.x / w, 0.3, 0.7);
+    focus_y = std.math.clamp(vp.y / h, 0.25, 0.6);
+
+    const punch = nitro.shockPulse();
+    const since = smear_since;
+    const smear_on = nitro.skip & 16384 == 0;
+    const grade_on = nitro.skip & 131072 == 0;
+    const live = burst_level;
+    const peak = smoothstep(0.05, 0.3, since) * (1 - 0.35 * smoothstep(0.7, 1.7, since));
+    const strong = smear_level * (0.85 + 0.15 * punch) * (1 + 0.3 * peak);
+    const calm = speed_level * 0.85 * calm_cap;
+    const level = if (smear_on) @max(strong, calm) else 0;
+    const grade = if (grade_on) live * smoothstep(0.04, 0.3, since) * (1 - 0.45 * smoothstep(1.2, 2.6, since)) else 0;
+    const dome = if (false and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
+    const shell = bubble(g, cam, w, h, since, dome);
+
+    const sd = (sun.x * -lz + sun.z * lx) / span;
+
+    sun_side = std.math.clamp(sd * 2.5, -1, 1);
+    violet_now = if (grade_on) live * smoothstep(0.0, 0.12, since) * (1 - smoothstep(1.0, 1.7, since)) * 0.85 else 0;
+    const field = Field{
+        .focus = .{ focus_x, focus_y },
+        .box = if (level > 0 or grade > 0 or dome > 0) carBox(g, cam, w, h) else .{ -2, -2, -2, -2 },
+        .level = level,
+        .share = if (strong >= calm) smoothstep(0, 0.6, smear_level) else 0,
+        .edge = if (grade_on) live * smoothstep(0.06, 0.25, since) * (1 - 0.3 * smoothstep(0.8, 1.7, since)) else 0,
+        .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 0 else 0,
+        .front = 0.1 + 0.75 * smoothstep(0.1, 0.36, since),
+        .dots = if (nitro.skip & 524288 == 0) live * smoothstep(0.25, 0.45, since) * (1 - 0.6 * smoothstep(0.7, 1.4, since)) else 0,
+        .look = .{ if (grade_on) live * smoothstep(0.08, 0.3, since) * (1 - 0.4 * smoothstep(0.9, 1.6, since)) else 0, grade, live * smoothstep(0.9, 1.5, since) * (1 - smoothstep(2.2, 2.9, since)), @max(w * 0.0062, 5) },
+        .dome = shell[0],
+        .bowl = shell[1],
+        .pace = if (nitro.skip & 268435456 == 0) live * smoothstep(0.03, 0.2, since) else 0,
+        .outer = false,
+    };
+
+    return field;
+}
+
+fn fieldMoving(f: Field) bool {
+    return f.level > 0 or f.edge > 0 or f.haze > 0 or f.dots > 0 or f.dome[3] > 0;
+}
+
+fn gradedNow() bool {
+    return shared.terrain.current == .t6 and nitro.skip & 65536 == 0;
+}
+
+var post_rt: ?rl.RenderTexture2D = null;
+var posted: ?Field = null;
+var pending: ?Field = null;
+
+fn postTarget(w: c_int, h: c_int) rl.RenderTexture2D {
+    if (post_rt) |rt| {
+        if (rt.texture.width == w and rt.texture.height == h) return rt;
+
+        rl.UnloadRenderTexture(rt);
+    }
+
+    const rt = rl.LoadRenderTexture(w, h);
+
+    rl.SetTextureFilter(rt.texture, rl.TEXTURE_FILTER_BILINEAR);
+    post_rt = rt;
+
+    return rt;
+}
+
+pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, on: bool) void {
+    posted = null;
+    pending = null;
+
+    if (!on or !g.racing or nitro.skip & 8192 != 0) return;
+
+    const w: f32 = @floatFromInt(rl.GetScreenWidth());
+    const h: f32 = @floatFromInt(rl.GetScreenHeight());
+    const field = fieldFor(cam, g, sun, w, h);
+
+    for ([_]Kind{ .plain, .smear, .shock }) |kind| {
+        _ = passer(kind, gradedNow(), .early);
+        _ = passer(kind, gradedNow(), .late);
+    }
+
+    if (!fieldMoving(field) or field.dome[3] > 0.003 or scene.width >= rl.GetScreenWidth()) {
+        pending = field;
+
+        return;
+    }
+
+    const rt = postTarget(scene.width, scene.height);
+    const rw: f32 = @floatFromInt(rt.texture.width);
+    const rh: f32 = @floatFromInt(rt.texture.height);
+
+    rl.BeginTextureMode(rt);
+    rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
+    screen(scene, field, gradedNow(), rw, rh, .early, null);
+    rl.EndTextureMode();
+    posted = field;
+}
+
+pub fn folded() bool {
+    return posted != null;
+}
+
+pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, hero: bool) bool {
     if (!g.racing) {
         racing = false;
 
@@ -837,59 +1015,26 @@ pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.m
 
     const w: f32 = @floatFromInt(rl.GetScreenWidth());
     const h: f32 = @floatFromInt(rl.GetScreenHeight());
-    const active = nitro.skip & 8192 == 0;
 
-    if (active) {
-        const lx = cam.target.x - cam.position.x;
-        const lz = cam.target.z - cam.position.z;
-        const span = @max(@sqrt(lx * lx + lz * lz), 0.001);
-        const ahead = rl.Vector3{ .x = cam.position.x + lx / span * 400, .y = cam.position.y, .z = cam.position.z + lz / span * 400 };
-        const vp = rl.GetWorldToScreen(ahead, cam);
+    if (posted) |field| {
+        const cover = if (hero) heroTexture() else null;
 
-        focus_x = std.math.clamp(vp.x / w, 0.3, 0.7);
-        focus_y = std.math.clamp(vp.y / h, 0.25, 0.6);
+        if (post_rt) |rt| screen(rt.texture, field, gradedNow(), w, h, .late, cover);
 
-        const punch = nitro.shockPulse();
-        const since = smear_since;
-        const smear_on = nitro.skip & 16384 == 0;
-        const grade_on = nitro.skip & 131072 == 0;
-        const live = burst_level;
-        const peak = smoothstep(0.05, 0.3, since) * (1 - 0.35 * smoothstep(0.7, 1.7, since));
-        const strong = smear_level * (0.85 + 0.15 * punch) * (1 + 0.3 * peak);
-        const calm = speed_level * 0.85 * calm_cap;
-        const level = if (smear_on) @max(strong, calm) else 0;
-        const grade = if (grade_on) live * smoothstep(0.04, 0.3, since) * (1 - 0.45 * smoothstep(1.2, 2.6, since)) else 0;
-        const dome = if (false and since < 0.26) live * smoothstep(0.03, 0.06, since) * (1 - smoothstep(0.17, 0.24, since)) else 0;
-        const shell = bubble(g, cam, w, h, since, dome);
+        flare(scene, cam, sun, w, h, cover);
 
-        const sd = (sun.x * -lz + sun.z * lx) / span;
+        return true;
+    }
 
-        sun_side = std.math.clamp(sd * 2.5, -1, 1);
-        violet_now = if (grade_on) live * smoothstep(0.0, 0.12, since) * (1 - smoothstep(1.0, 1.7, since)) * 0.85 else 0;
-        const field = Field{
-            .focus = .{ focus_x, focus_y },
-            .box = if (level > 0 or grade > 0 or dome > 0) carBox(g, cam, w, h) else .{ -2, -2, -2, -2 },
-            .level = level,
-            .share = if (strong >= calm) smoothstep(0, 0.6, smear_level) else 0,
-            .edge = if (grade_on) live * smoothstep(0.06, 0.25, since) * (1 - 0.3 * smoothstep(0.8, 1.7, since)) else 0,
-            .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 0 else 0,
-            .front = 0.1 + 0.75 * smoothstep(0.1, 0.36, since),
-            .dots = if (nitro.skip & 524288 == 0) live * smoothstep(0.25, 0.45, since) * (1 - 0.6 * smoothstep(0.7, 1.4, since)) else 0,
-            .look = .{ if (grade_on) live * smoothstep(0.08, 0.3, since) * (1 - 0.4 * smoothstep(0.9, 1.6, since)) else 0, grade, live * smoothstep(0.9, 1.5, since) * (1 - smoothstep(2.2, 2.9, since)), @max(w * 0.0062, 5) },
-            .dome = shell[0],
-            .bowl = shell[1],
-            .pace = if (nitro.skip & 268435456 == 0) live * smoothstep(0.03, 0.2, since) else 0,
-            .outer = false,
-        };
-
-        screen(scene, field, shared.terrain.current == .t6 and nitro.skip & 65536 == 0, w, h);
+    if (pending) |field| {
+        screen(scene, field, gradedNow(), w, h, .whole, null);
     } else {
         const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(scene.width), .height = @floatFromInt(-scene.height) };
 
         rl.DrawTexturePro(scene, src, .{ .x = 0, .y = 0, .width = w, .height = h }, .{}, 0, rl.WHITE);
     }
 
-    flare(scene, cam, sun, w, h);
+    flare(scene, cam, sun, w, h, null);
 
     return true;
 }
