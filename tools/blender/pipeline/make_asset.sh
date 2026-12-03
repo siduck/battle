@@ -1,7 +1,10 @@
 #!/bin/sh
 set -e
 usage() {
-	echo "usage: make_asset.sh [--class character|vehicle|weapon|prop] [--size metres] <name> <mesh.glb> [front.png [back.png left.png right.png]]" >&2
+	echo "usage: make_asset.sh [--class character|vehicle|weapon|prop] [--size metres] <name> <mesh.glb|fbx> [front.png [back.png left.png right.png] | sheet=turnaround.png]" >&2
+	echo "  textured source (UVs + base colour): its colour and normal map are re-baked and the views only regrade each colour region" >&2
+	echo "  untextured source: colour is projected from the views; sheet panels default to front,left,back,right (PANELS, ORDER)" >&2
+	echo "  CLEAN=spikes,apron removes thin helmet spikes and flat back panels before decimation" >&2
 	exit 2
 }
 class=character
@@ -33,7 +36,7 @@ views=
 for kind in front back left right; do
 	[ $# -gt 0 ] || break
 	case $1 in
-	*=*) views="$views $1" ;;
+	*=*) views="$views ${1%%=*}=$(realpath "${1#*=}")" ;;
 	*) views="$views $kind=$(realpath "$1")" ;;
 	esac
 	shift
@@ -61,7 +64,7 @@ step() {
 	echo "$label $(echo "$t1 - $t0" | bc)" >>"$times"
 }
 blend() {
-	env PATH=/usr/bin:/bin nice -n 10 /usr/bin/blender -b --factory-startup --python-exit-code 1 --python "$here/asset.py" -- "$name" "$mesh" "$work"
+	env PATH=/usr/bin:/bin nice -n 10 /usr/bin/blender -t ${BLENDER_THREADS:-3} -b --factory-startup --python-exit-code 1 --python "$here/asset.py" -- "$name" "$mesh" "$work"
 }
 paint() {
 	PYTHONPATH=$HOME/.cache/battle/pylib python3 "$here/paint.py" "$name" "$work" "$out" "$tree/src/client/assets/characters/vmhands_swat.jpg" $views
@@ -75,7 +78,8 @@ step qa qa
 grep -E "^QA (FAIL|warn)" "$log" || true
 if [ "$class" = character ] && [ "${SHOTS:-1}" = 1 ] && [ -x "${GAME:-$HOME/.cache/df-patches/charpipe/out}/bin/dronefire" ]; then
 	step capture "$here/shots.sh" "$name" "$out" "$shots"
-	step sheet python3 "$here/sheet.py" "$shots" "$review/${SHEET:-$name-pipeline}.png" "$name: automatic pipeline" $views
+	refs=$(python3 -c "import json, sys; print(' '.join(v['shows'] + '=' + v['path'] for v in json.load(open(sys.argv[1])).get('views', [])))" "$work/paint.json")
+	step sheet python3 "$here/sheet.py" "$shots" "$review/${SHEET:-$name-pipeline}.png" "$name: automatic pipeline" $refs
 fi
 if [ "${INSTALL:-0}" = 1 ]; then
 	dest=$tree/src/client/assets/characters

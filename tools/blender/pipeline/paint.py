@@ -19,6 +19,7 @@ import swat_paint as sp
 Image.MAX_IMAGE_PIXELS = None
 NAME, WORK, OUT, HANDS = sys.argv[1:5]
 VIEWS = sys.argv[5:]
+SHARP = float(os.environ.get("SHARP", "10"))
 CLASS = os.environ.get("CLASS", "character")
 BUDGET = json.load(open(os.path.join(HERE, "classes.json")))[CLASS]
 ALBEDO = int(os.environ.get("ALBEDO_RES", BUDGET["albedo"]))
@@ -82,18 +83,8 @@ def texels(uv, tris, res):
     return cov, f, w
 
 
-def ref_mask(im):
-    a = np.asarray(im, np.float32)
-    h, w = a.shape[:2]
-    border = np.concatenate((a[:8].reshape(-1, 3), a[-8:].reshape(-1, 3), a[:, :8].reshape(-1, 3), a[:, -8:].reshape(-1, 3)))
-    bg = np.median(border, 0)
-    spread = np.percentile(np.abs(border - bg).max(1), 95)
-    m = np.abs(a - bg).max(2) > max(28, spread * 2.5)
-    m = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(7))) > 127
-    m[int(h * 0.995) :] = False
-    small = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).resize((w // 4, h // 4), Image.BOX)) > 200
-    out = np.zeros_like(small)
-    out[0], out[-1], out[:, 0], out[:, -1] = ~small[0], ~small[-1], ~small[:, 0], ~small[:, -1]
+def flood(free, seeds):
+    out = seeds & free
 
     while True:
         g = out.copy()
@@ -101,18 +92,101 @@ def ref_mask(im):
         g[:-1] |= out[1:]
         g[:, 1:] |= out[:, :-1]
         g[:, :-1] |= out[:, 1:]
-        g &= ~small
+        g &= free
 
         if (g == out).all():
-            break
+            return out
 
         out = g
 
-    hole = np.asarray(Image.fromarray((~out * 255).astype(np.uint8)).resize((w, h), Image.NEAREST)) > 127
-    m = m | (hole & ~m & (np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9))) > 0))
-    m = m | np.asarray(Image.fromarray((hole * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(5))) > 127
+
+def ref_mask(im):
+    a = np.asarray(im, np.float32)
+    h, w = a.shape[:2]
+    e = max(4, w // 25)
+    left, right = a[:, e : e + 10], a[:, w - e - 10 : w - e]
+    side = np.concatenate((left, right), 1)
+    glob = np.median(side.reshape(-1, 3), 0)
+    lm, rm = np.median(left, 1), np.median(right, 1)
+    ld, rd = np.abs(lm - glob).max(1), np.abs(rm - glob).max(1)
+    rows = np.where((ld < rd)[:, None], lm, rm)
+    k = max(3, h // 20)
+    pad = np.pad(rows, ((k, k), (0, 0)), mode="edge")
+    bg = np.stack([np.median(pad[i : i + 2 * k + 1], 0) for i in range(h)])
+    def blue(x):
+        return x[..., 2] - (x[..., 0] + x[..., 1]) / 2
+
+    def metric(x):
+        return np.maximum(np.abs(x - bg[:, None, :]).max(-1), 2.0 * np.abs(blue(x) - blue(bg)[:, None]))
+
+    dist = metric(a)
+    noise = np.median(metric(side)) * 1.5 + 2
+    thr = max(14.0, 3.0 * noise)
+    m = dist > thr
+
+    if m.mean() < 0.04:
+        thr = np.percentile(dist, 70)
+        m = dist > thr
+
+    m = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(5))) > 127
+    sw, sh = max(1, w // 4), max(1, h // 4)
+    small = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).resize((sw, sh), Image.BOX)) > 90
+    seeds = np.zeros_like(small)
+    seeds[:, 0] = seeds[:, -1] = True
+    seeds[0] = seeds[-1] = True
+    outside = flood(~small, seeds)
+    body = np.asarray(Image.fromarray(((~outside) * 255).astype(np.uint8)).resize((w, h), Image.NEAREST)) > 127
+    closed = Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
+    m = (np.asarray(closed) > 127) & body
+    m[:, :e] = False
+    m[:, w - e :] = False
+    REPORT.setdefault("masks", []).append({"thr": round(float(thr), 1), "noise": round(float(noise), 1), "cover": round(float(m.mean()), 3)})
+    print("MASK thr", round(float(thr), 1), "noise", round(float(noise), 1), "cover", round(float(m.mean()), 3), flush=True)
 
     return m, bg
+
+
+def split_sheet(path, panels, order):
+    im = Image.open(path).convert("RGB")
+    w, h = im.size
+    out = []
+    os.makedirs(os.path.join(WORK, "views"), exist_ok=True)
+
+    for i, kind in enumerate(order[:panels]):
+        x0, x1 = w * i // panels, w * (i + 1) // panels
+        trim = max(2, (x1 - x0) // 60)
+        p = os.path.join(WORK, "views", kind + ".png")
+        im.crop((x0 + trim, 0, x1 - trim, h)).save(p)
+        out.append(f"{kind}={p}")
+
+    return out
+
+
+def expand(specs):
+    out = []
+    panels = int(os.environ.get("PANELS", "4"))
+    order = os.environ.get("ORDER", "front,left,back,right").split(",")
+
+    for spec in specs:
+        kind, path = spec.split("=", 1)
+
+        if kind == "sheet":
+            out.extend(split_sheet(path, panels, order))
+        else:
+            out.append(spec)
+
+    return out
+
+
+def feather(mask, steps=6, size=5):
+    m = Image.fromarray((mask * 255).astype(np.uint8))
+    acc = np.zeros(mask.shape, np.float32)
+
+    for _ in range(steps):
+        m = m.filter(ImageFilter.MinFilter(size))
+        acc += np.asarray(m, np.float32) / 255
+
+    return acc / steps
 
 
 def bbox(m):
@@ -147,41 +221,62 @@ def silhouette(xy, tris, size):
     return np.asarray(im) > 0
 
 
-def fit_view(P, tris, mask, yaw0, span):
+def fit_view(P, tris, mask, yaw0, span, step=4, pitches=(-8, 0, 8)):
     small = 256 / mask.shape[0]
     m = np.asarray(Image.fromarray((mask * 255).astype(np.uint8)).resize((int(mask.shape[1] * small), 256), Image.BOX)) > 127
     x0, x1, y0, y1 = bbox(m)
-    best = None
     sub = tris[:: max(1, len(tris) // 4000)]
 
-    def score(yaw, pitch):
+    def score(yaw, pitch, k=1.0, dx=0.0, dy=0.0):
         cam = camera(yaw, pitch)
         q, _ = project(P, cam, (1.0, 0.0, 0.0))
         h = q[:, 1].max() - q[:, 1].min()
-        s = (y1 - y0) / h
+        s = (y1 - y0) / h * k
         q = q * s
-        ox = (x0 + x1) / 2 - (q[:, 0].min() + q[:, 0].max()) / 2
-        oy = y0 - q[:, 1].min()
+        ox = (x0 + x1) / 2 - (q[:, 0].min() + q[:, 0].max()) / 2 + dx
+        oy = y1 - q[:, 1].max() + dy
         sil = silhouette(q + (ox, oy), sub, (m.shape[1], m.shape[0]))
         iou = (sil & m).sum() / max((sil | m).sum(), 1)
 
         return iou, (s / small, ox / small, oy / small)
 
-    for yaw in np.arange(yaw0 - span, yaw0 + span + 0.1, 4):
-        for pitch in (-8, 0, 8):
+    best = None
+
+    for yaw in np.arange(yaw0 - span, yaw0 + span + 0.1, step):
+        for pitch in pitches:
             iou, fit = score(yaw, pitch)
 
             if best is None or iou > best[0]:
-                best = (iou, yaw, pitch, fit)
+                best = (iou, yaw, pitch, fit, 1.0, 0.0, 0.0)
 
-    for yaw in np.arange(best[1] - 3, best[1] + 3.1, 1):
-        for pitch in np.arange(best[2] - 4, best[2] + 4.1, 2):
-            iou, fit = score(yaw, pitch)
+    for _ in range(2):
+        iou, yaw, pitch, fit, k, dx, dy = best
 
-            if iou > best[0]:
-                best = (iou, yaw, pitch, fit)
+        for kk in np.arange(k - 0.08, k + 0.081, 0.02):
+            r = score(yaw, pitch, kk, dx, dy)
 
-    return best
+            if r[0] > best[0]:
+                best = (r[0], yaw, pitch, r[1], kk, dx, dy)
+
+        iou, yaw, pitch, fit, k, dx, dy = best
+
+        for ddx in np.arange(-8, 8.1, 2):
+            for ddy in np.arange(-6, 6.1, 2):
+                r = score(yaw, pitch, k, dx + ddx, dy + ddy)
+
+                if r[0] > best[0]:
+                    best = (r[0], yaw, pitch, r[1], k, dx + ddx, dy + ddy)
+
+        iou, yaw, pitch, fit, k, dx, dy = best
+
+        for yy in np.arange(yaw - 4, yaw + 4.1, 2):
+            for pp in np.arange(pitch - 4, pitch + 4.1, 2):
+                r = score(yy, pp, k, dx, dy)
+
+                if r[0] > best[0]:
+                    best = (r[0], yy, pp, r[1], k, dx, dy)
+
+    return best[:4]
 
 
 def depth_buffer(xy, depth, tris, w, h):
@@ -230,24 +325,42 @@ def views(P, N, tris, pos, nrm):
     fg = []
     report = []
 
-    for spec in VIEWS:
+    specs = expand(VIEWS)
+    many = len(specs) >= 3
+
+    for spec in specs:
         kind, path = spec.split("=", 1)
         im = Image.open(path).convert("RGB")
         img = np.asarray(im, np.float32) / 255
         mask, bg = ref_mask(im)
-        span = 75 if kind == "front" else 45
-        iou, yaw, pitch, fit = fit_view(P, tris, mask, NOMINAL[kind], span)
+
+        if mask.sum() < 100:
+            print("WARN view", kind, "has no foreground, skipped", flush=True)
+            continue
+
+        span = 75 if kind == "front" and not many else 8
+        iou, yaw, pitch, fit = fit_view(P, tris, mask, NOMINAL[kind], span, 4 if span > 8 else 2, (-8, 0, 8) if span > 8 else (0,))
+        swapped = False
+
+        if kind in ("left", "right"):
+            other = fit_view(P, tris, mask, -NOMINAL[kind], span, 2, (0,))
+
+            if other[0] > iou + 0.01:
+                iou, yaw, pitch, fit = other
+                swapped = True
+
         cam = camera(yaw, pitch)
-        report.append({"view": kind, "yaw": float(yaw), "pitch": float(pitch), "iou": round(float(iou), 3)})
-        print("VIEW", kind, "yaw", yaw, "pitch", pitch, "iou", round(float(iou), 3), flush=True)
+        shown = {"left": "right", "right": "left"}[kind] if swapped else kind
+        report.append({"view": kind, "shows": shown, "path": path, "yaw": float(yaw), "pitch": float(pitch), "iou": round(float(iou), 3), "swapped": swapped})
+        print("VIEW", kind, "yaw", yaw, "pitch", pitch, "iou", round(float(iou), 3), "swapped" if swapped else "", flush=True)
         h, w = mask.shape
         vxy, vdepth = project(P, cam, fit)
         zb = depth_buffer(vxy, vdepth, tris, w, h)
-        inner = np.asarray(Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(7))) > 127
+        inner = feather(mask)
         fg.append(img[mask][:: 7])
         eps = 0.012
 
-        for mirror in (False, True):
+        for mirror in ((False,) if many else (False, True)):
             p = pos * np.array((-1, 1, 1), np.float32) if mirror else pos
             n = nrm * np.array((-1, 1, 1), np.float32) if mirror else nrm
             xy, d = project(p, cam, fit)
@@ -260,8 +373,8 @@ def views(P, N, tris, pos, nrm):
             for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
                 near = np.maximum(near, zb[np.clip(yi + dy, 0, h - 1), np.clip(xi + dx, 0, w - 1)])
 
-            vis = ok & (d > near - eps) & inner[yi, xi]
-            wt = vis * facing**2
+            vis = ok & (d > near - eps)
+            wt = vis * facing**SHARP * inner[yi, xi]
             col = bilinear3(img, x, y)
 
             if mirror:
@@ -355,7 +468,37 @@ def kmeans(X, k, seed=3):
     return C, np.bincount(lab, minlength=k) / len(X)
 
 
-def palette(c, fg):
+def regrade(own, proj, known):
+    amount = float(os.environ.get("REGRADE", "0.5"))
+    C, _ = kmeans(own[:: max(1, len(own) // 30000)].copy(), 8)
+    lab = np.zeros(len(own), np.int64)
+
+    for a in range(0, len(own), 1 << 18):
+        lab[a : a + (1 << 18)] = ((own[a : a + (1 << 18), None] - C[None]) ** 2).sum(-1).argmin(1)
+
+    out = own.copy()
+    gains = []
+
+    for i in range(len(C)):
+        sel = (lab == i) & known
+
+        if sel.sum() < 500:
+            gains.append(None)
+            continue
+
+        gain = np.clip(proj[sel].mean(0) / np.maximum(own[sel].mean(0), 0.02), 0.7, 1.4)
+        part = lab == i
+        out[part] = np.clip(own[part] * (1 - amount + amount * gain), 0, 1)
+        gains.append([round(float(g), 2) for g in gain])
+
+    REPORT["regrade"] = gains
+    print("REGRADE gains", gains, flush=True)
+
+    return out
+
+
+def palette(c, fg, snap=None):
+    snap = SNAP if snap is None else snap
     X = fg[np.random.default_rng(1).choice(len(fg), min(len(fg), 30000), replace=False)]
     C, share = kmeans(X, 10)
     lab = np.zeros(len(c), np.int64)
@@ -363,7 +506,7 @@ def palette(c, fg):
     for a in range(0, len(c), 1 << 18):
         lab[a : a + (1 << 18)] = ((c[a : a + (1 << 18), None] - C[None]) ** 2).sum(-1).argmin(1)
 
-    snapped = c * (1 - SNAP) + C[lab] * SNAP
+    snapped = c * (1 - snap) + C[lab] * snap
     REPORT["palette"] = [[int(v * 255) for v in col] + [round(float(s), 3)] for col, s in zip(C, share)]
 
     return snapped, C, share, lab
@@ -392,7 +535,10 @@ def shrink(n, size):
 def normals():
     raw = np.asarray(Image.open(os.path.join(WORK, "normal.png")).convert("RGB"), np.float32) / 255 * 2 - 1
     n = unit(raw)
-    n[..., 2] = np.maximum(n[..., 2], 0.05)
+    bad = n[..., 2] < 0.35
+    n[bad] = (0.0, 0.0, 1.0)
+    REPORT["normal_flattened"] = round(float(bad.mean()), 4)
+    print("NORMAL flattened texels", REPORT["normal_flattened"], flush=True)
     n = unit(n)
     rgb = (np.clip(n * 0.5 + 0.5, 0, 1) * 255 + 0.5).astype(np.uint8)
     Image.fromarray(rgb, "RGB").save(os.path.join(OUT, NAME + ".normal.png"), optimize=True)
@@ -445,12 +591,18 @@ def albedo():
         c, known, fg = views(P, N, tris, pos, nrm)
         stage("project")
 
-        if own is not None:
-            c[~known] = own[~known]
+        fits = [v["iou"] for v in REPORT.get("views", [])]
+
+        if own is not None and fits and min(fits) >= float(os.environ.get("REGRADE_IOU", "0.72")):
+            c = regrade(own, c, known)
+            stage("regrade")
+        elif own is not None:
+            print("REGRADE skipped, view fit", fits, flush=True)
+            c = own
         else:
             c = diffuse(pos, c, known)
 
-        c, C, share, lab = palette(c, fg)
+        c, C, share, lab = palette(c, fg, 0.12 if own is not None else SNAP)
     elif own is not None:
         c = own
         C, share = kmeans(c[:: max(1, len(c) // 30000)].copy(), 10)
@@ -552,6 +704,11 @@ def hands(reg, c):
 
     for v in (1, 2):
         sel = c[lab == v]
+
+        if len(sel) > 50 and v == 1:
+            lum = sel @ LUMA
+            sel = sel[lum >= np.percentile(lum, 60)]
+
         targets.append(np.median(sel, 0) if len(sel) > 50 else np.array((0.5, 0.5, 0.5), np.float32))
 
     out = im.copy()

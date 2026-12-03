@@ -110,10 +110,15 @@ def column(ims, gap=24):
 def ref_crop(path):
     im = Image.open(path).convert("RGB")
     a = np.asarray(im, np.int16)
-    bg = np.median(np.concatenate((a[:6].reshape(-1, 3), a[:, :6].reshape(-1, 3))), 0)
+    e = max(4, a.shape[1] // 25)
+    bg = np.median(np.concatenate((a[:, e : e + 6].reshape(-1, 3), a[:, -e - 6 : -e].reshape(-1, 3))), 0)
     m = np.abs(a - bg).max(2) > 30
+    m[:, :e] = m[:, -e:] = False
     ys, xs = np.nonzero(m)
     pad = 10
+
+    if len(xs) < 100:
+        return im
 
     return im.crop((max(0, xs.min() - pad), max(0, ys.min() - pad), min(im.width, xs.max() + pad), min(im.height, ys.max() + pad)))
 
@@ -128,7 +133,9 @@ def part(im, k, scale=2):
 
 def main():
     h = 520
-    refs = [label(fit(ref_crop(p.split("=", 1)[1]), h), "reference " + p.split("=", 1)[0]) for p in REFS]
+    rank = {"front": 0, "back": 1, "left": 2, "right": 3}
+    refs_sorted = sorted(REFS, key=lambda p: rank.get(p.split("=", 1)[0], 9))
+    refs = [label(fit(ref_crop(p.split("=", 1)[1]), h), "reference " + p.split("=", 1)[0]) for p in refs_sorted]
     views = ("front", "back", "left", "right")
     far = [figure(f"idle_3_{v}") for v in views]
     near = [shot(f"idle_1.5_{v}") for v in views]
@@ -140,7 +147,8 @@ def main():
     crops = []
     front = far[0]
     back = far[1]
-    ref = ref_crop(REFS[0].split("=", 1)[1]) if REFS else None
+    ref = ref_crop(refs_sorted[0].split("=", 1)[1]) if REFS else None
+    ref_back = next((ref_crop(p.split("=", 1)[1]) for p in refs_sorted if p.startswith("back=")), None)
 
     for k in PARTS:
         cells = []
@@ -150,6 +158,9 @@ def main():
 
         if front is not None:
             cells.append(label(fit(part(front, k), 300), f"{k}: game front 200%"))
+
+        if ref_back is not None and k not in ("hands",):
+            cells.append(label(fit(part(ref_back, k, 1), 300), f"{k}: reference back"))
 
         if back is not None and k not in ("hands",):
             cells.append(label(fit(part(back, k), 300), f"{k}: game back 200%"))

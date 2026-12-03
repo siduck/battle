@@ -11,6 +11,7 @@ from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import clean
 import common
 from common import REPORT, bake_image, coords, decimate, set_active, stage, surface_samples, tri_array, tris, warn
 
@@ -26,6 +27,7 @@ AORES = int(os.environ.get("AORES", "1024"))
 SAMPLES = int(os.environ.get("BAKE_SAMPLES", "4"))
 AO_SAMPLES = int(os.environ.get("AO_SAMPLES", "24"))
 CULL = os.environ.get("CULL", "1") == "1"
+CLEAN = [k for k in os.environ.get("CLEAN", "").split(",") if k]
 os.makedirs(WORK, exist_ok=True)
 
 if CLASS == "character":
@@ -36,7 +38,11 @@ else:
 
 def import_source():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=SRC)
+
+    if SRC.lower().endswith(".fbx"):
+        bpy.ops.import_scene.fbx(filepath=SRC)
+    else:
+        bpy.ops.import_scene.gltf(filepath=SRC)
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
 
     for o in list(bpy.data.objects):
@@ -62,7 +68,10 @@ def import_source():
 
     ob = bpy.context.view_layer.objects.active
     ob.name = "High"
-    textured = any(n.type == "TEX_IMAGE" and n.image for m in ob.data.materials if m and m.use_nodes for n in m.node_tree.nodes)
+    textured = any(n.type == "TEX_IMAGE" and n.image and n.image.has_data for m in ob.data.materials if m and m.use_nodes for n in m.node_tree.nodes)
+
+    if not textured and ob.data.uv_layers:
+        textured = sibling_textures(ob)
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
@@ -76,6 +85,52 @@ def import_source():
     REPORT["source_textured"] = textured
 
     return ob, textured
+
+
+def sibling_textures(ob):
+    stem = os.path.splitext(SRC)[0]
+    colour = next((stem + e for e in (".png", ".jpg", "_basecolor.png", "_color.png") if os.path.exists(stem + e)), None)
+
+    if not colour:
+        return False
+
+    mat = bpy.data.materials.new("source")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.load(colour)
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    normal = stem + "_normal.png"
+
+    if os.path.exists(normal):
+        ntex = nt.nodes.new("ShaderNodeTexImage")
+        ntex.image = bpy.data.images.load(normal)
+        ntex.image.colorspace_settings.name = "Non-Color"
+        out = ntex.outputs["Color"]
+
+        if os.environ.get("NORMAL_DX", "0") == "1":
+            sep = nt.nodes.new("ShaderNodeSeparateColor")
+            inv = nt.nodes.new("ShaderNodeMath")
+            inv.operation = "SUBTRACT"
+            inv.inputs[0].default_value = 1.0
+            comb = nt.nodes.new("ShaderNodeCombineColor")
+            nt.links.new(out, sep.inputs[0])
+            nt.links.new(sep.outputs[1], inv.inputs[1])
+            nt.links.new(sep.outputs[0], comb.inputs[0])
+            nt.links.new(inv.outputs[0], comb.inputs[1])
+            nt.links.new(sep.outputs[2], comb.inputs[2])
+            out = comb.outputs[0]
+
+        nmap = nt.nodes.new("ShaderNodeNormalMap")
+        nt.links.new(out, nmap.inputs["Color"])
+        nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+
+    ob.data.materials.clear()
+    ob.data.materials.append(mat)
+    print("TEXTURES from files", os.path.basename(colour), "normal", os.path.exists(normal), flush=True)
+
+    return True
 
 
 def normalise(ob):
@@ -97,6 +152,31 @@ def normalise(ob):
     print("NORMALISE scale", round(s, 4), "class", CLASS, flush=True)
 
     return S
+
+
+def remove_marked(ob, S, hit):
+    if not hit.any():
+        return 0
+
+    vox = 0.008
+    keys = set(map(tuple, np.floor(S[hit] / vox).astype(int).tolist()))
+    near = set()
+
+    for k in keys:
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    near.add((k[0] + dx, k[1] + dy, k[2] + dz))
+
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    dead = [f for f in bm.faces if tuple(np.floor(np.array(f.calc_center_median()) / vox).astype(int).tolist()) in near]
+    bmesh.ops.delete(bm, geom=dead, context="FACES")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    bm.to_mesh(ob.data)
+    bm.free()
+
+    return len(dead)
 
 
 def cull(ob):
@@ -172,7 +252,7 @@ def bake(high, low, textured):
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"
     sc.render.threads_mode = "FIXED"
-    sc.render.threads = os.cpu_count()
+    sc.render.threads = int(os.environ.get("BLENDER_THREADS", "3"))
     sc.render.bake.margin = 8
     sc.render.bake.margin_type = "EXTEND"
     sc.render.bake.use_selected_to_active = True
@@ -230,6 +310,14 @@ def main():
     high, textured = import_source()
     REPORT["source_tris"] = tris(high)
     S = normalise(high)
+
+    if CLEAN:
+        hit, counts = clean.mark(S, common.HEIGHT, CLEAN)
+        removed = remove_marked(high, S, hit)
+        REPORT["cleaned"] = {"samples": counts, "faces": removed}
+        print("CLEAN", counts, "faces removed", removed, flush=True)
+        S = normalise(high)
+
     np.save(os.path.join(WORK, "samples.npy"), S.astype(np.float32))
     stage("normalise")
     ctx = layer.prepare(S)
