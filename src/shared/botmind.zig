@@ -21,6 +21,9 @@ const forget_s: f32 = 7;
 const commit_s: f32 = 1.4;
 const close_s: f32 = 8;
 const warm_s: f32 = 1.3;
+pub const scope_s: f32 = 0.7;
+const legs_top: f32 = 0.75;
+const torso_top: f32 = 1.48;
 const warm_loose: f32 = 0.45;
 const lag_stiffness: f32 = 18;
 const lag_limit: f32 = 1.5;
@@ -175,6 +178,7 @@ pub const Mind = struct {
     roam_t: f32 = 0,
     want_reload: bool = false,
     aim: bool = false,
+    scope: f32 = 0,
     rays: u32 = 0,
     notice: [slots]Notice = @splat(.{}),
     time: f32 = 0,
@@ -268,6 +272,10 @@ pub const Mind = struct {
 
     pub fn aimPoint(m: Mind, center: Vec3) Vec3 {
         return if (m.aimed != none and m.aimed == m.foe) m.ghost else center;
+    }
+
+    pub fn scoped(m: Mind, spec: weapons.Spec) bool {
+        return spec.class != .sniper or m.scope >= scope_s;
     }
 
     pub fn loose(m: Mind) f32 {
@@ -1039,6 +1047,9 @@ pub const Mind = struct {
         const flee = m.mode == .fall_back and m.goal.sub(me.pos).flatLength() > 2.5 and if (sight_at) |at| at.distance(me.eye) > @max(6, band(me.spec, m.persona).near * 0.7) else true;
 
         m.aim = false;
+        const scoped_for = m.scope;
+
+        m.scope = 0;
         m.settled = false;
         m.ease = me.ease;
         m.follow(me, sight_at, dt, rng);
@@ -1094,6 +1105,7 @@ pub const Mind = struct {
             const off = std.math.acos(std.math.clamp(math.lookDir(yaw.*, pitch.*).dot(dir), -1, 1));
 
             m.aim = off < gate and (!m.paused or me.spec.interval >= 0.45 or d < 4);
+            m.scope = if (m.aim) scoped_for + dt else 0;
         } else if (watched) |at| {
             const face = at.sub(me.pos);
             const go = route orelse m.goal.sub(me.pos);
@@ -1236,6 +1248,18 @@ pub fn shotDamage(spec: weapons.Spec, dist: f32) f32 {
     return weapons.bodyHit(spec, weapons.gunDamage(spec, .common, 1), dist);
 }
 
+pub fn zoneAt(rel_y: f32) weapons.Zone {
+    if (rel_y < legs_top) return .legs;
+
+    return if (rel_y < torso_top) .torso else .head;
+}
+
+pub fn zoneDamage(spec: weapons.Spec, dist: f32, rel_y: f32, health: f32) f32 {
+    if (spec.class != .sniper) return shotDamage(spec, dist);
+
+    return weapons.zoneHit(spec, weapons.gunDamage(spec, .common, 1), dist, zoneAt(rel_y), health);
+}
+
 pub fn cadence(spec: weapons.Spec, roll_01: f32) f32 {
     return @max(spec.interval, 0.09) * (1.6 + roll_01 * 0.8);
 }
@@ -1312,4 +1336,31 @@ test "weapon bands put shotguns close and scoped rifles far" {
         if (s.class == .shotgun) try std.testing.expect(b.far < 12);
         if (s.look.optic == .scope12) try std.testing.expect(b.near > 15);
     }
+}
+
+test "bot sniper shots are lethal on the torso and head only, and other guns keep their damage" {
+    const ranger = weapons.specs[comptime weapons.indexOf("Ranger")];
+    const liner = weapons.specs[comptime weapons.indexOf("Liner")];
+
+    try std.testing.expectEqual(weapons.Zone.legs, zoneAt(0.3));
+    try std.testing.expectEqual(weapons.Zone.torso, zoneAt(1.0));
+    try std.testing.expectEqual(weapons.Zone.head, zoneAt(1.6));
+    try std.testing.expect(zoneDamage(ranger, 30, 1.0, 100) >= 100);
+    try std.testing.expect(zoneDamage(ranger, 30, 1.6, 100) >= 100);
+    try std.testing.expect(zoneDamage(ranger, 30, 0.3, 100) < 100);
+    try std.testing.expectEqual(shotDamage(liner, 30), zoneDamage(liner, 30, 1.6, 100));
+    try std.testing.expectEqual(@as(f32, 0), zoneDamage(ranger, ranger.range + 1, 1.0, 100));
+}
+
+test "a sniper must hold its aim before it counts as scoped" {
+    const ranger = weapons.specs[comptime weapons.indexOf("Ranger")];
+    const liner = weapons.specs[comptime weapons.indexOf("Liner")];
+    var m: Mind = .{};
+
+    try std.testing.expect(!m.scoped(ranger));
+    try std.testing.expect(m.scoped(liner));
+
+    m.scope = scope_s;
+
+    try std.testing.expect(m.scoped(ranger));
 }
