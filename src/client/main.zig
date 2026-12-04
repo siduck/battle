@@ -2513,6 +2513,8 @@ fn session(ui_dir: []const u8) bool {
 
         const cam = if (std.c.getenv("DF_RCAM")) |spec| rideCamera(&game, render.camera(game, now), std.mem.sliceTo(spec, 0)) else render.camera(game, now);
 
+        camLog(&game, cam);
+
         renderer.shadows_on = settings.shadows > 0 and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility;
 
         if (settings.shadows > 0 and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility) {
@@ -2725,4 +2727,57 @@ fn session(ui_dir: []const u8) bool {
     }
 
     return go_home;
+}
+
+fn camLog(game: *const Game, cam: rl.Camera3D) void {
+    if (std.c.getenv("DF_CAMLOG") == null or !game.racing or game.race.phase != .running) return;
+
+    const Vec3 = shared.math.Vec3;
+    const alpha = game.accumulator / shared.movement.dt;
+    const car = game.vehicles[shared.race.player_slot];
+    const shown = if (@hasDecl(driving, "drawn")) driving.drawn(car, alpha) else car;
+    const basis = vehicleart.bodyBasis(shown);
+    const at = if (@hasDecl(driving, "drawn")) shown.pos else car.prev.lerp(car.pos, alpha);
+    const s = car.spec();
+    const eye = Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+    const aim = Vec3{ .x = cam.target.x - eye.x, .y = cam.target.y - eye.y, .z = cam.target.z - eye.z };
+    const fwd = aim.normalize();
+    const right = fwd.cross(.{ .y = 1 }).normalize();
+    const up = right.cross(fwd);
+    const tan_half = @tan(cam.fovy * std.math.pi / 360.0);
+    const view_size = theme.view();
+    const aspect = view_size.w / view_size.h;
+    var x0: f32 = 9;
+    var x1: f32 = -9;
+    var y0: f32 = 9;
+    var y1: f32 = -9;
+
+    for ([_]f32{ -1, 1 }) |sx| {
+        for ([_]f32{ -1, 1 }) |sz| {
+            for ([_]f32{ 0.1, s.height }) |h| {
+                const p = at.add(basis.x.scale(sx * s.width * 0.5)).add(basis.z.scale(sz * s.length * 0.5)).add(basis.y.scale(h));
+                const d = p.sub(eye);
+                const depth = d.dot(fwd);
+
+                if (depth < 0.1) continue;
+
+                const nx = d.dot(right) / (depth * tan_half * aspect);
+                const ny = d.dot(up) / (depth * tan_half);
+                const fx = 0.5 + nx * 0.5;
+                const fy = 0.5 - ny * 0.5;
+
+                x0 = @min(x0, fx);
+                x1 = @max(x1, fx);
+                y0 = @min(y0, fy);
+                y1 = @max(y1, fy);
+            }
+        }
+    }
+
+    const pitch = std.math.asin(std.math.clamp(fwd.y, -1, 1)) * 180 / std.math.pi;
+    const horizon = 0.5 + 0.5 * @tan(pitch * std.math.pi / 180) / tan_half;
+    const ground = shared.terrain.height(at.x, at.z);
+    const dial = car.speed * 3.6 * 1.6;
+
+    std.debug.print("CAM dial={d:.0} dist={d:.2} height={d:.2} pitch={d:.1} fov={d:.1} box={d:.3},{d:.3},{d:.3},{d:.3} cx={d:.3} cy={d:.3} w={d:.3} h={d:.3} horizon={d:.3} air={} carh={d:.2} roll={d:.1}\n", .{ dial, eye.distance(at), eye.y - ground, pitch, cam.fovy, x0, y0, x1, y1, (x0 + x1) * 0.5, (y0 + y1) * 0.5, x1 - x0, y1 - y0, horizon, !car.grounded, car.pos.y - ground, std.math.asin(std.math.clamp(basis.x.y, -1, 1)) * 180 / std.math.pi });
 }
