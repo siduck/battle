@@ -176,3 +176,14 @@ mesh reduced from 37,016 to 30,000 triangles, source colours kept (dark blue pai
 atlas with normal and roughness/metal/occlusion maps, fork, headlight and bars split to steer about the rake axis
 (tools/blender/vehicles/fleet/bikeprep.py, bikebake.py, fz16install.sh).
 This work is based on "Yamaha Motorcycle Fz 16" (https://sketchfab.com/3d-models/yamaha-motorcycle-fz-16-c522b1bae9c2425db12d435ecb5e8783) by Javier.Herrera (https://sketchfab.com/Javier.Herrera) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Atomic" (atomic) is based on "Sci-fi Motor Cycle" by Unknown Space (https://sketchfab.com/UnknownSpace)
+(https://sketchfab.com/3d-models/sci-fi-motor-cycle-be9661dfffab4749b2cff754379dd7ce), CC-BY-4.0. Stacked duplicate gear removed,
+mesh reduced from 30,782 to 29,998 triangles, source colours and glowing emblems kept, maps baked onto one atlas with normal and
+roughness/metal/occlusion maps, fork and bars split to steer about the rake axis (tools/blender/vehicles/fleet/bikes/atomic/).
+This work is based on "Sci-fi Motor Cycle" (https://sketchfab.com/3d-models/sci-fi-motor-cycle-be9661dfffab4749b2cff754379dd7ce) by Unknown Space (https://sketchfab.com/UnknownSpace) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"Night Rod" (nightrod) is based on "night rod" by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez)
+(https://sketchfab.com/3d-models/night-rod-e61fc30b0e2d4920bc2ba45127448204), CC-BY-4.0. Used as is at 26,510 triangles,
+source colours kept (gloss black paint, chrome, black frame), maps baked onto one atlas with normal and
+roughness/metal/occlusion maps, fork, fender, headlight and bars split to steer about the rake axis
+(tools/blender/vehicles/fleet/bikes/nightrod/).
+This work is based on "night rod" (https://sketchfab.com/3d-models/night-rod-e61fc30b0e2d4920bc2ba45127448204) by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

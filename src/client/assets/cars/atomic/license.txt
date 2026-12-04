@@ -1,0 +1,11 @@
+Model Information:
+* title:	Sci-fi Motor Cycle
+* source:	https://sketchfab.com/3d-models/sci-fi-motor-cycle-be9661dfffab4749b2cff754379dd7ce
+* author:	Unknown Space (https://sketchfab.com/UnknownSpace)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Sci-fi Motor Cycle" (https://sketchfab.com/3d-models/sci-fi-motor-cycle-be9661dfffab4749b2cff754379dd7ce) by Unknown Space (https://sketchfab.com/UnknownSpace) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

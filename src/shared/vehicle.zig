@@ -67,6 +67,8 @@ pub const specs = [_]Spec{
     .{ .name = "SX 125", .class = .bike, .length = 2.15, .width = 0.74, .height = 1.28, .seat = 1.05, .wheel = 0.3545, .top_speed = 54.0, .accel = 19.0, .steer = 0.5, .grip = 7.6, .hp = 300, .tilt = 0.5 },
     .{ .name = "XSR700", .class = .bike, .length = 2.06, .width = 0.82, .height = 1.12, .seat = 0.835, .wheel = 0.300, .top_speed = 52.0, .accel = 17.5, .steer = 0.5, .grip = 7.9, .hp = 310 },
     .{ .name = "FZ 16", .class = .bike, .length = 2.0, .width = 0.66, .height = 1.23, .seat = 0.79, .wheel = 0.298, .top_speed = 46.0, .accel = 17.0, .steer = 0.5, .grip = 7.6, .hp = 260 },
+    .{ .name = "Atomic", .class = .bike, .length = 2.25, .width = 0.87, .height = 1.18, .seat = 1.01, .wheel = 0.3405, .top_speed = 50.0, .accel = 18.0, .steer = 0.5, .grip = 8.0, .hp = 300, .tilt = 0.5 },
+    .{ .name = "Night Rod", .class = .bike, .length = 2.38, .width = 0.81, .height = 1.08, .seat = 0.66, .wheel = 0.326, .top_speed = 45.0, .accel = 15.0, .steer = 0.5, .grip = 8.0, .hp = 300, .tilt = 0.54 },
 };
 
 pub const Handling = struct {
@@ -197,6 +199,8 @@ pub const axles = [_][2]Vec3{
     .{ .{ .x = 0, .y = 0.3545, .z = 0.7205 }, .{ .x = 0, .y = 0.3545, .z = -0.7205 } },
     .{ .{ .x = 0, .y = 0.300, .z = 0.762 }, .{ .x = 0, .y = 0.315, .z = -0.723 } },
     .{ .{ .x = 0, .y = 0.298, .z = 0.702 }, .{ .x = 0, .y = 0.3135, .z = -0.6475 } },
+    .{ .{ .x = 0, .y = 0.3412, .z = 0.7855 }, .{ .x = 0, .y = 0.3576, .z = -0.7686 } },
+    .{ .{ .x = 0, .y = 0.3319, .z = 0.8638 }, .{ .x = 0, .y = 0.3303, .z = -0.8264 } },
 };
 
 pub const flat_time: f32 = 3;
