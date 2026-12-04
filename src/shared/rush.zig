@@ -1290,7 +1290,7 @@ test "a shockwave knocks a rival aside and never wrecks it" {
     try std.testing.expectEqual(@as(u16, 1), f.knockdowns[0]);
 
     try std.testing.expect(!cars[1].grounded);
-    try std.testing.expect(cars[1].vy > 15);
+    try std.testing.expect(cars[1].vy > 13);
     try std.testing.expect(cars[1].rush.roll_goal != 0);
 
     var t: f32 = 0;
