@@ -1495,6 +1495,10 @@ def main():
     barrier_wear(T, added(scene, before), theme)
     tally(scene, "barriers")
     taken = scenery(T, scene, occ, rng, theme, ev)
+
+    if theme.get("extra"):
+        taken += __import__(theme["extra"]).build(T, scene, occ, rng, theme, ev)
+
     tally(scene, "scenery")
     items = dress.dress(T, ev, theme, rng, taken, LIM, HALF_ROAD, occ)
     forests(T, scene, occ, rng, taken, theme)

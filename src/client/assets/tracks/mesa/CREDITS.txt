@@ -1,0 +1,12 @@
+Mesa Run textures and scans, all CC0 from Poly Haven (polyhaven.com/license):
+
+g3   dry_ground_01
+g6   cliff_side
+g12  sand_01
+g13  cracked_red_ground
+s4   weathered_plank_siding
+s7   weathered_planks
+a3   rendered from othonna_cerarioides and cheiridopsis_succulent models
+rocks (baked into near.bin): namaqualand_boulder_02, namaqualand_boulder_04, namaqualand_cliff_01, namaqualand_cliff_02
+
+Built by tools/tracks/roadkit/mesa_tex.py and tools/tracks/roadkit/mesa_scene.py.
