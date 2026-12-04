@@ -1,72 +1,12 @@
-All cars are prepared for Dronefire with tools/blender/vehicles/fleet (detail.py, mid.py, msimp.py, prep.py, look.py):
-sources over the triangle ceiling reduced with meshoptimizer (seam-aware attribute simplification), wheels split,
-brands and badges painted out, materials baked into one painted texture, LODs. Swift GT, Marauder, Volt Roadster,
-Apex One and Cheetah ship uncut, with normal and material maps (detail.py).
+All vehicles are prepared for Dronefire with tools/blender/vehicles/fleet: hidden parts removed, sources over 30,000
+triangles reduced with meshoptimizer, wheels split (bikes also split the fork and bars to steer), maps baked onto one body atlas
+with normal and roughness/metal/occlusion maps, LODs made with gltfpack. Licence plates are blank.
 
-"Swift GT" (swift) is based on "Saba V12 '95 - Low poly model" by DanielZhabotinsky (https://sketchfab.com/DanielZhabotinsky)
-(https://sketchfab.com/3d-models/saba-v12-95-low-poly-model-3ab977050c334c13b6abb5de078b4957), CC-BY-4.0. Badges and tyre
-lettering removed, neutral plates, textures baked to one atlas (tools/blender/vehicles/fleet/detail.py).
-"Marauder" (marauder) is based on "Exterminator '00 - Low poly model" by DanielZhabotinsky (https://sketchfab.com/DanielZhabotinsky)
-(https://sketchfab.com/3d-models/exterminator-00-low-poly-model-857f048c4bbb40b4be4fb0b765a52116), CC-BY-4.0. Badges and tyre
-lettering removed, neutral plates, repainted deep green.
-"Volt Roadster" (volt) is based on "Fiat Barchetta" by ngon_3d (Ricy, https://sketchfab.com/ngon_3d)
-(https://sketchfab.com/3d-models/fiat-barchetta-1f4a33656cca442885dc708c38bb3332), CC-BY-4.0. Badges and lettering removed,
-repainted blue.
-"Arrow GT" (arrow) is based on "Mclaren W1" by Ricy (https://sketchfab.com/ngon_3d)
-(https://sketchfab.com/3d-models/mclaren-w1-b4183ce6d52a4a8796b82481f2fc8119), CC-BY-4.0. Badges removed, reduced with
-meshoptimizer, interior baked into the glass, maps baked from a subdivided copy, repainted with gaps, carbon and a door
-number (tools/blender/vehicles/fleet/arrowbake.py, arrowpaint.py).
-"Apex One" (apex) is based on "Koenigsegg One:1" by OneSteven (https://sketchfab.com/OneSteven)
-(https://sketchfab.com/3d-models/koenigsegg-one1-b4e5a4c5fa5d4d45acd6715d3325254f), CC-BY-4.0. Repainted white.
-"Vista SUV" (vista) is based on "Range Rover Evoque" by minghauLoh (https://sketchfab.com/minghau)
-(https://sketchfab.com/3d-models/range-rover-evoque-e0bb09118ab84fe0a0530bd0df2fd74a), CC-BY-4.0.
-"Cheetah" (cheetah) is based on "Cheetah '84 - Low poly Model" by DanielZhabotinsky (https://sketchfab.com/DanielZhabotinsky)
-(https://sketchfab.com/3d-models/cheetah-84-low-poly-model-c967ab4abbc54ae4b7933fd81a86c99c), CC-BY-4.0. Badges and tyre
-lettering removed, neutral plates.
-"Prism GT" (prism) is based on "BENTLEY CAR MODEL | CAR MODEL | CAR" by Render_Vendor (https://sketchfab.com/Render_Vendor)
-(https://sketchfab.com/3d-models/bentley-car-model-car-model-car-e18f4334187d4604b386a31a4fd7a5e8), CC-BY-4.0.
-"Hatch GT" (hatch) is based on "(FREE) 1995 Fiat Punto GT" by Karol Miklas (https://sketchfab.com/karolmiklas)
-(https://sketchfab.com/3d-models/free-1995-fiat-punto-gt-48db6facb4b64e99b60f36b8c01185e1), CC-BY-4.0.
-"City Cab" (cab) is based on "2001 Crown Victoria Taxi Game Prop" by 8sianDude (https://sketchfab.com/haoliu95)
-(https://sketchfab.com/3d-models/2001-crown-victoria-taxi-game-prop-2429a825ff1646568e8e6e1453f9c501), CC-BY-4.0.
-"Nomad Bike" (nomad) is based on "concept_bike" by AndreiV (https://sketchfab.com/vav206)
-(https://sketchfab.com/3d-models/concept-bike-fc620434ba24428fabf1454e301d2923), CC-BY-4.0.
-"Cafe Racer" (cafe) is based on "Motorcycle - Custom Bike "JAWA" (LOW-POLY)" by kreems (https://sketchfab.com/kreems)
-(https://sketchfab.com/3d-models/motorcycle-custom-bike-jawa-low-poly-13771fe558604aedae09b5157029e790), CC-BY-4.0.
-Brand lettering and badges removed, LODs made with gltfpack.
-"Scrambler" (scrambler) is based on "Motorcycle Bonda" by TraianDumbrava (https://sketchfab.com/TraianDumbrava)
-(https://sketchfab.com/3d-models/motorcycle-bonda-290e77e5a7f44a47aa76910e59dfc806), CC-BY-4.0. Simplified with meshoptimizer.
-All bikes: original materials baked onto one atlas with normal and roughness/metal/occlusion maps, painted material detail added, wheels split for spin and steer (tools/blender/vehicles/fleet/bikeprep.py, bikebake.py).
-"Iron Cruiser" (cruiser) is based on "Harley Davidson Iron 883 2018" by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez)
-(https://sketchfab.com/3d-models/harley-davidson-iron-883-2018-94c9d48a23a1407190e973001da63e50), CC-BY-4.0.
-"Strike 750" (sport) is based on "Suzuki GSXR 750" by Silyboy (https://sketchfab.com/kaleemullah550)
-(https://sketchfab.com/3d-models/suzuki-gsxr-750-3e05cd872ef0458ca3d6b0770bb03622), CC-BY-4.0. Brand lettering and badges painted out.
-"Enduro 125" (enduro) is based on "yamaha dt 125 repainted" by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez)
-(https://sketchfab.com/3d-models/yamaha-dt-125-repainted-b58452d1b65e4db4b7fb3efad59862c3), CC-BY-4.0. Brand lettering painted out.
-"Vector MX" (vector) is based on "Scifi Motorcycle Project_MX_2" by JonnyMANSON (https://sketchfab.com/JonnyMANSON)
-(https://sketchfab.com/3d-models/scifi-motorcycle-project-mx-2-017d95fd42b2445f905dfe4613ee859e), CC-BY-4.0.
-"Shade Custom" (shade) is based on "Low poly Bike Free" by AlekseiPresnaykov (https://sketchfab.com/AlekseiPresnaykov)
-(https://sketchfab.com/3d-models/low-poly-bike-free-9e7b28fc297a47d6bd6fa45b64a80c5c), CC-BY-4.0.
-"Dieselpunk" (diesel) is based on "Dieselpunk Motorbike" by TheAlex (https://sketchfab.com/TheAlex)
-(https://sketchfab.com/3d-models/dieselpunk-motorbike-d8e0b4a69ad54ab19ffbbe6238f945cb), CC-BY-4.0.
-"Classic 900" (classic) is based on "Triumph motorbike" by alban (https://sketchfab.com/alban)
-(https://sketchfab.com/3d-models/triumph-motorbike-b4141e61ada9458f9d6c2acaebea6ee8), CC-BY-4.0. Badges and plate
-painted out; scanned wheels and front forks replaced with modelled ones.
 "Artura" (artura) is based on "2023 McLaren Artura" by Ddiaz Design (https://sketchfab.com/ddiaz-design)
 (https://sketchfab.com/3d-models/2023-mclaren-artura-d393abd807f04d62b96b1bd82119b5d4), CC-BY-4.0. Reduced with meshoptimizer,
 hidden parts removed, interior baked into the glass, maps baked from the full model onto one body atlas and two wheel atlases
 (tools/blender/vehicles/fleet/arturabake.py, arturapaint.py). Badges kept.
 This work is based on "2023 McLaren Artura" (https://sketchfab.com/3d-models/2023-mclaren-artura-d393abd807f04d62b96b1bd82119b5d4) by Ddiaz Design (https://sketchfab.com/ddiaz-design) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
-"GT3 RS" (gt3rs) is based on "Porsche GT3 RS" by Black Snow (https://sketchfab.com/BlackSnow02)
-(https://sketchfab.com/3d-models/e738eae819c34d19a31dd066c45e0f3d), CC-BY-4.0. Reduced with meshoptimizer, hidden parts
-removed, interior baked into the glass, lamp internals baked into the lamp lenses, maps baked from the full model onto one
-body atlas and two wheel atlases (tools/blender/vehicles/fleet/gt3rsbake.py, gt3rspaint.py). Repainted Shark Blue. Badges kept.
-This work is based on "Porsche GT3 RS" (https://sketchfab.com/3d-models/e738eae819c34d19a31dd066c45e0f3d) by Black Snow (https://sketchfab.com/BlackSnow02) licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/).
-"Centenario" (centenario) is based on "Lamborghini Centenario Roadster SDC" by SDC PERFORMANCE (https://sketchfab.com/Lambo_SC04)
-(https://sketchfab.com/3d-models/938d3e3642cf4ea895c62c2a4bf6fc08), CC-BY-4.0. Reduced with meshoptimizer, hidden parts
-removed, engine baked into the rear glass, lamp internals baked into the lamp lenses, maps baked from the full model onto one
-body atlas and two wheel atlases (tools/blender/vehicles/fleet/centeroadbake.py, centeroadpaint.py). Exposed carbon kept. Badges kept.
-This work is based on "Lamborghini Centenario Roadster SDC" (https://sketchfab.com/3d-models/938d3e3642cf4ea895c62c2a4bf6fc08) by SDC PERFORMANCE™️ (https://sketchfab.com/Lambo_SC04) licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/).
 "Trevita" (trevita) is based on "a8 koenigsegg ccxr trevita" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
 (https://sketchfab.com/3d-models/a8-koenigsegg-ccxr-trevita-91847e70bda54f48af1f1bcf2acb2d14), CC-BY-4.0. Source mesh kept,
 headlight glow cards removed, lamp internals baked into the lamp lenses, maps baked from the model onto one body atlas and

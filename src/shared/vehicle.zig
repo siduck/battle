@@ -35,29 +35,7 @@ pub const Spec = struct {
 };
 
 pub const specs = [_]Spec{
-    .{ .name = "Swift GT", .length = 4.50, .width = 1.98, .height = 1.30, .seat = 0.36, .wheel = 0.345, .top_speed = 45.0, .accel = 14.5, .steer = 0.5, .grip = 10, .hp = 650 },
-    .{ .name = "Marauder", .length = 4.70, .width = 1.88, .height = 1.33, .seat = 0.42, .wheel = 0.334, .top_speed = 44.0, .accel = 14.0, .steer = 0.5, .grip = 9.8, .hp = 700 },
-    .{ .name = "Volt Roadster", .length = 4.10, .width = 1.80, .height = 1.25, .seat = 0.68, .cab = -0.40, .wheel = 0.314, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 10.2, .hp = 620 },
-    .{ .name = "Cafe Racer", .class = .bike, .length = 2.05, .width = 0.74, .height = 1.10, .seat = 0.82, .wheel = 0.321, .top_speed = 48.0, .accel = 17.0, .steer = 0.5, .grip = 7.8, .hp = 300 },
-    .{ .name = "Nomad Bike", .class = .bike, .length = 2.05, .width = 0.69, .height = 1.06, .seat = 0.78, .wheel = 0.308, .top_speed = 50.0, .accel = 18.0, .steer = 0.5, .grip = 7.5, .hp = 320 },
-    .{ .name = "Arrow GT", .length = 4.64, .width = 2.00, .height = 1.17, .seat = 0.34, .wheel = 0.352, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 10.2, .hp = 650 },
-    .{ .name = "Apex One", .length = 4.50, .width = 2.03, .height = 1.18, .seat = 0.32, .cab = -0.05, .wheel = 0.345, .top_speed = 47.0, .accel = 15.5, .steer = 0.5, .grip = 10.4, .hp = 640 },
-    .{ .name = "Vista SUV", .length = 4.37, .width = 2.00, .height = 1.66, .seat = 0.75, .wheel = 0.410, .top_speed = 37.0, .accel = 11.0, .steer = 0.52, .grip = 9.0, .hp = 900 },
-    .{ .name = "Cheetah", .length = 4.49, .width = 1.94, .height = 1.16, .seat = 0.33, .cab = -0.15, .wheel = 0.316, .top_speed = 44.0, .accel = 14.0, .steer = 0.5, .grip = 9.8, .hp = 640 },
-    .{ .name = "Prism GT", .length = 4.85, .width = 2.00, .height = 1.39, .seat = 0.36, .wheel = 0.364, .top_speed = 43.0, .accel = 13.0, .steer = 0.5, .grip = 9.6, .hp = 720 },
-    .{ .name = "Hatch GT", .length = 3.76, .width = 1.75, .height = 1.64, .seat = 0.45, .wheel = 0.289, .top_speed = 34.0, .accel = 10.5, .steer = 0.56, .grip = 9.0, .hp = 600 },
-    .{ .name = "City Cab", .length = 5.39, .width = 2.00, .height = 1.49, .seat = 0.55, .wheel = 0.345, .top_speed = 36.0, .accel = 10.0, .steer = 0.5, .grip = 8.8, .hp = 850 },
-    .{ .name = "Scrambler", .class = .bike, .length = 2.05, .width = 0.64, .height = 1.13, .seat = 0.80, .wheel = 0.340, .top_speed = 46.0, .accel = 17.0, .steer = 0.5, .grip = 8.0, .hp = 300 },
-    .{ .name = "Iron Cruiser", .class = .bike, .length = 2.05, .width = 0.83, .height = 1.12, .seat = 0.78, .wheel = 0.299, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 7.8, .hp = 340, .tilt = 0.54 },
-    .{ .name = "Strike 750", .class = .bike, .length = 2.05, .width = 0.79, .height = 1.15, .seat = 0.81, .wheel = 0.303, .top_speed = 56.0, .accel = 20.0, .steer = 0.5, .grip = 7.4, .hp = 280 },
-    .{ .name = "Enduro 125", .class = .bike, .length = 2.05, .width = 0.80, .height = 1.37, .seat = 0.96, .wheel = 0.340, .top_speed = 40.0, .accel = 15.0, .steer = 0.5, .grip = 8.4, .hp = 260 },
-    .{ .name = "Vector MX", .class = .bike, .length = 2.05, .width = 0.58, .height = 0.75, .seat = 0.53, .wheel = 0.283, .top_speed = 54.0, .accel = 19.0, .steer = 0.5, .grip = 7.6, .hp = 300, .tilt = 0.5 },
-    .{ .name = "Shade Custom", .class = .bike, .length = 2.05, .width = 0.56, .height = 0.92, .seat = 0.64, .wheel = 0.311, .top_speed = 50.0, .accel = 18.0, .steer = 0.5, .grip = 7.6, .hp = 300, .tilt = 0.54 },
-    .{ .name = "Dieselpunk", .class = .bike, .length = 2.05, .width = 0.97, .height = 1.14, .seat = 0.80, .wheel = 0.280, .top_speed = 46.0, .accel = 16.0, .steer = 0.5, .grip = 7.8, .hp = 340, .tilt = 0.47 },
-    .{ .name = "Classic 900", .class = .bike, .length = 2.05, .width = 0.62, .height = 1.16, .seat = 0.78, .wheel = 0.300, .top_speed = 46.0, .accel = 15.0, .steer = 0.5, .grip = 7.8, .hp = 320 },
     .{ .name = "Artura", .length = 4.54, .width = 1.98, .height = 1.19, .seat = 0.34, .wheel = 0.342, .top_speed = 45.5, .accel = 14.8, .steer = 0.5, .grip = 10.3, .hp = 640 },
-    .{ .name = "GT3 RS", .length = 4.57, .width = 1.90, .height = 1.32, .seat = 0.36, .wheel = 0.388, .top_speed = 44.0, .accel = 14.6, .steer = 0.5, .grip = 10.8, .hp = 640 },
-    .{ .name = "Centenario", .length = 4.92, .width = 2.06, .height = 1.14, .seat = 0.33, .wheel = 0.336, .top_speed = 46.5, .accel = 15.2, .steer = 0.5, .grip = 10.5, .hp = 770 },
     .{ .name = "Trevita", .length = 4.29, .width = 2.06, .height = 1.13, .seat = 0.33, .wheel = 0.334, .top_speed = 46.8, .accel = 15.4, .steer = 0.5, .grip = 10.1, .hp = 620 },
 };
 
@@ -157,29 +135,7 @@ pub const wreck_time: f32 = 14;
 pub const count = specs.len;
 
 pub const axles = [_][2]Vec3{
-    .{ .{ .x = -0.771, .y = 0.329, .z = 1.274 }, .{ .x = -0.797, .y = 0.366, .z = -1.466 } },
-    .{ .{ .x = -0.732, .y = 0.334, .z = 1.256 }, .{ .x = -0.732, .y = 0.334, .z = -1.319 } },
-    .{ .{ .x = -0.726, .y = 0.314, .z = 1.059 }, .{ .x = -0.726, .y = 0.314, .z = -1.325 } },
-    .{ .{ .x = 0, .y = 0.3217, .z = 0.7043 }, .{ .x = 0, .y = 0.3217, .z = -0.7033 } },
-    .{ .{ .x = 0, .y = 0.3076, .z = 0.6927 }, .{ .x = 0, .y = 0.3257, .z = -0.7080 } },
-    .{ .{ .x = -0.834, .y = 0.352, .z = 1.252 }, .{ .x = -0.834, .y = 0.352, .z = -1.521 } },
-    .{ .{ .x = -0.876, .y = 0.330, .z = 1.305 }, .{ .x = -0.892, .y = 0.351, .z = -1.355 } },
-    .{ .{ .x = -0.809, .y = 0.410, .z = 1.303 }, .{ .x = -0.809, .y = 0.410, .z = -1.463 } },
-    .{ .{ .x = -0.813, .y = 0.301, .z = 1.260 }, .{ .x = -0.791, .y = 0.330, .z = -1.312 } },
-    .{ .{ .x = -0.810, .y = 0.367, .z = 1.500 }, .{ .x = -0.810, .y = 0.364, .z = -1.325 } },
-    .{ .{ .x = -0.701, .y = 0.289, .z = 1.092 }, .{ .x = -0.692, .y = 0.282, .z = -1.336 } },
-    .{ .{ .x = -0.827, .y = 0.345, .z = 1.595 }, .{ .x = -0.827, .y = 0.345, .z = -1.354 } },
-    .{ .{ .x = 0, .y = 0.3401, .z = 0.6850 }, .{ .x = 0, .y = 0.3401, .z = -0.6849 } },
-    .{ .{ .x = 0, .y = 0.2990, .z = 0.7260 }, .{ .x = 0, .y = 0.2990, .z = -0.6670 } },
-    .{ .{ .x = 0, .y = 0.3047, .z = 0.7217 }, .{ .x = 0, .y = 0.3199, .z = -0.6889 } },
-    .{ .{ .x = 0, .y = 0.3350, .z = 0.6860 }, .{ .x = 0, .y = 0.3000, .z = -0.5990 } },
-    .{ .{ .x = 0, .y = 0.2826, .z = 0.7419 }, .{ .x = 0, .y = 0.2491, .z = -0.7759 } },
-    .{ .{ .x = 0, .y = 0.2990, .z = 0.7240 }, .{ .x = 0, .y = 0.3335, .z = -0.6970 } },
-    .{ .{ .x = 0, .y = 0.2810, .z = 0.7450 }, .{ .x = 0, .y = 0.3010, .z = -0.7230 } },
-    .{ .{ .x = 0, .y = 0.3000, .z = 0.7300 }, .{ .x = 0, .y = 0.3300, .z = -0.6300 } },
     .{ .{ .x = -0.826, .y = 0.326, .z = 1.172 }, .{ .x = -0.805, .y = 0.358, .z = -1.468 } },
-    .{ .{ .x = -0.772, .y = 0.388, .z = 1.242 }, .{ .x = -0.772, .y = 0.388, .z = -1.214 } },
-    .{ .{ .x = -0.839, .y = 0.336, .z = 1.210 }, .{ .x = -0.840, .y = 0.373, .z = -1.449 } },
     .{ .{ .x = -0.833, .y = 0.335, .z = 1.257 }, .{ .x = -0.816, .y = 0.357, .z = -1.392 } },
 };
 
