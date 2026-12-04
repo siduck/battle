@@ -23,6 +23,8 @@ const map_count = @typeInfo(Map).@"enum".field_names.len;
 
 var entry_buf: [max_entries]Entry = undefined;
 var shots: [map_count]?rl.Texture2D = @splat(null);
+var large: ?rl.Texture2D = null;
+var large_map: ?Map = null;
 var dir_buf: [512]u8 = undefined;
 var dir_len: usize = 0;
 var picked: usize = 0;
@@ -65,7 +67,7 @@ pub fn thumb(m: Map) ?rl.Texture2D {
     if (dir_len == 0) return null;
 
     var buf: [640]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&buf, "{s}/maps/{s}.png", .{ dir_buf[0..dir_len], @tagName(m) }, 0) catch return null;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/maps/{s}.jpg", .{ dir_buf[0..dir_len], @tagName(m) }, 0) catch return null;
     const tex = mips.load(path.ptr);
 
     if (tex.id == 0) return null;
@@ -77,7 +79,37 @@ pub fn thumb(m: Map) ?rl.Texture2D {
     return tex;
 }
 
+fn sharp(m: Map) ?rl.Texture2D {
+    if (large_map) |held| {
+        if (held == m) return large orelse thumb(m);
+    }
+
+    if (large) |t| rl.UnloadTexture(t);
+
+    large = null;
+    large_map = m;
+
+    if (dir_len == 0) return thumb(m);
+
+    var buf: [640]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/maps/large/{s}.jpg", .{ dir_buf[0..dir_len], @tagName(m) }, 0) catch return thumb(m);
+    const tex = mips.load(path.ptr);
+
+    if (tex.id == 0) return thumb(m);
+
+    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_CLAMP);
+    large = tex;
+
+    return tex;
+}
+
 pub fn release(keep: ?Map) void {
+    if (large) |t| rl.UnloadTexture(t);
+
+    large = null;
+    large_map = null;
+
     for (&shots, 0..) |*s, i| {
         if (keep) |m| {
             if (@backingInt(m) == i) continue;
@@ -198,8 +230,12 @@ fn layout(count: usize) Layout {
 }
 
 pub fn photo(m: Map, r: rl.Rectangle, cuts: [4]f32, on: bool, a: f32) void {
+    paint(thumb(m), r, cuts, on, a);
+}
+
+fn paint(found: ?rl.Texture2D, r: rl.Rectangle, cuts: [4]f32, on: bool, a: f32) void {
     const c = frame.chamfer(frame.box(r), cuts);
-    const tex = thumb(m) orelse return slant.fill(c, .solid(theme.fade(kit.raised, a)));
+    const tex = found orelse return slant.fill(c, .solid(theme.fade(kit.raised, a)));
     const tw: f32 = @floatFromInt(tex.width);
     const th: f32 = @floatFromInt(tex.height);
     const want = r.width / r.height;
@@ -452,7 +488,7 @@ pub fn loading(label: [:0]const u8, progress: f32) void {
     if (def) |d| {
         const size = theme.fitInk(theme.body, d.name, 38 * s / theme.capRatio(theme.body), iw - 16 * s);
 
-        photo(m, .{ .x = x, .y = y, .width = iw, .height = ih }, @splat(14 * s), false, 1);
+        paint(sharp(m), .{ .x = x, .y = y, .width = iw, .height = ih }, @splat(14 * s), false, 1);
         slant.italic(theme.body, d.name, x, y + ih + 48 * s, size, 0.2, kit.cream);
         frame.text(theme.body, d.note, x, y + ih + 96 * s, 18 * s, iw, theme.mix(kit.cream, kit.muted, 0.5));
     } else {

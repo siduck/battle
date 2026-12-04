@@ -1575,7 +1575,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     }
 
     if (std.c.getenv("DF_LOADSHOT") != null) {
-        shared.terrain.current = .coast;
+        shared.terrain.current = std.meta.stringToEnum(Map, std.mem.sliceTo(std.c.getenv("DF_LOADMAP") orelse "coast", 0)) orelse .coast;
 
         while (!rl.WindowShouldClose()) mapselect.loading("Loading map", 0.5);
     }
