@@ -295,6 +295,7 @@ const lit_fs_head =
     \\centroid in vec4 tint;
     \\centroid in vec2 uv;
     \\uniform sampler2D texture0;
+    \\uniform sampler2D normalMap;
     \\uniform vec4 colDiffuse;
     \\uniform mediump sampler2DShadow shadowMap;
     \\uniform mat4 lightVP;
@@ -349,6 +350,22 @@ const lit_fs_head =
 
 const lit_fs_fog =
     \\uniform vec3 fogColor;
+    \\uniform vec4 aerial;
+    \\vec3 airFog(vec3 col, highp float dist) {
+    \\    float dens = fogDensity * 0.55;
+    \\    float cap = 0.85;
+    \\    vec3 fc = fogColor;
+    \\    if (aerial.w > 0.5) {
+    \\        float h = 0.5 * (worldPos.y + viewPos.y) - aerial.x;
+    \\        dens *= 0.55 + 1.6 * exp(-max(h, 0.0) * aerial.y);
+    \\        cap = 0.95;
+    \\        float s = max(dot((worldPos - viewPos) / max(dist, 0.1), sunDir), 0.0);
+    \\        s *= s;
+    \\        fc += sunLight.rgb * (s * s) * aerial.z;
+    \\    }
+    \\    float fog = min(1.0 - exp(-max(dist - sunLight.w, 0.0) * dens), cap);
+    \\    return mix(col, fc, fog);
+    \\}
     \\
 ;
 
@@ -501,6 +518,21 @@ const lit_fs_post =
     \\    if (!gl_FrontFacing) n = -n;
     \\    float dist = length(viewPos - worldPos);
     \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    vec4 nmt = texture(normalMap, uv);
+    \\    if (nmt.b > 0.3 && nmt.a > 0.5 && dist < 220.0) {
+    \\        vec3 dp1 = dFdx(worldPos);
+    \\        vec3 dp2 = dFdy(worldPos);
+    \\        vec2 du1 = dFdx(uv);
+    \\        vec2 du2 = dFdy(uv);
+    \\        vec3 p2 = cross(dp2, n);
+    \\        vec3 p1 = cross(n, dp1);
+    \\        vec3 tt = p2 * du1.x + p1 * du2.x;
+    \\        vec3 bb = p2 * du1.y + p1 * du2.y;
+    \\        float im = inversesqrt(max(max(dot(tt, tt), dot(bb, bb)), 1e-12));
+    \\        vec3 nm = nmt.xyz * 2.0 - 1.0;
+    \\        vec3 pn = normalize(tt * im * nm.x + bb * im * nm.y + n * nm.z);
+    \\        n = normalize(mix(pn, n, smoothstep(120.0, 220.0, dist)));
+    \\    }
     \\
 ;
 
@@ -529,8 +561,7 @@ const lit_fs_light =
     \\    vec3 fill = mix(groundFill.rgb, skyFill.rgb, n.y * 0.5 + 0.5);
     \\    vec3 light = fill + sunLight.rgb * ndl + 0.06 * max(n.y, 0.0);
     \\    vec3 col = base * min(light, vec3(1.12));
-    \\    float fog = min(1.0 - exp(-max(dist - sunLight.w, 0.0) * fogDensity * 0.55), 0.85);
-    \\    col = mix(col, fogColor, fog);
+    \\    col = airFog(col, dist);
     \\    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);
     \\}
 ;
@@ -580,6 +611,8 @@ const lit_fs_road =
 const lit_fs_open = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_road ++ lit_fs_tint ++ lit_fs_tail;
 const lit_fs_opaque = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_deco ++ lit_fs_tail;
 const lit_fs_plain = lit_fs_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
+const lit_fs_plain_cut = lit_fs_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
+const inst_names = [_][:0]const u8{ "sway", "swayTime", "matId", "layered", "uvScale", "layerContrast", "detail", "glassAlpha", "roughness", "metallic" };
 
 const lit_fs_car_head =
     \\uniform sampler2D texture1;
@@ -650,8 +683,7 @@ const lit_fs_car_light =
     \\    vec3 col = base * min(light, vec3(1.12)) * (1.0 - metal * 0.8) * (1.0 - F);
     \\    vec3 over = max(col - carTune.w, 0.0);
     \\    col = min(col, vec3(carTune.w)) + (1.0 - carTune.w) * (1.0 - exp(-over / (1.0 - carTune.w))) + spec + glint;
-    \\    float fog = min(1.0 - exp(-max(dist - sunLight.w, 0.0) * fogDensity * 0.55), 0.85);
-    \\    col = mix(col, fogColor, fog);
+    \\    col = airFog(col, dist);
     \\    finalColor = vec4(col, 1.0);
     \\}
 ;
@@ -670,7 +702,7 @@ const sky_vs =
     \\}
 ;
 
-const sky_fs = "#version 330\nin vec3 dir;\nout vec4 finalColor;\nuniform vec3 skyZenith;\nuniform vec3 sunDir;\nuniform float time;\nuniform float prism;\nuniform float haze;\nuniform vec3 hazeCol;\n" ++ common_fs ++
+const sky_fs = "#version 330\nin vec3 dir;\nout vec4 finalColor;\nuniform vec3 skyZenith;\nuniform vec3 sunDir;\nuniform float time;\nuniform float prism;\nuniform float haze;\nuniform vec3 hazeCol;\nuniform float photo;\nuniform float photoYaw;\nuniform sampler2D photoSky;\n" ++ common_fs ++
     \\uniform sampler2D cloudTex;
     \\float fbm(vec2 p) {
     \\    return texture(cloudTex, p * 0.125).r;
@@ -684,6 +716,17 @@ const sky_fs = "#version 330\nin vec3 dir;\nout vec4 finalColor;\nuniform vec3 s
     \\        pc += vec3(1.0, 0.98, 0.92) * (pow(ps, 64.0) * 0.5 + pow(ps, 6.0) * 0.08);
     \\        if (d.y < 0.0) pc = fogColor * 1.22 + vec3(0.03);
     \\        finalColor = vec4(grade(pc), 1.0);
+    \\        return;
+    \\    }
+    \\    if (photo > 0.5) {
+    \\        float turn = (atan(d.z, d.x) - photoYaw) / (2.0 * PI) + 0.5;
+    \\        vec2 puv = vec2(turn, acos(clamp(d.y, -1.0, 1.0)) / (PI * 0.5556));
+    \\        vec3 ph = textureGrad(photoSky, vec2(fract(puv.x), min(puv.y, 0.998)), dFdx(puv), dFdy(puv)).rgb;
+    \\        ph = min(pow(ph, vec3(2.2)), vec3(0.95));
+    \\        vec3 qa = 2.51 - 2.43 * ph;
+    \\        vec3 qb = 0.03 - 0.59 * ph;
+    \\        vec3 lin = (-qb + sqrt(qb * qb + 0.56 * ph * qa)) / (2.0 * qa);
+    \\        finalColor = vec4(grade(lin / max(exposure, 0.01)), 1.0);
     \\        return;
     \\    }
     \\    vec3 zenith = skyZenith;
@@ -890,6 +933,57 @@ const SkyLocs = struct {
     zenith: c_int,
     haze: c_int,
     haze_color: c_int,
+    photo: c_int,
+    photo_sky: c_int,
+    photo_yaw: c_int,
+};
+
+const photo = struct {
+    var tex: rl.Texture2D = .{ .id = 0, .width = 0, .height = 0, .mipmaps = 0, .format = 0 };
+    var name: [64]u8 = undefined;
+    var name_len: usize = 0;
+    var sun_u: f32 = 0.5;
+
+    fn want(sky: []const u8, sun: f32) void {
+        if (sky.len == name_len and std.mem.eql(u8, sky, name[0..name_len])) return;
+
+        release();
+
+        if (sky.len == 0 or sky.len > name.len) return;
+
+        @memcpy(name[0..sky.len], sky);
+        name_len = sky.len;
+        sun_u = sun;
+
+        var sub: [96]u8 = undefined;
+        var buf: [512]u8 = undefined;
+        const rel = std.fmt.bufPrint(&sub, "sky/{s}.{s}", .{ sky, if (assets.mobile) "etc" else "jpg" }) catch return;
+        const path = assets.file(&buf, rel);
+
+        if (assets.mobile) {
+            tex = etc.load(path) orelse return;
+        } else {
+            tex = rl.LoadTexture(path.ptr);
+
+            if (tex.id == 0) return;
+
+            rl.GenTextureMipmaps(&tex);
+        }
+
+        rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
+        rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_REPEAT);
+    }
+
+    fn release() void {
+        if (tex.id != 0) rl.UnloadTexture(tex);
+
+        tex.id = 0;
+        name_len = 0;
+    }
+
+    fn yaw(sun: Vec3) f32 {
+        return std.math.atan2(sun.z, sun.x) - (sun_u - 0.5) * 2 * std.math.pi;
+    }
 };
 
 pub const Phase = enum { shadow, main };
@@ -1223,6 +1317,13 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
         rlgl.rlSetUniform(sh.locs[@intCast(rl.SHADER_LOC_MAP_DIFFUSE)], &slot, rl.SHADER_UNIFORM_INT, 1);
     }
 
+    const bump = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id;
+
+    if (bump > 0) {
+        rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
+        rlgl.rlEnableTexture(bump);
+    }
+
     _ = rlgl.rlEnableVertexArray(mesh.vaoId);
     rlgl.rlEnableVertexBuffer(vbo);
 
@@ -1244,6 +1345,11 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
         rlgl.rlDrawVertexArrayInstanced(0, mesh.vertexCount, @intCast(count));
     }
 
+    if (bump > 0) {
+        rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
+        rlgl.rlDisableTexture();
+    }
+
     if (diffuse.texture.id > 0) {
         rlgl.rlActiveTextureSlot(0);
         rlgl.rlDisableTexture();
@@ -1259,6 +1365,9 @@ pub const Renderer = struct {
     lit_open: rl.Shader,
     open_locs: Locs,
     lit_inst: rl.Shader,
+    lit_inst_cut: rl.Shader,
+    cut_locs: Locs,
+    inst_vals: [inst_names.len]f32 = @splat(0),
     lit_solid: rl.Shader,
     solid_locs: Locs,
     solid_material: rl.Material,
@@ -1284,6 +1393,7 @@ pub const Renderer = struct {
     ground_fill: [3]f32 = .{ 0.56, 0.59, 0.66 },
     haze: f32 = 0,
     haze_color: [3]f32 = .{ 0, 0, 0 },
+    aerial: [4]f32 = .{ 0, 0, 0, 0 },
     ground_xf: [3]f32 = .{ 0, 0, 0 },
     sea_time: f32 = 0,
     shadow_fbo: c_uint,
@@ -1339,6 +1449,11 @@ pub const Renderer = struct {
 
         var lit_inst = fastShader(lit_inst_vs, lit_fs_plain);
 
+        assets.pace();
+
+        var lit_inst_cut = fastShader(lit_inst_vs, lit_fs_plain_cut);
+
+        lit_inst_cut.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst_cut, "instanceTransform");
         assets.pace();
 
         const depth = shader(depth_vs, depth_fs);
@@ -1427,6 +1542,8 @@ pub const Renderer = struct {
             .lit_open = lit_open,
             .open_locs = locsFor(lit_open),
             .lit_inst = lit_inst,
+            .lit_inst_cut = lit_inst_cut,
+            .cut_locs = locsFor(lit_inst_cut),
             .lit_solid = lit_solid,
             .solid_locs = locsFor(lit_solid),
             .solid_material = solid_material,
@@ -1453,6 +1570,9 @@ pub const Renderer = struct {
                 .zenith = rl.GetShaderLocation(sky, "skyZenith"),
                 .haze = rl.GetShaderLocation(sky, "haze"),
                 .haze_color = rl.GetShaderLocation(sky, "hazeCol"),
+                .photo = rl.GetShaderLocation(sky, "photo"),
+                .photo_sky = rl.GetShaderLocation(sky, "photoSky"),
+                .photo_yaw = rl.GetShaderLocation(sky, "photoYaw"),
             },
             .env = env,
             .shadow_fbo = fbo,
@@ -1480,6 +1600,8 @@ pub const Renderer = struct {
         r.sky_fill = p.sky_fill;
         r.ground_fill = p.ground_fill;
         r.haze = p.haze;
+        r.aerial = p.aerial;
+        photo.want(p.sky, p.sky_sun);
     }
 
     pub fn beginShadow(r: *Renderer, focus: Vec3, cascade: usize) void {
@@ -1696,7 +1818,7 @@ pub const Renderer = struct {
         if (cloud_loc == -2) cloud_loc = rl.GetShaderLocation(r.sky, "cloudTex");
 
         rlgl.rlActiveTextureSlot(cloud_slot);
-        rlgl.rlEnableTexture(cloud_tex);
+        rlgl.rlEnableTexture(if (photo.tex.id != 0) photo.tex.id else cloud_tex);
 
         if (matlib_tex == 0) matlib_tex = makeMatlib();
 
@@ -1758,6 +1880,13 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.sky, r.sky_locs.haze, &r.haze, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.sky, r.sky_locs.haze_color, &r.haze_color, rl.SHADER_UNIFORM_VEC3);
 
+        const photo_on: f32 = if (photo.tex.id != 0) 1 else 0;
+        const photo_yaw = photo.yaw(r.sun_dir);
+
+        rl.SetShaderValue(r.sky, r.sky_locs.photo, &photo_on, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(r.sky, r.sky_locs.photo_yaw, &photo_yaw, rl.SHADER_UNIFORM_FLOAT);
+        rlgl.rlSetUniform(r.sky_locs.photo_sky, &cloud_slot, rl.SHADER_UNIFORM_INT, 1);
+
         const prism_on: f32 = if (shared.terrain.current == .prism) 1 else 0;
 
         rl.SetShaderValue(r.sky, r.sky_locs.prism, &prism_on, rl.SHADER_UNIFORM_FLOAT);
@@ -1766,6 +1895,7 @@ pub const Renderer = struct {
         r.setLit(r.lit_open, r.open_locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_inst, r.inst_locs, view, sun, texel, env_unit, shadow_unit);
+        r.setLit(r.lit_inst_cut, r.cut_locs, view, sun, texel, env_unit, shadow_unit);
         r.setSurface(.{});
 
         r.sky_at = sky_at;
@@ -1824,6 +1954,13 @@ pub const Renderer = struct {
         rl.SetShaderValue(sh, l.exposure, &r.exposure, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(sh, l.grade_tint, &r.grade_tint, rl.SHADER_UNIFORM_VEC3);
         rl.SetShaderValue(sh, l.grade_sat, &r.grade_sat, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "aerial"), &r.aerial, rl.SHADER_UNIFORM_VEC4);
+
+        const normal_loc = rl.GetShaderLocation(sh, "normalMap");
+        const normal_unit: c_int = rl.MATERIAL_MAP_NORMAL;
+
+        sh.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] = normal_loc;
+        rlgl.rlSetUniform(normal_loc, &normal_unit, rl.SHADER_UNIFORM_INT, 1);
 
         const static_on: f32 = if (r.static_shadow and !r.shadows_on) 1 else 0;
 
@@ -1942,6 +2079,7 @@ pub const Renderer = struct {
         }
 
         rl.SetShaderValue(r.lit_inst, mat_id_loc, &id, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[2] = id;
     }
 
     pub fn setDeco(r: *Renderer, on: bool) void {
@@ -1979,6 +2117,9 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit_inst, contrast_loc, &contrast, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, layered_loc, &mode, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, matlib_loc, &unit, rl.SHADER_UNIFORM_INT);
+        r.inst_vals[3] = mode;
+        r.inst_vals[4] = scale;
+        r.inst_vals[5] = contrast;
     }
 
     pub fn setGlass(r: *Renderer, alpha: f32) void {
@@ -1987,6 +2128,7 @@ pub const Renderer = struct {
         rlgl.rlDrawRenderBatchActive();
         r.blend(alpha > 0);
         rl.SetShaderValue(r.lit_inst, r.inst_locs.glass, &alpha, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[7] = alpha;
 
         if (alpha > 0) rlgl.rlDisableDepthMask() else rlgl.rlEnableDepthMask();
     }
@@ -2018,6 +2160,7 @@ pub const Renderer = struct {
         const v: f32 = if (on and shared.terrain.current != .prism and shared.terrain.current != .courtyard) 4 else 0;
 
         rl.SetShaderValue(r.lit_inst, r.inst_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[6] = v;
     }
 
     pub fn setDetail(r: *Renderer, on: bool) void {
@@ -2037,6 +2180,8 @@ pub const Renderer = struct {
         r.litPair("metallic", &s.metallic, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, r.inst_locs.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, r.inst_locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[8] = s.roughness;
+        r.inst_vals[9] = s.metallic;
     }
 
     pub fn setSway(r: *Renderer, amount: f32) void {
@@ -2052,6 +2197,26 @@ pub const Renderer = struct {
 
         rl.SetShaderValue(r.lit_inst, sway_loc, &boosted, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, sway_time_loc, &t, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[0] = boosted;
+        r.inst_vals[1] = t;
+    }
+
+    fn instShader(r: *Renderer, material: rl.Material, two_sided: bool) rl.Shader {
+        if (r.phase == .shadow) return r.depth_inst;
+
+        const t = material.maps[@intCast(rl.MATERIAL_MAP_DIFFUSE)].texture;
+        const alpha = t.format == rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 or t.format == rl.PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA;
+
+        if (!two_sided or !alpha or t.id == rlgl.rlGetTextureIdDefault()) return r.lit_inst;
+
+        const sh = r.lit_inst_cut;
+        const matlib_unit = matlib_slot;
+
+        for (inst_names, r.inst_vals) |name, v| rl.SetShaderValue(sh, rl.GetShaderLocation(sh, name), &v, rl.SHADER_UNIFORM_FLOAT);
+
+        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "matLib"), &matlib_unit, rl.SHADER_UNIFORM_INT);
+
+        return sh;
     }
 
     pub fn drawInstanced(r: *Renderer, model: rl.Model, transforms: []const rl.Matrix, two_sided: bool) void {
@@ -2064,7 +2229,7 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = if (r.phase == .shadow) r.depth_inst else r.lit_inst;
+            material.shader = r.instShader(material, two_sided);
             drawMeshBatch(model.meshes[i], material, transforms);
         }
 
@@ -2081,7 +2246,7 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = if (r.phase == .shadow) r.depth_inst else r.lit_inst;
+            material.shader = r.instShader(material, two_sided);
             drawFromBuffer(model.meshes[i], material, vbo, start * 64, count);
         }
 
@@ -2098,7 +2263,7 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = if (r.phase == .shadow) r.depth_inst else r.lit_inst;
+            material.shader = r.instShader(material, two_sided);
             drawFromBuffer(model.meshes[i], material, vbo, 0, count);
         }
 

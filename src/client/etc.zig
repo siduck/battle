@@ -17,24 +17,27 @@ pub fn apply(model: rl.Model, path: []const u8) void {
     const stem = path[0 .. path.len - 4];
 
     for (1..@intCast(model.materialCount)) |j| {
-        const map = &model.materials[j].maps[rl.MATERIAL_MAP_ALBEDO];
+        for ([_]c_int{ rl.MATERIAL_MAP_ALBEDO, rl.MATERIAL_MAP_NORMAL }) |slot| {
+            const map = &model.materials[j].maps[@intCast(slot)];
+            const tag: []const u8 = if (slot == rl.MATERIAL_MAP_NORMAL) "n" else "";
 
-        if (assets.mobile) compressed: {
-            var buf: [512]u8 = undefined;
-            const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}.etc", .{ stem, j }, 0) catch break :compressed;
+            if (assets.mobile) compressed: {
+                var buf: [512]u8 = undefined;
+                const file = std.fmt.bufPrintSentinel(&buf, "{s}.m{d}{s}.etc", .{ stem, j, tag }, 0) catch break :compressed;
 
-            if (!assets.exists(file)) break :compressed;
+                if (!assets.exists(file)) break :compressed;
 
-            const texture = load(file) orelse break :compressed;
+                const texture = load(file) orelse break :compressed;
 
-            if (map.texture.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(map.texture);
+                if (map.texture.id != 0 and map.texture.id != rlgl.rlGetTextureIdDefault()) rl.UnloadTexture(map.texture);
 
-            map.texture = texture;
+                map.texture = texture;
 
-            continue;
+                continue;
+            }
+
+            filtered(&map.texture);
         }
-
-        filtered(&map.texture);
     }
 }
 

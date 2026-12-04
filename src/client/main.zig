@@ -12,6 +12,7 @@ const game_mod = @import("game.zig");
 const models_mod = @import("models.zig");
 const render = @import("render.zig");
 const track = @import("track.zig");
+const trackside = @import("trackside.zig");
 const hud = @import("hud.zig");
 const aimdebug = @import("aimdebug.zig");
 const hints = @import("hints.zig");
@@ -1069,6 +1070,50 @@ fn fireTest(game: *Game, controls: *game_mod.Controls) void {
     if (fire_log % 30 == 0) std.debug.print("FIRETEST seat={?d} place={d} can={} mag={d} pitch={d:.2}\n", .{ driving.seat, driving.place, driving.canShoot(game, shared.math.lookDir(game.yaw, game.pitch)), game.arsenal.current().mag, game.pitch });
 }
 
+var fixed_step: ?f32 = null;
+var rec_frame: u32 = 0;
+var rec_taken: u32 = 0;
+
+fn raceRecord(time: f32) void {
+    const spec = std.c.getenv("DF_RACEREC") orelse return;
+    var it = std.mem.tokenizeScalar(u8, std.mem.sliceTo(spec, 0), ',');
+    const start = std.fmt.parseFloat(f32, it.next() orelse "30") catch 30;
+    const count = std.fmt.parseInt(u32, it.next() orelse "60", 10) catch 60;
+    const every = @max(1, std.fmt.parseInt(u32, it.next() orelse "1", 10) catch 1);
+
+    if (time < start) return;
+
+    defer rec_frame += 1;
+
+    if (rec_frame % every != 0) return;
+
+    const dir = std.mem.sliceTo(std.c.getenv("DF_RECDIR") orelse "rec", 0);
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/r{d:0>4}.png", .{ dir, rec_taken }, 0) catch return;
+
+    rlgl.rlDrawRenderBatchActive();
+    theme.screenshot(path.ptr);
+    rec_taken += 1;
+
+    if (rec_taken >= count) std.c.exit(0);
+}
+
+fn raceCheck(game: *const Game) void {
+    const car = game.vehicles[shared.race.player_slot];
+    const eye = driving.last_eye;
+    const ground = shared.terrain.height(car.pos.x, car.pos.z);
+    const sunk = car.alive() and (car.pos.y < ground - 2.5 or car.pos.y + car.spec().height < models_mod.floor_level + 0.3);
+    const buried = eye.y < shared.terrain.height(eye.x, eye.z) - 0.4;
+    const scanned = if (shared.maps.current()) |d| d.scan else false;
+    const bare = scanned and (!track.active() or trackside.drawn_tris == 0);
+
+    if (!sunk and !buried and !bare) return;
+
+    std.log.err("race selfcheck: floor {d:.1} car {d:.1} {d:.1} {d:.1} ground {d:.1} eye {d:.1} {d:.1} {d:.1} road {} tris {d}", .{ models_mod.floor_level, car.pos.x, car.pos.y, car.pos.z, ground, eye.x, eye.y, eye.z, track.active(), trackside.drawn_tris });
+
+    if (std.c.getenv("DF_TEST") != null) std.c.exit(3);
+}
+
 fn shotFrame() u32 {
     const at = std.c.getenv("DF_SHOTAT") orelse return 120;
 
@@ -1676,7 +1721,18 @@ fn session(ui_dir: []const u8) bool {
     var pad: Pad = .{};
     var touch: touch_mod.Touch = .{};
 
-    if (race.active) {
+    propart.reach_scale = 1;
+    propart.near_start = 10;
+    propart.far_cap = 1e9;
+
+    trackside.lod_reach = .{ 75, 210 };
+
+    if (race.active and std.c.getenv("DF_OLDLOD") != null) {
+        trackside.lod_reach = .{ 14, 56 };
+    } else if (race.active) {
+        propart.reach_scale = 1.8;
+        propart.near_start = 45;
+        propart.far_cap = 5;
         game.startRace(race.config);
         driving.race_auto = bench.active or std.c.getenv("DF_RACE_AUTO") != null;
         race_wrong = std.c.getenv("DF_RACE_WRONG") != null;
@@ -1859,6 +1915,8 @@ fn session(ui_dir: []const u8) bool {
 
     boom_test = std.c.getenv("DF_BOOM") != null;
     cliprec.init();
+
+    if (std.c.getenv("DF_STEP")) |t| fixed_step = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     game_mod.bot_rockets = (walkcam.setting("DF_BOTRPG", "debug.df.botrpg") orelse 0) > 0;
     pad_log = std.c.getenv("DF_PADLOG") != null;
 
@@ -1940,7 +1998,7 @@ fn session(ui_dir: []const u8) bool {
     defer rlgl.rlSetRenderBatchActive(null);
 
     while (!rl.WindowShouldClose() and !go_home) {
-        const frame_dt = if (cliprec.active) cliprec.step else brawl.fixedStep() orelse rl.GetFrameTime();
+        const frame_dt = if (cliprec.active) cliprec.step else brawl.fixedStep() orelse fixed_step orelse rl.GetFrameTime();
 
         if (rl.IsKeyPressed(rl.KEY_F5)) restart(app_dir);
 
@@ -2532,6 +2590,8 @@ fn session(ui_dir: []const u8) bool {
         if (game.racing) nitro.capture(&game);
         if (game.racing) raceonline.capture();
 
+        if (game.racing) raceRecord(game.time);
+
         if (std.c.getenv("DF_SHOT")) |shot_path| {
             shot_frames += 1;
 
@@ -2557,7 +2617,18 @@ fn session(ui_dir: []const u8) bool {
             gfx.draw_tris = 0;
             gfx.draw_calls = 0;
         }
-        if (std.c.getenv("DF_TRIS") != null and @mod(rl.GetTime(), 5) < frame_dt) propart.dumpTris();
+        if (std.c.getenv("DF_TRIS") != null and !bench.active) {
+            if (@mod(rl.GetTime(), 5) < frame_dt) {
+                propart.dumpTris();
+                std.debug.print("frame draws {d} tris {d} trackside {d} cars {d} parts {any}\n", .{ gfx.draw_calls, gfx.draw_tris, trackside.drawn_tris, render.car_tris, render.part_tris });
+            }
+
+            gfx.draw_calls = 0;
+            gfx.draw_tris = 0;
+            render.car_tris = 0;
+            render.part_tris = @splat(0);
+        }
+        if (game.racing and @mod(rl.GetTime(), 1) < frame_dt) raceCheck(&game);
 
         frameStats(frame_dt, @floatCast(cpu_end - frame_start), @floatCast(rl.GetTime() - cpu_end));
     }

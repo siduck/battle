@@ -13,6 +13,7 @@ const Vec3 = shared.math.Vec3;
 const pvs = @import("pvs.zig");
 const assets = @import("assets.zig");
 const occlude = @import("occlude.zig");
+const etc = @import("etc.zig");
 const propao = @import("propao.zig");
 const jobs = @import("jobs.zig");
 
@@ -125,6 +126,8 @@ pub var coarse_ramp: f32 = 20;
 pub var near_start: f32 = 10;
 pub var near_ramp: f32 = 8;
 pub var shrink_band: f32 = 0.25;
+pub var reach_scale: f32 = 1;
+pub var far_cap: f32 = 1e9;
 
 const Pass = struct {
     p: *Props,
@@ -522,6 +525,8 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, b
 
         if (model.meshCount == 0) break;
 
+        etc.apply(model, path);
+
         if (step_used == step_pool.len) break;
 
         tint(model, file);
@@ -546,7 +551,7 @@ fn tolerance(slot: *const Slot, flat: f32) f32 {
 
     const t = @min((flat - near_start) / @max(near_ramp, 0.001), 1);
 
-    return (lod_tolerance + (far_tolerance - lod_tolerance) * t) * bias;
+    return (lod_tolerance + (@min(far_tolerance, far_cap) - lod_tolerance) * t) * bias;
 }
 
 fn choose(slot: *const Slot, flat: f32, lod_from: f32, before: u8) usize {
@@ -769,6 +774,8 @@ pub const Props = struct {
 
         if (model.meshCount == 0) return;
 
+        etc.apply(model, path);
+
         const file = props.info(@fromBackingInt(@intCast(i))).file;
         var own: ?[]occlude.Box = null;
         var ao = propao.source(model, path);
@@ -788,6 +795,8 @@ pub const Props = struct {
                 const lod = rl.LoadModel(lod_path.ptr);
 
                 if (lod.meshCount > 0) {
+                    etc.apply(lod, lod_path);
+
                     tint(lod, std.mem.sliceTo(file, 0));
 
                     if (ao) |*src| propao.transfer(lod, src, lod_path);
@@ -882,7 +891,9 @@ pub const Props = struct {
             else => 1000,
         };
 
-        return if (shadow) @min(base, if (group == .bush) @as(f32, 30) else @as(f32, 75)) else base;
+        const stretch = if (group == .rock) @min(reach_scale, 1.3) else reach_scale;
+
+        return if (shadow) @min(base, if (group == .bush) @as(f32, 30) else @as(f32, 75)) else base * stretch;
     }
 
 

@@ -28,6 +28,26 @@ pub const Route = struct {
 
 pub const half_pi: f32 = std.math.pi / 2.0;
 
+pub fn floorBelow(d: *const Def) f32 {
+    const steps = 96;
+    var low = d.floor_y;
+
+    for (0..steps + 1) |i| {
+        for (0..steps + 1) |j| {
+            const x = -d.half + 2 * d.half * @as(f32, @floatFromInt(i)) / steps;
+            const z = -d.half + 2 * d.half * @as(f32, @floatFromInt(j)) / steps;
+
+            low = @min(low, d.height(x, z) - 1.5);
+        }
+    }
+
+    if (d.route) |r| {
+        for (r.samples) |s| low = @min(low, d.height(s.x, s.z) - 1.5);
+    }
+
+    return low;
+}
+
 pub const arena_half: f32 = 75;
 pub const arena_rim: f32 = 25;
 pub const arena_car_top: f32 = 30;
@@ -56,6 +76,9 @@ pub const Palette = struct {
     sky_fill: [3]f32 = .{ 0.7, 0.73, 0.8 },
     ground_fill: [3]f32 = .{ 0.56, 0.59, 0.66 },
     haze: f32 = 0,
+    aerial: [4]f32 = .{ 0, 0, 0, 0 },
+    sky: []const u8 = "",
+    sky_sun: f32 = 0.6,
 };
 
 pub const Scatter = struct {

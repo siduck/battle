@@ -19,7 +19,7 @@ extern fn __system_property_get(name: [*:0]const u8, value: *[92]u8) callconv(.c
 const tex_array: c_uint = 0x8C1A;
 const texture_slot: c_int = 2;
 const lod_count = 3;
-const lod_reach = [lod_count - 1]f32{ 14, 56 };
+pub var lod_reach = [lod_count - 1]f32{ 75, 210 };
 const reach: f32 = 2000;
 const stride = 20;
 const max_chunks = 2048;
@@ -29,8 +29,37 @@ const kind_count = 5;
 
 const Set = enum { ground, solid, alpha };
 
-const layer_count = [3]usize{ 15, 9, 8 };
+const shared_layers = [3]usize{ 15, 9, 8 };
+const max_extra = 16;
 const prefix = [3]u8{ 'g', 's', 'a' };
+
+var layer_count = shared_layers;
+var track_tag: [32]u8 = undefined;
+var track_tag_len: usize = 0;
+
+fn layerPath(name: []u8, set: usize, layer: usize, ext: []const u8) ![]const u8 {
+    var buf: [512]u8 = undefined;
+    const own = try std.fmt.bufPrint(name, "tracks/{s}/{c}{d}.{s}", .{ track_tag[0..track_tag_len], prefix[set], layer, ext });
+
+    if (layer >= shared_layers[set] or assets.exists(assets.file(&buf, own))) return own;
+
+    return std.fmt.bufPrint(name, "tracks/near/{c}{d}.{s}", .{ prefix[set], layer, ext });
+}
+
+fn countLayers(set: usize) usize {
+    var name: [96]u8 = undefined;
+    var buf: [512]u8 = undefined;
+    const ext: []const u8 = if (assets.mobile) "etc" else if (set == @intFromEnum(Set.alpha)) "png" else "jpg";
+    var n = shared_layers[set];
+
+    while (n < shared_layers[set] + max_extra) : (n += 1) {
+        const sub = layerPath(&name, set, n, ext) catch break;
+
+        if (!assets.exists(assets.file(&buf, sub))) break;
+    }
+
+    return n;
+}
 
 const Part = struct {
     vao: c_uint,
@@ -59,6 +88,7 @@ const Program = struct {
     fog_color: c_int,
     sun: c_int,
     maps: c_int,
+    aerial: c_int,
 };
 
 const vs =
@@ -73,6 +103,9 @@ const vs =
     \\uniform highp vec2 uvBase;
     \\uniform highp vec3 viewPos;
     \\uniform vec2 fogParam;
+    \\uniform vec4 aerial;
+    \\uniform vec3 sunDir;
+    \\out float inscat;
     \\out highp vec2 uv0;
     \\out highp vec2 uv1;
     \\out highp vec2 uv2;
@@ -83,18 +116,28 @@ const vs =
     \\out float sheen;
     \\out float wet;
     \\out highp vec3 eyeDir;
-    \\const float tile[16] = float[16](0.36, 0.36, 0.42, 0.36, 0.55, 0.8, 0.26, 0.24, 0.3, 0.3, 0.3, 0.2, 0.26, 0.3, 0.42, 0.3);
+    \\const float tile[32] = float[32](0.36, 0.36, 0.42, 0.36, 0.55, 0.8, 0.26, 0.24, 0.3, 0.3, 0.3, 0.2, 0.26, 0.3, 0.42, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3);
     \\void main() {
     \\    highp vec3 world = origin.xyz + vertexPosition * origin.w;
     \\    highp vec2 own = vertexUv / 512.0 + uvBase;
-    \\    uv0 = vertexAux.y > 0.5 ? own : world.xz * tile[int(vertexLayer.x) & 15];
-    \\    uv1 = vertexAux.y > 0.5 ? own : world.xz * tile[int(vertexLayer.y) & 15];
+    \\    uv0 = vertexAux.y > 0.5 ? own : world.xz * tile[int(vertexLayer.x) & 31];
+    \\    uv1 = vertexAux.y > 0.5 ? own : world.xz * tile[int(vertexLayer.y) & 31];
     \\    uv2 = own;
     \\    layer = vertexLayer;
     \\    tint = vertexColor;
     \\    highp vec3 toEye = viewPos - world;
     \\    highp float dist = length(toEye);
-    \\    fog = min(1.0 - exp(-max(dist - fogParam.y, 0.0) * fogParam.x * 0.55), 0.85);
+    \\    float dens = fogParam.x * 0.55;
+    \\    float cap = 0.85;
+    \\    inscat = 0.0;
+    \\    if (aerial.w > 0.5) {
+    \\        dens *= 0.55 + 1.6 * exp(-max(0.5 * (world.y + viewPos.y) - aerial.x, 0.0) * aerial.y);
+    \\        cap = 0.95;
+    \\        float s = max(dot(-toEye / max(dist, 0.1), sunDir), 0.0);
+    \\        s *= s;
+    \\        inscat = s * s * aerial.z;
+    \\    }
+    \\    fog = min(1.0 - exp(-max(dist - fogParam.y, 0.0) * dens), cap);
     \\    sunVis = vertexAux.x;
     \\    float graze = 1.0 - clamp(toEye.y / max(dist, 0.1), 0.0, 1.0);
     \\    float g2 = graze * graze;
@@ -113,6 +156,7 @@ const fs_head =
     \\in vec4 tint;
     \\flat in vec2 layer;
     \\in float fog;
+    \\in float inscat;
     \\in float sunVis;
     \\in float sheen;
     \\in float wet;
@@ -121,6 +165,9 @@ const fs_head =
     \\uniform vec3 fogColor;
     \\uniform vec3 sunDir;
     \\out vec4 finalColor;
+    \\vec3 airColor() {
+    \\    return fogColor + vec3(0.5, 0.45, 0.36) * inscat;
+    \\}
     \\void main() {
     \\
 ;
@@ -130,9 +177,20 @@ const fs_road = fs_head ++
     \\    float broad = texture(maps, vec3(uv0.yx * 0.137, layer.x)).g;
     \\    vec3 c = a * tint.rgb * 3.0 * (0.72 + broad * 0.56);
     \\    if (layer.x < 0.5 || (layer.x > 7.5 && layer.x < 10.5)) {
-    \\        vec2 slope = texture(maps, vec3(uv0, 1.0)).xy * 2.0 - 1.0;
+    \\        vec3 nm = texture(maps, vec3(uv0, 1.0)).rgb;
+    \\        vec2 slope = nm.xy * 2.0 - 1.0;
     \\        c *= 1.0 + (slope.x * sunDir.x - slope.y * sunDir.z) * sunVis * 0.85;
-    \\        c = mix(c, fogColor * 0.92, sheen * (0.55 + a.g * 0.9));
+    \\        vec3 nn = normalize(vec3(slope.x * 0.8, 1.0, -slope.y * 0.8));
+    \\        vec3 v = normalize(eyeDir);
+    \\        float rough = clamp(mix(0.42, 0.92, nm.b) - wet * 0.3, 0.12, 1.0);
+    \\        float fres = 0.04 + 0.96 * pow(1.0 - max(dot(nn, v), 0.0), 5.0);
+    \\        float gloss = 1.0 - rough;
+    \\        c = mix(c, fogColor * 1.02, min(fres * (0.25 + gloss * 0.9) + sheen * 0.35, 0.85));
+    \\        vec3 hv = normalize(sunDir + v);
+    \\        float r2 = rough * rough;
+    \\        float power = min(2.0 / (r2 * r2), 300.0);
+    \\        float lobe = exp2((max(dot(nn, hv), 0.0) - 1.0) * power * 1.4427) * (power + 8.0) * 0.012;
+    \\        c += vec3(1.0, 0.94, 0.82) * min(lobe, 2.0) * sunVis * (0.04 + fres) * gloss;
     \\    }
     \\    if (wet > 0.01) {
     \\        vec3 v = normalize(eyeDir);
@@ -142,7 +200,7 @@ const fs_road = fs_head ++
     \\        c = mix(c * (1.0 - 0.38 * wet), fogColor * 1.08, wet * (0.1 + 0.72 * graze * graze));
     \\        c += vec3(1.0, 0.95, 0.85) * glint * wet * 0.55;
     \\    }
-    \\    finalColor = vec4(mix(c, fogColor, fog), 1.0);
+    \\    finalColor = vec4(mix(c, airColor(), fog), 1.0);
     \\}
 ;
 
@@ -157,13 +215,13 @@ const fs_ground = fs_head ++
     \\        float graze = 1.0 - clamp(normalize(eyeDir).y, 0.0, 1.0);
     \\        c = mix(c * (1.0 - 0.3 * wet), fogColor * 1.05, wet * (0.1 + 0.5 * graze * graze));
     \\    }
-    \\    finalColor = vec4(mix(c, fogColor, fog), 1.0);
+    \\    finalColor = vec4(mix(c, airColor(), fog), 1.0);
     \\}
 ;
 
 const fs_solid = fs_head ++
     \\    vec3 c = texture(maps, vec3(uv2, layer.x)).rgb * tint.rgb * 3.0;
-    \\    finalColor = vec4(mix(c, fogColor, fog), 1.0);
+    \\    finalColor = vec4(mix(c, airColor(), fog), 1.0);
     \\}
 ;
 
@@ -171,7 +229,7 @@ const fs_cutout = fs_head ++
     \\    vec4 t = texture(maps, vec3(uv2, layer.x), -0.6);
     \\    if (t.a < 0.42) discard;
     \\    vec3 c = t.rgb * tint.rgb * 1.5;
-    \\    finalColor = vec4(mix(c, fogColor, fog), 1.0);
+    \\    finalColor = vec4(mix(c, airColor(), fog), 1.0);
     \\}
 ;
 
@@ -180,7 +238,7 @@ var medium = true;
 const fs_decal = fs_head ++
     \\    vec4 t = texture(maps, vec3(uv2, layer.x));
     \\    vec3 c = t.rgb * tint.rgb * 1.5;
-    \\    finalColor = vec4(mix(c, fogColor, fog), t.a * tint.a);
+    \\    finalColor = vec4(mix(c, airColor(), fog), t.a * tint.a);
     \\}
 ;
 
@@ -207,6 +265,7 @@ fn program(comptime fragment: [:0]const u8) Program {
         .fog_color = rl.GetShaderLocation(sh, "fogColor"),
         .sun = rl.GetShaderLocation(sh, "sunDir"),
         .maps = rl.GetShaderLocation(sh, "maps"),
+        .aerial = rl.GetShaderLocation(sh, "aerial"),
     };
 }
 
@@ -219,7 +278,7 @@ fn compressedArray(set: usize) bool {
     for (0..layer_count[set]) |layer| {
         assets.pace();
 
-        const sub = std.fmt.bufPrint(&name, "tracks/near/{c}{d}.etc", .{ prefix[set], layer }) catch return false;
+        const sub = layerPath(&name, set, layer, "etc") catch return false;
         var size: c_int = 0;
         const raw = rl.LoadFileData(assets.file(&buf, sub).ptr, &size) orelse return false;
 
@@ -265,7 +324,7 @@ fn plainArray(set: usize) bool {
     for (0..layer_count[set]) |layer| {
         assets.pace();
 
-        const sub = std.fmt.bufPrint(&name, "tracks/near/{c}{d}.{s}", .{ prefix[set], layer, ext }) catch return false;
+        const sub = layerPath(&name, set, layer, ext) catch return false;
         var image = rl.LoadImage(assets.file(&buf, sub).ptr);
 
         if (image.data == null) return false;
@@ -302,6 +361,7 @@ fn plainArray(set: usize) bool {
 fn loadTextures() bool {
     for (0..textures.len) |set| {
         assets.pace();
+        layer_count[set] = countLayers(set);
 
         const ok = if (comptime assets.mobile) compressedArray(set) else plainArray(set);
 
@@ -438,6 +498,9 @@ pub fn load(tag: []const u8) void {
 
     memlog.at("near.bin read");
 
+    track_tag_len = @min(tag.len, track_tag.len);
+    @memcpy(track_tag[0..track_tag_len], tag[0..track_tag_len]);
+
     if (!programs_ready) {
         if (assets.mobile) {
             var prop: [92]u8 = @splat(0);
@@ -551,6 +614,7 @@ fn pass(r: *gfx.Renderer, eye: Vec3, kind: Kind, mvp: rlgl.Matrix) void {
     rlgl.rlSetUniform(p.fog_color, if (hazy) &r.haze_color else &r.fog_color, rl.SHADER_UNIFORM_VEC3, 1);
     rlgl.rlSetUniform(p.sun, &sun, rl.SHADER_UNIFORM_VEC3, 1);
     rlgl.rlSetUniform(p.maps, &slot, rl.SHADER_UNIFORM_INT, 1);
+    rlgl.rlSetUniform(p.aerial, &r.aerial, rl.SHADER_UNIFORM_VEC4, 1);
     rlgl.rlActiveTextureSlot(texture_slot);
     glBindTexture(tex_array, textures[@intFromEnum(set)]);
 
@@ -592,18 +656,20 @@ pub fn drawOpaque(r: *gfx.Renderer, eye: Vec3) void {
     pass(r, eye, .road, mvp);
     pass(r, eye, .solid, mvp);
     pass(r, eye, .ground, mvp);
-    rlgl.rlEnableColorBlend();
-    rlgl.rlDisableDepthMask();
-    pass(r, eye, .decal, mvp);
-    rlgl.rlEnableDepthMask();
-    rlgl.rlDisableColorBlend();
 }
 
 pub fn drawCutout(r: *gfx.Renderer, eye: Vec3) void {
     if (chunks.len == 0) return;
 
     rlgl.rlDrawRenderBatchActive();
+    const mvp = transform();
+
     rlgl.rlDisableBackfaceCulling();
-    pass(r, eye, .cutout, transform());
+    pass(r, eye, .cutout, mvp);
     rlgl.rlEnableBackfaceCulling();
+    rlgl.rlEnableColorBlend();
+    rlgl.rlDisableDepthMask();
+    pass(r, eye, .decal, mvp);
+    rlgl.rlEnableDepthMask();
+    rlgl.rlDisableColorBlend();
 }

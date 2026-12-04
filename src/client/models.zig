@@ -1239,6 +1239,8 @@ fn floorTiles(b: *Builder, min: Vec3, max: Vec3) void {
     }
 }
 
+pub var floor_level: f32 = -1e9;
+
 fn buildBackdrop() rl.Mesh {
     var b: Builder = .{};
     const hill_paints = [_]Paint{ .green, .mint, .teal, .lavender, .grass };
@@ -1256,10 +1258,12 @@ fn buildBackdrop() rl.Mesh {
         else => .{ 150, 140, 120 },
     } };
 
-    const floor_y: f32 = if (def) |d| d.floor_y else switch (shared.terrain.current) {
+    const floor_y: f32 = if (def) |d| shared.maps.api.floorBelow(d) else switch (shared.terrain.current) {
         .valley => -8,
         else => -0.2,
     };
+
+    floor_level = floor_y + 0.15;
 
     b.cylinder(vec(0, floor_y, 0), vec(0, floor_y + 0.15, 0), @max(260, shared.terrain.half * 2.4), 48, true);
 

@@ -63,7 +63,7 @@ DESERT = {
     "kit": "desert",
     "asphalt": {
         "layer": ASPHALT_DESERT,
-        "base": (0.60, 0.565, 0.51),
+        "base": (0.45, 0.43, 0.40),
         "sector": 0.08,
         "patch": 0.06,
         "rubber": 1.1,
@@ -75,7 +75,7 @@ DESERT = {
         "edge_lobes": 0.9,
         "repair": (0.86, 0.86, 0.88),
     },
-    "paint": {"edge": (0.84, 0.80, 0.70), "centre": (0.84, 0.80, 0.70), "style": "double", "wear": 0.55},
+    "paint": {"edge": (0.92, 0.91, 0.88), "centre": (0.92, 0.91, 0.88), "style": "dash", "wear": 0.35},
     "shoulder": [
         {"to": 1.2, "a": GRAVEL, "b": SAND, "tint": (0.66, 0.58, 0.47), "lift": 0.0, "blend": (0.4, 1.2)},
         {"to": 3.2, "a": SAND, "b": GRAVEL, "tint": (0.80, 0.66, 0.48), "lift": 0.05, "blend": (2.6, 3.2)},
@@ -87,7 +87,7 @@ DESERT = {
         {"region": "craze", "rule": "random", "every": 24, "len": (3, 7), "width": (2, 4), "tint": (1.0, 1.0, 1.0), "alpha": (0.4, 0.7)},
     ],
     "skid": {"tint": (0.30, 0.28, 0.26), "alpha": (0.22, 0.42)},
-    "kerb": {"colours": [[0.66, 0.34, 0.22], [0.86, 0.80, 0.68]], "cap": None, "grime": (0.70, 0.56, 0.40)},
+    "kerb": {"colours": [[0.70, 0.12, 0.09], [0.90, 0.89, 0.86]], "cap": None, "grime": (0.70, 0.56, 0.40)},
     "barrier": {"kind": "wall", "steel": (0.62, 0.60, 0.56), "dark": (0.30, 0.27, 0.24), "cap": None, "stripe": [(0.80, 0.40, 0.16), (0.86, 0.80, 0.68)], "wall": (0.78, 0.70, 0.58)},
     "ground": {
         "layers": [ASPHALT_DESERT, SAND, LATERITE, GRAVEL],
@@ -118,8 +118,8 @@ TROPICAL = {
         "base": (0.235, 0.245, 0.255),
         "sector": 0.07,
         "patch": 0.04,
-        "rubber": 0.35,
-        "wet": 0.8,
+        "rubber": 0.6,
+        "wet": 0.4,
         "crown": 0.05,
         "edge_layer": LATERITE,
         "edge_tint": (0.56, 0.30, 0.18),
@@ -127,7 +127,7 @@ TROPICAL = {
         "edge_lobes": 0.7,
         "repair": (0.9, 0.92, 0.95),
     },
-    "paint": {"edge": (0.88, 0.88, 0.86), "centre": (0.90, 0.72, 0.16), "style": "double", "wear": 0.2},
+    "paint": {"edge": (0.93, 0.93, 0.91), "centre": (0.93, 0.93, 0.91), "style": "dash", "wear": 0.2},
     "shoulder": [
         {"to": 1.4, "a": LATERITE, "b": LATERITE, "tint": (0.56, 0.31, 0.19), "lift": 0.0, "wet": 0.6},
         {"to": 3.0, "a": LATERITE, "b": LITTER, "tint": (0.62, 0.50, 0.36), "lift": 0.02, "blend": (1.2, 2.6), "wet": 0.3},

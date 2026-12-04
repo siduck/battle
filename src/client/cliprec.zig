@@ -13,7 +13,7 @@ const Controls = game_mod.Controls;
 
 pub const step: f32 = 1.0 / 30.0;
 
-const warm: u32 = 90;
+var warm: u32 = 90;
 const Span = struct { from: u32, to: u32 };
 
 pub var active = false;
@@ -49,6 +49,7 @@ pub fn init() void {
     if (std.c.getenv("DF_RECPLAN")) |t| parsePlan(std.mem.sliceTo(t, 0));
     if (std.c.getenv("DF_RECCAM")) |t| cam = floats(5, std.mem.sliceTo(t, 0));
     if (std.c.getenv("DF_RECBOT")) |t| bot = floats(3, std.mem.sliceTo(t, 0));
+    if (std.c.getenv("DF_RECWARM")) |t| warm = std.fmt.parseInt(u32, std.mem.sliceTo(t, 0), 10) catch warm;
 }
 
 fn floats(comptime n: usize, text: []const u8) [n]f32 {

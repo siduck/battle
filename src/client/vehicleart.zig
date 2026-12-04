@@ -458,7 +458,7 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, v: vehicle.Vehicle, alpha: f32) v
 
     const shadow = r.phase == .shadow;
     const px = gfx.pixelSize(pos, v.spec().length);
-    const level: u8 = if (shadow) 2 else capped(v, sizeLevel(&car_level[v.kind], px, car_full_px, car_mid_px));
+    const level: u8 = if (shadow) 2 else capped(v, sizeLevel(&car_level[draw_slot % car_level.len], px, car_full_px, car_mid_px));
     const tiny = shadow or px < car_far_px;
     const body = switch (level) {
         0 => ha.body,
@@ -541,6 +541,7 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, v: vehicle.Vehicle, alpha: f32) v
 
 var bike_level: [vehicle.count]u8 = @splat(0);
 var car_level: [vehicle.count]u8 = @splat(0);
+pub var draw_slot: usize = 0;
 const bike_full_px: f32 = 70;
 const bike_mid_px: f32 = 32;
 pub var car_full_px: f32 = 70;
@@ -750,7 +751,7 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
     const shadow = r.phase == .shadow;
     const s = v.spec();
     const far2 = pos.sub(eye).dot(pos.sub(eye));
-    const level: u8 = if (shadow) 2 else capped(v, sizeLevel(&bike_level[v.kind], gfx.pixelSize(pos, s.length), bike_full_px, bike_mid_px));
+    const level: u8 = if (shadow) 2 else capped(v, sizeLevel(&bike_level[draw_slot % bike_level.len], gfx.pixelSize(pos, s.length), bike_full_px, bike_mid_px));
     const body = switch (level) {
         0 => ha.body,
         1 => ha.mid orelse ha.body,

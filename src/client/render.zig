@@ -1433,7 +1433,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         const to = car.pos.sub(v.eye);
         const dist = to.length();
-        const limit: f32 = if (r.phase == .shadow) 45 else 220;
+        const limit: f32 = if (r.phase == .shadow) 45 else if (g.racing) 650 else 220;
 
         if (dist > limit) continue;
 
@@ -1441,6 +1441,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         if (dist > 8 and r.phase == .main and occlude.around(car.pos, 7, 2, 6)) continue;
 
+        vehicleart.draw_slot = car_i;
         vehicleart.draw(r, cars, car, g.accumulator / movement.dt);
     }
 
@@ -1819,6 +1820,7 @@ pub fn overlay(g: Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
 pub fn hero(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game, v: View) void {
     const seat = driving.seat orelse return;
 
+    vehicleart.draw_slot = seat;
     vehicleart.draw(r, cars, g.vehicles[seat], g.accumulator / movement.dt);
     vehicleart.flushShadows(r);
     nitrofx.glow(r, cars, &g, .{ .eye = v.eye, .forward = v.forward, .right = v.right, .up = v.up });
