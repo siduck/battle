@@ -12,6 +12,13 @@ const race_route = @import("race_route.zig");
 
 const Vec3 = math.Vec3;
 
+pub const racephys = struct {
+    pub const drift_tau: f32 = 1.6;
+    pub const drift_rest: f32 = 0.85;
+    pub const drift_rest_steer: f32 = 0.35;
+    pub const drift_range: f32 = 0.1;
+};
+
 pub const Class = enum { car, bike };
 
 pub const Pose = struct {
@@ -698,11 +705,7 @@ const unstick_wait: f32 = 0.5;
 const unstick_push: f32 = 3;
 const unstick_turn: f32 = 2.2;
 const drift_angle: f32 = 0.44;
-const drift_range: f32 = 0.2;
 const drift_gain: f32 = 2.4;
-const drift_entry: f32 = 0.3;
-const drift_entry_scrub: f32 = 6;
-const drift_scrub: f32 = 0.08;
 const drift_spin: f32 = 1.8;
 const drift_catch: f32 = 0.12;
 const drift_hold: f32 = 4;
@@ -743,7 +746,7 @@ fn raceTurn(v: Vehicle, input: Input, handbrake: bool, lat_max: f32) Turn {
     if (handbrake and v.speed > 8 and v.drift_dir != 0) {
         const into = v.drift_dir;
         const lean = steer * into;
-        const want = -into * (drift_angle + drift_range * lean);
+        const want = -into * (drift_angle + racephys.drift_range * lean);
         const glide = lat_max * 1.2 / @max(@sqrt(v.speed * v.speed + v.side * v.side), 4);
         const course = into * @min(limit, glide) * (1.05 + 0.45 * lean);
         const over = math.clamp01((@abs(slip) - @abs(want)) / drift_catch);
@@ -1064,11 +1067,19 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         const slide = @abs(v.side);
         const lat_grip: f32 = drift_grip orelse if (handbrake) lat_max * 0.22 else if (counter) base_grip * 1.3 else base_grip;
         const drifting = handbrake and v.racing;
+        const mag = @sqrt(v.speed * v.speed + v.side * v.side);
 
         v.side = math.approach(v.side, 0, lat_grip * dt);
 
         if (drifting and v.drift_dir != 0) {
-            v.speed = math.approach(v.speed, 0, (if (v.drift_time < drift_entry) drift_entry_scrub else slide * drift_scrub) * dt);
+            const rest = h.top * (racephys.drift_rest - racephys.drift_rest_steer * @min(1, @abs(input.steer)));
+            const keep = mag - @max(0, mag - rest) / racephys.drift_tau * dt;
+            const now = @sqrt(v.speed * v.speed + v.side * v.side);
+
+            if (now > 0.01) {
+                v.speed *= keep / now;
+                v.side *= keep / now;
+            }
         } else if (slide > 1) {
             v.speed = math.approach(v.speed, 0, slide * h.slide_scrub * (if (drifting) @as(f32, 0.4) else 1) * dt);
         }
