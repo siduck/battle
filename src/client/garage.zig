@@ -39,6 +39,7 @@ var yaw: f32 = 0.75;
 var spin: f32 = idle_spin;
 var grab: ?f32 = null;
 var thumbs: [vehicle.count]?rl.Texture2D = @splat(null);
+var crops: [vehicle.count]rl.Rectangle = @splat(.{ .x = 0, .y = 0, .width = 0, .height = 0 });
 var tried: [vehicle.count]bool = @splat(false);
 var budget: u8 = 0;
 
@@ -61,27 +62,35 @@ pub fn thumb(kind: usize) ?rl.Texture2D {
 
     if (!assets.exists(path)) return null;
 
-    const tex = mips.load(path.ptr);
+    const image = rl.LoadImage(path.ptr);
+
+    if (image.data == null) return null;
+
+    defer rl.UnloadImage(image);
+
+    const tex = mips.upload(image);
 
     if (tex.id == 0) return null;
+
+    const border = rl.GetImageAlphaBorder(image, 0.04);
 
     rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
     rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_CLAMP);
     thumbs[kind] = tex;
+    crops[kind] = if (border.width > 0 and border.height > 0) border else .{ .x = 0, .y = 0, .width = @floatFromInt(tex.width), .height = @floatFromInt(tex.height) };
 
     return tex;
 }
 
 pub fn picture(kind: usize, r: rl.Rectangle, alpha: f32) void {
     const tex = thumb(kind) orelse return;
-    const tw: f32 = @floatFromInt(tex.width);
-    const th: f32 = @floatFromInt(tex.height);
-    const k = @min(r.width / tw, r.height / th);
-    const w = @round(tw * k);
-    const h = @round(th * k);
+    const crop = crops[kind];
+    const k = @min(r.width / crop.width, r.height / crop.height);
+    const w = @round(crop.width * k);
+    const h = @round(crop.height * k);
     const at: rl.Rectangle = .{ .x = @round(r.x + (r.width - w) / 2), .y = @round(r.y + (r.height - h) / 2), .width = w, .height = h };
 
-    rl.DrawTexturePro(tex, .{ .x = 0, .y = 0, .width = tw, .height = th }, at, .{ .x = 0, .y = 0 }, 0, theme.fade(rl.WHITE, alpha));
+    rl.DrawTexturePro(tex, crop, at, .{ .x = 0, .y = 0 }, 0, theme.fade(rl.WHITE, alpha));
 }
 
 fn drop() void {
