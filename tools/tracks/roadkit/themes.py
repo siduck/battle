@@ -131,7 +131,7 @@ TROPICAL = {
     "shoulder": [
         {"to": 1.4, "a": LATERITE, "b": LATERITE, "tint": (0.56, 0.31, 0.19), "lift": 0.0, "wet": 0.6},
         {"to": 3.0, "a": LATERITE, "b": LITTER, "tint": (0.62, 0.50, 0.36), "lift": 0.02, "blend": (1.2, 2.6), "wet": 0.3},
-        {"to": 6.5, "a": LITTER, "b": GRASS, "tint": (0.50, 0.56, 0.32), "lift": 0.12, "blend": (3.5, 6.0)},
+        {"to": 6.5, "a": LITTER, "b": LITTER, "tint": (0.46, 0.44, 0.28), "lift": 0.12},
     ],
     "decals": [
         {"region": "mud", "rule": "edge", "every": 13, "len": (5, 12), "width": (0.8, 1.4), "tint": (0.92, 0.88, 0.84), "alpha": (0.6, 0.9)},
@@ -144,14 +144,14 @@ TROPICAL = {
     "barrier": {"kind": "armco", "steel": (0.50, 0.53, 0.52), "dark": (0.16, 0.18, 0.16), "cap": None, "moss": (0.28, 0.38, 0.16), "stripe": [(0.80, 0.64, 0.12), (0.16, 0.16, 0.15)], "wall": (0.56, 0.58, 0.54)},
     "ground": {
         "layers": [ASPHALT_WET, GRASS, LITTER, LATERITE],
-        "main": (0.30, 0.44, 0.15),
-        "main_b": (0.26, 0.40, 0.13),
+        "main": (0.19, 0.26, 0.10),
+        "main_b": (0.17, 0.22, 0.09),
         "dirt": (0.60, 0.50, 0.36),
         "gravel": (0.56, 0.32, 0.20),
-        "patchy": 0.2,
+        "patchy": 0.55,
     },
     "rock": {"cool": (0.30, 0.31, 0.30), "warm": (0.38, 0.34, 0.28), "dark": (0.18, 0.19, 0.18), "snow_line": 1e9, "snow": (1, 1, 1), "moss": 0.75},
-    "light": {"sun_dir": [-0.45, 0.58, -0.68], "sun_light": [1.08, 1.0, 0.84], "sky_fill": [0.50, 0.60, 0.62], "ground_fill": [0.40, 0.46, 0.30]},
+    "light": {"sun_dir": [-0.45, 1.15, -0.68], "sun_light": [1.08, 1.0, 0.84], "sky_fill": [0.50, 0.60, 0.62], "ground_fill": [0.40, 0.46, 0.30]},
     "haze": (0.70, 0.80, 0.78),
     "forest": {"cards": None, "density": 0.0, "near": 22, "tone": (0.92, 1.0, 0.82)},
     "far": "jungle",

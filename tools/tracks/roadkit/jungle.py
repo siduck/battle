@@ -108,7 +108,7 @@ def frond(scene, root, azimuth, rise, length, tint, lods, key, droop=0.9, split=
     fall = rise - droop
     d1 = np.array([math.cos(azimuth) * math.cos(fall), math.sin(fall), math.sin(azimuth) * math.cos(fall)])
     side = np.array([-math.sin(azimuth), 0.0, math.cos(azimuth)])
-    width = length * 0.27
+    width = length * 0.31
     tilt = UP * width * 0.12
     mid = root + d0 * length * split
     tip = mid + d1 * length * (1 - split)
@@ -119,7 +119,7 @@ def frond(scene, root, azimuth, rise, length, tint, lods, key, droop=0.9, split=
     scene.add(CUTOUT, lods, pos, tris, uv, tint, nrm, FROND[0], ao=[0.7, 0.7, 0.95, 0.95, 1.0, 1.0], key=key)
 
 
-def palm(scene, occ, x, y, z, height, rng, lean=None, full=True):
+def palm(scene, occ, x, y, z, height, rng, lean=None, full=True, allow=(0, 1, 2)):
     key = cell_of(x, z)
 
     if lean is None:
@@ -130,9 +130,12 @@ def palm(scene, occ, x, y, z, height, rng, lean=None, full=True):
     base = np.array([x, y - 0.3, z])
     leaf_tone = np.array([1.0, 1.05, 0.78]) * rng.uniform(0.85, 1.15)
     bark = np.array([0.40, 0.35, 0.28]) * rng.uniform(0.85, 1.1)
-    count_lod = ((0, 6, 7, 8), (1, 4, 5, 7), (2, 3, 3, 6)) if full else ((0, 3, 3, 6), (1, 3, 3, 6), (2, 3, 3, 6))
+    count_lod = ((0, 6, 7, 12), (1, 4, 5, 9), (2, 3, 3, 7)) if full else ((0, 3, 3, 7), (1, 3, 3, 7), (2, 3, 3, 7))
 
     for lod, rings, sides, fronds in count_lod:
+        if lod not in allow:
+            continue
+
         t = np.linspace(0, 1, rings + 1)
         centres = base[None] + UP[None] * height * t[:, None] + lean[None] * bend * (t**1.7)[:, None]
         radii = (0.2 + height * 0.012) * (1 - 0.3 * t) + 0.25 * (1 - t) ** 6
@@ -140,7 +143,7 @@ def palm(scene, occ, x, y, z, height, rng, lean=None, full=True):
         tube(scene, centres, radii, sides, tints, BARK, (lod,), key, ao=0.6 + 0.4 * t)
         top = centres[-1] + UP * 0.2
         turn = rng.uniform(0, 2 * np.pi)
-        reach = min(max(height * 0.42, 3.2), 5.8)
+        reach = min(max(height * 0.5, 4.0), 7.0)
 
         for k in range(fronds):
             az = turn + k * 2 * np.pi / fronds + rng.uniform(-0.2, 0.2)
@@ -158,19 +161,14 @@ def palm(scene, occ, x, y, z, height, rng, lean=None, full=True):
 
 
 def crown_cluster(scene, occ, centre, size, rng, lods, key, tone):
-    for k in range(2):
+    for k in range(3):
         a = rng.uniform(0, np.pi)
         u = np.array([math.cos(a), 0.0, math.sin(a)]) * size / 2
-        tilt = rng.uniform(-0.25, 0.25)
-        v = np.array([-math.sin(a), tilt, math.cos(a)]) * size / 4
-        lift = UP * (k * size * 0.12)
-        c = centre + lift
-        leaf_quad(scene, [c - u - v, c + u - v, c + u + v, c - u + v], CROWN, tone * rng.uniform(0.85, 1.1), lods, key, UP, (0.75, 0.75, 1.0, 1.0))
+        tilt = rng.uniform(-0.5, 0.5) if k < 2 else rng.choice([-1, 1]) * rng.uniform(0.8, 1.2)
+        v = unit(np.array([-math.sin(a), tilt, math.cos(a)])) * size / 2
+        c = centre + UP * ((k - 1) * size * 0.14)
+        leaf_quad(scene, [c - u - v, c + u - v, c + u + v, c - u + v], CROWN, tone * rng.uniform(0.85, 1.12), lods, key, unit(UP + v * 0.1), (0.7, 0.7, 1.0, 1.0))
 
-    a = rng.uniform(0, np.pi)
-    u = np.array([math.cos(a), 0.0, math.sin(a)]) * size * 0.55
-    bottom = centre - UP * size * 0.22
-    leaf_quad(scene, [bottom - u, bottom + u, bottom + u + UP * size * 0.5, bottom - u + UP * size * 0.5], CROWN, tone * 0.9, lods, key, UP, (0.55, 0.55, 1.0, 1.0))
     occ.crown(centre[0], centre[2], size * 0.5, centre[1] - 1.0, centre[1] + 1.5)
 
 
@@ -178,30 +176,41 @@ def giant(scene, occ, base, crown, rng, road_y, over_road, vines=True):
     key = cell_of(base[0], base[2])
     base = np.asarray(base, float)
     crown = np.asarray(crown, float)
-    ctrl = np.array([base[0], base[1] + (crown[1] - base[1]) * 0.75, base[2]])
-    tone = np.array([0.82, 1.0, 0.70]) * rng.uniform(0.8, 1.1)
-    bark = np.array([0.46, 0.43, 0.37]) * rng.uniform(0.85, 1.1)
-    moss = np.array([0.24, 0.30, 0.14])
-    girth = rng.uniform(0.55, 0.85)
+    height = crown[1] - base[1]
+    toward = crown - base
+    toward[1] = 0.0
+    top = base + UP * height * rng.uniform(0.72, 0.84) + toward * rng.uniform(0.15, 0.35)
+    ctrl = base + UP * height * 0.5 + toward * 0.04
+    tone = np.array([0.86, 1.0, 0.76]) * rng.uniform(0.85, 1.1)
+    bark = np.array([0.66, 0.62, 0.54]) * rng.uniform(0.85, 1.12)
+    moss = np.array([0.34, 0.40, 0.20])
+    girth = rng.uniform(0.6, 0.95)
+    seed = int(rng.integers(1 << 30))
+    spread = rng.uniform(7.0, 10.5)
 
-    for lod, rings, sides, clusters in ((0, 12, 8, 13), (1, 6, 5, 10), (2, 4, 4, 6)):
+    for lod, rings, sides, clusters, limbs in ((0, 10, 8, 14, 5), (1, 6, 6, 10, 4), (2, 4, 4, 6, 0)):
         t = np.linspace(0, 1, rings + 1)
-        centres = ((1 - t) ** 2)[:, None] * base[None] + (2 * (1 - t) * t)[:, None] * ctrl[None] + (t**2)[:, None] * crown[None]
-        centres[0, 1] -= 0.5
-        radii = girth * (1 - 0.55 * t) * (1 + 1.3 * (1 - t) ** 8)
-        tints = moss[None] * (1 - t[:, None] ** 0.4) + bark[None] * t[:, None] ** 0.4
-        tube(scene, centres, radii, sides, tints, BARK, (lod,), key, ao=0.55 + 0.45 * t, tile=2.4)
-        r = rng.uniform(6.5, 9.5)
-        sub = np.random.default_rng(int(rng.integers(1 << 30)))
+        centres = ((1 - t) ** 2)[:, None] * base[None] + (2 * (1 - t) * t)[:, None] * ctrl[None] + (t**2)[:, None] * top[None]
+        centres[0, 1] -= 0.6
+        radii = girth * (1 - 0.5 * t) * (1 + 1.6 * (1 - t) ** 10)
+        tints = moss[None] * (1 - smooth(0.0, 0.35, t)[:, None]) + bark[None] * smooth(0.0, 0.35, t)[:, None]
+        tube(scene, centres, radii, sides, tints, BARK, (lod,), key, ao=0.6 + 0.4 * t, tile=2.4)
+        sub = np.random.default_rng(seed)
 
-        for k in range(clusters):
+        for k in range(14):
             a = sub.uniform(0, 2 * np.pi)
-            dist = r * math.sqrt(sub.uniform(0.05, 1.0))
-            c = crown + np.array([math.cos(a) * dist, sub.uniform(-1.2, 2.6) - dist * 0.12, math.sin(a) * dist])
-            crown_cluster(scene, occ, c, sub.uniform(4.5, 7.0) * (1.15 if lod == 2 else 1.0), sub, (lod,), key, tone)
+            dist = spread * math.sqrt(sub.uniform(0.05, 1.0))
+            c = crown + np.array([math.cos(a) * dist, sub.uniform(-1.5, 2.5) - dist * 0.15, math.sin(a) * dist])
+            size = sub.uniform(4.8, 7.5)
+            cs = int(sub.integers(1 << 30))
 
-            if lod < 2 and k < 4:
-                beam(scene, crown - UP * 0.6, c - UP * 0.3, 0.32, BARK, bark * 0.9, (lod,), 4 if lod == 0 else 3)
+            if k < clusters:
+                crown_cluster(scene, occ, c, size * (1.2 if lod == 2 else 1.0), np.random.default_rng(cs), (lod,), key, tone)
+
+            if k < limbs:
+                mid = top + (c - top) * 0.5 + UP * 1.2
+                beam(scene, top - UP * 0.4, mid, girth * 0.55, BARK, bark * 0.95, (lod,), 5 if lod == 0 else 4)
+                beam(scene, mid, c - UP * 0.4, girth * 0.32, BARK, bark * 0.95, (lod,), 4 if lod == 0 else 3)
 
     if vines:
         for k in range(int(rng.integers(3, 7))):
@@ -231,7 +240,7 @@ def shaft(scene, top, ground_y, sun, width, key, alpha=0.2):
         scene.add(DECAL, (0, 1), np.array(c), [[0, 1, 2], [0, 2, 3]], uv, (1.0, 0.95, 0.8), UP, SHAFT[0], weight=alpha, glow=True, key=key)
 
 
-def banana(scene, x, y, z, size, rng, rect=None, tone=None):
+def banana(scene, x, y, z, size, rng, rect=None, tone=None, allow=(0, 1, 2)):
     key = cell_of(x, z)
     rect = PLANTS[int(rng.integers(len(PLANTS)))] if rect is None else rect
     tone = np.array([1.0, 1.04, 0.92]) * rng.uniform(0.85, 1.15) if tone is None else tone
@@ -239,11 +248,14 @@ def banana(scene, x, y, z, size, rng, rect=None, tone=None):
     width = size * (rect[3] - rect[1]) / (rect[4] - rect[2])
 
     for lod, count in ((0, 3), (1, 2), (2, 1)):
+        if lod not in allow:
+            continue
+
         for k in range(count):
             card(scene, [x, y - 0.1, z], turn + k * np.pi / count, width, size, rect, tone, (lod,), key, lean=rng.uniform(-0.15, 0.15) * size)
 
 
-def impostor(scene, occ, x, y, z, height, rng, rect=None):
+def impostor(scene, occ, x, y, z, height, rng, rect=None, allow=(0, 1, 2)):
     key = cell_of(x, z)
     rect = TREES[int(rng.integers(len(TREES)))] if rect is None else rect
     tone = np.array([0.95, 1.02, 0.9]) * rng.uniform(0.8, 1.1)
@@ -251,6 +263,9 @@ def impostor(scene, occ, x, y, z, height, rng, rect=None):
     width = height * (rect[3] - rect[1]) / (rect[4] - rect[2])
 
     for lod, count in ((0, 3), (1, 3), (2, 2)):
+        if lod not in allow:
+            continue
+
         for k in range(count):
             card(scene, [x, y - 0.3, z], turn + k * np.pi / count, width, height, rect, tone, (lod,), key)
 
@@ -365,7 +380,7 @@ class Jungle:
         m = (best + 30) % n
         sign = -1 if ev.curve[m] > 0 else 1
         sign = -sign
-        c = T.pts[m] + T.nrm[m] * sign * 44.0
+        c = T.pts[m] + T.nrm[m] * sign * 62.0
         y = self.road_y(m)
         face = unit(np.array([-T.nrm[m, 0] * sign, 0.0, -T.nrm[m, 1] * sign]))
         pool = c + np.array([face[0], face[2]]) * 12.0
@@ -399,7 +414,7 @@ class Jungle:
                 curve = back + 0.018 * lat * lat
                 top = f["base"] + f["height"] - np.maximum(curve - 8.0, 0) * 0.18 - np.maximum(np.abs(lat) - f["half"], 0) * 0.9
                 inside = (curve > -1.0) & (np.abs(lat) < f["half"] + 40) & (curve < 140)
-                rise = smooth(-1.0, 1.5, curve)
+                rise = smooth(-1.0, 7.0, curve)
                 lifted = np.maximum(out, out * (1 - rise) + top * rise)
                 out = np.where(inside, lifted * guard + out * (1 - guard), out)
                 continue
@@ -563,7 +578,7 @@ def frame_at(T, i, sign, off, face_road=True):
 
 def stilt_hut(scene, occ, f, rng, wide, deep, stilts):
     key = cell_of(f.o[0], f.o[2])
-    wood = np.array([0.40, 0.30, 0.20]) * rng.uniform(0.85, 1.15)
+    wood = np.array([0.80, 0.64, 0.48]) * rng.uniform(0.85, 1.15)
     dark = wood * 0.6
     deck = stilts
     hu, hv = wide / 2, deep / 2
@@ -586,7 +601,7 @@ def stilt_hut(scene, occ, f, rng, wide, deep, stilts):
     beam(scene, f.at(-hu, deck + 1.2, -hv - 1.7), f.at(hu, deck + 1.2, -hv - 1.7), 0.1, BARK, dark, (0,), 3)
     ridge = deck + 2.5 + wide * 0.32
     tin = rng.random() < 0.4
-    roof_tint = (np.array([0.50, 0.30, 0.18]) if rng.random() < 0.5 else np.array([0.28, 0.40, 0.38])) if tin else np.array([0.62, 0.50, 0.30]) * rng.uniform(0.85, 1.1)
+    roof_tint = (np.array([0.50, 0.30, 0.18]) if rng.random() < 0.5 else np.array([0.28, 0.40, 0.38])) if tin else np.array([0.78, 0.64, 0.44]) * rng.uniform(0.85, 1.1)
     layer = CORRUGATED if tin else THATCH
     ov = 0.7
 
@@ -616,7 +631,7 @@ def ruins(J, scene, occ, rng, i, sign):
     T = J.T
     f, c, y = frame_at(T, i, sign, 34.0, False)
     key = cell_of(c[0], c[1])
-    stone = np.array([0.34, 0.33, 0.29])
+    stone = np.array([0.52, 0.50, 0.44])
     size = 18.0
 
     for k in range(5):
@@ -774,9 +789,9 @@ def dress(J, scene, occ, rng, taken):
             step = 8
 
         for sign in (-1, 1):
-            for k in range(2):
-                if rng.random() < (0.35 if sec in ("start",) else 0.7):
-                    off = float(T.lim[i, 0]) + rng.uniform(1.8, 6.5)
+            for k in range(5):
+                if rng.random() < (0.3 if sec in ("start",) else 0.8):
+                    off = float(T.lim[i, 0]) + rng.uniform(1.5, 9.0)
                     c = T.pts[i] + T.nrm[i] * sign * off + T.tan[i] * rng.uniform(-step, step) * 0.5
 
                     if blocked(c, 0.8) or (near_river(i, 14)):
@@ -871,6 +886,16 @@ def bridge(J, scene, occ):
             rock_quad(scene, [top_a - out_n * 0.6, top_b - out_n * 0.6, top_b - out_n * 0.6 - UP * 1.0, top_a - out_n * 0.6 - UP * 1.0], stone, (0, 1), key, 0.2, STONE)
 
 
+def reach(d):
+    if d < 70:
+        return (0, 1, 2)
+
+    if d < 200:
+        return (1, 2)
+
+    return (2,)
+
+
 def far_palms(J, scene, occ, rng, taken):
     T = J.T
     count = 0
@@ -890,35 +915,41 @@ def far_palms(J, scene, occ, rng, taken):
     for q, rr in taken:
         grid.setdefault((int(q[0] // 16), int(q[1] // 16)), []).append((q[0], q[1], rr))
 
-    xs = rng.uniform(-1100, 1100, 40000)
-    zs = rng.uniform(-900, 900, 40000)
+    xs = rng.uniform(-1150, 1150, 260000)
+    zs = rng.uniform(-950, 950, 260000)
     d_all = T.nearest(xs, zs)[0]
     mask = near.value_noise(xs, zs, 0.012, 181)
-    pick = (d_all > 18) & (d_all < 520) & (rng.random(40000) < np.clip((mask - 0.25) * 2.2, 0.15, 1.0) * np.where(d_all < 150, 1.0, 0.45))
+    pick = (d_all > 16) & (d_all < 950) & (rng.random(len(xs)) < np.clip((mask - 0.22) * 2.4, 0.08, 1.0) * np.where(d_all < 120, 1.0, 0.55))
     xs, zs, d_all = xs[pick], zs[pick], d_all[pick]
     ys, _ = T.sample(xs, zs)
     nrm = T.ground_normal(xs, zs)
 
     for x, z, y, d, n in zip(xs, zs, ys, d_all, nrm):
-        if n[1] < 0.8:
+        if n[1] < 0.55:
             continue
 
-        tree = rng.random() < 0.62
-        r = 4.5 if tree else 2.5
+        roll = rng.random()
+        tree = roll < 0.6 or d > 200
+        bush = d < 60 and roll > 0.8
+        r = 4.0 if tree else (1.6 if bush else 2.5)
 
         if not free(x, z, r):
             continue
 
         grid.setdefault((int(x // 16), int(z // 16)), []).append((x, z, r))
 
-        if tree:
-            impostor(scene, occ, float(x), float(y), float(z), rng.uniform(9.0, 20.0) * (1.0 if d < 200 else 1.3), rng)
+        allow = reach(d)
+
+        if bush:
+            banana(scene, float(x), float(y), float(z), rng.uniform(2.2, 4.5), rng, allow=allow)
+        elif tree:
+            impostor(scene, occ, float(x), float(y), float(z), rng.uniform(9.0, 20.0) * (1.0 if d < 200 else 1.3), rng, allow=allow)
         else:
-            palm(scene, occ, float(x), float(y), float(z), rng.uniform(9.0, 17.0), rng, full=d < 120)
+            palm(scene, occ, float(x), float(y), float(z), rng.uniform(9.0, 17.0), rng, full=d < 90, allow=allow)
 
         count += 1
 
-        if count >= 3200:
+        if count >= 32000:
             break
 
     print("far trees", count)
