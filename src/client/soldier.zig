@@ -648,8 +648,50 @@ var poses: [17]Pose = undefined;
 const Posing = struct {
     rig: *const Rig,
     shown: []const usize,
+    holds: []const ?Vec3,
     skin: bool,
 };
+
+const carry_drop: f32 = 0.35;
+const carry_pole: rl.Vector3 = .{ .x = 0.6, .y = -1, .z = -0.1 };
+
+fn carryAim(b: game_mod.Bot, walk: *const gait.Gait) Vec3 {
+    const down: f32 = if (walk.move == .sprint and !(b.shot > 0)) carry_drop else 0;
+
+    return shared.math.lookDir(b.yaw, b.pitch - down);
+}
+
+fn twoHanded(class: shared.weapons.Class) bool {
+    return switch (class) {
+        .smg, .rifle, .dmr, .sniper, .shotgun, .lmg, .launcher => true,
+        else => false,
+    };
+}
+
+fn carryOf(rig: *const Rig, arts: *const [shared.weapons.count]gunart.Art, b: game_mod.Bot, walk: *const gait.Gait, size: f32) ?Vec3 {
+    if (!rig.sit.ok or b.dead >= 0 or b.riding) return null;
+
+    const clip = walk.top.clip;
+
+    if (clip == .reload or clip == .death) return null;
+
+    const spec = shared.weapons.specs[b.weapon];
+    const aimed = clip == .aim or clip == .shoot;
+
+    if (!twoHanded(spec.class) and !(spec.class == .pistol and aimed)) return null;
+
+    const aim = carryAim(b, walk);
+    const rel = render.foregripOffset(arts, b.weapon, aim, size).sub(aim.scale(0.05));
+    const basis = Basis.yawed(b.yaw);
+
+    return .{ .x = rel.dot(basis.x) / scale, .y = rel.dot(basis.y) / scale, .z = rel.dot(basis.z) / scale };
+}
+
+fn holdFore(rig: *const Rig, joints: []rl.Transform, rel: Vec3) void {
+    const hand = joints[rig.bones.hand].translation;
+
+    ride.hold(&rig.sit, joints, 0, .{ .x = hand.x + rel.x, .y = hand.y + rel.y, .z = hand.z + rel.z }, carry_pole);
+}
 
 fn gpuSkinned(rig: *const Rig) bool {
     if (rig.model.skeleton.boneCount > max_bones) return false;
@@ -678,6 +720,8 @@ fn pose(job: *const Posing, n: usize) void {
     } else {
         compose(rig, &rig.gaits[job.shown[n] % rig.gaits.len], poses[n].joints[0..rig.tier.len]);
     }
+
+    if (job.holds[n]) |rel| holdFore(rig, poses[n].joints[0..rig.tier.len], rel);
 
     if (job.skin) skin(rig, posedModel(rig, n), n);
 }
@@ -873,8 +917,15 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
     }
 
     const parallel = gpuSkinned(rig);
+    var holds: [poses.len]?Vec3 = @splat(null);
 
-    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .skin = parallel }, pose);
+    for (shown[0..count], 0..) |i, n| {
+        const size: f32 = if (me != null and i == g.bots.items.len) 1.35 else 1;
+
+        holds[n] = carryOf(rig, arts, slotBot(g, me, i), &rig.gaits[i % rig.gaits.len], size);
+    }
+
+    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .holds = holds[0..count], .skin = parallel }, pose);
 
     for (shown[0..count], levels[0..count], 0..) |i, level, n| {
         const b = slotBot(g, me, i);
@@ -909,7 +960,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         }
 
         if (b.dead < 0) {
-            const aim = shared.math.lookDir(b.yaw, b.pitch);
+            const aim = carryAim(b, &rig.gaits[i % rig.gaits.len]);
             const gun_basis = Basis.facing(aim);
             const size: f32 = if (me != null and i == g.bots.items.len) 1.35 else 1;
 

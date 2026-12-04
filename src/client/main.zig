@@ -633,6 +633,7 @@ var ads_test = false;
 var tps_yaw: ?f32 = null;
 var tps_walk: f32 = 0;
 var tps_run = false;
+var tps_jog = false;
 var fire_test = false;
 var fire_log: u32 = 0;
 var gun_test_frames: u32 = 240;
@@ -1994,6 +1995,7 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_TPS") != null) game_mod.third_person = true;
     if (std.c.getenv("DF_TPSWALK")) |t| tps_walk = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0;
     tps_run = std.c.getenv("DF_TPSRUN") != null;
+    tps_jog = std.c.getenv("DF_TPSJOG") != null;
     if (std.c.getenv("DF_TPSYAW")) |t| tps_yaw = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     if (std.c.getenv("DF_SEAT")) |pick| driving.start_place = std.fmt.parseInt(u8, std.mem.sliceTo(pick, 0), 10) catch 0;
     if (vehicle_art) if (std.c.getenv("DF_DRIVE")) |pick| driving.start(&game, std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch 0);
@@ -2008,8 +2010,6 @@ fn session(ui_dir: []const u8) bool {
     driving.autoboost = std.c.getenv("DF_AUTOBOOST") != null;
     driving.lean_test = std.c.getenv("DF_LEAN") != null;
 
-    boom_test = std.c.getenv("DF_BOOM") != null;
-    cliprec.init();
     if (std.c.getenv("DF_AIM_TEST")) |spec| {
         var parts = std.mem.splitScalar(u8, std.mem.sliceTo(spec, 0), ',');
         const yaw = std.fmt.parseFloat(f32, parts.next() orelse "0") catch 0;
@@ -2018,6 +2018,8 @@ fn session(ui_dir: []const u8) bool {
         driving.aim_test = .{ yaw, pitch };
     }
 
+    boom_test = std.c.getenv("DF_BOOM") != null;
+    cliprec.init();
 
     if (std.c.getenv("DF_STEP")) |t| fixed_step = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     game_mod.bot_rockets = (walkcam.setting("DF_BOTRPG", "debug.df.botrpg") orelse 0) > 0;
@@ -2366,6 +2368,8 @@ fn session(ui_dir: []const u8) bool {
             controls.forward = 1;
             controls.sprint = true;
         }
+
+        if (tps_jog) controls.forward = 1;
 
         if (tps_walk != 0 and game.time > 1) {
             game.player.pos = game.player.pos.add(shared.math.lookDir(game.yaw, 0).scale(tps_walk));
