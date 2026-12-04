@@ -10,7 +10,7 @@ pub const fov_dive: f32 = 2.5;
 pub const fov_kick: f32 = 5;
 pub const fov_in: f32 = 0.25;
 pub const fov_out: f32 = 0.8;
-pub const fov_wobble: f32 = 8;
+pub const fov_wobble: f32 = 2;
 
 pub const back_speed: f32 = 1.2;
 pub const back_surge: f32 = 1.3;
@@ -34,17 +34,25 @@ pub const lines_top: f32 = -0.95;
 pub const lines_bottom: f32 = 0.2;
 
 
-pub const shake_base: f32 = 0.012;
-pub const shake_speed: f32 = 0.055;
+pub const shake_base: f32 = 0.0;
+pub const shake_speed: f32 = 0.012;
 pub const shake_exponent: f32 = 1.5;
-pub const shake_surge: f32 = 0.05;
-pub const shake_nitro: f32 = 0.05;
+pub const shake_surge: f32 = 0.0;
+pub const shake_nitro: f32 = 0.02;
 pub const shake_kick: f32 = 0.2;
 pub const shake_land: f32 = 0.5;
-pub const shake_move: f32 = 0.35;
-pub const shake_roll: f32 = 0.1;
-pub const shake_roll_rate: f32 = 23;
-pub const shake_fov_rate: f32 = 9;
+pub const shake_move: f32 = 0.14;
+pub const shake_roll: f32 = 0.04;
+pub const shake_roll_rate: f32 = 7;
+pub const shake_fov_rate: f32 = 6;
+
+pub const shake_rate_x: f32 = 5.3;
+pub const shake_rate_y: f32 = 6.7;
+pub const shake_rate_z: f32 = 8.1;
+pub const cam_yaw_follow: f32 = 9;
+pub const cam_blend: f32 = 24;
+pub const cam_yaw_rate: f32 = 3;
+pub const cam_slip_cap: f32 = 0.2;
 
 pub const kick_fall: f32 = 0.35;
 pub const kick_back_fall: f32 = 0.7;

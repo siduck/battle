@@ -55,7 +55,7 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
         ready = true;
     }
 
-    const raw = if (v.grounded) (v.speed - last_speed) / dt else 0;
+    const raw = if (v.grounded and v.scrape <= 0 and v.impact < 0.3) (v.speed - last_speed) / dt else 0;
 
     last_speed = v.speed;
     accel += (raw - accel) * (1 - @exp(-dt / accel_smooth));

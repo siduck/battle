@@ -69,9 +69,7 @@ pub const Hit = struct {
 };
 
 pub fn drawn(v: vehicle.Vehicle, alpha: f32) vehicle.Vehicle {
-    _ = alpha;
-
-    return v;
+    return v.eased(alpha);
 }
 
 pub fn driving() bool {
@@ -683,7 +681,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 }
 
 const chase_idle: f32 = 0.7;
-const chase_follow: f32 = 4.5;
+const chase_follow: f32 = speedfx.cam_yaw_follow;
 const chase_course: f32 = 0.6;
 const air_look: f32 = 0.22;
 const chase_lead: f32 = 0.1;
@@ -695,7 +693,7 @@ fn chaseYaw(v: vehicle.Vehicle) f32 {
     const course = std.math.atan2(vel.x, vel.z);
     const slip = std.math.atan2(@sin(course - v.yaw), @cos(course - v.yaw));
 
-    return v.yaw + slip * chase_course - std.math.clamp(v.yaw_rate * chase_lead, -0.14, 0.14);
+    return v.yaw + std.math.clamp(slip * chase_course, -speedfx.cam_slip_cap, speedfx.cam_slip_cap) - std.math.clamp(v.yaw_rate * chase_lead, -0.14, 0.14);
 }
 
 fn updateRace(g: *Game, dt: f32, c: Controls) void {
@@ -709,7 +707,7 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
 
     if (place == 0 and c.camera) camera = if (camera == .chase) .hood else .chase;
 
-    const v = g.vehicles[i];
+    const v = g.vehicles[i].eased(g.accumulator / movement.dt);
     const turned = @abs(g.yaw - last_yaw) > 0.0005;
 
     look_idle = if (turned) 0 else look_idle + dt;
@@ -722,7 +720,9 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
 
         const air = if (v.rush.air != .none and !v.grounded) math.clamp01(v.rush.air_time / 0.4) else 0;
 
-        g.yaw += diff * @min(1, dt * chase_follow);
+        const limit = speedfx.cam_yaw_rate * dt;
+
+        g.yaw += std.math.clamp(diff * (1 - @exp(-dt * chase_follow)), -limit, limit);
         g.pitch += (-0.12 - air_look * air - g.pitch) * @min(1, dt * 2);
     }
 
@@ -862,10 +862,10 @@ pub fn exit(g: *Game) void {
 
 pub fn view(g: Game) ?View {
     const i = seat orelse return null;
-    const v = g.vehicles[i];
-    const s = v.spec();
     const alpha = g.accumulator / movement.dt;
-    const pos = v.prev.lerp(v.pos, alpha);
+    const v = g.vehicles[i].eased(alpha);
+    const s = v.spec();
+    const pos = v.pos;
     const pitch = std.math.clamp(g.pitch + g.recoil, -0.7, 0.6);
     const dir = math.lookDir(g.yaw + g.recoil_yaw, pitch);
     const out = if (g.racing and place == 0 and !v.twoWheeled()) brawl.lean_view else 0;
@@ -1119,7 +1119,7 @@ pub fn smooth(raw: View, dt: f32) View {
         cam_ready = true;
     } else {
         const raw_dir = offset.scale(1 / length);
-        const blended = cam_dir.lerp(raw_dir, @min(1, dt * 12));
+        const blended = cam_dir.lerp(raw_dir, 1 - @exp(-dt * speedfx.cam_blend));
         const eased = if (blended.length() > 0.05) blended.normalize() else raw_dir;
         const behind = std.math.acos(std.math.clamp(eased.dot(raw_dir), -1, 1));
 
@@ -1157,7 +1157,7 @@ pub fn smooth(raw: View, dt: f32) View {
         out.up = raw.up.scale(c).sub(raw.right.scale(sn));
     }
 
-    out.eye = cam_pos.add(.{ .x = @sin(cam_time * 47) * cam_shake * speedfx.shake_move, .y = @sin(cam_time * 61 + 1.1) * cam_shake * speedfx.shake_move * 0.7, .z = @sin(cam_time * 53 + 2.3) * cam_shake * speedfx.shake_move });
+    out.eye = cam_pos.add(.{ .x = @sin(cam_time * speedfx.shake_rate_x) * cam_shake * speedfx.shake_move, .y = @sin(cam_time * speedfx.shake_rate_y + 1.1) * cam_shake * speedfx.shake_move * 0.7, .z = @sin(cam_time * speedfx.shake_rate_z + 2.3) * cam_shake * speedfx.shake_move });
     last_eye = out.eye;
 
     return out;
