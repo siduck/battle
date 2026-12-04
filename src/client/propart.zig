@@ -884,7 +884,9 @@ pub const Props = struct {
             else => 1000,
         };
 
-        return if (shadow) @min(base, if (group == .bush) @as(f32, 30) else @as(f32, 75)) else base * reach_scale;
+        const stretch = if (group == .rock) @min(reach_scale, 1.3) else reach_scale;
+
+        return if (shadow) @min(base, if (group == .bush) @as(f32, 30) else @as(f32, 75)) else base * stretch;
     }
 
 

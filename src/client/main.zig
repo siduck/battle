@@ -1730,9 +1730,9 @@ fn session(ui_dir: []const u8) bool {
     if (race.active and std.c.getenv("DF_OLDLOD") != null) {
         trackside.lod_reach = .{ 14, 56 };
     } else if (race.active) {
-        propart.reach_scale = 2.2;
+        propart.reach_scale = 1.8;
         propart.near_start = 45;
-        propart.far_cap = 3;
+        propart.far_cap = 5;
         game.startRace(race.config);
         driving.race_auto = bench.active or std.c.getenv("DF_RACE_AUTO") != null;
         race_wrong = std.c.getenv("DF_RACE_WRONG") != null;
@@ -2620,11 +2620,13 @@ fn session(ui_dir: []const u8) bool {
         if (std.c.getenv("DF_TRIS") != null and !bench.active) {
             if (@mod(rl.GetTime(), 5) < frame_dt) {
                 propart.dumpTris();
-                std.debug.print("frame draws {d} tris {d} trackside {d}\n", .{ gfx.draw_calls, gfx.draw_tris, trackside.drawn_tris });
+                std.debug.print("frame draws {d} tris {d} trackside {d} cars {d} parts {any}\n", .{ gfx.draw_calls, gfx.draw_tris, trackside.drawn_tris, render.car_tris, render.part_tris });
             }
 
             gfx.draw_calls = 0;
             gfx.draw_tris = 0;
+            render.car_tris = 0;
+            render.part_tris = @splat(0);
         }
         if (game.racing and @mod(rl.GetTime(), 1) < frame_dt) raceCheck(&game);
 
