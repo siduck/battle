@@ -88,11 +88,12 @@ pub fn configure(byte: u8) void {
     if (std.c.getenv("DF_RACEREADY")) |t| ready_after = std.fmt.parseFloat(f64, std.mem.sliceTo(t, 0)) catch 2;
 }
 
-pub fn wanted(kinds: *[vehicle.count]bool) void {
+pub fn wanted(g: *const Game, kinds: *[vehicle.count]bool) void {
     kinds.* = @splat(false);
+    kinds[want_kind] = true;
 
-    for (vehicle.specs, 0..) |spec, i| {
-        if (spec.class == rules.class()) kinds[i] = true;
+    for (g.vehicles[0..race.racer_count]) |v| {
+        if (v.wreck < 1e8) kinds[v.kind] = true;
     }
 }
 

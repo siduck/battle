@@ -117,35 +117,54 @@ pub const Art = struct {
 
     pub fn unload(a: Art) void {
         for (a.models) |slot| {
-            const art = slot orelse continue;
+            if (slot) |art| release(art);
+        }
+    }
 
-            for ([_]?rl.Model{ art.mid, art.far, art.glass, art.distant }, 0..) |l, k| {
-                const m = l orelse continue;
+    pub fn follow(a: *Art, cars_dir: []const u8, used: *const [vehicle.count]bool) void {
+        for (&a.models, 0..) |*slot, kind| {
+            if (used[kind] or slot.* == null) continue;
 
-                if (art.own_lods and k < 2) {
-                    drop(m);
-                    continue;
-                }
+            release(slot.*.?);
+            slot.* = null;
+        }
 
-                albedo(m).* = blank();
+        for (used, 0..) |want, kind| {
+            if (!want or a.models[kind] != null) continue;
+
+            if (a.addBody(cars_dir, kind)) a.addParts(cars_dir, kind);
+
+            return;
+        }
+    }
+
+    fn release(art: HeroArt) void {
+        for ([_]?rl.Model{ art.mid, art.far, art.glass, art.distant }, 0..) |l, k| {
+            const m = l orelse continue;
+
+            if (art.own_lods and k < 2) {
                 drop(m);
+                continue;
             }
 
-            drop(art.body);
+            albedo(m).* = blank();
+            drop(m);
+        }
 
-            if (art.shine) |m| m.unload();
+        drop(art.body);
 
-            if (art.wheel_shine) |m| m.unload();
+        if (art.shine) |m| m.unload();
 
-            if (art.rear_shine) |m| m.unload();
+        if (art.wheel_shine) |m| m.unload();
 
-            for ([_]?rl.Model{ art.wheel, art.rear, art.fork }) |l| {
-                const m = l orelse continue;
+        if (art.rear_shine) |m| m.unload();
 
-                if (art.shared_wheels) albedo(m).* = blank();
+        for ([_]?rl.Model{ art.wheel, art.rear, art.fork }) |l| {
+            const m = l orelse continue;
 
-                drop(m);
-            }
+            if (art.shared_wheels) albedo(m).* = blank();
+
+            drop(m);
         }
     }
 };

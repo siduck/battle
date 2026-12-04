@@ -1701,18 +1701,26 @@ fn session(ui_dir: []const u8) bool {
     const any_car = std.c.getenv("DF_GARAGE") != null or std.c.getenv("DF_CAR") != null or std.c.getenv("DF_DRIVE") != null or std.c.getenv("DF_SHOWCASE") != null or std.c.getenv("DF_JETSHOW") != null;
 
     if (raceonline.active) {
-        raceonline.wanted(&want_cars);
+        raceonline.wanted(&game, &want_cars);
     } else if (race.active) {
         want_cars = @splat(false);
 
         for (game.vehicles[0..shared.race.racer_count]) |v| want_cars[v.kind] = true;
+    } else if (std.c.getenv("DF_CAR")) |pick| {
+        want_cars = @splat(false);
+
+        for ([_]?[*:0]const u8{ pick, std.c.getenv("DF_CARNEXT") }) |name| {
+            const kind = std.fmt.parseInt(usize, std.mem.sliceTo(name orelse continue, 0), 10) catch continue;
+
+            if (kind < want_cars.len) want_cars[kind] = true;
+        }
     } else if (!any_car) {
         for (game.vehicles, 0..) |v, i| want_cars[i] = v.wreck < 1e8;
 
         air.dropUnused();
     }
 
-    const cars = vehicleart.Art.build(cars_dir, &want_cars);
+    var cars = vehicleart.Art.build(cars_dir, &want_cars);
     memlog.at("cars");
 
     defer cars.unload();
@@ -2286,6 +2294,11 @@ fn session(ui_dir: []const u8) bool {
         if (std.c.getenv("DF_RIDE") != null) rideTest(&game);
 
         net.drive(&game, &controls);
+
+        if (raceonline.active) {
+            raceonline.wanted(&game, &want_cars);
+            cars.follow(cars_dir, &want_cars);
+        }
 
         if (round_over or frozen_now) controls = .{};
 
