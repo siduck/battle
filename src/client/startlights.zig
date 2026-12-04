@@ -102,8 +102,13 @@ fn listen(s: *const State) void {
     heard_go = l.go;
 }
 
+pub var held = false;
+
 pub fn hud(s: *const State, v: theme.View) void {
     hud_alpha = calm(s);
+
+    if (held) return;
+
     listen(s);
 
     if (!active(s)) return;

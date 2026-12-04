@@ -2,6 +2,7 @@ const std = @import("std");
 const shared = @import("shared");
 const server = @import("main.zig");
 const auth = @import("auth.zig");
+const raceroom = @import("raceroom.zig");
 
 const c = std.c;
 const net = shared.net;
@@ -1269,6 +1270,8 @@ fn onPacket(addr: Addr, data: []const u8, now: f64) void {
 }
 
 pub fn worker(map: terrain.Map, udp: c_int, fd: c_int, fill: u8) void {
+    if (shared.raceroom.isRaceMap(map)) return raceroom.worker(map, udp, fd);
+
     udp_fd = udp;
     master_fd = fd;
     fill_to = fill;

@@ -5,7 +5,7 @@ const Vec3 = math.Vec3;
 
 pub const port: u16 = 27015;
 pub const magic: u16 = 0xDF1E;
-pub const version: u8 = 14;
+pub const version: u8 = 15;
 pub const max_slots = 16;
 pub const max_humans = 12;
 pub const max_packet = 1200;
@@ -23,7 +23,7 @@ pub const max_ground = 64;
 pub const max_air = 32;
 pub const max_parked = 20;
 
-pub const Kind = enum(u8) { create, join, input, leave, joined, reject, snapshot, roster, probe, probe_reply, hello, challenge, login, profile, board, _ };
+pub const Kind = enum(u8) { create, join, input, leave, joined, reject, snapshot, roster, probe, probe_reply, hello, challenge, login, profile, board, race_input, race_state, race_roster, _ };
 
 pub const Reason = enum(u8) { no_room, full, bad_version, bad_map, busy, bad_login, locked, bad_name, bad_pass, no_login, _ };
 

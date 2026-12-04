@@ -9,6 +9,7 @@ pub const world = @import("world.zig");
 pub const vehicle = @import("vehicle.zig");
 pub const steering = @import("steering.zig");
 pub const race = @import("race.zig");
+pub const raceroom = @import("raceroom.zig");
 pub const racebot = @import("racebot.zig");
 pub const rush = @import("rush.zig");
 pub const ramps = @import("ramps.zig");

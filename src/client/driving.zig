@@ -316,7 +316,7 @@ fn raceTick(g: *Game, c: Controls) void {
     nitro.begin(g);
 
     for (g.vehicles[0..shared.race.racer_count], 0..) |*v, i| {
-        if (!v.alive()) continue;
+        if (!v.alive() or v.remote) continue;
 
         if (drives(i) and !race_auto) {
             const push = racePush(c, g.race.racing(i) and g.race.canDrive(i));
@@ -352,7 +352,7 @@ fn raceTick(g: *Game, c: Controls) void {
 
     const t1 = rl.GetTime();
 
-    if (!brawl.disabled) brawl.tick(g, c);
+    if (!brawl.disabled and !brawl.calm) brawl.tick(g, c);
     bot_time += @floatCast(rl.GetTime() - t1);
 
     if (seat) |i| {
@@ -478,10 +478,12 @@ fn collide(g: *Game) void {
 
             if (overlap <= 0) continue;
 
+            if (a.remote and b.remote) continue;
+
             const ma = vehicle.massOf(a.*);
             const mb = vehicle.massOf(b.*);
-            const wa = mb / (ma + mb);
-            const wb = ma / (ma + mb);
+            const wa: f32 = if (a.remote) 0 else if (b.remote) 1 else mb / (ma + mb);
+            const wb: f32 = if (b.remote) 0 else if (a.remote) 1 else ma / (ma + mb);
 
             a.pos = a.pos.sub(n.scale(overlap * wa));
             b.pos = b.pos.add(n.scale(overlap * wb));
@@ -494,12 +496,12 @@ fn collide(g: *Game) void {
 
             const impulse = closing * 1.2;
 
-            setVelocity(a, va.sub(n.scale(impulse * wa)));
-            setVelocity(b, vb.add(n.scale(impulse * wb)));
+            if (!a.remote) setVelocity(a, va.sub(n.scale(impulse * wa)));
+            if (!b.remote) setVelocity(b, vb.add(n.scale(impulse * wb)));
 
             if (closing > 2.5) {
-                vehicle.hit(a, closing * wa * 2, b.forward().dot(a.right()) * closing);
-                vehicle.hit(b, -closing * wb * 2, a.forward().dot(b.right()) * closing);
+                if (!a.remote) vehicle.hit(a, closing * wa * 2, b.forward().dot(a.right()) * closing);
+                if (!b.remote) vehicle.hit(b, -closing * wb * 2, a.forward().dot(b.right()) * closing);
             }
 
             if (!g.racing and closing > 6) {

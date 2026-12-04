@@ -625,9 +625,12 @@ pub const Field = struct {
     knockdowns: [slots]u16 = @splat(0),
     tick: u32 = 0,
     seed: u32 = 1,
+    peaceful: bool = false,
 
     pub fn start(f: *Field, cars: []Vehicle) void {
-        f.* = .{};
+        const calm = f.peaceful;
+
+        f.* = .{ .peaceful = calm };
         ramps.load(terrain.current);
 
         for (cars[0..@min(slots, cars.len)]) |*v| {
@@ -736,6 +739,8 @@ pub const Field = struct {
             f.watch(v, i);
             seen.fill = v.nitro;
         }
+
+        if (f.peaceful) return;
 
         for (0..n) |a| {
             for (a + 1..n) |b| f.meet(state, cars, a, b);

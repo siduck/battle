@@ -60,6 +60,7 @@ const difficulty_options = [_]Option{
 const online_options = [_]Option{
     .{ .name = "Create room", .note = "Pick a map, share the code", .art = .{ .icon = .flag } },
     .{ .name = "Join room", .note = "Type a friend's 3 digit code", .art = .{ .icon = .join } },
+    .{ .name = "Race room", .note = "Race friends, bots fill the grid", .art = .{ .icon = .car } },
 };
 
 const length_options = [_]Option{
@@ -535,6 +536,7 @@ fn cards(options: []const Option, sel: *usize, row: Row) bool {
 const SetupResult = enum { none, back, start };
 
 var race_map: Map = .racing;
+var setup_online = false;
 
 const Class = @FieldType(shared.vehicle.Spec, "class");
 
@@ -733,7 +735,7 @@ fn raceStart(l: Setup, focused: bool, e: theme.Reveal) bool {
     const click = theme.press(theme.tag("racestart", 0), kit.hit(r));
     const s = 0.66 * l.s;
 
-    frame.button(r, s, "Start race", .{ .icon = .play, .edge = if (focused) kit.yellow else kit.red, .face = kit.red, .cap = 21, .hover = kit.hovering(r) }, e.a);
+    frame.button(r, s, if (setup_online) "Create room" else "Start race", .{ .icon = .play, .edge = if (focused) kit.yellow else kit.red, .face = kit.red, .cap = 21, .hover = kit.hovering(r) }, e.a);
 
     if (focused) frame.outline(frame.chamfer(frame.box(r), @splat(8 * s)), 2.6 * l.s, theme.fade(kit.yellow, e.a));
 
@@ -810,7 +812,7 @@ fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32) void {
 
 fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, difficulty: *usize) SetupResult {
     const lap_values = [_]u8{ 1, 3, 5 };
-    const difficulty_names = [_][:0]const u8{ "Easy", "Normal", "Hard" };
+    const difficulty_names: []const [:0]const u8 = if (setup_online) &.{ "Off", "Easy", "Normal", "Hard" } else &.{ "Easy", "Normal", "Hard" };
     const pad = @import("pads.zig").find();
     var swap = rl.IsKeyPressed(rl.KEY_Q) or rl.IsKeyPressed(rl.KEY_E);
 
@@ -872,7 +874,7 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
 
     if (frame.back(c, head) or in.back) return .back;
 
-    frame.heading(c, c.titleX(), "RACE SETUP", route, l.tabs.x - c.titleX() - 12 * s, head);
+    frame.heading(c, c.titleX(), if (setup_online) "RACE ROOM" else "RACE SETUP", route, l.tabs.x - c.titleX() - 12 * s, head);
     routePreview(l, race_map);
 
     const classes = [_]Class{ .car, .bike };
@@ -932,7 +934,7 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     }
 
     if (diff_step != 0) {
-        difficulty.* = @intCast(@mod(@as(i32, @intCast(difficulty.*)) + diff_step, @as(i32, difficulty_names.len)));
+        difficulty.* = @intCast(@mod(@as(i32, @intCast(difficulty.*)) + diff_step, @as(i32, @intCast(difficulty_names.len))));
         focus.* = 2;
     }
 
@@ -946,6 +948,17 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
     if (start or go) {
         race.config.player_car = @intCast(ride.*);
         race.config.laps = lap_values[laps.*];
+
+        if (setup_online) {
+            const level: u8 = @intCast(@max(1, difficulty.*) - 1);
+            const rules: shared.raceroom.Rules = .{ .laps = lap_values[laps.*], .bike = shared.vehicle.specs[ride.*].class == .bike, .level = @enumFromInt(level), .bots = difficulty.* != 0 };
+
+            net.race_rules = rules.encode();
+            net.race_want = true;
+
+            return .start;
+        }
+
         race.config.difficulty = @fromBackingInt(@intCast(difficulty.*));
 
         return .start;
@@ -1389,6 +1402,12 @@ fn roomClock(buf: []u8) [:0]const u8 {
 fn roomClockBase(buf: []u8) [:0]const u8 {
     var time: [16]u8 = undefined;
 
+    if (net.race_room) {
+        const r = shared.raceroom.Rules.decode(net.race_rules);
+
+        return std.fmt.bufPrintSentinel(buf, "{d} lap race, ready up on the grid", .{r.laps}, 0) catch "";
+    }
+
     if (!net.clockKnown()) return std.fmt.bufPrintSentinel(buf, "{d} min rounds", .{net_shared.matchMinutes(net.length)}, 0) catch "";
 
     return switch (net.clock.phase) {
@@ -1598,6 +1617,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
         else => 1,
     };
     var race_diff_sel: usize = @backingInt(race.config.difficulty);
+    var room_bots_sel: usize = 2;
     var online_sel: usize = 0;
     var length_sel: usize = 0;
     var length_row: u8 = 0;
@@ -1791,6 +1811,9 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 if (in.back or back) {
                     next = .home;
                 } else if (click or in.ok) {
+                    setup_online = false;
+                    net.race_want = false;
+
                     if (mode_sel == 0) {
                         next = .difficulty;
                     } else if (mapselect.has(.racing)) {
@@ -1802,10 +1825,15 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                 }
             },
             .race_setup => {
-                switch (raceSetup(v, in, &race_focus, &ride_sel, &lap_sel, &race_diff_sel)) {
+                switch (raceSetup(v, in, &race_focus, &ride_sel, &lap_sel, if (setup_online) &room_bots_sel else &race_diff_sel)) {
                     .none => {},
-                    .back => next = .mode,
-                    .start => {
+                    .back => next = if (setup_online) .online else .mode,
+                    .start => if (setup_online) {
+                        net.bots = 0;
+                        net.create(@backingInt(race_map));
+                        joining = false;
+                        next = .connecting;
+                    } else {
                         race.pending = true;
                         backdrop.close(dt);
 
@@ -1855,11 +1883,15 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
                     audio.ui(.toast);
                     err = null;
 
-                    if (online_sel == 1) {
+                    if (online_sel == 2) {
+                        pick_race = true;
+                        setup_online = true;
+                    } else if (online_sel == 1) {
                         next = .join;
                         typed = 0;
                         focus = 0;
                     } else {
+                        net.race_want = false;
                         next = .length;
                         length_row = 0;
                     }
@@ -2216,6 +2248,15 @@ fn auto(spec: []const u8) ?Map {
 
     if (std.mem.eql(u8, verb, "create")) {
         const m = std.meta.stringToEnum(Map, arg) orelse .facility;
+
+        if (shared.raceroom.isRaceMap(m)) {
+            const level = std.meta.stringToEnum(shared.race.Difficulty, std.mem.sliceTo(std.c.getenv("DF_RACE_LEVEL") orelse "normal", 0)) orelse .normal;
+            const laps = std.fmt.parseInt(u8, std.mem.sliceTo(std.c.getenv("DF_RACE_LAPS") orelse "3", 0), 10) catch 3;
+            const rules: shared.raceroom.Rules = .{ .laps = laps, .bike = std.c.getenv("DF_RACE_BIKE") != null, .level = level, .bots = std.c.getenv("DF_RACE_NOBOTS") == null };
+
+            net.race_rules = rules.encode();
+            net.race_want = true;
+        }
 
         if (it.next()) |mins| net.length = net_shared.matchMinutes(std.fmt.parseInt(u8, mins, 10) catch net_shared.default_minutes);
 

@@ -286,7 +286,9 @@ pub fn racing(g: *const Game, right: f32, top: f32) void {
 
         const p = onSheet(car.pos);
 
-        square(r.x + p[0] * k, r.y + p[1] * k, v.sp(8), if (car.alive()) kit.red else kit.faint);
+        if (!car.alive() and car.pos.y < -50) continue;
+
+        square(r.x + p[0] * k, r.y + p[1] * k, v.sp(8), if (!car.alive()) kit.faint else if (@import("raceonline.zig").human(i)) kit.cream else kit.red);
     }
 
     const me = onSheet(g.vehicles[race.player_slot].pos);

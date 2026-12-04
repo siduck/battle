@@ -275,7 +275,7 @@ fn deliver(addr: Addr, data: []u8) void {
             if (h.code >= routes.len) return;
 
             const map = routes[h.code].map orelse {
-                if (h.kind == .join or h.kind == .input) {
+                if (h.kind == .join or h.kind == .input or h.kind == .race_input) {
                     const nonce = if (h.kind == .join) blk: {
                         _ = r.name();
 

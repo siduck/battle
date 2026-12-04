@@ -22,6 +22,7 @@ const terrain = shared.terrain;
 
 pub var field: rules.Field = .{};
 pub var disabled = false;
+pub var calm = false;
 pub var cursor: u32 = 0;
 pub var intents: [rules.slots]rules.Intent = @splat(.{});
 pub var lean_view: f32 = 0;

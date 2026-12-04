@@ -36,7 +36,7 @@ pub fn drawHud(g: Game, icons: *const icons_mod.Icons, x: f32, y: f32, w: f32) v
     const box = status(v, car.twoWheeled(), x, y, w);
 
     wheels(v, car, x + box[0] + v.sp(8), y, box[1]);
-    rack(v, icons, car.twoWheeled());
+    if (!brawl.calm) rack(v, icons, car.twoWheeled());
 
     if (!g.race.crashed(race.player_slot)) {
         marker(g, v);

@@ -173,7 +173,7 @@ pub const Gate = struct {
 
                 if (req.intent != .profile) g.auth.noteLogin(account.id, wall);
 
-                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .minutes = net.matchMinutes(req.minutes), .bots = net.roomBots(bots), .sniper_only = net.roomSniperOnly(bots), .nonce = nonce, .account = account.id, .name = account.name };
+                p.go = .{ .intent = req.intent, .code = req.code, .map = req.map, .minutes = if (shared.raceroom.isRaceMapIndex(req.map) and req.intent == .create) req.minutes else net.matchMinutes(req.minutes), .bots = net.roomBots(bots), .sniper_only = net.roomSniperOnly(bots), .nonce = nonce, .account = account.id, .name = account.name };
 
                 return .{ .go = p.go };
             },

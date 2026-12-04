@@ -72,6 +72,10 @@ pub const State = struct {
     finish_order: u8 = 0,
     reset_requested: [racer_count]bool = @splat(false),
     reset_notice: bool = false,
+    online: bool = false,
+    referee: bool = false,
+    ignored: [racer_count]bool = @splat(false),
+    external: [racer_count]bool = @splat(false),
 
     pub fn init(config: Config) State {
         var state: State = .{ .config = config };
@@ -219,6 +223,8 @@ pub const State = struct {
         const n = @min(racer_count, vehicles.len);
 
         for (s.racers[0..n], vehicles[0..n], 0..) |*racer, *car, slot| {
+            if (s.ignored[slot]) continue;
+
             racer.reset_cooldown = @max(0, racer.reset_cooldown - dt);
             racer.lock = @max(0, racer.lock - dt);
 
@@ -230,6 +236,12 @@ pub const State = struct {
 
             racer.current_lap += dt;
             racer.total += dt;
+
+            if (s.external[slot]) {
+                s.updateProgress(racer, car, slot, dt);
+
+                continue;
+            }
 
             if (racer.out > 0) {
                 racer.out -= dt;
@@ -325,14 +337,14 @@ pub const State = struct {
         racer.next_gate = 0;
         racer.progress = @as(f32, @floatFromInt(racer.lap)) * t.length;
 
-        if (racer.lap < s.config.laps) return;
+        if (racer.lap < s.config.laps or s.online) return;
 
         s.finish_order += 1;
         racer.finish_place = s.finish_order;
         racer.finish_time = racer.total;
         racer.progress = @as(f32, @floatFromInt(s.config.laps)) * t.length + @as(f32, @floatFromInt(racer_count - racer.finish_place));
 
-        if (slot == player_slot) s.phase = .results;
+        if (slot == player_slot and !s.referee) s.phase = .results;
     }
 };
 
@@ -640,6 +652,7 @@ test {
     _ = @import("racebot.zig");
     _ = @import("rush.zig");
     _ = @import("ramps.zig");
+    _ = @import("raceroom.zig");
 }
 
 test "a car stranded off the track is put back on it facing forward" {
