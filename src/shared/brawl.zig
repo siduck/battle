@@ -1394,7 +1394,7 @@ pub const Field = struct {
         const fi = &f.fighters[i];
         const want: f32 = if (in.lean) 1 else 0;
 
-        fi.lean = if (want > fi.lean) @min(1, fi.lean + dt * lean_in) else @max(0, fi.lean - dt * lean_out);
+        fi.lean = if (want > fi.lean) @min(want, fi.lean + dt * lean_in) else @max(want, fi.lean - dt * lean_out);
         fi.aim_yaw = clampAim(in.aim_yaw);
         fi.aim_pitch = std.math.clamp(in.aim_pitch, -0.45, 0.5);
         fi.side = 1;
@@ -2388,6 +2388,32 @@ test "a leaning driver locks steering and a pistol shot hits the car beside it" 
     try std.testing.expect(f.steerLocked(0));
     try std.testing.expect(f.fighters[1].hull < 1);
     try std.testing.expect(f.fighters[0].mags[pistol.weapon()] < gunSpec(pistol).mag);
+}
+
+test "a held lean stays fully out while the car turns" {
+    var cars: [slots]vehicle.Vehicle = undefined;
+    var state = runningState();
+    var f: Field = .{};
+    var intents: [slots]Intent = @splat(.{});
+
+    for (&cars, 0..) |*c, i| {
+        c.* = vehicle.spawn(0, .{ .x = @as(f32, @floatFromInt(i)) * 60, .z = 0 }, 0);
+        c.occupied = true;
+    }
+
+    f.init(5, &cars);
+    intents[0].lean = true;
+    intents[0].aim_yaw = 1.2;
+
+    for (0..30) |_| f.step(&state, &cars, &intents, 1.0 / 60.0);
+
+    for (0..120) |k| {
+        cars[0].yaw += 0.02;
+        intents[0].aim_yaw = 1.2 - 0.02 * @as(f32, @floatFromInt(k));
+        f.step(&state, &cars, &intents, 1.0 / 60.0);
+
+        try std.testing.expectEqual(@as(f32, 1), f.fighters[0].lean);
+    }
 }
 
 test "the same inputs give the same result" {

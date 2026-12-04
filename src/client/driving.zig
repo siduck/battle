@@ -325,9 +325,8 @@ fn raceTick(g: *Game, c: Controls) void {
 
             if (c.right != 0) steer_device = c.steer_from;
 
-            const locked = brawl.steerLocked(i);
-            const steer = pilot.shape(if (locked) 0 else c.right, steer_device, v.speed, dt);
-            var input: vehicle.Input = .{ .throttle = push, .steer = steer, .brake = c.jump, .assist = if (locked) 0 else shared.steering.feel(steer_device).assist };
+            const steer = pilot.shape(c.right, steer_device, v.speed, dt);
+            var input: vehicle.Input = .{ .throttle = push, .steer = steer, .brake = c.jump, .assist = shared.steering.feel(steer_device).assist };
 
             nitro.playerInput(g, &input);
             vehicle.step(v, input, world.pieces, dt);
@@ -705,7 +704,9 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
 
     look_idle = if (turned) 0 else look_idle + dt;
 
-    if (place == 0 and look_idle > chase_idle and @abs(v.speed) > 3) {
+    const leaning = place == 0 and brawl.fighter(i).leaning();
+
+    if (place == 0 and look_idle > chase_idle and @abs(v.speed) > 3 and !leaning) {
         const want = chaseYaw(v);
         const diff = std.math.atan2(@sin(want - g.yaw), @cos(want - g.yaw));
 
@@ -713,8 +714,19 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
         g.pitch += (-0.12 - g.pitch) * @min(1, dt * 2);
     }
 
+    if (leaning) g.yaw = v.yaw + gunArc(g.yaw - v.yaw, dt);
+
     last_yaw = g.yaw;
 }
+
+pub fn gunArc(rel: f32, dt: f32) f32 {
+    const wrapped = std.math.atan2(@sin(rel), @cos(rel));
+    const reach = shared.brawl.clampAim(wrapped);
+
+    return wrapped + (reach - wrapped) * @min(1, dt * arc_pull);
+}
+
+const arc_pull: f32 = 14;
 
 pub fn resetRace() void {
     seat = null;
