@@ -1227,7 +1227,7 @@ fn pause(g: Game, pad: bool, ride: Ride) void {
         .{ .k = "1-4", .a = "Guns" },       .{ .k = "5", .a = "Knife" },
         .{ .k = "R", .a = "Reload" },       .{ .k = "G", .a = "Grenade" },
         .{ .k = "E", .a = "Pick up" },      .{ .k = "T", .a = "Throw gun" },
-        .{ .k = "Esc", .a = "Free mouse" },
+        .{ .k = "V", .a = "Camera view" },  .{ .k = "Esc", .a = "Free mouse" },
     };
     const controller = [_]Bind{
         .{ .k = "LS", .a = "Move" },        .{ .k = "RS", .a = "Look" },
