@@ -1,6 +1,6 @@
 const api = @import("api.zig");
 const roadkit = @import("roadkit.zig");
-const kit = @import("alpine_kit.zig");
+const kit = @import("frost_kit.zig");
 const dress = @import("frostline_dress.zig");
 
 pub const route = roadkit.route;

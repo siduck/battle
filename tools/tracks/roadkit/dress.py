@@ -4,17 +4,18 @@ import numpy as np
 
 KITS = {
     "frostline": {
-        "edge": [("marker", 3, (0.9, 1.1)), ("cairn", 1, (0.8, 1.2)), ("scree", 2, (0.8, 1.4)), ("dwarf", 3, (0.8, 1.4)), ("boulders", 2, (0.5, 0.9)), ("logs", 1, (0.9, 1.1)), ("cordwood", 1, (0.9, 1.1))],
-        "forest": [("spruce", 5, (1.4, 2.4)), ("pines", 4, (1.1, 1.7)), ("pine", 3, (1.1, 1.7)), ("dwarf", 2, (1.0, 1.6)), ("boulders", 1, (0.8, 1.6))],
-        "open": [("pine", 2, (1.0, 1.6)), ("spruce", 2, (1.2, 2.0)), ("larch", 2, (1.0, 1.5)), ("boulders", 3, (0.9, 2.2)), ("outcrop", 2, (1.0, 2.2)), ("scree", 2, (1.0, 2.0)), ("cairn", 1, (1.0, 1.4)), ("dwarf", 2, (1.0, 1.6))],
-        "rocks": [("outcrop", 4, (1.6, 3.6)), ("boulders", 4, (1.4, 3.0)), ("slab", 3, (1.4, 2.8)), ("scree", 3, (1.4, 2.6)), ("pine", 1, (1.0, 1.4))],
-        "village": [("chalet", 2, (1.0, 1.0)), ("cabin", 2, (1.0, 1.0)), ("logcabin", 2, (1.0, 1.0)), ("aframe", 2, (1.0, 1.0)), ("barn", 1, (1.0, 1.0)), ("washhouse", 1, (1.0, 1.0)), ("refuge", 1, (1.0, 1.0))],
-        "props": [("fence", 3, (1.0, 1.0)), ("cordwood", 2, (1.0, 1.0)), ("logs", 2, (1.0, 1.0)), ("picnic", 1, (1.0, 1.0)), ("trailsign", 1, (1.0, 1.0)), ("skirack", 1, (1.0, 1.0)), ("sled", 1, (1.0, 1.0)), ("drum", 1, (1.0, 1.0))],
-        "landmark": [("lookout", 1, (1.2, 1.2)), ("base", 1, (1.0, 1.0)), ("top", 1, (1.0, 1.0)), ("patrol", 1, (1.0, 1.0)), ("starthut", 1, (1.0, 1.0)), ("pylon", 2, (1.3, 1.6))],
+        "edge": [("snowbank", 4, (0.9, 1.3)), ("stone", 2, (0.8, 1.3)), ("stump", 1, (0.8, 1.2)), ("marker", 2, (0.9, 1.1)), ("log", 1, (0.8, 1.0)), ("cordwood", 1, (0.9, 1.1))],
+        "forest": [("fir", 6, (0.75, 1.1)), ("sapling", 4, (0.8, 1.2)), ("boulder", 1, (0.9, 1.6)), ("stone", 1, (1.0, 1.6))],
+        "open": [("fir", 3, (0.7, 1.05)), ("sapling", 3, (0.8, 1.15)), ("boulder", 2, (1.0, 1.9)), ("crag", 1, (0.8, 1.4)), ("stone", 2, (1.0, 1.8)), ("log", 1, (0.9, 1.1))],
+        "rocks": [("cliff", 2, (0.55, 0.9)), ("crag", 3, (1.0, 1.8)), ("slabrock", 3, (0.8, 1.5)), ("boulder", 3, (1.2, 2.4)), ("stone", 2, (1.4, 2.4)), ("sapling", 1, (0.8, 1.1))],
+        "village": [("chalet_big", 2, (1.0, 1.0)), ("chalet_small", 3, (1.0, 1.0)), ("hut", 2, (1.0, 1.0))],
+        "props": [("snowfence", 2, (1.0, 1.0)), ("cordwood", 2, (1.0, 1.0)), ("logs", 1, (1.0, 1.0)), ("skirack", 1, (1.0, 1.0)), ("sled", 1, (1.0, 1.0)), ("picnic", 1, (1.0, 1.0))],
+        "landmark": [("cliff", 3, (1.0, 1.6)), ("avalanche", 2, (1.0, 1.0)), ("lookout", 1, (1.2, 1.2)), ("pylon", 1, (1.3, 1.6))],
         "start": [("flood", 1, (1.0, 1.0)), ("starthut", 1, (1.0, 1.0)), ("patrol", 1, (1.0, 1.0))],
-        "far": [("outcrop", 2, (6.0, 12.0)), ("boulders", 1, (5.0, 9.0)), ("spruce", 3, (2.0, 3.0)), ("pines", 3, (1.6, 2.4))],
+        "far": [("cliff", 2, (1.4, 2.6)), ("fir", 5, (0.9, 1.3)), ("sapling", 2, (1.0, 1.4)), ("crag", 1, (2.0, 3.5))],
         "sectors": [(0.0, "start"), (0.06, "open"), (0.16, "forest"), (0.32, "open"), (0.43, "village"), (0.52, "rocks"), (0.62, "forest"), (0.74, "open"), (0.97, "start")],
-        "line": None,
+        "line": [("snowbank", 4.2, -1, 2.2), ("snowbank", 4.2, 1, 2.2)],
+        "sink": {"boulder": 0.18, "stone": 0.2, "crag": 0.12, "slabrock": 0.12, "cliff": 0.1, "snowbank": 0.05},
     },
     "mesa": {
         "edge": [("sage", 4, (0.8, 1.5)), ("tumbleweed", 2, (0.6, 1.0)), ("cactus", 2, (0.8, 1.2)), ("pear", 2, (0.8, 1.3)), ("rock_3", 1, (0.4, 0.8)), ("rock_4", 1, (0.4, 0.8)), ("drift", 2, (1.0, 1.8)), ("gravel", 2, (1.0, 1.6))],
@@ -97,7 +98,7 @@ def dress(T, ev, theme, rng, taken, lim, half, occ):
         claim(x, z, r)
 
         if y is None:
-            y = float(T.height(np.array([x]), np.array([z]))[0])
+            y = float(T.height(np.array([x]), np.array([z]))[0]) - K.get("sink", {}).get(kind, 0.0) * scale * 2.0
 
         items.append((kind, x, y, z, yaw, scale))
 
@@ -124,12 +125,18 @@ def dress(T, ev, theme, rng, taken, lim, half, occ):
 
         return math.atan2(d[0], d[1])
 
-    if K["line"]:
-        kind, every, sign = K["line"]
+    lines = K["line"] if isinstance(K["line"], list) else ([K["line"]] if K["line"] else [])
+
+    for entry in lines:
+        kind, every, sign = entry[:3]
+        gap = entry[3] if len(entry) > 3 else 4.0
 
         for k in range(0, n, int(every / T.spacing)):
-            x, z = at(k, sign, lim + 4.0)
-            add(kind, x, z, math.atan2(T.tan[k, 0], T.tan[k, 1]), 1.0, 0.6)
+            if in_tunnel(k):
+                continue
+
+            x, z = at(k, sign, lim + gap, rng.uniform(-0.4, 0.4))
+            add(kind, x, z, math.atan2(T.tan[k, 0], T.tan[k, 1]), float(rng.uniform(0.85, 1.25)), 0.6)
 
     for k in range(-40, 60, 6):
         i = k % n
