@@ -634,6 +634,35 @@ fn meleeReticle(g: Game, cx: f32, cy: f32, u: f32) void {
     ui.outlined(font_ref, label, cx - ui.width(font_ref, label, size) / 2, cy + 34 * u, size, ui.fade(tint, alpha));
 }
 
+pub fn hipMark(cx: f32, cy: f32, u: f32, gap: f32, col: rl.Color) void {
+    const size = settings.crosshair_size;
+    const len = 9 * u * size;
+    const t = 2.5 * u * @sqrt(size);
+
+    switch (settings.crosshair_style) {
+        1 => {
+            rl.DrawCircleV(v2(cx, cy), 4 * u * size, ui.fade(ui.ink, 0.6));
+            rl.DrawCircleV(v2(cx, cy), 2.6 * u * size, col);
+        },
+        2 => {
+            rl.DrawRing(v2(cx, cy), gap + 3 * u * size, gap + 6.5 * u * size, 0, 360, 48, ui.fade(ui.ink, 0.6));
+            rl.DrawRing(v2(cx, cy), gap + 3.8 * u * size, gap + 5.7 * u * size, 0, 360, 48, col);
+            rl.DrawCircleV(v2(cx, cy), 1.8 * u * size, col);
+        },
+        3 => {
+            shadowLine(v2(cx - len * 1.2, cy), v2(cx + len * 1.2, cy), t, col);
+            shadowLine(v2(cx, cy - len * 1.2), v2(cx, cy + len * 1.2), t, col);
+        },
+        else => {
+            shadowLine(v2(cx - gap - len, cy), v2(cx - gap, cy), t, col);
+            shadowLine(v2(cx + gap, cy), v2(cx + gap + len, cy), t, col);
+            shadowLine(v2(cx, cy - gap - len), v2(cx, cy - gap), t, col);
+            shadowLine(v2(cx, cy + gap), v2(cx, cy + gap + len), t, col);
+            rl.DrawCircleV(v2(cx, cy), 1.6 * u * size, col);
+        },
+    }
+}
+
 fn crosshair(g: Game, cx: f32, cy: f32, u: f32) void {
     if (g.dead > 0) return;
 
@@ -641,8 +670,6 @@ fn crosshair(g: Game, cx: f32, cy: f32, u: f32) void {
     const spec = a.spec();
     const size = settings.crosshair_size;
     const gap = (6 + g.aimSpread() * 500) * u * size;
-    const len = 9 * u * size;
-    const t = 2.5 * u * @sqrt(size);
     const sighted = g.ads < 0.6 and g.enemyInSights();
 
     if (spec.class == .melee) {
@@ -656,28 +683,7 @@ fn crosshair(g: Game, cx: f32, cy: f32, u: f32) void {
     } else if (g.ads < 0.6) {
         const col = if (sighted) ui.red else settings.crosshairColor();
 
-        switch (settings.crosshair_style) {
-            1 => {
-                rl.DrawCircleV(v2(cx, cy), 4 * u * size, ui.fade(ui.ink, 0.6));
-                rl.DrawCircleV(v2(cx, cy), 2.6 * u * size, col);
-            },
-            2 => {
-                rl.DrawRing(v2(cx, cy), gap + 3 * u * size, gap + 6.5 * u * size, 0, 360, 48, ui.fade(ui.ink, 0.6));
-                rl.DrawRing(v2(cx, cy), gap + 3.8 * u * size, gap + 5.7 * u * size, 0, 360, 48, col);
-                rl.DrawCircleV(v2(cx, cy), 1.8 * u * size, col);
-            },
-            3 => {
-                shadowLine(v2(cx - len * 1.2, cy), v2(cx + len * 1.2, cy), t, col);
-                shadowLine(v2(cx, cy - len * 1.2), v2(cx, cy + len * 1.2), t, col);
-            },
-            else => {
-                shadowLine(v2(cx - gap - len, cy), v2(cx - gap, cy), t, col);
-                shadowLine(v2(cx + gap, cy), v2(cx + gap + len, cy), t, col);
-                shadowLine(v2(cx, cy - gap - len), v2(cx, cy - gap), t, col);
-                shadowLine(v2(cx, cy + gap), v2(cx, cy + gap + len), t, col);
-                rl.DrawCircleV(v2(cx, cy), 1.6 * u * size, col);
-            },
-        }
+        hipMark(cx, cy, u, gap, col);
     } else {
         const glow = ui.rgba(255, 60, 50, 255);
         const k = std.math.clamp((g.ads - 0.6) / 0.4, 0, 1);

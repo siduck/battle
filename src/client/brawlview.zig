@@ -11,6 +11,9 @@ const nitroview = @import("nitroview.zig");
 const icons_mod = @import("icons.zig");
 const slotzones = @import("slotzones.zig");
 const startlights = @import("startlights.zig");
+const hud = @import("hud.zig");
+const ui = @import("ui.zig");
+const settings = @import("settings.zig");
 
 const Game = game_mod.Game;
 const Vec3 = shared.math.Vec3;
@@ -38,10 +41,7 @@ pub fn drawHud(g: Game, icons: *const icons_mod.Icons, x: f32, y: f32, w: f32) f
     wheels(v, car, x + box[0] + v.sp(8), y, box[1]);
     if (!brawl.calm) rack(v, icons, car.twoWheeled());
 
-    if (!g.race.crashed(race.player_slot)) {
-        marker(g, v);
-        choke(g, v);
-    }
+    if (!g.race.crashed(race.player_slot)) choke(g, v);
 
     if (!car.twoWheeled() and brawl.lean_view > 0.5) reticle(v);
 
@@ -378,34 +378,6 @@ fn countdown(g: Game, v: theme.View) void {
     theme.center(theme.heavy, text, v.cx(), v.h * 0.66, v.fs(44), kit.cream);
 }
 
-fn marker(g: Game, v: theme.View) void {
-    const me = brawl.fighter(race.player_slot);
-
-    if (me.lock == rules.none or me.lock >= rules.slots or me.out or g.race.crashed(me.lock)) return;
-
-    const view = g.view();
-    const other = g.vehicles[me.lock];
-    const aimed = if (me.wheel != rules.no_wheel) other.wheelAt(me.wheel).sub(other.pos) else rules.riderAt(other).sub(other.pos).add(.{ .y = -0.1 });
-    const at = other.prev.lerp(other.pos, g.accumulator / shared.movement.dt).add(aimed);
-    const away = at.sub(view.eye);
-
-    if (away.dot(view.forward) < 0.5) return;
-
-    const p = rl.GetWorldToScreen(.{ .x = at.x, .y = at.y, .z = at.z }, render.camera(g, view));
-    const settle = shared.math.clamp01(me.lock_time / (rules.lock_settle * 2));
-    const bike = g.vehicles[race.player_slot].twoWheeled();
-    const r = v.sp(30) * std.math.clamp(9 / away.length(), 0.55, 1.3) * (1.7 - 0.7 * settle) * (if (me.wheel != rules.no_wheel) @as(f32, 0.65) else 1);
-    const color = theme.fade(theme.coral, if (bike) 0.95 else 0.75);
-    const line = @max(2, v.sp(3));
-
-    rl.DrawRing(.{ .x = p.x, .y = p.y }, r - line, r, 0, 360, 32, color);
-    rl.DrawCircleV(.{ .x = p.x, .y = p.y }, line * 0.8, color);
-
-    for ([_][2]f32{ .{ 1, 0 }, .{ -1, 0 }, .{ 0, 1 }, .{ 0, -1 } }) |d| {
-        rl.DrawLineEx(.{ .x = p.x + d[0] * r * 0.65, .y = p.y + d[1] * r * 0.65 }, .{ .x = p.x + d[0] * r * 1.4, .y = p.y + d[1] * r * 1.4 }, line, color);
-    }
-}
-
 fn choke(g: Game, v: theme.View) void {
     const slot = race.player_slot;
     const me = brawl.fighter(slot);
@@ -441,13 +413,10 @@ fn choke(g: Game, v: theme.View) void {
 }
 
 fn reticle(v: theme.View) void {
-    const cx = v.cx();
-    const cy = v.h / 2;
-    const r = v.sp(10);
-    const c = if (brawl.dealt > 0) theme.coral else theme.fade(theme.cream, 0.85);
+    const u = @min(v.h / 900, v.w / 1500);
+    const col = if (brawl.dealt > 0) ui.red else settings.crosshairColor();
 
-    rl.DrawRing(.{ .x = cx, .y = cy }, r - v.sp(2), r, 0, 360, 24, c);
-    rl.DrawCircleV(.{ .x = cx, .y = cy }, v.sp(2), c);
+    hud.hipMark(v.cx(), v.h / 2, u, 6 * u * settings.crosshair_size, col);
 }
 
 fn target(g: Game, v: theme.View) void {
