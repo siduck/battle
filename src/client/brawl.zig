@@ -393,7 +393,7 @@ fn playerIntent(g: *Game, c: Controls) void {
         return;
     }
 
-    in.lean = lean_latch.step(leanCleared(g, slot));
+    in.lean = lean_latch.step(leanCleared(g, slot)) or driving.aim_test != null;
     in.fire = c.fire_down or c.shoot;
     in.aim_yaw = rel;
     in.aim_pitch = g.pitch;
@@ -647,7 +647,7 @@ fn driveBy(g: *Game, i: usize) ?u8 {
         const yaw = std.math.atan2(rel.x, rel.z) - car.yaw;
         const wrapped = std.math.atan2(@sin(yaw), @cos(yaw));
 
-        if (d < 4 or d >= best or rules.clampAim(wrapped) != wrapped) continue;
+        if (d < 4 or d >= best or rules.botArc(wrapped) != wrapped) continue;
 
         best = d;
         found = @intCast(j);

@@ -1248,7 +1248,7 @@ fn leanOut(car: shared.vehicle.Vehicle, basis: Basis, seat: Vec3, amount: f32, d
     const rise = std.math.clamp(s.height - s.seat - 0.32, 0.45, 0.98);
     var body = rotateBasis(basis, basis.z, -0.62 * k);
 
-    body = rotateBasis(body, basis.y, -turn * 0.3 * k);
+    body = rotateBasis(body, basis.y, -@sin(turn) * 0.3 * k);
 
     return .{ .seat = seat.add(basis.x.scale(out * k)).add(basis.y.scale(rise * k)), .body = body };
 }

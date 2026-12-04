@@ -1184,8 +1184,8 @@ fn riderLevel(seat: Vec3, track: ?*Track) u8 {
     return level;
 }
 
-const twist_yaw_limit: f32 = 2.09;
-const twist_pitch_limit: f32 = 0.78;
+const twist_yaw_limit: f32 = std.math.pi;
+const twist_pitch_limit: f32 = shared.brawl.aim_pitch_limit;
 
 fn seatInCar(rig: *Rig, floor: f32) void {
     for (rig.pose) |*p| p.translation.y = @max(p.translation.y, floor);
@@ -1288,7 +1288,9 @@ pub fn drawRider(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mo
             const pitch = std.math.clamp(std.math.asin(std.math.clamp(ly, -1, 1)), -twist_pitch_limit, twist_pitch_limit);
             const k = @min(1, dt * 16);
 
-            rig.aim_yaw += (yaw - rig.aim_yaw) * k;
+            const gap = std.math.atan2(@sin(yaw - rig.aim_yaw), @cos(yaw - rig.aim_yaw));
+
+            rig.aim_yaw = std.math.atan2(@sin(rig.aim_yaw + gap * k), @cos(rig.aim_yaw + gap * k));
             rig.aim_pitch += (pitch - rig.aim_pitch) * k;
         }
     }

@@ -1369,7 +1369,7 @@ pub const Field = struct {
 
         fi.lean = if (want > fi.lean) @min(want, fi.lean + dt * lean_in) else @max(want, fi.lean - dt * lean_out);
         fi.aim_yaw = clampAim(in.aim_yaw);
-        fi.aim_pitch = std.math.clamp(in.aim_pitch, -0.45, 0.5);
+        fi.aim_pitch = clampPitch(in.aim_pitch);
         fi.side = 1;
 
         if (!fi.busy() or fi.move == .swap) {
@@ -1835,10 +1835,18 @@ pub fn windowMuzzle(v: vehicle.Vehicle) Vec3 {
     return v.pos.add(lateral(v).scale(s.width * 0.5 + 0.32)).add(v.forward().scale(s.seatZ() + 0.2)).add(.{ .y = s.seat + 0.62 });
 }
 
-pub fn clampAim(yaw: f32) f32 {
-    const wrapped = std.math.atan2(@sin(yaw), @cos(yaw));
+pub const aim_pitch_limit: f32 = 1.2;
 
-    return std.math.clamp(wrapped, -0.5, 2.6);
+pub fn clampAim(yaw: f32) f32 {
+    return std.math.atan2(@sin(yaw), @cos(yaw));
+}
+
+pub fn clampPitch(pitch: f32) f32 {
+    return std.math.clamp(pitch, -aim_pitch_limit, aim_pitch_limit);
+}
+
+pub fn botArc(yaw: f32) f32 {
+    return std.math.clamp(clampAim(yaw), -0.5, 2.6);
 }
 
 fn sideGap(self: vehicle.Vehicle, other: vehicle.Vehicle, side: f32, reach: f32) ?f32 {
@@ -2361,6 +2369,62 @@ test "a leaning driver locks steering and a pistol shot hits the car beside it" 
     try std.testing.expect(f.steerLocked(0));
     try std.testing.expect(f.fighters[1].hull < 1);
     try std.testing.expect(f.fighters[0].mags[pistol.weapon()] < gunSpec(pistol).mag);
+}
+
+test "a leaning driver aims all the way round and never at their own car" {
+    var cars: [slots]vehicle.Vehicle = undefined;
+    var state = runningState();
+    var f: Field = .{};
+    var intents: [slots]Intent = @splat(.{});
+
+    for (&cars, 0..) |*c, i| {
+        c.* = vehicle.spawn(0, .{ .x = @as(f32, @floatFromInt(i)) * 60, .z = 0 }, 0);
+        c.occupied = true;
+    }
+
+    f.init(5, &cars);
+    intents[0].lean = true;
+
+    const spots = [_][2]f32{ .{ 3.0, 1.0 }, .{ -2.0, -1.0 }, .{ std.math.pi, 0 }, .{ -std.math.pi / 2.0, 1.2 }, .{ 0, -1.5 } };
+    const kept = [_][2]f32{ .{ 3.0, 1.0 }, .{ -2.0, -1.0 }, .{ std.math.pi, 0 }, .{ -std.math.pi / 2.0, 1.2 }, .{ 0, -1.2 } };
+
+    for (spots, kept) |aim, want| {
+        intents[0].aim_yaw = aim[0];
+        intents[0].aim_pitch = aim[1];
+
+        for (0..30) |_| f.step(&state, &cars, &intents, 1.0 / 60.0);
+
+        try std.testing.expectApproxEqAbs(std.math.atan2(@sin(want[0]), @cos(want[0])), f.fighters[0].aim_yaw, 0.0001);
+        try std.testing.expectApproxEqAbs(want[1], f.fighters[0].aim_pitch, 0.0001);
+        try std.testing.expect(f.fighters[0].target != 0);
+        try std.testing.expect(f.fighters[0].lock != 0);
+    }
+}
+
+test "a rider shoots a car behind and above the roof line" {
+    var cars: [slots]vehicle.Vehicle = undefined;
+    var state = runningState();
+    var f: Field = .{};
+    var intents: [slots]Intent = @splat(.{});
+
+    for (&cars, 0..) |*c, i| {
+        c.* = vehicle.spawn(0, .{ .x = @as(f32, @floatFromInt(i)) * 60, .z = 0 }, 0);
+        c.occupied = true;
+    }
+
+    f.init(5, &cars);
+    cars[1].pos = cars[0].pos.sub(cars[0].forward().scale(8));
+    intents[0].lean = true;
+    intents[0].fire = true;
+    intents[0].aim_yaw = std.math.pi;
+    intents[0].aim_pitch = -0.08;
+
+    var t: f32 = 0;
+
+    while (t < 1.5) : (t += 1.0 / 60.0) f.step(&state, &cars, &intents, 1.0 / 60.0);
+
+    try std.testing.expect(f.fighters[1].hull < 1);
+    try std.testing.expectEqual(@as(f32, 1), f.fighters[0].hull);
 }
 
 test "a held lean stays fully out while the car turns" {

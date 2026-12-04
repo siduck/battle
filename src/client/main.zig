@@ -2010,6 +2010,14 @@ fn session(ui_dir: []const u8) bool {
 
     boom_test = std.c.getenv("DF_BOOM") != null;
     cliprec.init();
+    if (std.c.getenv("DF_AIM_TEST")) |spec| {
+        var parts = std.mem.splitScalar(u8, std.mem.sliceTo(spec, 0), ',');
+        const yaw = std.fmt.parseFloat(f32, parts.next() orelse "0") catch 0;
+        const pitch = std.fmt.parseFloat(f32, parts.next() orelse "0") catch 0;
+
+        driving.aim_test = .{ yaw, pitch };
+    }
+
 
     if (std.c.getenv("DF_STEP")) |t| fixed_step = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     game_mod.bot_rockets = (walkcam.setting("DF_BOTRPG", "debug.df.botrpg") orelse 0) > 0;
