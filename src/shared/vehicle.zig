@@ -22,6 +22,8 @@ pub const racephys = struct {
     pub const nitro_burn = [4]f32{ 7.1, 5.0, 3.6, 3.4 };
     pub const nitro_knee: f32 = 1.2;
     pub const over_bleed: f32 = 8;
+    pub const drift_charge: f32 = 0.19;
+    pub const air_charge: f32 = 0.10;
 };
 
 pub const Class = enum { car, bike };

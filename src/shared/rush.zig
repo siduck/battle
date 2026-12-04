@@ -753,9 +753,9 @@ pub const Field = struct {
             seen.near_wait = @max(0, seen.near_wait - dt);
 
             if (!s.wrecked()) {
-                if (v.grounded and @abs(v.side) > 2.2 and v.speed > 10) v.nitro = @min(1, v.nitro + dt * 0.14);
+                if (v.grounded and @abs(v.side) > 2.2 and v.speed > 10) v.nitro = @min(1, v.nitro + dt * vehicle.racephys.drift_charge);
 
-                if (s.air != .none and !v.grounded) v.nitro = @min(1, v.nitro + dt * 0.12);
+                if (s.air != .none and !v.grounded) v.nitro = @min(1, v.nitro + dt * vehicle.racephys.air_charge);
 
                 if (s.air != .none or s.settle > 0) guide(state, v, i, dt);
 
