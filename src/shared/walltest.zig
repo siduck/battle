@@ -12,7 +12,7 @@ const route = race.route;
 const Vec3 = math.Vec3;
 const dt: f32 = 1.0 / 60.0;
 
-const maps = [_]terrain.Map{ .t6, .speedway, .frostline, .mesa, .canopy };
+const maps = [_]terrain.Map{ .frostline, .mesa, .canopy };
 
 const Tally = struct {
     runs: usize = 0,

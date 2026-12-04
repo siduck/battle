@@ -11,7 +11,7 @@ pub var play: f32 = fresh_play;
 pub const town: f32 = 54;
 pub const road_half: f32 = 7;
 
-pub const Map = enum { town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast, construction, japan, forest, racing, lab, scifi, t6, speedway, frostline, mesa, canopy };
+pub const Map = enum { town, desert, valley, islands, facility, conquest, prism, courtyard, alpine, coast, construction, japan, forest, racing, lab, scifi, frostline, mesa, canopy };
 
 const registry = @import("maps/registry.zig");
 const islands_map = @import("maps/islands.zig");

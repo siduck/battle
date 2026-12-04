@@ -246,7 +246,7 @@ const Flare = struct { shader: rl.Shader, sun: c_int, hero: c_int, cover: c_int 
 
 const Kind = enum { plain, smear, shock, dome };
 
-var passes: [3][4][2]?Pass = @splat(@splat(@splat(null)));
+var passes: [3][4]?Pass = @splat(@splat(null));
 var flare_state: ?Flare = null;
 
 const flare_vs =
@@ -306,15 +306,11 @@ const hero_fs =
     \\in vec2 uv;
     \\out vec4 finalColor;
     \\uniform sampler2D texture0;
-    \\uniform float graded;
     \\
 ++ grading.glsl ++
     \\void main() {
     \\    vec4 a = texture(texture0, uv);
     \\    vec3 c = a.rgb;
-    \\    vec3 g = (c * 1.508 - dot(c, vec3(0.074, 0.2489, 0.0251))) * vec3(1.035, 1.0, 0.9475);
-    \\    g = g * (0.7 + g * (0.9 - 0.6 * g));
-    \\    c = mix(c, max(g, 0.0), graded * a.a);
     \\    if (a.a > 0.004) c = colorGrade(c / a.a, vec2(uv.x, 1.0 - uv.y)) * a.a;
     \\    finalColor = vec4(c, a.a);
     \\}
@@ -322,7 +318,6 @@ const hero_fs =
 
 var hero_rt: ?rl.RenderTexture2D = null;
 var hero_shader: ?rl.Shader = null;
-var hero_graded: c_int = -1;
 var hero_cg: c_int = -1;
 
 pub fn heroTarget(w: c_int, h: c_int) rl.RenderTexture2D {
@@ -346,34 +341,30 @@ fn heroTexture() ?rl.Texture2D {
     return rt.texture;
 }
 
-pub fn heroComposite(graded: bool) void {
+pub fn heroComposite() void {
     const rt = hero_rt orelse return;
 
     if (hero_shader == null) {
         hero_shader = @import("gfx.zig").mediumShader(hero_vs, hero_fs);
-        hero_graded = rl.GetShaderLocation(hero_shader.?, "graded");
         hero_cg = rl.GetShaderLocation(hero_shader.?, "cg");
     }
 
     const sh = hero_shader.?;
-    const on: f32 = if (graded) 1 else 0;
     const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rt.texture.width), .height = @floatFromInt(-rt.texture.height) };
     const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
 
     const grade = grading.uniforms();
 
-    rl.SetShaderValue(sh, hero_graded, &on, rl.SHADER_UNIFORM_FLOAT);
     rl.SetShaderValueV(sh, hero_cg, &grade, rl.SHADER_UNIFORM_VEC4, 5);
     rl.BeginShaderMode(sh);
     rl.BeginBlendMode(rl.BLEND_ALPHA_PREMULTIPLY);
     rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
     rl.EndBlendMode();
-    rl.EndShaderMode();
 }
 
 const Stage = enum { whole, early, late };
 
-fn passSource(comptime kind: Kind, comptime graded: bool, comptime stage: Stage) [:0]const u8 {
+fn passSource(comptime kind: Kind, comptime stage: Stage) [:0]const u8 {
     const head =
         \\#version 330
         \\in highp vec2 uv;
@@ -496,12 +487,6 @@ fn passSource(comptime kind: Kind, comptime graded: bool, comptime stage: Stage)
         \\
     else
         "";
-    const tone = if (graded)
-        \\    c = (c * 1.508 - dot(c, vec3(0.074, 0.2489, 0.0251))) * vec3(1.035, 1.0, 0.9475);
-        \\    c = c * (0.7 + c * (0.9 - 0.6 * c));
-        \\
-    else
-        "";
     const punch = if (kind == .shock or kind == .dome)
         \\    float vivid = look.x * (0.3 + 0.7 * tr);
             \\    c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.0 + 0.2 * vivid);
@@ -520,13 +505,7 @@ fn passSource(comptime kind: Kind, comptime graded: bool, comptime stage: Stage)
         \\    vec4 hh = texture(hero, uv) * heroOn;
         \\    vec3 hc = hh.rgb;
         \\
-        ++ (if (graded)
-            \\    vec3 hg = (hc * 1.508 - dot(hc, vec3(0.074, 0.2489, 0.0251))) * vec3(1.035, 1.0, 0.9475);
-            \\    hg = hg * (0.7 + hg * (0.9 - 0.6 * hg));
-            \\    hc = mix(hc, max(hg, 0.0), hh.a);
-            \\
-        else
-            "") ++
+        ++
         \\    finalColor = vec4(colorGrade(hc + clamp(outc, 0.0, 1.0) * (1.0 - hh.a), uv), 1.0);
         \\}
     else
@@ -548,22 +527,20 @@ fn passSource(comptime kind: Kind, comptime graded: bool, comptime stage: Stage)
     ;
 
     return switch (stage) {
-        .whole => head ++ field ++ bend ++ split ++ even ++ dots ++ glass ++ tone ++ punch ++ out ++ tail,
+        .whole => head ++ field ++ bend ++ split ++ even ++ dots ++ glass ++ punch ++ out ++ tail,
         .early => head ++ field ++ bend ++ split ++ even ++ early_out,
-        .late => head ++ field ++ late_in ++ dots ++ tone ++ punch ++ out ++ tail,
+        .late => head ++ field ++ late_in ++ dots ++ punch ++ out ++ tail,
     };
 }
 
-fn passer(kind: Kind, graded: bool, stage: Stage) Pass {
-    const slot = &passes[@intFromEnum(stage)][@intFromEnum(kind)][@intFromBool(graded)];
+fn passer(kind: Kind, stage: Stage) Pass {
+    const slot = &passes[@intFromEnum(stage)][@intFromEnum(kind)];
 
     if (slot.*) |p| return p;
 
     const sh = switch (kind) {
-        inline else => |k| switch (graded) {
-            inline else => |g| switch (stage) {
-                inline else => |st| @import("gfx.zig").mediumShader(pass_vs, comptime passSource(k, g, st)),
-            },
+        inline else => |k| switch (stage) {
+            inline else => |st| @import("gfx.zig").mediumShader(pass_vs, comptime passSource(k, st)),
         },
     };
 
@@ -811,7 +788,7 @@ fn flat(x: f32, y: f32) Node {
     return .{ .x = x, .y = y, .spread = 0, .reach = 0, .edge = 0, .dots = 0, .haze = 0, .keep = 1, .d = 0 };
 }
 
-fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32, stage: Stage, hero: ?rl.Texture2D) void {
+fn screen(scene: rl.Texture2D, f: Field, w: f32, h: f32, stage: Stage, hero: ?rl.Texture2D) void {
     var nodes: [grid_y + 1][grid_x + 1]Node = undefined;
     var kinds: [grid_y][grid_x]Kind = @splat(@splat(.plain));
     const moving = f.level > 0 or f.edge > 0 or f.haze > 0 or f.dots > 0 or f.dome[3] > 0;
@@ -832,7 +809,7 @@ fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32, stage: St
     const grade = grading.uniforms();
 
     for ([_]Kind{ .plain, .smear, .shock, .dome }) |kind| {
-        const p = passer(kind, graded, stage);
+        const p = passer(kind, stage);
 
         const aim = [2]f32{ f.focus[0], 1 - f.focus[1] };
 
@@ -963,10 +940,6 @@ fn fieldMoving(f: Field) bool {
     return f.level > 0 or f.edge > 0 or f.haze > 0 or f.dots > 0 or f.dome[3] > 0;
 }
 
-fn gradedNow() bool {
-    return shared.terrain.current == .t6 and nitro.skip & 65536 == 0;
-}
-
 var post_rt: ?rl.RenderTexture2D = null;
 var posted: ?Field = null;
 var pending: ?Field = null;
@@ -997,8 +970,8 @@ pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: share
     const field = fieldFor(cam, g, sun, w, h);
 
     for ([_]Kind{ .plain, .smear, .shock }) |kind| {
-        _ = passer(kind, gradedNow(), .early);
-        _ = passer(kind, gradedNow(), .late);
+        _ = passer(kind, .early);
+        _ = passer(kind, .late);
     }
 
     if (!fieldMoving(field) or field.dome[3] > 0.003 or scene.width >= rl.GetScreenWidth()) {
@@ -1013,7 +986,7 @@ pub fn process(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: share
 
     rl.BeginTextureMode(rt);
     rl.ClearBackground(.{ .r = 0, .g = 0, .b = 0, .a = 255 });
-    screen(scene, field, gradedNow(), rw, rh, .early, null);
+    screen(scene, field, rw, rh, .early, null);
     rl.EndTextureMode();
     posted = field;
 }
@@ -1035,7 +1008,7 @@ pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.m
     if (posted) |field| {
         const cover = if (hero) heroTexture() else null;
 
-        if (post_rt) |rt| screen(rt.texture, field, gradedNow(), w, h, .late, cover);
+        if (post_rt) |rt| screen(rt.texture, field, w, h, .late, cover);
 
         flare(scene, cam, sun, w, h, cover);
 
@@ -1043,7 +1016,7 @@ pub fn blit(scene: rl.Texture2D, cam: rl.Camera3D, g: *const Game, sun: shared.m
     }
 
     if (pending) |field| {
-        screen(scene, field, gradedNow(), w, h, .whole, null);
+        screen(scene, field, w, h, .whole, null);
     } else {
         const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(scene.width), .height = @floatFromInt(-scene.height) };
 

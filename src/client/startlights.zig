@@ -186,7 +186,7 @@ fn plate(centre: Vec3, across: Vec3, up: Vec3, half_w: f32, half_h: f32, color: 
 fn onGantryMap() bool {
     const map = shared.terrain.current;
 
-    return map == .speedway or map == .frostline or map == .mesa or map == .canopy;
+    return map == .frostline or map == .mesa or map == .canopy;
 }
 
 pub fn gantry(r: *gfx.Renderer, s: *const State, eye: Vec3) void {

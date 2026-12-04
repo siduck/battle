@@ -1741,8 +1741,6 @@ fn session(ui_dir: []const u8) bool {
 
     if (shared.maps.current()) |d| renderer.applyPalette(d.palette);
 
-    if (shared.terrain.current == .t6) renderer.exposure = 1.0;
-
     var props_buf: [1024]u8 = undefined;
     const props_dir = assets.dir(&props_buf, "props");
     loadStep("Loading props", 0.65);
@@ -2631,7 +2629,7 @@ fn session(ui_dir: []const u8) bool {
             if (render.skip & 512 == 0 and !nitroview.blit(rt.texture, cam, &game, renderer.sun_dir, nitrofx.pass == .hero)) rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
 
             if (nitrofx.pass == .hero) {
-                if (!nitroview.folded()) nitroview.heroComposite(shared.terrain.current == .t6 and nitro.skip & 65536 == 0);
+                if (!nitroview.folded()) nitroview.heroComposite();
 
                 nitrofx.pass = .all;
             }

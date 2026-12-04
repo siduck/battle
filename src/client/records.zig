@@ -31,7 +31,7 @@ pub fn time(kind: u8, laps: u8) f32 {
 }
 
 pub fn kept(map: shared.terrain.Map) bool {
-    return map == .t6;
+    return map == .mesa;
 }
 
 fn offer(record: *f32, value: f32, beaten: *bool) bool {

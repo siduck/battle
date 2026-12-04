@@ -2,8 +2,7 @@ const std = @import("std");
 const terrain = @import("terrain.zig");
 const vehicle = @import("vehicle.zig");
 const race = @import("race.zig");
-const t6_route = @import("maps/t6_route.zig");
-const speedway_route = @import("maps/speedway_route.zig");
+const roadkit_route = @import("maps/roadkit_route.zig");
 const api = @import("maps/api.zig");
 const math = @import("math.zig");
 
@@ -98,10 +97,6 @@ fn drive(map: terrain.Map, samples: []const api.RouteSample) !void {
     try std.testing.expect(stuck == 0);
 }
 
-test "cars slide along T6 rails, never enter them and can always reverse out" {
-    try drive(.t6, &t6_route.samples);
-}
-
-test "cars slide along Speedway rails, never enter them and can always reverse out" {
-    try drive(.speedway, &speedway_route.samples);
+test "cars slide along Mesa Run rails, never enter them and can always reverse out" {
+    try drive(.mesa, &roadkit_route.samples);
 }

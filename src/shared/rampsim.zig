@@ -287,7 +287,7 @@ test "every ramp takes cars and bikes cleanly" {
     var bad: usize = 0;
     var total: usize = 0;
 
-    for ([_]terrain.Map{ .t6, .speedway, .frostline }) |map| {
+    for ([_]terrain.Map{ .frostline, .mesa, .canopy }) |map| {
         load(map);
 
         for (0..ramps.count) |i| {
@@ -314,7 +314,7 @@ test "every ramp takes cars and bikes cleanly" {
 }
 
 test "half on a ramp: jump ramps never roll, barrel ramps roll whole turns and land level" {
-    load(.t6);
+    load(.mesa);
 
     var rolled: usize = 0;
     var launched: usize = 0;
@@ -362,8 +362,8 @@ fn rampOf(kind: ramps.Kind, nth: usize) usize {
     unreachable;
 }
 
-test "asphalt numbers: 190 km/h on a straight ramp flies 1.89 s, barrel ramps roll one or two whole turns and land level at full speed" {
-    load(.t6);
+test "asphalt numbers: 190 km/h on a straight ramp flies 1.89 s, barrel ramps roll whole turns and land level at full speed" {
+    load(.mesa);
 
     const car = race.carKind(0);
     const straight = run(.{ .ramp = rampOf(.jump, 0), .kind = car, .speed = dial(190), .angle = 0, .offset = 0 });
@@ -373,7 +373,7 @@ test "asphalt numbers: 190 km/h on a straight ramp flies 1.89 s, barrel ramps ro
     try std.testing.expect(@abs(straight.air - 1.89) <= 1.89 * 0.05);
     try std.testing.expect(straight.turns == 0 and !straight.bounce and straight.touch >= 0.97);
 
-    for ([_][2]f32{ .{ 190, 1 }, .{ 260, 2 } }) |c| {
+    for ([_][2]f32{ .{ 190, 1 }, .{ 260, 1 } }) |c| {
         const o = run(.{ .ramp = rampOf(.barrel, 1), .kind = car, .speed = dial(c[0]), .angle = 0, .offset = 0 });
 
         std.debug.print("barrel {d:.0}: air {d:.2} turns {d:.2} unrolled {d:.3} kept {d:.3}\n", .{ c[0], o.air, o.turns, o.unrolled, o.touch });
@@ -384,7 +384,7 @@ test "asphalt numbers: 190 km/h on a straight ramp flies 1.89 s, barrel ramps ro
 }
 
 test "nitro races keep every vehicle on the road" {
-    for ([_]terrain.Map{ .t6, .speedway }) |map| {
+    for ([_]terrain.Map{ .mesa, .canopy }) |map| {
         for ([_][2]bool{ .{ false, false }, .{ true, false }, .{ true, true } }) |mode| {
             const kind = race.carKind(0);
 
@@ -561,7 +561,7 @@ fn wild(kind: u8, tier: rush.Tier, pattern: usize, d0: f32, report: *Wild) void 
 }
 
 test "hard steering at every speed never leaves a vehicle off the track" {
-    load(.t6);
+    load(.mesa);
 
     var report: Wild = .{};
     var d: f32 = 0;
@@ -592,7 +592,7 @@ fn calm(w: Watch) !void {
 }
 
 test "only barrel ramps roll: whole turns that never speed up, done before a level touchdown on every ramp, edge, speed and hop" {
-    load(.t6);
+    load(.mesa);
 
     var landed_rolled: usize = 0;
     var runs: usize = 0;
@@ -697,7 +697,7 @@ fn shown(speed: f32) f32 {
 }
 
 test "asphalt pace: launch, top end, nitro push and fall back" {
-    load(.t6);
+    load(.mesa);
 
     const launch = pace(0, 0, 20);
 

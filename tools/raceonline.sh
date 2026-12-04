@@ -8,7 +8,7 @@ fi
 
 prefix=$(realpath "$1")
 work=$(realpath -m "$2")
-map=${3:-t6}
+map=${3:-mesa}
 clients=${4:-3}
 disp=${5:-:121}
 port=${RACE_PORT:-27615}

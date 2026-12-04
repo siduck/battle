@@ -30,8 +30,6 @@ const list = [_]Entry{
     .{ .map = .racing, .name = "Highway" },
     .{ .map = .lab, .name = "Research Lab" },
     .{ .map = .scifi, .name = "Spaceport" },
-    .{ .map = .t6, .name = "Club Circuit" },
-    .{ .map = .speedway, .name = "Sunline Speedway" },
     .{ .map = .frostline, .name = "Frostline Pass" },
     .{ .map = .mesa, .name = "Mesa Run" },
     .{ .map = .canopy, .name = "Canopy Loop" },
