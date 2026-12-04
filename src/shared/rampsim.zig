@@ -713,6 +713,6 @@ test "asphalt pace: launch, top end, nitro push and fall back" {
 
     const shock = pace(2, dial(207), 8);
 
-    try std.testing.expect(shock.peak > 300 and shock.peak < 345);
+    try std.testing.expect(shock.peak > 295 and shock.peak < 305);
     try std.testing.expect(shock.end < 236);
 }

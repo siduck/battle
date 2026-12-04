@@ -17,6 +17,11 @@ pub const racephys = struct {
     pub const drift_rest: f32 = 0.85;
     pub const drift_rest_steer: f32 = 0.35;
     pub const drift_range: f32 = 0.1;
+    pub const nitro_top = [4]f32{ 1.22, 1.26, 1.28, 1.30 };
+    pub const nitro_force = [4]f32{ 9, 10.8, 12, 14 };
+    pub const nitro_burn = [4]f32{ 7.1, 5.0, 3.6, 3.4 };
+    pub const nitro_knee: f32 = 1.2;
+    pub const over_bleed: f32 = 8;
 };
 
 pub const Class = enum { car, bike };
@@ -256,9 +261,7 @@ pub fn raceDrive(speed: f32, top: f32) f32 {
 }
 
 pub fn nitroDrive(speed: f32, top: f32, force: f32) f32 {
-    const pace = @max(speed, 0) / @max(top, 1);
-
-    return force * @max(0, 1 - pace * pace * pace * pace);
+    return force * math.clamp01((top - speed) / racephys.nitro_knee);
 }
 
 pub const nitro_burn: f32 = 3.2;
@@ -966,10 +969,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         const curve = std.math.pow(f32, 1 - ratio, 0.7);
 
         if (v.boosting and v.racing) {
-            const t = rush.tune(v.rush.tier);
-            const kick = if (v.rush.since <= rush.kick_time) @min(rush.kick_cap, t.kick * @max(0, top - v.speed)) / rush.kick_time else 0;
-
-            v.speed += (nitroDrive(v.speed, top, t.force) * swell + kick) * dt;
+            v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force) * swell * dt;
         } else if (v.boosting) {
             v.speed += h.accel * 1.6 * dt * curve;
         }
@@ -999,7 +999,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         v.speed = math.approach(v.speed, 0, (soft * 1.5 + v.speed * v.speed * 0.0004 * air) * dt);
 
         if (v.speed > top) {
-            const ease_down = if (v.racing) (v.speed - top) * (1 - @exp(-dt / race_settle)) / dt else h.accel * 0.6;
+            const ease_down = if (v.racing and v.paved) racephys.over_bleed else if (v.racing) (v.speed - top) * (1 - @exp(-dt / race_settle)) / dt else h.accel * 0.6;
 
             v.speed = math.approach(v.speed, top, @max(ease_down, if (v.paved) 0 else h.offroad_drag) * dt);
         }
