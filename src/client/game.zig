@@ -919,6 +919,7 @@ pub const Game = struct {
         if (g.racing) {
             nitro.route(g, &race_c);
             brawl.collect(race_c);
+            brawl.feedLean(race_c.aim);
             nitro.collect(race_c);
         }
 

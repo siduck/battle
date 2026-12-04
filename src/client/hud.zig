@@ -1,4 +1,5 @@
 const std = @import("std");
+const brawl = @import("brawl.zig");
 const brawlview = @import("brawlview.zig");
 const nitroview = @import("nitroview.zig");
 const rl = @import("raylib");
@@ -135,6 +136,7 @@ const race_keys = [_]Key{
 };
 
 const car_keys = race_keys ++ [_]Key{ .{ .k = "RMB", .a = "Lean out" }, .{ .k = "LMB", .a = "Shoot" }, .{ .k = "Wheel", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
+const car_keys_out = race_keys ++ [_]Key{ .{ .k = "RMB", .a = "Lean in" }, .{ .k = "LMB", .a = "Shoot" }, .{ .k = "Wheel", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
 
 const bike_keys = [_]Key{
     .{ .k = "Space", .a = "Drift" },   .{ .k = "Shift", .a = "Nitro" }, .{ .k = "LMB", .a = "Hit left" },
@@ -150,6 +152,7 @@ const race_pad = [_]Key{
 };
 
 const car_pad = race_pad ++ [_]Key{ .{ .k = "LB", .a = "Lean out" }, .{ .k = "RT", .a = "Shoot" }, .{ .k = "D-pad", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
+const car_pad_out = race_pad ++ [_]Key{ .{ .k = "LB", .a = "Lean in" }, .{ .k = "RT", .a = "Shoot" }, .{ .k = "D-pad", .a = "Gun" }, .{ .k = "X", .a = "360 / Roll" } };
 
 const bike_pad = [_]Key{
     .{ .k = "RB", .a = "Nitro" },    .{ .k = "A", .a = "Shockwave" },   .{ .k = "L3", .a = "Drift" },
@@ -176,6 +179,8 @@ const bike_pad_list = [_]Key{
 
 fn raceKeys(pad: bool, ride: Ride) []const Key {
     if (ride == .bike) return if (pad) &bike_pad else &bike_keys;
+
+    if (brawl.lean_latch.on) return if (pad) &car_pad_out else &car_keys_out;
 
     return if (pad) &car_pad else &car_keys;
 }
