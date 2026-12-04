@@ -26,6 +26,12 @@ pub const racephys = struct {
     pub const nitro_knee: f32 = 1.2;
     pub const over_bleed: f32 = 8;
     pub const wall_floor: f32 = 0.06;
+    pub const grip_peak: f32 = 0.052;
+    pub const grip_slide: f32 = 0.35;
+    pub const grip_slid: f32 = 0.83;
+    pub const ellipse_floor: f32 = 0.5;
+    pub const regrip_time: f32 = 1;
+    pub const regrip_depth: f32 = 0.5;
     pub const drift_charge: f32 = 0.19;
     pub const bike_drift_angle: f32 = 0.3;
     pub const bike_drift_lean: f32 = 0.1;
@@ -33,6 +39,16 @@ pub const racephys = struct {
     pub const lean_turn_floor: f32 = 0.95;
     pub const lean_g: f32 = gravity * 1.05 * 1.15 / @tan(lean_cap);
     pub const air_charge: f32 = 0.10;
+
+    pub fn slipGrip(slip: f32) f32 {
+        return 1 - (1 - grip_slid) * math.clamp01((@abs(slip) - grip_peak) / (grip_slide - grip_peak));
+    }
+
+    pub fn regrip(left: f32) f32 {
+        const x = math.clamp01(left / regrip_time);
+
+        return 1 - regrip_depth * x * x * x * (x * (x * 6 - 15) + 10);
+    }
 };
 
 pub const Class = enum { car, bike };
@@ -319,6 +335,7 @@ pub const Vehicle = struct {
     remote: bool = false,
     lean: f32 = 0,
     lean_v: f32 = 0,
+    loose: f32 = 0,
     wheelie: f32 = 0,
     down: f32 = 0,
     down_side: f32 = 1,
@@ -981,6 +998,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const before = v.speed;
     var long_accel: f32 = 0;
 
+    v.loose = @max(0, v.loose - dt);
+
     if (v.grounded) {
         const ratio = math.clamp01(v.speed / top);
         const curve = std.math.pow(f32, 1 - ratio, 0.7);
@@ -1026,6 +1045,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         if (throttle > 0) v.speed += throttle * raceDrive(v.speed, h.top * surface) * dt;
     }
 
+    const pull = @abs(v.speed - before) / dt;
     const steer_limit = h.steer / (1 + @abs(v.speed) / 16);
     const steer_target = std.math.clamp(input.steer, -1, 1) * @max(steer_limit, h.steer * 0.18);
     const toward_center = @abs(steer_target) < @abs(v.steer);
@@ -1086,7 +1106,9 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
         const counter = v.side * v.steer < 0;
         const base_grip = lat_max * h.bike_grip;
         const slide = @abs(v.side);
-        const lat_grip: f32 = drift_grip orelse if (handbrake) lat_max * 0.22 else if (counter) base_grip * 1.3 else base_grip;
+        const ellipse = @sqrt(@max(racephys.ellipse_floor, 1 - (pull * pull) / (lat_max * lat_max)));
+        const shaped = if (v.racing) base_grip * racephys.slipGrip(std.math.atan2(slide, @max(@abs(v.speed), 4))) * ellipse * racephys.regrip(v.loose) else base_grip;
+        const lat_grip: f32 = drift_grip orelse if (handbrake) lat_max * 0.22 else if (counter) shaped * 1.3 else shaped;
         const drifting = handbrake and v.racing;
         const mag = @sqrt(v.speed * v.speed + v.side * v.side);
 
@@ -1207,6 +1229,8 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
             v.pos.y = ground;
             v.grounded = true;
             v.vy = 0;
+
+            if (v.racing) v.loose = racephys.regrip_time;
 
             if (two and landing > 13 and v.rush.air == .none) fall(v);
 
