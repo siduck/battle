@@ -37,7 +37,10 @@ def tree_layer(src, target):
     a = np.asarray(view, np.float32) / 255
     m = a[..., 3] > 0.5
     scale = target / max((a[m][:, :3] @ LUM).mean(), 1e-3)
-    a[..., :3] = np.clip(a[..., :3] * scale, 0, 1)
+    rgb = a[..., :3] * scale
+    lum = (rgb @ LUM)[..., None]
+    rgb = lum + (rgb - lum) * 0.55
+    a[..., :3] = np.clip(rgb * np.array([1.0, 0.9, 1.08]), 0, 1)
 
     return a
 
@@ -46,5 +49,5 @@ textures.out.mkdir(parents=True, exist_ok=True)
 textures.write("g11", grey_layer("tex/snow_albedo.png", 0.6, 1.0))
 textures.write("g6", grey_layer("tex/rock_albedo.png", 0.3, 0.9))
 textures.write("g4", grey_layer("tex/gravel_albedo.png", 0.3, 0.8))
-textures.write("a1", tree_layer("props/fir_a_albedo.png", 0.24), cover=True)
+textures.write("a1", tree_layer("props/fir_a_albedo.png", 0.19), cover=True)
 print("frostline layers", sorted(p.name for p in textures.out.glob("[gas]*")))

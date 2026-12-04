@@ -13,7 +13,9 @@ KITS = {
         "landmark": [("cliff", 3, (1.0, 1.6)), ("avalanche", 2, (1.0, 1.0)), ("lookout", 1, (1.2, 1.2)), ("pylon", 1, (1.3, 1.6))],
         "start": [("flood", 1, (1.0, 1.0)), ("starthut", 1, (1.0, 1.0)), ("patrol", 1, (1.0, 1.0))],
         "far": [("cliff", 2, (1.4, 2.6)), ("fir", 5, (0.9, 1.3)), ("sapling", 2, (1.0, 1.4)), ("crag", 1, (2.0, 3.5))],
-        "sectors": [(0.0, "start"), (0.06, "open"), (0.16, "forest"), (0.32, "open"), (0.43, "village"), (0.52, "rocks"), (0.62, "forest"), (0.74, "open"), (0.97, "start")],
+        "sectors": [(0.0, "start"), (0.05, "forest"), (0.28, "open"), (0.35, "forest"), (0.43, "village"), (0.52, "rocks"), (0.62, "forest"), (0.78, "open"), (0.85, "forest"), (0.97, "start")],
+        "chance": (0.95, 0.8),
+        "cluster": 1.6,
         "line": [("snowbank", 4.2, -1, 2.2), ("snowbank", 4.2, 1, 2.2)],
         "sink": {"boulder": 0.18, "stone": 0.2, "crag": 0.12, "slabrock": 0.12, "cliff": 0.1, "snowbank": 0.05},
     },
@@ -182,7 +184,7 @@ def dress(T, ev, theme, rng, taken, lim, half, occ):
                             kind, s = pick(rng, K["props"])
                             add(kind, px, pz, face_road(here, sign), s, 1.0)
 
-            chance = 0.72 if dense else 0.5
+            chance = K.get("chance", (0.72, 0.5))[0 if dense else 1]
 
             if sec == "village":
                 chance = 0.18
@@ -195,7 +197,7 @@ def dress(T, ev, theme, rng, taken, lim, half, occ):
 
                 ce = rng.uniform(8.0, 26.0) if dense else rng.uniform(10.0, 45.0)
                 cx, cz = at(here, sign, lim + ce)
-                count = int(rng.integers(5, 11)) if dense else int(rng.integers(3, 7))
+                count = int((int(rng.integers(5, 11)) if dense else int(rng.integers(3, 7))) * K.get("cluster", 1.0))
                 radius = rng.uniform(4.0, 9.0)
 
                 for _ in range(count):
