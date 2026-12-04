@@ -1,0 +1,11 @@
+Model Information:
+* title:	272: Yamaha XSR700
+* source:	https://sketchfab.com/3d-models/272-yamaha-xsr700-c561497a482d43f29e37397a5be84d87
+* author:	alexdelker (https://sketchfab.com/alexdelker)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "272: Yamaha XSR700" (https://sketchfab.com/3d-models/272-yamaha-xsr700-c561497a482d43f29e37397a5be84d87) by alexdelker (https://sketchfab.com/alexdelker) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

@@ -1,0 +1,11 @@
+Model Information:
+* title:	Chevrolet Camaro Sports Car
+* source:	https://sketchfab.com/3d-models/chevrolet-camaro-sports-car-b201b47d8920493e95eff5546e16dc48
+* author:	maregajavier (https://sketchfab.com/maregajavier)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Chevrolet Camaro Sports Car" (https://sketchfab.com/3d-models/chevrolet-camaro-sports-car-b201b47d8920493e95eff5546e16dc48) by maregajavier (https://sketchfab.com/maregajavier) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
