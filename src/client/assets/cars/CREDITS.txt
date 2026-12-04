@@ -187,3 +187,9 @@ source colours kept (gloss black paint, chrome, black frame), maps baked onto on
 roughness/metal/occlusion maps, fork, fender, headlight and bars split to steer about the rake axis
 (tools/blender/vehicles/fleet/bikes/nightrod/).
 This work is based on "night rod" (https://sketchfab.com/3d-models/night-rod-e61fc30b0e2d4920bc2ba45127448204) by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"MOJ 69" (moj69) is based on "YAMAHA BIKE MOJ69" by Jimmy Gunawan (https://sketchfab.com/jimmygunawan)
+(https://sketchfab.com/3d-models/yamaha-bike-moj69-ccb38f9907374d7c88735ae46ea15887), CC-BY-4.0. Photoscan stood upright,
+ground, leaves and shadow mesh removed, handlebar and headlamp turned straight, the well scanned right side mirrored onto the
+melted left side (exhaust kept on the right only), scanned wheels and lower forks replaced with modelled spoked wheels and forks,
+maps baked onto one atlas with normal and roughness/metal/occlusion maps (tools/blender/vehicles/fleet/bikes/moj69).
+This work is based on "YAMAHA BIKE MOJ69" (https://sketchfab.com/3d-models/yamaha-bike-moj69-ccb38f9907374d7c88735ae46ea15887) by Jimmy Gunawan (https://sketchfab.com/jimmygunawan) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
