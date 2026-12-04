@@ -1302,7 +1302,7 @@ test "a shockwave knocks a rival aside and never wrecks it" {
         control(&cars[1], .{ .throttle = 1 }, 1.0 / 60.0);
 
         if (!cars[1].grounded) {
-            cars[1].vy -= gravity / 60.0;
+            cars[1].vy -= air_gravity / 60.0;
             cars[1].pos.y += cars[1].vy / 60.0;
             air += 1.0 / 60.0;
             top = @max(top, cars[1].pos.y - floor);
