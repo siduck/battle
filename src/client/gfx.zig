@@ -647,7 +647,7 @@ const lit_fs_car_light =
     \\    highp vec3 toEye = viewPos - worldPos;
     \\    highp float dist = length(toEye);
     \\    vec3 v = normalize(toEye);
-    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb;
+    \\    vec3 base = tint.rgb * colDiffuse.rgb * texel.rgb * carShine.z;
     \\    float rough = mk.r;
     \\    float metal = mk.g;
     \\    float glass = 1.0 - smoothstep(0.025, 0.05, rough);
@@ -705,7 +705,7 @@ const lit_fs_car_light =
     \\    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
     \\    vec3 rich = max(mix(vec3(lum), col, 1.2), 0.0) * (0.7 * (1.0 - exp(-1.7 * lum)) / max(lum, 0.001));
     \\    col = mix(col0, mix(col, rich, dielec), dielec * 0.4 * smoothstep(0.55, 0.7, dot(base, vec3(0.2126, 0.7152, 0.0722))));
-    \\    col = max(col, base * 0.62 * (1.0 - metal * 0.6));
+    \\    col = max(col, base * 0.8 * (1.0 - metal * 0.6));
     \\    vec3 over = max(col - carTune.w, 0.0);
     \\    col = min(col, vec3(carTune.w)) + (1.0 - carTune.w) * (1.0 - exp(-over / (1.0 - carTune.w))) + spec + glint;
     \\    col = airFog(col, dist);
@@ -846,7 +846,7 @@ var car_shader: ?CarShader = null;
 var car_dirty = true;
 var car_eye = [3]f32{ 0, 0, 0 };
 pub var car_tune = [4]f32{ 1.4, 1, 0.45, 0.72 };
-pub var car_look = [2]f32{ 1, 1 };
+pub var car_look = [3]f32{ 1, 1, 1 };
 var car_photo = [2]f32{ 0, 0 };
 
 fn gradeColor(r: *const Renderer, c0: [3]f32) [3]f32 {
@@ -2572,7 +2572,7 @@ pub const Renderer = struct {
         if (r.phase != .main) return r.drawModelLit(model, transform);
 
         const cs = r.carShader();
-        const look = [4]f32{ car_look[0], car_look[1], car_photo[0], car_photo[1] };
+        const look = [4]f32{ car_look[0], car_look[1], car_look[2], car_photo[1] };
 
         rl.SetShaderValue(cs.shader, cs.shine, &look, rl.SHADER_UNIFORM_VEC4);
         rlgl.rlActiveTextureSlot(cloud_slot);

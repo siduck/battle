@@ -801,14 +801,22 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
     r.setSurface(.{ .roughness = 0.5 });
 }
 
-const weathered = [_][]const u8{ "Carry", "MOJ 69", "Fat Boy" };
+const Look = struct { name: []const u8, look: [3]f32 };
 
-fn lookFor(kind: usize) [2]f32 {
-    for (weathered) |name| {
-        if (std.mem.eql(u8, vehicle.specs[kind].name, name)) return .{ 1, 0.15 };
+const looks = [_]Look{
+    .{ .name = "Carry", .look = .{ 1, 0.15, 1 } },
+    .{ .name = "MOJ 69", .look = .{ 1, 0.15, 1 } },
+    .{ .name = "Fat Boy", .look = .{ 1, 0.15, 1 } },
+    .{ .name = "Chiron", .look = .{ 1, 1, 1.3 } },
+    .{ .name = "Huayra", .look = .{ 1, 1, 1.3 } },
+};
+
+fn lookFor(kind: usize) [3]f32 {
+    for (looks) |l| {
+        if (std.mem.eql(u8, vehicle.specs[kind].name, l.name)) return l.look;
     }
 
-    return .{ 1, 1 };
+    return .{ 1, 1, 1 };
 }
 
 pub var eye: Vec3 = .{};
