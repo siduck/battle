@@ -72,6 +72,7 @@ pub fn build(b: *std.Build) void {
 
     b.installArtifact(exe);
 
+    const with_assets = b.option(bool, "assets", "Pack and install game assets (false: only the executable, run it with the assets already in share/dronefire)") orelse true;
     const mode = packMode(b, true);
     const clean = assetTool(b);
 
@@ -86,7 +87,8 @@ pub fn build(b: *std.Build) void {
     });
 
     install_assets.step.dependOn(&clean.step);
-    b.getInstallStep().dependOn(&install_assets.step);
+
+    if (with_assets) b.getInstallStep().dependOn(&install_assets.step);
 
     const run = b.addRunArtifact(exe);
 
