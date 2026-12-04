@@ -11,6 +11,7 @@ const brawlpose = @import("brawlpose.zig");
 const nitrofx = @import("nitrofx.zig");
 const weapons = @import("shared").weapons;
 const haptics = @import("haptics.zig");
+const leanlatch = @import("leanlatch.zig");
 
 const Game = game_mod.Game;
 const Controls = game_mod.Controls;
@@ -144,6 +145,7 @@ pub fn start(g: *Game) void {
     bots = @splat(.{});
     pops = @splat(.{});
     lean_view = 0;
+    lean_latch.reset();
     dealt = 0;
     taken = 0;
     banner = 0;
@@ -226,6 +228,18 @@ fn named(text: []const u8) ?rules.Tool {
     }
 
     return null;
+}
+
+pub var lean_latch: leanlatch.Latch = .{};
+
+pub fn feedLean(down: bool) void {
+    lean_latch.feed(down);
+}
+
+fn leanCleared(g: *const Game, slot: usize) bool {
+    const car = g.vehicles[slot];
+
+    return !g.race.driving() or g.race.crashed(slot) or !car.alive() or car.down > 0 or car.thrown or driving.seat != slot or driving.place != 0;
 }
 
 pub fn steerLocked(slot: usize) bool {
@@ -379,7 +393,7 @@ fn playerIntent(g: *Game, c: Controls) void {
         return;
     }
 
-    in.lean = c.aim;
+    in.lean = lean_latch.step(leanCleared(g, slot));
     in.fire = c.fire_down or c.shoot;
     in.aim_yaw = rel;
     in.aim_pitch = g.pitch;

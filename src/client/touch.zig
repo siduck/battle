@@ -1172,7 +1172,9 @@ pub const Touch = struct {
                     .right => out.controls.strike[1] = true,
                     .block => out.controls.block = true,
                     .target => out.controls.next_target = true,
-                    .aim => if (state.toggles() and !state.guards) {
+                    .aim => if (state.mode == .race) {
+                        out.controls.aim = true;
+                    } else if (state.toggles() and !state.guards) {
                         t.aiming = !t.aiming;
                     },
                     .reload => out.controls.reload = true,
