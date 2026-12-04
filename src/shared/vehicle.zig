@@ -8,6 +8,7 @@ const ramps = @import("ramps.zig");
 const floor = @import("floor.zig");
 const world = @import("world.zig");
 const props = @import("props.zig");
+const race_route = @import("race_route.zig");
 
 const Vec3 = math.Vec3;
 
@@ -732,6 +733,19 @@ fn straighten(v: *Vehicle) void {
     v.yaw_rate *= 0.3;
 }
 
+fn roadward(pos: Vec3, half_width: f32) ?Vec3 {
+    const t = &race_route.track;
+
+    if (t.count == 0) return null;
+
+    const p = t.locate(pos);
+    const wall = race_route.wallAt(t, p);
+
+    if (wall <= 0 or @abs(p.lateral) < wall - half_width - 1) return null;
+
+    return t.at(p.index).right.scale(-std.math.sign(p.lateral));
+}
+
 fn railPush(v: *Vehicle) f32 {
     const s = v.spec();
     const hl = s.length * 0.5;
@@ -739,6 +753,7 @@ fn railPush(v: *Vehicle) f32 {
     const offsets = [_][2]f32{ .{ hl, hw }, .{ hl, -hw }, .{ -hl, hw }, .{ -hl, -hw }, .{ hl, 0 }, .{ -hl, 0 }, .{ 0, hw }, .{ 0, -hw } };
     const margin: f32 = 0.04;
     var hit_speed: f32 = 0;
+    var inward: ?Vec3 = null;
 
     if (terrain.rail(v.pos.x, v.pos.z) > hl + hw + 2) return 0;
 
@@ -761,7 +776,15 @@ fn railPush(v: *Vehicle) f32 {
 
         if (deepest <= 0) break;
 
-        const n = railNormal(at.x, at.z);
+        var n = railNormal(at.x, at.z);
+
+        if (v.racing) {
+            if (inward == null) inward = roadward(v.pos, hw);
+
+            if (inward) |w| {
+                if (n.x * w.x + n.z * w.z < 0) n = w;
+            }
+        }
 
         if (n.x == 0 and n.z == 0) break;
 

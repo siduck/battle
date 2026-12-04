@@ -61,6 +61,10 @@ pub const astray_time: f32 = 1;
 pub const astray_margin: f32 = 4;
 pub const sunk_depth: f32 = 1.5;
 pub const flight_limit: f32 = 4;
+pub const wall_give: f32 = 0.25;
+pub const escape_margin: f32 = 1.5;
+pub const escape_fade: f32 = 1;
+pub const far_off: f32 = 40;
 
 pub const State = struct {
     config: Config = .{},
@@ -76,6 +80,8 @@ pub const State = struct {
     referee: bool = false,
     ignored: [racer_count]bool = @splat(false),
     external: [racer_count]bool = @splat(false),
+    escapes: u16 = 0,
+    fade: f32 = 0,
 
     pub fn init(config: Config) State {
         var state: State = .{ .config = config };
@@ -140,6 +146,73 @@ pub const State = struct {
 
     pub fn requestResetSlot(s: *State, slot: usize) void {
         if (s.racing(slot) and s.racers[slot].reset_cooldown <= 0) s.reset_requested[slot] = true;
+    }
+
+    fn fence(s: *State, racer: *Racer, car: *vehicle.Vehicle, slot: usize) void {
+        const t = &route.track;
+
+        if (t.count == 0) return;
+
+        var pr = t.project(car.pos, racer.hint, 6);
+
+        if (pr.gap > 144) pr = t.locate(car.pos);
+
+        const wall = route.wallAt(t, pr);
+        const reach = route.reachAt(t, pr);
+        const side = @abs(pr.lateral);
+
+        if (reach <= 0 or side > reach + far_off) return;
+
+        if (side > reach + escape_margin) {
+            s.escapes += 1;
+            std.log.warn("race wall escape: slot {d} at {d:.0} m, {d:.1} m past the wall, pos {d:.1} {d:.1} {d:.1}", .{ slot, pr.distance, side - reach, car.pos.x, car.pos.y, car.pos.z });
+            s.putBack(racer, car, slot, pr);
+
+            return;
+        }
+
+        if (wall <= 0) return;
+
+        const out = t.at(pr.index).right.scale(std.math.sign(pr.lateral));
+        const fwd = car.forward();
+        const right = car.right();
+        const spec = car.spec();
+        const along = @abs(fwd.x * out.x + fwd.z * out.z) * spec.length * 0.5;
+        const across = @abs(right.x * out.x + right.z * out.z) * spec.width * 0.5;
+        const push = side + along + across - wall - wall_give;
+
+        if (push <= 0) return;
+
+        var vel = fwd.scale(car.speed).add(right.scale(car.side));
+        const away = vel.x * out.x + vel.z * out.z;
+
+        car.pos.x -= out.x * push;
+        car.pos.z -= out.z * push;
+
+        if (away > 0) vel = vel.sub(Vec3{ .x = out.x * away, .z = out.z * away });
+
+        car.speed = vel.dot(fwd);
+        car.side = vel.dot(right);
+    }
+
+    fn putBack(s: *State, racer: *Racer, car: *vehicle.Vehicle, slot: usize, pr: route.Projection) void {
+        const t = &route.track;
+        const keep_pos = racer.reset_pos;
+        const keep_yaw = racer.reset_yaw;
+
+        racer.reset_pos = t.point(pr.distance, 0);
+        racer.reset_yaw = t.yawAt(pr.index);
+        racer.hint = pr.index;
+        resetCar(racer, car, slot);
+        racer.reset_pos = keep_pos;
+        racer.reset_yaw = keep_yaw;
+        racer.astray = 0;
+        racer.airborne = 0;
+
+        if (slot == player_slot) {
+            s.reset_notice = true;
+            s.fade = escape_fade;
+        }
     }
 
     pub fn takeResetNotice(s: *State) bool {
@@ -218,12 +291,15 @@ pub const State = struct {
         }
 
         s.go_timer = @max(0, s.go_timer - dt);
+        s.fade = @max(0, s.fade - dt);
         s.clock += dt;
 
         const n = @min(racer_count, vehicles.len);
 
         for (s.racers[0..n], vehicles[0..n], 0..) |*racer, *car, slot| {
             if (s.ignored[slot]) continue;
+
+            if (!s.external[slot]) s.fence(racer, car, slot);
 
             racer.reset_cooldown = @max(0, racer.reset_cooldown - dt);
             racer.lock = @max(0, racer.lock - dt);
