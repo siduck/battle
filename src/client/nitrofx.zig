@@ -55,6 +55,7 @@ const wrap_vs =
     \\uniform mat4 mvp;
     \\uniform mat4 matModel;
     \\uniform float wrapScale;
+    \\uniform float lines;
     \\out vec3 lp;
     \\out vec3 wn;
     \\out vec3 wp;
@@ -65,6 +66,7 @@ const wrap_vs =
     \\    wn = mat3(matModel) * vertexNormal;
     \\    wp = (matModel * vec4(vertexPosition, 1.0)).xyz;
     \\    gl_Position = mvp * vec4(vertexPosition, 1.0);
+    \\    gl_Position.z += step(0.5, lines) * 0.12 / max(gl_Position.w, 0.5);
     \\}
 ;
 
@@ -121,6 +123,11 @@ const wrap_fs =
     \\    glow += vec3(1.0, 0.28, 0.76) * (line * 1.8 + halo * 0.9);
     \\    glow += vec3(1.0, 0.32, 0.82) * (1.0 - smoothstep(0.2, 0.8, lp.y / body.y)) * (0.4 + 0.6 * back) * tone.a * 1.3 * neon;
     \\    float heat = lamp.a * smoothstep(0.55, 0.95, -lp.z / (body.z * 0.5)) * (1.0 - smoothstep(0.0, 0.75, lp.y / body.y)) * smoothstep(0.45, 0.9, -n.z) * (1.0 - 0.6 * smoothstep(0.4, 0.95, abs(lp.x) / (body.x * 0.5)));
+    \\    if (neon > 0.5) {
+    \\        float o = gl_FrontFacing ? 0.0 : clamp(tone.a * 9.0, 0.0, 0.9);
+    \\        finalColor = vec4(vec3(1.0, 0.36, 0.84) * o, o);
+    \\        return;
+    \\    }
     \\    finalColor = vec4(tone.rgb * cover * (0.62 + rim * 0.5) + glow * tone.a + hot * ripple * 0.09 + lamp.rgb * heat * 0.45, max(max(cover, line * 0.75 * tone.a), heat * 0.3)) * sil;
     \\}
 ;
@@ -452,18 +459,18 @@ fn cloud(car: vehicle.Vehicle, flank: f32, scale: f32) void {
     const fwd = car.forward();
     const side = car.right();
     const ahead = rand() < 0.7;
-    const reach = if (ahead) 3 + rand() * 13 else -1 + rand() * 5;
-    const at = car.pos.add(fwd.scale(reach)).add(side.scale(flank * (2.4 + rand() * 3.2))).add(.{ .y = 0.2 + rand() * 0.9 });
+    const reach = if (ahead) 1 + rand() * 5 else -2 + rand() * 4;
+    const at = car.pos.add(fwd.scale(reach)).add(side.scale(flank * (3.4 + rand() * 3))).add(.{ .y = 0.2 + rand() * 0.6 });
     const life = 0.42 + rand() * 0.16;
     const turn = (0.8 + rand() * 1.6) * (if (rand() < 0.5) @as(f32, -1) else 1);
 
-    puffAt(.{ .pos = at, .vel = fwd.scale(car.speed * 0.3).add(side.scale(flank * (7 + rand() * 7))).add(.{ .y = 0.3 + rand() * 0.9 }), .life = life, .total = life, .size = (1.5 + rand() * 1.2) * (0.7 + 0.3 * scale) * (1 + reach * 0.05), .grow = 3.5 + rand() * 2.5, .shade = .{ 240, 238, 252 }, .alpha = 0.62, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = turn });
+    puffAt(.{ .pos = at, .vel = fwd.scale(car.speed * 0.3).add(side.scale(flank * (7 + rand() * 7))).add(.{ .y = 0.3 + rand() * 0.9 }), .life = life, .total = life, .size = (1.0 + rand() * 0.6) * (0.7 + 0.3 * scale), .grow = 1.6 + rand() * 1.0, .shade = .{ 240, 238, 252 }, .alpha = 0.42, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = turn });
 }
 
 fn farBurst(car: vehicle.Vehicle, flank: f32) void {
     const fwd = car.forward();
     const side = car.right();
-    const at = car.pos.add(fwd.scale(28 + rand() * 20)).add(side.scale(flank * rand() * 2.5)).add(.{ .y = 0.5 + rand() * 1.2 });
+    const at = car.pos.add(fwd.scale(28 + rand() * 20)).add(side.scale(flank * (6 + rand() * 4))).add(.{ .y = 0.5 + rand() * 1.2 });
     const life = 0.28 + rand() * 0.1;
 
     puffAt(.{ .pos = at, .vel = fwd.scale(car.speed * 0.3).add(side.scale(flank * (9 + rand() * 7))).add(.{ .y = 0.5 }), .life = life, .total = life, .size = 1.2 + rand() * 1.0, .grow = 4 + rand() * 3, .shade = .{ 244, 242, 252 }, .alpha = 0.42, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = (rand() - 0.5) * 3 });
@@ -485,7 +492,7 @@ fn rivals(g: *const Game, from: u8) void {
         for (0..4) |_| {
             const life = 0.55 + rand() * 0.35;
 
-            puffAt(.{ .pos = car.pos.add(.{ .x = spread(1.6), .y = 0.3 + rand() * 0.8, .z = spread(1.6) }), .vel = car.forward().scale(car.speed * 0.6).add(to.normalize().scale(2 + rand() * 3)).add(.{ .y = 0.4 + rand() }), .life = life, .total = life, .size = 1.2 + rand() * 0.8, .grow = 2.5 + rand() * 1.5, .shade = .{ 232, 228, 240 }, .alpha = 0.4, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = (rand() - 0.5) * 2 });
+            puffAt(.{ .pos = car.pos.add(.{ .x = spread(1.6), .y = 0.1 + rand() * 0.2, .z = spread(1.6) }), .vel = car.forward().scale(car.speed * 0.6).add(to.normalize().scale(2 + rand() * 3)).add(.{ .y = 0.2 }), .life = life, .total = life, .size = 0.4 + rand() * 0.3, .grow = 0.9 + rand() * 0.5, .shade = .{ 232, 228, 240 }, .alpha = 0.22, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = (rand() - 0.5) * 2 });
         }
     }
 }
@@ -495,10 +502,10 @@ fn wall(car: vehicle.Vehicle, flank: f32) void {
     const side = car.right();
     const near = rand() < 0.4;
     const reach = if (near) 3 + rand() * 5 else 12 + rand() * 24;
-    const at = car.pos.add(fwd.scale(reach)).add(side.scale(flank * (if (near) 3.5 + rand() * 2 else 5 + rand() * 5))).add(.{ .y = if (near) 1.4 + rand() else 0.9 + rand() * 1.6 });
+    const at = car.pos.add(fwd.scale(reach)).add(side.scale(flank * (if (near) 4.5 + rand() * 2 else 6 + rand() * 5))).add(.{ .y = if (near) 1.4 + rand() else 0.9 + rand() * 1.6 });
     const life = 0.36 + rand() * 0.1;
 
-    puffAt(.{ .pos = at, .vel = fwd.scale(car.speed * 0.25).add(side.scale(flank * (2 + rand() * 3))).add(.{ .y = 0.4 }), .life = life, .total = life, .size = 3 + rand() * 2.5, .grow = 4 + rand() * 3, .shade = .{ 240, 238, 252 }, .alpha = 0.3, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = (rand() - 0.5) * 1.2 });
+    puffAt(.{ .pos = at, .vel = fwd.scale(car.speed * 0.25).add(side.scale(flank * (2 + rand() * 3))).add(.{ .y = 0.4 }), .life = life, .total = life, .size = 1.5 + rand() * 1.2, .grow = 2 + rand() * 1.5, .shade = .{ 240, 238, 252 }, .alpha = 0.24, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = (rand() - 0.5) * 1.2 });
 }
 
 fn shatter(g: *const Game, e: rush.Event) void {
@@ -588,191 +595,10 @@ pub fn salvage(path: []const u8, model: rl.Model) void {
 
         if (std.mem.endsWith(u8, path, tail)) {
             split(h.kind, model);
-            outline(h.kind, model);
 
             return;
         }
     }
-}
-
-const Seg = struct { a: Vec3, b: Vec3, up: f32 };
-
-var outlines: [vehicle.count][]Seg = @splat(&.{});
-
-fn snap(p: Vec3) [3]i32 {
-    return .{ @intFromFloat(@round(p.x * 500)), @intFromFloat(@round(p.y * 500)), @intFromFloat(@round(p.z * 500)) };
-}
-
-fn before(a: [3]i32, b: [3]i32) bool {
-    if (a[0] != b[0]) return a[0] < b[0];
-
-    if (a[1] != b[1]) return a[1] < b[1];
-
-    return a[2] < b[2];
-}
-
-fn outline(kind: usize, model: rl.Model) void {
-    const gpa = std.heap.page_allocator;
-    const Info = struct { n: Vec3, a: Vec3, b: Vec3, count: u8, sharp: bool };
-    var map: std.AutoHashMapUnmanaged([6]i32, Info) = .empty;
-
-    defer map.deinit(gpa);
-
-    for (model.meshes[0..@intCast(model.meshCount)]) |m| {
-        if (m.vertices == null) continue;
-
-        for (0..@intCast(m.triangleCount)) |t| {
-            var p: [3]Vec3 = undefined;
-
-            for (0..3) |k| {
-                const i = corner(m, t, k);
-
-                p[k] = .{ .x = m.vertices[i * 3], .y = m.vertices[i * 3 + 1], .z = m.vertices[i * 3 + 2] };
-            }
-
-            const raw = p[1].sub(p[0]).cross(p[2].sub(p[0]));
-
-            if (raw.dot(raw) < 1e-12) continue;
-
-            const n = raw.normalize();
-
-            for (0..3) |k| {
-                const a = p[k];
-                const b = p[(k + 1) % 3];
-                const sa = snap(a);
-                const sb = snap(b);
-
-                if (std.mem.eql(i32, &sa, &sb)) continue;
-
-                const key: [6]i32 = if (before(sa, sb)) sa ++ sb else sb ++ sa;
-                const got = map.getOrPut(gpa, key) catch return;
-
-                if (!got.found_existing) {
-                    got.value_ptr.* = .{ .n = n, .a = a, .b = b, .count = 1, .sharp = false };
-                } else {
-                    got.value_ptr.count +|= 1;
-
-                    if (got.value_ptr.n.dot(n) < 0.55) got.value_ptr.sharp = true;
-                }
-            }
-        }
-    }
-
-    var list: std.ArrayListUnmanaged(Seg) = .empty;
-
-    defer list.deinit(gpa);
-
-    var it = map.valueIterator();
-
-    while (it.next()) |e| {
-        if (e.count != 1 and !e.sharp) continue;
-
-        if (e.b.sub(e.a).length() < 0.05) continue;
-
-        list.append(gpa, .{ .a = e.a, .b = e.b, .up = std.math.clamp(e.n.y, 0, 1) }) catch break;
-    }
-
-    const segs = list.items;
-    const parent = gpa.alloc(u32, segs.len) catch return;
-
-    defer gpa.free(parent);
-
-    for (parent, 0..) |*p, i| p.* = @intCast(i);
-
-    var ends: std.AutoHashMapUnmanaged([3]i32, u32) = .empty;
-
-    defer ends.deinit(gpa);
-
-    for (segs, 0..) |e, i| {
-        for ([_]Vec3{ e.a, e.b }) |pt| {
-            const got = ends.getOrPut(gpa, snap(pt)) catch return;
-
-            if (!got.found_existing) got.value_ptr.* = @intCast(i) else join(parent, @intCast(i), got.value_ptr.*);
-        }
-    }
-
-    const total = gpa.alloc(f32, segs.len) catch return;
-
-    defer gpa.free(total);
-
-    @memset(total, 0);
-
-    for (segs, 0..) |e, i| total[rootOf(parent, @intCast(i))] += e.b.sub(e.a).length();
-
-    var kept: std.ArrayListUnmanaged(Seg) = .empty;
-
-    for (segs, 0..) |e, i| {
-        if (total[rootOf(parent, @intCast(i))] < 1.2) continue;
-
-        kept.append(gpa, e) catch break;
-
-        if (kept.items.len >= 1500) break;
-    }
-
-    outlines[kind] = kept.toOwnedSlice(gpa) catch &.{};
-}
-
-fn rootOf(parent: []u32, i: u32) u32 {
-    var x = i;
-
-    while (parent[x] != x) {
-        parent[x] = parent[parent[x]];
-        x = parent[x];
-    }
-
-    return x;
-}
-
-fn join(parent: []u32, a: u32, b: u32) void {
-    const ra = rootOf(parent, a);
-    const rb = rootOf(parent, b);
-
-    if (ra != rb) parent[ra] = rb;
-}
-
-const low_edge: f32 = 0.42;
-
-fn edges(v: View, car: vehicle.Vehicle, f: Frame, lit: f32) void {
-    const hero = vehicleart.heroes[car.kind];
-    const segs = outlines[car.kind];
-
-    if (segs.len == 0) return;
-
-    const base = f.pos.add(f.basis.y.scale(-hero.ground));
-    const sc = hero.scale;
-    const h = car.spec().height;
-
-    for (segs) |e| {
-        const a = base.add(f.basis.x.scale(e.a.x * sc)).add(f.basis.y.scale(e.a.y * sc)).add(f.basis.z.scale(e.a.z * sc));
-        const b = base.add(f.basis.x.scale(e.b.x * sc)).add(f.basis.y.scale(e.b.y * sc)).add(f.basis.z.scale(e.b.z * sc));
-        const pa = a.add(v.eye.sub(a).normalize().scale(0.033));
-        const pb = b.add(v.eye.sub(b).normalize().scale(0.033));
-        const tall = std.math.clamp((e.a.y + e.b.y) * 0.5 * sc / h, 0, 1.2);
-        const k = (0.55 + 0.45 * smooth(0.35, 0.8, tall)) * lit;
-
-        if (tall < low_edge) continue;
-
-        ribbon(v, .ribbon, pa, pb, 0.118, 0.118, .{ 200, 36, 160 }, 0.3 * k, 0.3 * k);
-    }
-
-    rlgl.rlDrawRenderBatchActive();
-    rlgl.rlSetBlendMode(rl.BLEND_ALPHA);
-
-    for (segs) |e| {
-        const a = base.add(f.basis.x.scale(e.a.x * sc)).add(f.basis.y.scale(e.a.y * sc)).add(f.basis.z.scale(e.a.z * sc));
-        const b = base.add(f.basis.x.scale(e.b.x * sc)).add(f.basis.y.scale(e.b.y * sc)).add(f.basis.z.scale(e.b.z * sc));
-        const pa = a.add(v.eye.sub(a).normalize().scale(0.033));
-        const pb = b.add(v.eye.sub(b).normalize().scale(0.033));
-        const tall = std.math.clamp((e.a.y + e.b.y) * 0.5 * sc / h, 0, 1.2);
-        const k = (0.55 + 0.45 * smooth(0.35, 0.8, tall)) * lit;
-
-        if (tall < low_edge) continue;
-
-        ribbon(v, .jet, pa, pb, 0.042, 0.042, mix(.{ 250, 56, 192 }, .{ 255, 92, 210 }, e.up), 0.85 * k, 0.85 * k);
-    }
-
-    rlgl.rlDrawRenderBatchActive();
-    rlgl.rlSetBlendMode(rl.BLEND_ADDITIVE);
 }
 
 fn corner(m: rl.Mesh, t: usize, k: usize) usize {
@@ -1041,7 +867,7 @@ fn wake(g: *const Game, dt: f32) void {
         const back = car.forward().neg();
         const life = 0.55 + rand() * 0.2;
 
-        puffAt(.{ .pos = car.pos.add(back.scale(car.spec().length * 0.5 + rand())).add(.{ .x = spread(0.4), .y = 0.45 + rand() * 0.4, .z = spread(0.4) }), .vel = back.scale(2 + rand() * 2).add(.{ .y = 0.3 }), .life = life, .total = life, .size = 0.9 + rand() * 0.5, .grow = 2.2, .shade = .{ 240, 238, 250 }, .alpha = 0.38, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = (rand() - 0.5) * 1.5 });
+        puffAt(.{ .pos = car.pos.add(back.scale(car.spec().length * 0.5 + rand())).add(.{ .x = spread(0.4), .y = 0.12 + rand() * 0.1, .z = spread(0.4) }), .vel = back.scale(2 + rand() * 2).add(.{ .y = 0.1 }), .life = life, .total = life, .size = 0.3 + rand() * 0.2, .grow = 0.6, .shade = .{ 240, 238, 250 }, .alpha = 0.16, .soft = true, .kind = @intCast(@as(u32, @intFromFloat(rand() * 3.99))), .angle = rand() * 6.28, .turn = (rand() - 0.5) * 1.5 });
     }
 }
 
@@ -1994,8 +1820,6 @@ fn beams(v: View, car: vehicle.Vehicle, f: Frame, slot: usize) void {
     }
 
     if (count == 2) bumper(v, car, f, slot, lit);
-
-    if (slot == driving.seat and nitro.skip & 2 == 0) edges(v, car, f, lit);
 
     if (slot != driving.seat or nitro.skip & 1048576 != 0 or car.twoWheeled()) return;
 

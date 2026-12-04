@@ -413,10 +413,11 @@ fn passSource(comptime kind: Kind, comptime graded: bool, comptime stage: Stage)
         \\    float wn = 1.0;
         \\    float wf = 0.0;
         \\    highp vec2 span = dd * vec2(textureSize(texture0, 0));
-        \\    float taps = clamp(floor(length(span) * 0.4), 3.0, 11.0);
+        \\    float taps = clamp(floor(length(span) * 0.5), 4.0, 11.0);
+        \\    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         \\    for (int i = 1; i < 12; i++) {
         \\        if (float(i) > taps) break;
-        \\        float k = float(i) / taps;
+        \\        float k = (float(i) - jit) / taps;
         \\        float w = 1.0 - 0.5 * k;
         \\        vec3 t = texture(texture0, uv + dd * k).rgb * w;
         \\        if (k < 0.5) {
@@ -722,8 +723,8 @@ fn flare(scene: rl.Texture2D, cam: rl.Camera3D, sun: shared.math.Vec3, w: f32, h
 
 const grid_x = 32;
 const grid_y = 18;
-const smear_inner: f32 = 0.08;
-const smear_outer: f32 = 0.55;
+const smear_inner: f32 = 0.3;
+const smear_outer: f32 = 0.85;
 const smear_pull: f32 = 0.27;
 const calm_inner: f32 = 0.36;
 const calm_outer: f32 = 0.72;
@@ -746,8 +747,8 @@ fn node(f: Field, x: f32, y: f32) Node {
     const below = smoothstep(f.focus[1] - 0.01, f.focus[1] + 0.08, y);
     const flank = smoothstep(0.2, 0.4, @abs(x - f.focus[0])) * (1 - smoothstep(f.focus[1] - 0.25, f.focus[1] - 0.45, y)) * (0.45 + 0.55 * smoothstep(f.focus[1], f.focus[1] + 0.12, y));
     const depth = @max(0.07 + 0.08 * smoothstep(f.focus[1] - 0.12, f.focus[1] - 0.02, y) + 0.85 * below, flank);
-    const reach = f.level * @min(0.3 * f.share * smoothstep(0.01, 0.06, d) * below + (if (u < 1) 0.12 * u + 0.88 * u * u else 2 * u - 1), 1.25) * ground * depth * smear_pull;
-    const outer = smoothstep(0.12, 0.66, d);
+    const reach = f.level * @min(if (u < 1) 0.12 * u + 0.88 * u * u else 2 * u - 1, 1.25) * ground * depth * smear_pull * (1 - 0.45 * f.share);
+    const outer = smoothstep(0.3, 0.8, d);
     const rim = smoothstep(0.2, 0.78, d);
     const band = smoothstep(f.front - 0.34, f.front - 0.04, d) * (1 - smoothstep(f.front + 0.02, f.front + 0.16, d));
 
@@ -923,7 +924,7 @@ fn fieldFor(cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, w: f32, h: 
     const sd = (sun.x * -lz + sun.z * lx) / span;
 
     sun_side = std.math.clamp(sd * 2.5, -1, 1);
-    violet_now = if (grade_on) live * smoothstep(0.0, 0.12, since) * (1 - smoothstep(1.0, 1.7, since)) * 0.85 else 0;
+    violet_now = if (grade_on) live * smoothstep(0.0, 0.12, since) * (1 - smoothstep(1.0, 1.7, since)) * 0.3 else 0;
     const field = Field{
         .focus = .{ focus_x, focus_y },
         .box = if (level > 0 or grade > 0 or dome > 0) carBox(g, cam, w, h) else .{ -2, -2, -2, -2 },
@@ -932,8 +933,8 @@ fn fieldFor(cam: rl.Camera3D, g: *const Game, sun: shared.math.Vec3, w: f32, h: 
         .edge = if (grade_on) live * smoothstep(0.06, 0.25, since) * (1 - 0.3 * smoothstep(0.8, 1.7, since)) else 0,
         .haze = if (grade_on) live * smoothstep(0.1, 0.18, since) * (1 - smoothstep(0.28, 0.42, since)) * 0 else 0,
         .front = 0.1 + 0.75 * smoothstep(0.1, 0.36, since),
-        .dots = if (nitro.skip & 524288 == 0) live * smoothstep(0.25, 0.45, since) * (1 - 0.6 * smoothstep(0.7, 1.4, since)) else 0,
-        .look = .{ if (grade_on) live * smoothstep(0.08, 0.3, since) * (1 - 0.4 * smoothstep(0.9, 1.6, since)) else 0, grade, live * smoothstep(0.9, 1.5, since) * (1 - smoothstep(2.2, 2.9, since)), @max(w * 0.0062, 5) },
+        .dots = if (nitro.skip & 524288 == 0) 0.35 * live * smoothstep(0.25, 0.45, since) * (1 - 0.6 * smoothstep(0.7, 1.4, since)) else 0,
+        .look = .{ if (grade_on) live * smoothstep(0.08, 0.3, since) * (1 - 0.4 * smoothstep(0.9, 1.6, since)) else 0, grade * 0.4, 0.25 * live * smoothstep(0.9, 1.5, since) * (1 - smoothstep(2.2, 2.9, since)), @max(w * 0.0062, 5) },
         .dome = shell[0],
         .bowl = shell[1],
         .pace = if (nitro.skip & 268435456 == 0) live * smoothstep(0.03, 0.2, since) else 0,
