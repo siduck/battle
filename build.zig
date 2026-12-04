@@ -232,6 +232,16 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
 
     test_net.dependOn(&b.addRunArtifact(ramp_tests).step);
 
+    const wall_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/walltest.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseFast,
+    }) });
+    const test_walls = b.step("test-walls", "Run the race wall stress test on every track");
+
+    test_walls.dependOn(&b.addRunArtifact(wall_tests).step);
+    test_net.dependOn(test_walls);
+
     const test_input = b.step("test-input", "Run gamepad and haptics tests");
 
     for ([_][]const u8{ "src/client/haptics.zig", "src/client/padshape.zig", "src/client/motors.zig", "src/client/gyro.zig", "src/client/sniper.zig", "src/client/aimhold.zig", "src/client/keyrepeat.zig", "src/client/slotzones.zig", "src/client/kick.zig", "src/client/freeze.zig", "src/client/leanlatch.zig" }) |path| {

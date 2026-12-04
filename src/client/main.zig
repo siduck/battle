@@ -1099,6 +1099,36 @@ fn raceRecord(game: *const Game, time: f32) void {
     if (rec_taken >= count) std.c.exit(0);
 }
 
+var ram_done = false;
+
+fn raceRam(game: *Game) void {
+    const spec = std.c.getenv("DF_RACE_RAM") orelse return;
+
+    if (ram_done or game.race.phase != .running) return;
+
+    var it = std.mem.tokenizeScalar(u8, std.mem.sliceTo(spec, 0), ',');
+    const d = std.fmt.parseFloat(f32, it.next() orelse "200") catch 200;
+    const angle = std.fmt.parseFloat(f32, it.next() orelse "0.5") catch 0.5;
+    const speed = std.fmt.parseFloat(f32, it.next() orelse "60") catch 60;
+    const t = &shared.race.route.track;
+    const i = t.indexAt(d);
+    const sample = t.at(i);
+    const car = &game.vehicles[shared.race.player_slot];
+    const dir = sample.tangent.scale(@cos(angle)).add(sample.right.scale(@sin(angle)));
+    var at = t.point(d, 0);
+
+    at.y = shared.terrain.height(at.x, at.z);
+    car.pos = at;
+    car.prev = at;
+    car.yaw = std.math.atan2(dir.x, dir.z);
+    car.speed = speed;
+    car.side = 0;
+    car.yaw_rate = 0;
+    game.race.racers[shared.race.player_slot].hint = @intCast(i);
+    game.yaw = car.yaw;
+    ram_done = true;
+}
+
 fn raceCheck(game: *const Game) void {
     const car = game.vehicles[shared.race.player_slot];
     const eye = driving.last_eye;
@@ -1107,6 +1137,12 @@ fn raceCheck(game: *const Game) void {
     const buried = eye.y < shared.terrain.height(eye.x, eye.z) - 0.4;
     const scanned = if (shared.maps.current()) |d| d.scan else false;
     const bare = scanned and (!track.active() or trackside.drawn_tris == 0);
+
+    if (game.race.escapes > 0) {
+        std.log.err("race selfcheck: {d} racers got past a wall", .{game.race.escapes});
+
+        if (std.c.getenv("DF_TEST") != null) std.c.exit(4);
+    }
 
     if (!sunk and !buried and !bare) return;
 
@@ -2592,6 +2628,7 @@ fn session(ui_dir: []const u8) bool {
         if (game.racing) raceonline.capture();
 
         if (game.racing) raceRecord(&game, game.time);
+        if (game.racing) raceRam(&game);
 
         if (std.c.getenv("DF_SHOT")) |shot_path| {
             shot_frames += 1;

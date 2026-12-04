@@ -18,6 +18,10 @@ pub const Sample = struct {
     width_right: f32,
     distance: f32,
     curve: f32,
+    wall_left: f32 = 0,
+    wall_right: f32 = 0,
+    reach_left: f32 = 0,
+    reach_right: f32 = 0,
 };
 
 pub const Projection = struct {
@@ -209,6 +213,8 @@ pub fn load(route: *const api.Route) void {
         s.curve = turn / (4 * route.spacing);
     }
 
+    findWalls(t);
+
     t.gate_count = 0;
 
     if (route.gates.len > 0) {
@@ -225,6 +231,127 @@ pub fn load(route: *const api.Route) void {
 
     addGate(0);
     t.gates[t.gate_count - 1].distance = t.length;
+}
+
+const wall_reach: f32 = 60;
+const wall_probe: f32 = 0.2;
+
+fn wallAlong(s: Sample, sign: f32) f32 {
+    var e: f32 = 0;
+
+    while (e < wall_reach) : (e += wall_probe) {
+        const p = s.pos.add(s.right.scale(sign * e));
+        const sd = terrain.rail(p.x, p.z);
+
+        if (sd <= 0) return e;
+    }
+
+    return 0;
+}
+
+fn findWalls(t: *Track) void {
+    const n = t.count;
+
+    for (t.samples[0..n]) |*s| {
+        s.wall_left = wallAlong(s.*, -1);
+        s.wall_right = wallAlong(s.*, 1);
+    }
+
+    for (0..2) |side| {
+        for (t.samples[0..n], 0..) |*s, i| {
+            const own = if (side == 0) s.wall_left else s.wall_right;
+
+            if (own > 0) continue;
+
+            var k: usize = 1;
+
+            while (k < 30) : (k += 1) {
+                const a = t.samples[(i + k) % n];
+                const b = t.samples[(i + n - k % n) % n];
+                const wa = if (side == 0) a.wall_left else a.wall_right;
+                const wb = if (side == 0) b.wall_left else b.wall_right;
+                const got = @max(wa, wb);
+
+                if (got > 0) {
+                    if (side == 0) s.wall_left = -got else s.wall_right = -got;
+
+                    break;
+                }
+            }
+        }
+
+        for (t.samples[0..n]) |*s| {
+            if (side == 0) s.wall_left = @abs(s.wall_left) else s.wall_right = @abs(s.wall_right);
+        }
+    }
+
+    var raw: [max_samples][2]f32 = undefined;
+
+    for (t.samples[0..n], 0..) |s, i| raw[i] = .{ s.wall_left, s.wall_right };
+
+    for (t.samples[0..n], 0..) |*s, i| {
+        for (0..2) |side| {
+            var window: [wall_window * 2 + 1]f32 = undefined;
+
+            for (&window, 0..) |*w, k| w.* = raw[(i + n + k - wall_window) % n][side];
+
+            std.mem.sort(f32, &window, {}, std.sort.asc(f32));
+
+            const mid = window[wall_window];
+
+            if (side == 0) s.wall_left = @min(s.wall_left, mid) else s.wall_right = @min(s.wall_right, mid);
+        }
+    }
+
+    for (t.samples[0..n], 0..) |*s, i| {
+        var far_left: f32 = 0;
+        var far_right: f32 = 0;
+        var bend_left: f32 = 0;
+        var bend_right: f32 = 0;
+
+        for (0..reach_window * 2 + 1) |k| {
+            const j = (i + n + k - reach_window) % n;
+            const c = t.samples[j].curve;
+
+            far_left = @max(far_left, raw[j][0]);
+            far_right = @max(far_right, raw[j][1]);
+
+            if (k + bend_window >= reach_window and k <= reach_window + bend_window) {
+                bend_left = @max(bend_left, -c);
+                bend_right = @max(bend_right, c);
+            }
+        }
+
+        s.reach_left = far_left;
+        s.reach_right = far_right;
+
+        if (s.wall_left * bend_left > wall_bend) s.wall_left = 0;
+        if (s.wall_right * bend_right > wall_bend) s.wall_right = 0;
+    }
+}
+
+const reach_window = 8;
+const bend_window = 4;
+const wall_bend = 0.7;
+
+pub fn reachAt(t: *const Track, p: Projection) f32 {
+    const s = t.at(p.index);
+
+    return if (p.lateral < 0) s.reach_left else s.reach_right;
+}
+
+const wall_window = 3;
+
+pub fn wallAt(t: *const Track, p: Projection) f32 {
+    const a = t.at(p.index);
+    const b = t.at(p.index + 1);
+    const k = std.math.clamp((p.distance - a.distance) / t.spacing, 0, 1);
+    const wa = if (p.lateral < 0) a.wall_left else a.wall_right;
+    const wb = if (p.lateral < 0) b.wall_left else b.wall_right;
+
+    if (wa <= 0 or wb <= 0) return 0;
+
+    return wa + (wb - wa) * k;
 }
 
 fn addGate(i: u16) void {

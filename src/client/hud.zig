@@ -201,6 +201,8 @@ fn raceHud(g: Game, icons: *const icons_mod.Icons, playing: bool, pad: bool) voi
 
     if (nitro.skip & 64 == 0) speedfeel.lines(g.vehicles[shared.race.player_slot]);
 
+    if (state.fade > 0) rl.DrawRectangle(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight(), ui.fade(ui.rgba(10, 11, 13, 255), state.fade / shared.race.escape_fade));
+
     nitroview.under(g);
 
     if (state.phase != .results) {

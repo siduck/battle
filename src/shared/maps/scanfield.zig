@@ -38,12 +38,29 @@ pub fn Field(comptime bytes: []const u8) type {
             const j: usize = @intFromFloat(gz);
             const fx = gx - @as(f32, @floatFromInt(i));
             const fz = gz - @as(f32, @floatFromInt(j));
-            const a = railValue(i, j);
-            const b = railValue(i + 1, j);
-            const c = railValue(i, j + 1);
-            const d = railValue(i + 1, j + 1);
+            var corners = [4]f32{ railValue(i, j), railValue(i + 1, j), railValue(i, j + 1), railValue(i + 1, j + 1) };
+            var known: f32 = 0;
+            var sum: f32 = 0;
 
-            if (@max(@max(a, b), @max(c, d)) > 50) return 99;
+            for (corners) |v| {
+                if (v > 50) continue;
+
+                known += 1;
+                sum += v;
+            }
+
+            if (known == 0) return 99;
+
+            const fill: f32 = if (sum / known > 1.25) 4 else -1.5 - rail_step;
+
+            for (&corners) |*v| {
+                if (v.* > 50) v.* = fill;
+            }
+
+            const a = corners[0];
+            const b = corners[1];
+            const c = corners[2];
+            const d = corners[3];
 
             return (a + (b - a) * fx) * (1 - fz) + (c + (d - c) * fx) * fz;
         }
