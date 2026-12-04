@@ -1256,7 +1256,7 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
 
         const f = brawl.fighter(i);
         const gap = car.pos.sub(eye).length();
-        const limit: f32 = if (r.phase == .shadow) 30 else if (driving.saddled(car) or f.lean > 0.05) 90 else 30;
+        const limit: f32 = if (r.phase == .shadow) 30 else if (two or f.lean > 0.05) 90 else 30;
 
         if (gap > limit) continue;
 
@@ -1267,7 +1267,7 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
         var body = basis;
         var aim: ?Vec3 = null;
 
-        if (!driving.saddled(car) and f.lean > 0.01) {
+        if (!two and f.lean > 0.01) {
             const dir = shared.math.lookDir(car.yaw + f.aim_yaw, f.aim_pitch);
             const pose = leanOut(car, basis, seat_at, f.lean, dir);
 
@@ -1462,12 +1462,12 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
         var seat_at = driving.riderPoint(car, alpha, driving.place);
         var body = basis;
 
-        if (g.racing and driving.lean > 0.01 and !driving.saddled(car)) {
+        if (g.racing and driving.lean > 0.01 and !car.twoWheeled()) {
             const pose = leanOut(car, basis, seat_at, driving.lean, v.forward);
 
             seat_at = pose.seat;
             body = pose.body;
-        } else if (driving.lean > 0.01 and !driving.saddled(car)) {
+        } else if (driving.lean > 0.01 and !car.twoWheeled()) {
             const k = driving.lean;
             const k2 = k * k * (3 - 2 * k);
             const side = driving.windowSide(driving.place);

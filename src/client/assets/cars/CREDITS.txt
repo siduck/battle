@@ -172,13 +172,6 @@ column and front fork split into a steering part, tyres and seat given their own
 (tools/blender/vehicles/fleet/bikeprep.py, motocompopre.py). Badges kept.
 This work is based on "Honda Motocompo" (https://sketchfab.com/3d-models/honda-motocompo-32d1aaae7a564196842888b6bbd19464) by own.guest (https://sketchfab.com/own.guest) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
-"PX125" (vespa) is based on "Vespa px125" by alban (https://sketchfab.com/alban)
-(https://sketchfab.com/3d-models/vespa-px125-d8d0022e70d048b4a87f7248655f73bf), CC-BY-4.0. Photo scan kept, turned handlebar
-and front mudguard straightened, centre stand, windscreen and broken left lever removed, left bar mirrored from the right,
-plate painted out, scanned wheels replaced with modelled ones, fork and bars split into a steering part, maps baked onto one
-body atlas (tools/blender/vehicles/fleet/vespapre.py, bikeprep.py). Stickers kept.
-This work is based on "Vespa px125" (https://sketchfab.com/3d-models/vespa-px125-d8d0022e70d048b4a87f7248655f73bf) by alban (https://sketchfab.com/alban) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
-
 "DT 125" (dt125) is based on "yamaha dt 125 repainted" by e-restrepo1114 (https://sketchfab.com/EmanuelRestrepoVelez)
 (https://sketchfab.com/3d-models/yamaha-dt-125-repainted-b58452d1b65e4db4b7fb3efad59862c3), CC-BY-4.0. Source mesh kept,
 pitched 0.45 degrees so both tyres touch the ground, fork, bars, headlight cowl and front fender split into a steering part,
@@ -191,24 +184,12 @@ This work is based on "yamaha dt 125 repainted" (https://sketchfab.com/3d-models
 roughness/metal/occlusion maps, fork and handlebar split to steer about the rake axis (tools/blender/vehicles/fleet/bikeprep.py,
 bikebake.py, fatboyinstall.sh).
 This work is based on "Harley Davidson Fatboy 1990" (https://sketchfab.com/3d-models/harley-davidson-fatboy-1990-9af6abea8cf04d169731749e6fd603bd) by ProfMusanches (https://sketchfab.com/ProfMusanches) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
-"Raptor" (raptor) is based on "QUAD YAMAHA RAPTOR ATV" by 3dUVpro (https://sketchfab.com/3dUVpro)
-(https://sketchfab.com/3d-models/quad-yamaha-raptor-atv-7a4e82a48ae843fc8fac630cc19a3ced), CC-BY-4.0. Source scan mesh kept,
-levelled, wheels cut out of the scan and mirrored, hidden faces removed, baked reflections calmed out of the plastics and tyres,
-maps baked from the model onto one body atlas and two wheel atlases (tools/blender/vehicles/fleet/bike11bake.py, bike11paint.py).
-This work is based on "QUAD YAMAHA RAPTOR ATV" (https://sketchfab.com/3d-models/quad-yamaha-raptor-atv-7a4e82a48ae843fc8fac630cc19a3ced) by 3dUVpro (https://sketchfab.com/3dUVpro) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "SX 125" (sx125) is based on "Ktm-1999_" by Dakta.Grower.Nzl (https://sketchfab.com/Dakta.Grower.Nzl)
 (https://sketchfab.com/3d-models/ktm-1999-3f70274761154fdb9ba8d0b6ae780109), CC-BY-4.0. Source mesh kept (22,328 triangles),
 source colours kept (orange plastics, number boards, spoked wheels), pitched 1.5 degrees so both tyres sit on the ground, maps baked
 onto one atlas with clear-coat roughness on the plastics, fork and handlebar split to steer about the rake axis
 (tools/blender/vehicles/fleet/bikeprep.py, bikebake.py, sx125install.sh).
 This work is based on "Ktm-1999_" (https://sketchfab.com/3d-models/ktm-1999-3f70274761154fdb9ba8d0b6ae780109) by Dakta.Grower.Nzl (https://sketchfab.com/Dakta.Grower.Nzl) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
-"Facet EV" (facet) is based on "Concept Motorcycle Electric Bike 2" by yugengen (https://sketchfab.com/yugengen)
-(https://sketchfab.com/3d-models/concept-motorcycle-electric-bike-2-9de0464d45cc4a85bc6269829fed77da), CC-BY-4.0. Stacked duplicate
-seat layer removed, overlapping seat sheets rebuilt as one closed cushion and cut so the bike stays under 30,000 triangles, frame,
-wheels and lights kept as modelled, source colours kept (pink-grey frame as clear-coat paint, graphite inner frame, charcoal seat,
-blue light ends), maps baked onto one atlas with normal and roughness/metal/occlusion maps, fork and handlebar split to steer about
-the rake axis (tools/blender/vehicles/fleet/bikeprep.py, bikebake.py, facetfork.py, facetinstall.sh).
-This work is based on "Concept Motorcycle Electric Bike 2" (https://sketchfab.com/3d-models/concept-motorcycle-electric-bike-2-9de0464d45cc4a85bc6269829fed77da) by yugengen (https://sketchfab.com/yugengen) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 "XSR700" (xsr700) is based on "272: Yamaha XSR700" by alexdelker (https://sketchfab.com/alexdelker)
 (https://sketchfab.com/3d-models/272-yamaha-xsr700-c561497a482d43f29e37397a5be84d87), CC-BY-4.0. Scan stood upright and its
 turned front end straightened, side stand, number plate and loose scan fragments removed, scanned wheels, lower fork, front
