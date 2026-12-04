@@ -153,13 +153,13 @@ TROPICAL = {
     "rock": {"cool": (0.30, 0.31, 0.30), "warm": (0.38, 0.34, 0.28), "dark": (0.18, 0.19, 0.18), "snow_line": 1e9, "snow": (1, 1, 1), "moss": 0.75},
     "light": {"sun_dir": [-0.45, 0.58, -0.68], "sun_light": [1.08, 1.0, 0.84], "sky_fill": [0.50, 0.60, 0.62], "ground_fill": [0.40, 0.46, 0.30]},
     "haze": (0.70, 0.80, 0.78),
-    "forest": {"cards": "broad", "density": 2.4, "near": 22, "tone": (0.92, 1.0, 0.82)},
+    "forest": {"cards": None, "density": 0.0, "near": 22, "tone": (0.92, 1.0, 0.82)},
     "far": "jungle",
     "gallery": {"roof": (0.48, 0.50, 0.46), "body": (0.52, 0.55, 0.48), "cap": (0.30, 0.42, 0.16)},
     "flags": [(0.90, 0.72, 0.12), (0.10, 0.52, 0.40), (0.84, 0.24, 0.14)],
     "tent": (0.14, 0.46, 0.34),
     "tent_b": (0.88, 0.70, 0.14),
-    "boulders": 300,
+    "boulders": 0,
 }
 
 ALL = {t["tag"]: t for t in (ARCTIC, DESERT, TROPICAL)}

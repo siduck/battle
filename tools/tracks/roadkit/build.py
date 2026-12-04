@@ -208,6 +208,9 @@ class Track:
 
             return (top + step + dunes) * away
 
+        if kind == "jungle" and "relief" in self.theme:
+            return self.theme["relief"](x, z, d, away)
+
         if kind == "jungle":
             hills = np.clip(near.value_noise(x, z, 0.0055, 161) - 0.35, 0, 1) ** 1.3 * 120.0
             knolls = np.clip(near.value_noise(x, z, 0.018, 162) - 0.5, 0, 1) * 30.0
@@ -226,6 +229,9 @@ class Track:
 
         road = self.profile(s) - self.bank_at(s) * np.clip(lat, -LIM - 2, LIM + 2)
         y = base * (1 - k) + road * k
+
+        if self.visual and self.theme and "carve" in self.theme:
+            y = self.theme["carve"](x, z, d, y)
 
         return y, d
 
@@ -1461,6 +1467,13 @@ def main():
     T.cfg["crown"] = theme["asphalt"]["crown"]
     T.visual = True
     print("length", T.length, "n", T.n, "bank", T.bank.min(), T.bank.max(), "prof", T.prof.min(), T.prof.max())
+    J = None
+
+    if tag == "canopy":
+        import jungle
+
+        J = jungle.setup(T, ev, theme)
+
     rng = np.random.default_rng(7)
     cell = 0.5
     ox, oz = 800.0, 580.0
@@ -1496,7 +1509,14 @@ def main():
     tally(scene, "barriers")
     taken = scenery(T, scene, occ, rng, theme, ev)
     tally(scene, "scenery")
+
+    if J:
+        taken += jungle.dress(J, scene, occ, rng, taken)
+        tally(scene, "jungle")
     items = dress.dress(T, ev, theme, rng, taken, LIM, HALF_ROAD, occ)
+
+    if J:
+        items = jungle.keep_items(items)
     forests(T, scene, occ, rng, taken, theme)
     boulders(T, scene, rng, theme)
     tally(scene, "forests")
