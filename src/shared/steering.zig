@@ -11,11 +11,12 @@ const Feel = struct {
     reverse: f32,
     assist: f32,
     ramp: f32 = 0,
+    bite: f32 = 0,
 };
 
 pub fn feel(d: Device) Feel {
     return switch (d) {
-        .keys => .{ .curve = 1, .slow = 7, .fast = 3.4, .back = 8, .reverse = 12, .assist = 0.75, .ramp = 6 },
+        .keys => .{ .curve = 1, .slow = 7, .fast = 5, .back = 12, .reverse = 16, .assist = 0.75, .bite = 0.1 },
         .pad => .{ .curve = 1.2, .slow = 14, .fast = 10, .back = 14, .reverse = 18, .assist = 0.5 },
         .touch => .{ .curve = 1.35, .slow = 10, .fast = 6, .back = 11, .reverse = 14, .assist = 0.9 },
         .pads => .{ .curve = 1, .slow = 6.5, .fast = 3.6, .back = 12, .reverse = 16, .assist = 0.9, .ramp = 5 },
@@ -40,6 +41,8 @@ pub const Pilot = struct {
         const late = math.clamp01((p.held - tap_time) / tap_time);
         const rate = if (target * p.value < 0) f.reverse else if (@abs(target) < @abs(p.value)) f.back else f.slow + (f.fast - f.slow + f.ramp * late) * pace;
 
+        if (f.bite > 0 and target * p.value >= 0 and @abs(p.value) < f.bite * @abs(target)) p.value = std.math.sign(target) * f.bite * @abs(target);
+
         p.value = math.approach(p.value, target, dt * rate);
 
         return p.value;
@@ -52,7 +55,7 @@ test "a keyboard tap eases in and returns quickly" {
 
     for (0..6) |_| _ = p.shape(1, .keys, 33, dt);
 
-    try std.testing.expect(p.value > 0.25 and p.value < 0.5);
+    try std.testing.expect(p.value > 0.45 and p.value < 0.75);
 
     for (0..12) |_| _ = p.shape(1, .keys, 33, dt);
 
@@ -80,15 +83,19 @@ test "a short pad tap is a small correction and a hold reaches full lock" {
     try std.testing.expectEqual(@as(f32, 1), p.value);
 }
 
-test "a held key reaches full lock quickly at race speed while a tap stays small" {
+test "a held key reaches full lock in under a fifth of a second and bites on the first tick" {
     var p: Pilot = .{};
     const dt: f32 = 1.0 / 60.0;
 
-    for (0..6) |_| _ = p.shape(1, .keys, 33, dt);
+    _ = p.shape(1, .keys, 33, dt);
 
-    try std.testing.expect(p.value < 0.36);
+    try std.testing.expect(p.value >= 0.15);
 
-    for (0..8) |_| _ = p.shape(1, .keys, 33, dt);
+    for (0..2) |_| _ = p.shape(1, .keys, 33, dt);
+
+    try std.testing.expect(p.value < 0.4);
+
+    for (0..11) |_| _ = p.shape(1, .keys, 33, dt);
 
     try std.testing.expectEqual(@as(f32, 1), p.value);
 }
