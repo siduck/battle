@@ -1071,6 +1071,55 @@ fn fireTest(game: *Game, controls: *game_mod.Controls) void {
 }
 
 var fixed_step: ?f32 = null;
+var drive_clock: f32 = 0;
+var drive_frame: u32 = 0;
+
+fn driveKeys(game: *const Game, controls: *game_mod.Controls, dt: f32) void {
+    const spec = std.c.getenv("DF_DRIVEKEYS") orelse return;
+
+    if (!game.racing or game.race.phase != .running) return;
+
+    var it = std.mem.tokenizeScalar(u8, std.mem.sliceTo(spec, 0), ',');
+    const start = std.fmt.parseFloat(f32, it.next() orelse "5") catch 5;
+    const period = std.fmt.parseFloat(f32, it.next() orelse "0.7") catch 0.7;
+
+    drive_clock += dt;
+    controls.forward = 1;
+
+    if (period <= 0 or drive_clock < start) return;
+
+    const n: u32 = @intFromFloat((drive_clock - start) / period);
+
+    controls.right = if (n % 2 == 0) -1 else 1;
+}
+
+fn driveLog(game: *const Game, view: anytype, raw_dt: f32) void {
+    const spec = std.c.getenv("DF_DRIVELOG") orelse return;
+
+    if (!game.racing or game.race.phase != .running) return;
+
+    var it = std.mem.tokenizeScalar(u8, std.mem.sliceTo(spec, 0), ',');
+    const start = std.fmt.parseFloat(f32, it.next() orelse "5") catch 5;
+    const count = std.fmt.parseInt(u32, it.next() orelse "600", 10) catch 600;
+
+    if (drive_clock < start) return;
+
+    const alpha = game.accumulator / shared.movement.dt;
+    const car = game.vehicles[shared.race.player_slot];
+    const shown = driving.drawn(car, alpha);
+    const basis = vehicleart.bodyBasis(shown);
+    const at = car.prev.lerp(car.pos, alpha);
+    const cam_yaw = std.math.atan2(view.forward.x, view.forward.z);
+    const car_yaw = std.math.atan2(basis.z.x, basis.z.z);
+    const roll = std.math.asin(std.math.clamp(view.right.y, -1, 1));
+
+    std.debug.print("DRV {d} {d:.5} {d:.4} {d:.4} {d:.3} {d:.5} {d:.6} {d:.6} {d:.6} {d:.5} {d:.5} {d:.5} {d:.6} {d:.6} {d:.4}\n", .{ drive_frame, raw_dt, alpha, drive_clock, car.speed, car.steer, car.yaw, car_yaw, car.yaw_rate, at.x, at.z, view.eye.x, view.eye.y, view.eye.z, cam_yaw });
+    std.debug.print("DRW {d} {d:.6} {d:.4} {d:.3}\n", .{ drive_frame, roll, render.base_fov + driving.fov_extra, shown.steer });
+    drive_frame += 1;
+
+    if (drive_frame >= count) std.c.exit(0);
+}
+
 var rec_frame: u32 = 0;
 var rec_taken: u32 = 0;
 
@@ -2397,6 +2446,8 @@ fn session(ui_dir: []const u8) bool {
 
         if (round_over or frozen_now) controls = .{};
 
+        driveKeys(&game, &controls, frame_dt);
+
         if (hints.update(&game, playing and !showing_results and !round_over and !menu.open, pad.id, frame_dt)) controls.camera = false;
 
         const sim_start = rl.GetTime();
@@ -2458,6 +2509,8 @@ fn session(ui_dir: []const u8) bool {
         rumble.drive(frame_dt, .{ .pad = in_hand, .phone = assets.mobile and !in_hand, .live = feeling, .on = settings.vibration, .strength = settings.vibration_strength });
 
         const now = cliprec.view(if (air.flying()) air.smooth(game.view(), frame_dt) else if (driving.driving()) driving.smooth(game.view(), frame_dt) else game.view());
+        driveLog(&game, now, frame_dt);
+
         const cam = if (std.c.getenv("DF_RCAM")) |spec| rideCamera(&game, render.camera(game, now), std.mem.sliceTo(spec, 0)) else render.camera(game, now);
 
         renderer.shadows_on = settings.shadows > 0 and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility;

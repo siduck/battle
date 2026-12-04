@@ -68,6 +68,12 @@ pub const Hit = struct {
     t: f32,
 };
 
+pub fn drawn(v: vehicle.Vehicle, alpha: f32) vehicle.Vehicle {
+    _ = alpha;
+
+    return v;
+}
+
 pub fn driving() bool {
     return seat != null;
 }
