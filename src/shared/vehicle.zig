@@ -13,6 +13,9 @@ const race_route = @import("race_route.zig");
 const Vec3 = math.Vec3;
 
 pub const racephys = struct {
+    pub const drive: f32 = 3.4;
+    pub const launch: f32 = 6.5;
+    pub const launch_end: f32 = 24;
     pub const drift_tau: f32 = 1.6;
     pub const drift_rest: f32 = 0.85;
     pub const drift_rest_steer: f32 = 0.35;
@@ -250,16 +253,13 @@ pub const Input = struct {
     assist: f32 = 0,
 };
 
-pub const race_drive: f32 = 4.4;
-pub const race_launch: f32 = 5;
-pub const race_launch_end: f32 = 20;
 pub const race_settle: f32 = 0.6;
 
 pub fn raceDrive(speed: f32, top: f32) f32 {
     const pace = @max(speed, 0) / @max(top, 1);
     const pace4 = pace * pace * pace * pace;
 
-    return @max(0, race_drive * (1 - pace4)) + race_launch * math.clamp01(1 - speed / race_launch_end);
+    return @max(0, racephys.drive * (1 - pace4)) + racephys.launch * math.clamp01(1 - speed / racephys.launch_end);
 }
 
 pub fn nitroDrive(speed: f32, top: f32, force: f32) f32 {
