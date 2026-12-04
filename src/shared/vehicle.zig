@@ -44,6 +44,11 @@ pub const racephys = struct {
     pub const slip_soft: f32 = 0.8;
     pub const slip_hard: f32 = 0.87;
     pub const align_rate: f32 = 6;
+    pub const land_k: f32 = 289;
+    pub const land_c: f32 = 10.9;
+    pub const land_kick: f32 = 0.22;
+    pub const land_kick_cap: f32 = 2.6;
+    pub const land_dip: f32 = 0.02;
 
     pub fn slipGuard(gap: f32, dt: f32) f32 {
         const off = std.math.atan2(@sin(gap), @cos(gap));
@@ -1257,6 +1262,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
             if (v.racing and v.rush.air == .none) {
                 v.rush.squash_v = @min(v.rush.squash_v, -rush.landingSquash(landing));
+                v.body_pitch_v -= @min(landing, 14) * racephys.land_dip;
             } else if (landing > 3 and v.rush.air == .none) {
                 v.body_pitch_v -= landing * 0.05;
                 v.speed *= 1 - @min(0.25, landing * 0.015);

@@ -327,13 +327,14 @@ pub fn after(v: *Vehicle, dt: f32) void {
         s.air = .none;
         s.air_left = 0;
         s.squash_v = -landingSquash(s.sink);
+        v.body_pitch_v -= @min(s.sink, 14) * vehicle.racephys.land_dip;
         s.settle = 0.9;
         v.yaw_kick = 0;
     }
 
     s.settle = @max(0, s.settle - dt);
     s.squash_prev = s.squash;
-    s.squash_v += (-s.squash * 190 - s.squash_v * 26) * dt;
+    s.squash_v += (-s.squash * vehicle.racephys.land_k - s.squash_v * vehicle.racephys.land_c) * dt;
     s.squash = std.math.clamp(s.squash + s.squash_v * dt, -0.12, 0.12);
 
     if (s.roll != s.roll_goal) {
@@ -507,7 +508,7 @@ pub fn rollPlan(tilt: f32, time: f32) Plan {
 }
 
 pub fn landingSquash(sink: f32) f32 {
-    return std.math.clamp(sink * 0.06, 0, 1);
+    return std.math.clamp(sink * vehicle.racephys.land_kick, 0, vehicle.racephys.land_kick_cap);
 }
 
 pub const Climb = struct { up: f32, roll: f32 };
