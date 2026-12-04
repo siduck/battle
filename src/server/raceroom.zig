@@ -45,6 +45,7 @@ const Seat = struct {
     motion: rr.Motion = .{},
     boosting: bool = false,
     grounded: bool = true,
+    ghost: bool = false,
 };
 
 pub const Room = struct {
@@ -145,7 +146,7 @@ pub const Room = struct {
             const on = r.racingSeat(i);
 
             r.state.ignored[i] = !on;
-            r.state.external[i] = on and !r.seats[i].bot;
+            r.state.external[i] = on and !r.seats[i].bot and !r.seats[i].ghost;
         }
     }
 
@@ -353,6 +354,13 @@ pub const Room = struct {
 
         s.addr = addr;
         s.seen_at = now;
+
+        if (s.ghost) {
+            s.ghost = false;
+            r.syncFlags();
+            server.log("race room {d}: {s} is back and gets the car", .{ r.code, net.nameSlice(&s.name) });
+        }
+
         s.echo = in.time;
         s.echo_at = now;
         s.ping_ms = @floatFromInt(@min(in.ping, 2000));
@@ -439,12 +447,33 @@ pub const Room = struct {
             }
         }
 
+        r.updateGhosts(now);
+
         switch (r.phase) {
             .lobby => r.lobbyTick(),
             .countdown, .running => r.raceTick(dt),
             .results => if (r.tick >= r.phase_end) r.toLobby(),
             _ => r.toLobby(),
         }
+    }
+
+    fn updateGhosts(r: *Room, now: f64) void {
+        var changed = false;
+
+        for (&r.seats) |*s| {
+            if (!s.used or s.bot or s.watching) continue;
+
+            const silent = r.phase == .running and now - s.seen_at > rr.human_ghost;
+
+            if (silent == s.ghost) continue;
+
+            s.ghost = silent;
+            changed = true;
+
+            if (silent) server.log("race room {d}: {s} went quiet, a bot drives the car", .{ r.code, net.nameSlice(&s.name) });
+        }
+
+        if (changed) r.syncFlags();
     }
 
     fn lobbyTick(r: *Room) void {
@@ -469,7 +498,7 @@ pub const Room = struct {
         r.nitro.prepare(&r.state, &r.cars);
 
         for (r.seats, 0..) |s, i| {
-            if (!s.used or !s.bot or r.state.ignored[i]) continue;
+            if (!s.used or !(s.bot or s.ghost) or r.state.ignored[i]) continue;
 
             var input = r.bots.drive(&r.state, &r.cars, i, dt);
             const ahead = r.state.racers[i].route_distance + @max(r.cars[i].speed, 10) * 1.3;
@@ -484,7 +513,7 @@ pub const Room = struct {
         r.state.step(&r.cars, dt);
 
         for (r.seats, 0..) |s, i| {
-            if (s.used and !s.bot) r.cars[i].prev = r.cars[i].pos;
+            if (s.used and !s.bot and !s.ghost) r.cars[i].prev = r.cars[i].pos;
         }
 
         if (r.state.phase == .running and r.phase == .countdown) r.phase = .running;
@@ -518,6 +547,8 @@ pub const Room = struct {
                 const bot_j = r.seats[j].used and r.seats[j].bot and !r.state.ignored[j];
 
                 if (!bot_i and !bot_j) continue;
+
+                if (r.seats[i].ghost or r.seats[j].ghost) continue;
 
                 if (r.state.ignored[i] or r.state.ignored[j]) continue;
 
@@ -557,20 +588,21 @@ pub const Room = struct {
         const seat = r.seats[i];
         const racer = r.state.racers[i];
         var flags: u8 = 0;
-        var m = if (seat.bot) rr.Motion.of(r.cars[i]) else seat.motion;
+        const driven = seat.bot or seat.ghost;
+        var m = if (driven) rr.Motion.of(r.cars[i]) else seat.motion;
 
         if (!seat.bot) m.pos = r.cars[i].pos;
 
-        if (seat.bot and r.cars[i].boosting) flags |= rr.CarFlag.boosting;
-        if (seat.bot and r.cars[i].grounded) flags |= rr.CarFlag.grounded;
-        if (!seat.bot and seat.boosting) flags |= rr.CarFlag.boosting;
-        if (!seat.bot and seat.grounded) flags |= rr.CarFlag.grounded;
+        if (driven and r.cars[i].boosting) flags |= rr.CarFlag.boosting;
+        if (driven and r.cars[i].grounded) flags |= rr.CarFlag.grounded;
+        if (!driven and seat.boosting) flags |= rr.CarFlag.boosting;
+        if (!driven and seat.grounded) flags |= rr.CarFlag.grounded;
         if (seat.ready) flags |= rr.CarFlag.ready;
         if (seat.bot) flags |= rr.CarFlag.bot;
         if (i == r.host) flags |= rr.CarFlag.host;
         if (seat.watching) flags |= rr.CarFlag.watching;
 
-        const age: f64 = if (seat.bot) 0 else (now - seat.input_at) * 1000 + seat.ping_ms / 2;
+        const age: f64 = if (driven) 0 else (now - seat.input_at) * 1000 + seat.ping_ms / 2;
 
         return .{
             .slot = @intCast(i),
@@ -1104,6 +1136,66 @@ test "a racer who leaves mid race hands the car to a bot and late joiners watch"
     try std.testing.expect(!r.seats[late].watching);
     try std.testing.expect(!r.state.ignored[late]);
     try std.testing.expectEqual(@as(u8, @intCast(late)), r.host);
+}
+
+test "a racer who goes quiet becomes a ghost a bot drives and gets the car back on return" {
+    const r = try testRoom(.{ .laps = 2 });
+
+    defer dropRoom(r);
+
+    var now: f64 = 1;
+    const a = r.join(peer(1), net.nameOf("alpha"), 1, 11, now).?;
+    const b = r.join(peer(2), net.nameOf("bravo"), 2, 12, now).?;
+
+    ready(r, a, rr.InFlag.ready, now);
+    ready(r, b, rr.InFlag.ready, now);
+    runFor(r, rr.countdown_s + 0.2, &now);
+
+    const g = race.route.track.gates[0];
+
+    drive(r, b, g.pos.sub(g.tangent.scale(3)), &now);
+    drive(r, b, g.pos.add(g.tangent.scale(3)), &now);
+    try std.testing.expect(r.state.external[b]);
+
+    const frozen = r.cars[b].pos;
+    var silent: f32 = 0;
+
+    while (silent < 1.5) : (silent += movement.dt) {
+        now += movement.dt;
+        r.seats[a].seen_at = now;
+        r.step(now);
+    }
+
+    try std.testing.expect(!r.seats[b].ghost);
+    try std.testing.expect(r.state.external[b]);
+
+    while (silent < 3) : (silent += movement.dt) {
+        now += movement.dt;
+        r.seats[a].seen_at = now;
+        r.step(now);
+    }
+
+    try std.testing.expect(r.seats[b].used and !r.seats[b].bot and r.seats[b].ghost);
+    try std.testing.expect(!r.state.external[b]);
+    try std.testing.expect(r.cars[b].pos.distance(frozen) > 5);
+    try std.testing.expect(r.carOf(b, now).flags & rr.CarFlag.bot == 0);
+
+    const home = r.cars[b].pos;
+
+    now += 1.0 / 30.0;
+    r.seats[a].seen_at = now;
+    r.onInput(b, r.seats[b].addr, .{ .time = r.seats[b].last_time + 33, .kind = r.seats[b].kind, .motion = .{ .pos = home, .speed = 30 } }, now);
+
+    try std.testing.expect(!r.seats[b].ghost);
+    try std.testing.expect(r.state.external[b]);
+
+    while (silent < 3 + rr.human_timeout + 1) : (silent += movement.dt) {
+        now += movement.dt;
+        r.seats[a].seen_at = now;
+        r.step(now);
+    }
+
+    try std.testing.expect(r.seats[b].used and r.seats[b].bot);
 }
 
 test "only cars of the room's class are accepted in the lobby" {

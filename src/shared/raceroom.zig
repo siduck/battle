@@ -20,6 +20,7 @@ pub const finish_grace_s: f32 = 45;
 pub const max_speed: f32 = 120;
 pub const move_slack: f32 = 6;
 pub const human_timeout: f64 = 20;
+pub const human_ghost: f64 = 2;
 pub const roster_every: u64 = net.tick_hz / 2;
 
 pub const Phase = enum(u8) { lobby, countdown, running, results, _ };

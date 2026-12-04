@@ -179,6 +179,12 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
         .optimize = .debug,
     }) });
 
+    const raceroom_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/shared/raceroom.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+    }), .filters = &.{ "rules round trip", "rules keep every", "race state snapshot", "full race snapshot", "input round trips", "moves past the top speed", "local player always", "smoothing hides", "extrapolation follows" } });
+
     const shared_mod = b.createModule(.{
         .root_source_file = b.path("src/shared/root.zig"),
         .target = b.graph.host,
@@ -196,6 +202,22 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     addSqlite(b, server_mod);
 
     const server_tests = b.addTest(.{ .root_module = server_mod });
+    const room_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/raceroom.zig"),
+        .target = b.graph.host,
+        .optimize = .debug,
+        .link_libc = true,
+        .imports = &.{.{ .name = "shared", .module = shared_mod }},
+    });
+
+    addSqlite(b, room_mod);
+
+    const room_tests = b.addTest(.{ .root_module = room_mod, .filters = &.{ "race room", "racer", "host can start", "laps count only", "room's class", "bots push off" } });
+
+    const test_room = b.step("test-room", "Run the race room tests (shared and server)");
+
+    test_room.dependOn(&b.addRunArtifact(room_tests).step);
+    test_room.dependOn(&b.addRunArtifact(raceroom_tests).step);
     const sim_shared = b.createModule(.{
         .root_source_file = b.path("src/shared/root.zig"),
         .target = b.graph.host,
@@ -222,6 +244,7 @@ fn addServer(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     test_net.dependOn(&b.addRunArtifact(race_tests).step);
     test_net.dependOn(&b.addRunArtifact(brawl_tests).step);
     test_net.dependOn(&b.addRunArtifact(botmind_tests).step);
+    test_net.dependOn(&b.addRunArtifact(raceroom_tests).step);
     test_net.dependOn(&b.addRunArtifact(server_tests).step);
 
     const ramp_tests = b.addTest(.{ .root_module = b.createModule(.{

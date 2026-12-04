@@ -373,6 +373,21 @@ pub fn shoulderGun(arts: *const [weapons.count]gunart.Art, weapon: u8, look: usi
     return .{ .held = .{ .origin = origin, .basis = basis, .muzzle = local(pose, (Vec3{ .y = bore, .z = mouth }).scale(size)) }, .grip = local(pose, grip.scale(size)), .support = local(pose, (Vec3{ .y = grip.y + 0.02, .z = box.max.z - (box.max.z - box.min.z) * launcher_support_at }).scale(size)) };
 }
 
+pub fn foregripOffset(arts: *const [weapons.count]gunart.Art, weapon: u8, aim: Vec3, size: f32) Vec3 {
+    const spec = weapons.specs[weapon];
+    const box = gunBox(arts[weapon], spec);
+    const len = box.max.z - box.min.z;
+    const low = box.min.y;
+    const fore: Vec3 = switch (spec.class) {
+        .pistol => .{ .x = -0.025, .y = low * 0.55, .z = box.max.z - len * 0.32 },
+        else => .{ .x = -0.01, .y = low * 0.04, .z = box.min.z + len * 0.3 },
+    };
+    const basis = Basis.facing(aim);
+    const at = basis.x.scale(fore.x).add(basis.y.scale(fore.y)).add(basis.z.scale(fore.z));
+
+    return at.sub(aim.scale(gripDepth(arts, weapon))).scale(size);
+}
+
 pub fn gripLocal(arts: *const [weapons.count]gunart.Art, weapon: u8) Vec3 {
     const spec = weapons.specs[weapon];
     const art = arts[weapon];
@@ -1248,7 +1263,7 @@ fn leanOut(car: shared.vehicle.Vehicle, basis: Basis, seat: Vec3, amount: f32, d
     const rise = std.math.clamp(s.height - s.seat - 0.32, 0.45, 0.98);
     var body = rotateBasis(basis, basis.z, -0.62 * k);
 
-    body = rotateBasis(body, basis.y, -turn * 0.3 * k);
+    body = rotateBasis(body, basis.y, -@sin(turn) * 0.3 * k);
 
     return .{ .seat = seat.add(basis.x.scale(out * k)).add(basis.y.scale(rise * k)), .body = body };
 }
@@ -1336,6 +1351,12 @@ fn drawSoldiers(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *
     @call(.never_inline, soldier.draw, .{ r, rig, kit, models, arts, g, eye, me, g.accumulator / movement.dt, dt });
 }
 
+fn selfTurn() f32 {
+    const spec = std.c.getenv("DF_TPSTURN") orelse return 0;
+
+    return std.fmt.parseFloat(f32, std.mem.sliceTo(spec, 0)) catch 0;
+}
+
 fn selfOf(g: Game) game_mod.Bot {
     const a = g.arsenal;
 
@@ -1343,7 +1364,7 @@ fn selfOf(g: Game) game_mod.Bot {
         .active = true,
         .body = g.player,
         .prev = g.prev_pos,
-        .yaw = g.yaw,
+        .yaw = g.yaw + selfTurn(),
         .pitch = g.pitch + g.recoil,
         .weapon = a.current().weapon,
         .reload = if (a.reloading > 0) a.reloading else 0,

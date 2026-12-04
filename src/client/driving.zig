@@ -721,19 +721,13 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
         g.pitch += (-0.12 - g.pitch) * @min(1, dt * 2);
     }
 
-    if (leaning) g.yaw = v.yaw + gunArc(g.yaw - v.yaw, dt);
+    if (aim_test) |a| {
+        g.yaw = v.yaw + a[0];
+        g.pitch = a[1];
+    }
 
     last_yaw = g.yaw;
 }
-
-pub fn gunArc(rel: f32, dt: f32) f32 {
-    const wrapped = std.math.atan2(@sin(rel), @cos(rel));
-    const reach = shared.brawl.clampAim(wrapped);
-
-    return wrapped + (reach - wrapped) * @min(1, dt * arc_pull);
-}
-
-const arc_pull: f32 = 14;
 
 pub fn resetRace() void {
     seat = null;
@@ -864,7 +858,7 @@ pub fn view(g: Game) ?View {
     const v = g.vehicles[i].eased(alpha);
     const s = v.spec();
     const pos = v.pos;
-    const pitch = std.math.clamp(g.pitch + g.recoil, -0.7, 0.6);
+    const pitch = if (g.racing and brawl.lean_view > 0.05 and place == 0) std.math.clamp(g.pitch + g.recoil, -shared.brawl.aim_pitch_limit, shared.brawl.aim_pitch_limit) else std.math.clamp(g.pitch + g.recoil, -0.7, 0.6);
     const dir = math.lookDir(g.yaw + g.recoil_yaw, pitch);
     const out = if (g.racing and place == 0 and !v.twoWheeled()) brawl.lean_view else 0;
     var target = pos.add(.{ .y = if (v.twoWheeled()) @max(s.height, 1.4) * 0.5 + 0.4 else (s.height * 0.55 + 0.3) * (1 - out) + (s.height + 0.66) * out }).add(brawl.windowSide(v).scale(out * (s.width * 0.5 + 0.15))).add(v.forward().scale(-out * 0.3));
@@ -881,9 +875,10 @@ pub fn view(g: Game) ?View {
     fov_widen = widen;
     const rest_fov = render.base_fov * (1 - speedfx.chase_narrow);
     const fit = if (g.racing and out == 0) fovFit(rest_fov + settle * speedfx.fov_stable, rest_fov + settle * speedfx.fov_calm + widen) else 1;
-    const dist = chaseDistance(s, rest_fov + settle * speedfx.fov_stable) * fit * (1 + (if (g.racing) speedfx.air_back * nitro.airborne() else 0)) * (1 - out) + 3.3 * out;
+    const full_dist = chaseDistance(s, rest_fov + settle * speedfx.fov_stable) * fit * (1 + (if (g.racing) speedfx.air_back * nitro.airborne() else 0)) * (1 - out) + 3.3 * out;
     const tilt_down: f32 = if (place == 0) 0.08 else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - std.math.atan(@tan(tilt_down) / fit));
+    const dist = if (out > 0.05 and orbit.y > 0.2) @min(full_dist, @max(1.4, (target.y - terrain.height(target.x, target.z) - 0.6) / orbit.y)) else full_dist;
     var reach = dist;
 
     if (movement.raycast(world.pieces, target, orbit.scale(-1), dist)) |hit| reach = @max(1.2, hit.t - 0.3);
@@ -995,6 +990,7 @@ var fov_trim: f32 = 0;
 var roll_want: f32 = 0;
 pub var lean: f32 = 0;
 pub var lean_test = false;
+pub var aim_test: ?[2]f32 = null;
 var lean_hold: f32 = 0;
 
 fn propHit(origin: Vec3, dir: Vec3, limit: f32) ?f32 {
