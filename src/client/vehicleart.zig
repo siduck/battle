@@ -433,7 +433,9 @@ fn at(pos: Vec3, basis: Basis, local: Vec3) Vec3 {
     return pos.add(basis.x.scale(local.x)).add(basis.y.scale(local.y)).add(basis.z.scale(local.z));
 }
 
-pub fn draw(r: *gfx.Renderer, art: *const Art, v: vehicle.Vehicle, alpha: f32) void {
+pub fn draw(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32) void {
+    const v = raw.eased(alpha);
+
     if (v.rush.wrecked()) return;
 
     const ha = art.models[v.kind] orelse return;

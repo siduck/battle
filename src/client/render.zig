@@ -1232,7 +1232,8 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
     const keep_track = rig.rider;
     const keep = .{ rig.aim_w, rig.aim_yaw, rig.aim_pitch };
 
-    for (g.vehicles[0..shared.race.racer_count], 0..) |car, i| {
+    for (g.vehicles[0..shared.race.racer_count], 0..) |raw, i| {
+        const car = raw.eased(alpha);
         const two = car.twoWheeled();
 
         if (two and brawl.tumbles[i].active) {
@@ -1454,8 +1455,9 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     air.draw(r, models, g.accumulator / movement.dt);
     r.setSheen(0);
 
-    if (driving.current(&g)) |car| {
+    if (driving.current(&g)) |raw| {
         const alpha = g.accumulator / movement.dt;
+        const car = raw.eased(alpha);
         const basis = vehicleart.bodyBasis(car);
         const aiming = g.ads > 0.3 or g.arsenal.flash > 0 or driving.lean > 0.3;
         const s = car.spec();

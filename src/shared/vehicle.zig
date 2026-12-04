@@ -14,6 +14,23 @@ const Vec3 = math.Vec3;
 
 pub const Class = enum { car, bike };
 
+pub const Pose = struct {
+    yaw: f32 = 0,
+    pitch: f32 = 0,
+    roll: f32 = 0,
+    ground_pitch: f32 = 0,
+    ground_roll: f32 = 0,
+    body_pitch: f32 = 0,
+    body_roll: f32 = 0,
+    steer: f32 = 0,
+    spin: f32 = 0,
+    lean: f32 = 0,
+    wheelie: f32 = 0,
+    set: bool = false,
+};
+
+const pose_jump: f32 = 0.5;
+
 pub const Spec = struct {
     name: [:0]const u8,
     class: Class = .car,
@@ -246,6 +263,7 @@ pub const Vehicle = struct {
     pos: Vec3,
     prev: Vec3,
     yaw: f32,
+    before: Pose = .{},
     speed: f32 = 0,
     side: f32 = 0,
     vy: f32 = 0,
@@ -312,6 +330,39 @@ pub const Vehicle = struct {
         v.flat[w] = flat_time;
 
         return true;
+    }
+
+    pub fn remember(v: *Vehicle) void {
+        v.prev = v.pos;
+        v.before = .{ .yaw = v.yaw, .pitch = v.pitch, .roll = v.roll, .ground_pitch = v.ground_pitch, .ground_roll = v.ground_roll, .body_pitch = v.body_pitch, .body_roll = v.body_roll, .steer = v.steer, .spin = v.spin, .lean = v.lean, .wheelie = v.wheelie, .set = true };
+    }
+
+    pub fn eased(v: Vehicle, alpha: f32) Vehicle {
+        var out = v;
+
+        out.pos = v.prev.lerp(v.pos, alpha);
+        out.prev = out.pos;
+
+        if (!v.before.set or v.remote) return out;
+
+        const b = v.before;
+        const turn = std.math.atan2(@sin(v.yaw - b.yaw), @cos(v.yaw - b.yaw));
+
+        if (@abs(turn) > pose_jump or v.prev.distance(v.pos) > 3) return out;
+
+        out.yaw = b.yaw + turn * alpha;
+        out.pitch = b.pitch + (v.pitch - b.pitch) * alpha;
+        out.roll = b.roll + (v.roll - b.roll) * alpha;
+        out.ground_pitch = b.ground_pitch + (v.ground_pitch - b.ground_pitch) * alpha;
+        out.ground_roll = b.ground_roll + (v.ground_roll - b.ground_roll) * alpha;
+        out.body_pitch = b.body_pitch + (v.body_pitch - b.body_pitch) * alpha;
+        out.body_roll = b.body_roll + (v.body_roll - b.body_roll) * alpha;
+        out.steer = b.steer + (v.steer - b.steer) * alpha;
+        out.spin = b.spin + (v.spin - b.spin) * alpha;
+        out.lean = b.lean + (v.lean - b.lean) * alpha;
+        out.wheelie = b.wheelie + (v.wheelie - b.wheelie) * alpha;
+
+        return out;
     }
 
     pub fn bank(v: Vehicle) f32 {
@@ -542,6 +593,7 @@ fn railNormal(x: f32, z: f32) Vec3 {
 
 const wall_loss: f32 = 0.012;
 const wall_loss_cap: f32 = 0.35;
+const wall_turn: f32 = 0.05;
 
 fn scrapeWall(v: *Vehicle, vel: Vec3, n: Vec3, into: f32) f32 {
     const fresh = v.scrape <= 0;
@@ -589,7 +641,7 @@ fn turnToward(v: *Vehicle, course: Vec3, share: f32) void {
     const want = std.math.atan2(way.x, way.z);
     const diff = std.math.atan2(@sin(want - v.yaw), @cos(want - v.yaw));
 
-    if (@abs(diff) < 1.4) v.yaw += diff * share;
+    if (@abs(diff) < 1.4) v.yaw += std.math.clamp(diff * share, -wall_turn, wall_turn);
 }
 
 fn deflect(v: *Vehicle, pieces: []const map.Piece, part: Vec3, dir_sign: f32) bool {
@@ -866,7 +918,7 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const two = s.class == .bike;
     const throttle = std.math.clamp(input.throttle, -1, 1);
 
-    v.prev = v.pos;
+    v.remember();
 
     if (v.racing) {
         rush.control(v, input, dt);
@@ -950,7 +1002,10 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const steer_target = std.math.clamp(input.steer, -1, 1) * @max(steer_limit, h.steer * 0.18);
     const toward_center = @abs(steer_target) < @abs(v.steer);
 
-    v.steer = math.approach(v.steer, steer_target, dt * (if (toward_center) @as(f32, 6) else 3.5));
+    const wheel_in: f32 = if (v.racing) 10 else 3.5;
+    const wheel_back: f32 = if (v.racing) 14 else 6;
+
+    v.steer = math.approach(v.steer, steer_target, dt * (if (toward_center) wheel_back else wheel_in));
 
     const handbrake = input.brake and h.drift and @abs(v.speed) > 4;
     const hurt = limp(v.*);
@@ -1253,7 +1308,7 @@ pub fn fall(v: *Vehicle) void {
 fn fallenStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
     if (v.down <= 0) return false;
 
-    v.prev = v.pos;
+    v.remember();
     v.down = @max(0, v.down - dt);
     v.lean += (v.down_side * 1.4 - v.lean) * @min(1, dt * 7);
     v.wheelie = 0;
@@ -1352,7 +1407,7 @@ pub fn settle(v: *Vehicle, pieces: []const map.Piece) void {
     v.paved = touch.paved;
     v.grounded = true;
     v.vy = 0;
-    v.prev = v.pos;
+    v.remember();
     v.lean = if (v.twoWheeled() and !v.occupied) stand_lean else 0;
     v.wheelie = 0;
     v.down = 0;
@@ -1376,7 +1431,7 @@ fn rightingStep(v: *Vehicle, pieces: []const map.Piece, dt: f32) bool {
 
     const k = @min(1, dt * 9);
 
-    v.prev = v.pos;
+    v.remember();
     v.speed = 0;
     v.side = 0;
     v.yaw_rate = 0;
