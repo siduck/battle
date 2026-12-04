@@ -441,6 +441,8 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32)
     const ha = art.models[v.kind] orelse return;
     const h = heroes[v.kind];
     var basis = bodyBasis(v);
+
+    gfx.car_look = lookFor(v.kind);
     const age = vehicle.wreck_time - v.wreck;
 
     if (!v.alive()) {
@@ -797,6 +799,16 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
     }
 
     r.setSurface(.{ .roughness = 0.5 });
+}
+
+const weathered = [_][]const u8{ "Carry", "MOJ 69", "Fat Boy" };
+
+fn lookFor(kind: usize) [2]f32 {
+    for (weathered) |name| {
+        if (std.mem.eql(u8, vehicle.specs[kind].name, name)) return .{ 0.6, 0.15 };
+    }
+
+    return .{ 1, 1 };
 }
 
 pub var eye: Vec3 = .{};
