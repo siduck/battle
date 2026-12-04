@@ -630,7 +630,7 @@ const lit_fs_car_head =
     \\    if (carShine.w * near < 0.5) return grad;
     \\    vec2 euv = vec2(atan(r.z, r.x) * 0.15915 + 0.5, acos(clamp(r.y, -1.0, 1.0)) * 0.31831);
     \\    vec3 e = textureLod(photoSky, euv, 1.5 + 6.0 * sqrt(max(rough - 0.03, 0.0))).rgb;
-    \\    return e * e * 4.8 + grad * 0.2;
+    \\    return e * e * 3.0 + grad * 0.2;
     \\}
     \\
 ;
@@ -688,7 +688,7 @@ const lit_fs_car_light =
     \\    float spocc = clamp(mk.b * 1.5 - 0.25, 0.0, 1.0);
     \\    spocc *= clamp(1.0 + dot(r, g) * 2.0, 0.0, 1.0);
     \\    float f3 = 1.0 - mix(ndv, max(dot(g, v), 0.02), step(0.5, paint));
-    \\    float fc = (0.14 + 0.86 * f3 * f3 * f3) * coat;
+    \\    float fc = (0.05 + 0.95 * f3 * f3 * f3) * coat;
     \\    vec3 spec = envc * (F * carTune.x * carShine.x + fc * (1.0 + glass)) * spocc;
     \\    vec3 hv = normalize(sunDir + v);
     \\    float a = rough * rough;
@@ -705,7 +705,7 @@ const lit_fs_car_light =
     \\    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
     \\    vec3 rich = max(mix(vec3(lum), col, 1.2), 0.0) * (0.7 * (1.0 - exp(-1.7 * lum)) / max(lum, 0.001));
     \\    col = mix(col0, mix(col, rich, dielec), dielec * 0.4 * smoothstep(0.55, 0.7, dot(base, vec3(0.2126, 0.7152, 0.0722))));
-    \\    col = max(col, base * 0.62 * dielec);
+    \\    col = max(col, base * 0.62 * (1.0 - metal * 0.6));
     \\    vec3 over = max(col - carTune.w, 0.0);
     \\    col = min(col, vec3(carTune.w)) + (1.0 - carTune.w) * (1.0 - exp(-over / (1.0 - carTune.w))) + spec + glint;
     \\    col = airFog(col, dist);

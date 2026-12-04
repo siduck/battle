@@ -31,31 +31,20 @@ def soft(x, edge, width):
 def studio():
     x, y, z, el, az = directions()
     img = np.zeros((H, W, 3))
-    room = 0.035 + 0.05 * np.exp(-np.abs(el) / 12)
-    img += room[..., None] * np.array([1.0, 1.0, 1.03])
+    upper = 0.62 + 0.14 * np.clip(y, 0, 1)
+    lower = 0.5 + 0.08 * np.exp(el / 30)
+    base = np.where(el >= 0, upper, lower)
+    base += 0.1 * np.exp(-np.abs(el) / 6)
+    img += base[..., None] * np.array([1.0, 1.0, 1.02])
 
-    floor = el < 0
-    img[floor] = (0.05 * np.exp(el[floor] / 25))[..., None] * np.array([1.0, 0.98, 0.95])
+    top = np.exp(-((x / np.maximum(y, 0.05)) ** 2) / 0.18 - ((z / np.maximum(y, 0.05)) ** 2) / 0.6) * (y > 0)
+    img += top[..., None] * 1.6
 
-    horizon = soft(np.abs(el - 1.2), 1.2, 0.3) * 1.6
-    img += horizon[..., None] * np.array([1.0, 0.98, 0.94])
+    side = np.exp(-(((az - 150 + 180) % 360 - 180) ** 2) / (2 * 28**2) - ((el - 18) ** 2) / (2 * 16**2))
+    img += side[..., None] * 1.2 * np.array([1.0, 0.99, 0.97])
 
-    top = soft(np.abs(x) / np.maximum(y, 1e-3), 0.18, 0.14) * soft(np.abs(z) / np.maximum(y, 1e-3), 0.6, 0.2) * (y > 0)
-    img += top[..., None] * 2.6 * np.array([1.0, 1.0, 1.0])
-
-    for centre, tint in ((0.0, (1.0, 0.93, 0.84)), (180.0, (0.84, 0.92, 1.0))):
-        d = np.abs((az - centre + 180) % 360 - 180)
-        strip = soft(d, 6.0, 1.0) * soft(np.abs(el - 28), 24, 2.0)
-        img += strip[..., None] * 4.0 * np.array(tint)
-
-    for centre, elev, size, gain, tint in ((60.0, 32.0, 14.0, 3.0, (1.0, 0.9, 0.78)), (-115.0, 22.0, 18.0, 1.4, (0.78, 0.88, 1.0))):
-        d = np.abs((az - centre + 180) % 360 - 180)
-        box = soft(d, size, 1.5) * soft(np.abs(el - elev), size * 0.6, 1.5)
-        img += box[..., None] * gain * np.array(tint)
-
-    for a, e in ((20, 48), (-40, 62), (135, 40), (-160, 55), (95, 12)):
-        d = np.hypot((az - a + 180) % 360 - 180, el - e)
-        img += (soft(d, 1.6, 0.6) * 6.0)[..., None]
+    fill = np.exp(-(((az + 40 + 180) % 360 - 180) ** 2) / (2 * 35**2) - ((el - 25) ** 2) / (2 * 20**2))
+    img += fill[..., None] * 0.5 * np.array([0.96, 0.99, 1.04])
 
     return img
 
