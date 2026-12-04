@@ -17,15 +17,15 @@ KITS = {
         "line": None,
     },
     "mesa": {
-        "edge": [("sage", 4, (0.8, 1.5)), ("tumbleweed", 2, (0.6, 1.0)), ("cactus", 2, (0.8, 1.2)), ("pear", 2, (0.8, 1.3)), ("rock_3", 1, (0.4, 0.8)), ("rock_4", 1, (0.4, 0.8)), ("drift", 2, (1.0, 1.8)), ("gravel", 2, (1.0, 1.6))],
-        "forest": [("saguaro", 5, (1.0, 1.7)), ("cactus", 2, (1.0, 1.4)), ("pear", 3, (1.0, 1.6)), ("sage", 4, (1.0, 1.8)), ("deadtree", 1, (1.0, 1.5)), ("rock_0", 1, (0.8, 1.4))],
-        "open": [("saguaro", 3, (1.0, 1.6)), ("sage", 4, (1.0, 2.0)), ("pear", 2, (1.0, 1.5)), ("rock_0", 2, (1.0, 2.2)), ("rock_1", 2, (1.0, 2.2)), ("rock_2", 1, (1.0, 2.0)), ("drift", 2, (1.4, 2.4)), ("deadtree", 1, (1.0, 1.4))],
-        "rocks": [("rock_0", 3, (1.6, 3.4)), ("rock_1", 3, (1.6, 3.4)), ("rock_2", 3, (1.6, 3.4)), ("pillar", 2, (1.4, 2.6)), ("mesa_1", 1, (0.8, 1.2)), ("sage", 2, (1.0, 1.6))],
-        "village": [("house_0", 1, (1.0, 1.0)), ("house_1", 1, (1.0, 1.0)), ("house_3", 1, (1.0, 1.0)), ("house_4", 1, (1.0, 1.0)), ("house_6", 1, (1.0, 1.0)), ("house_7", 1, (1.0, 1.0)), ("house_8", 1, (1.0, 1.0)), ("house_10", 1, (1.0, 1.0)), ("house_11", 1, (1.0, 1.0))],
-        "props": [("barrel", 2, (1.0, 1.0)), ("crate", 2, (1.0, 1.0)), ("box", 1, (1.0, 1.0)), ("fence", 3, (1.0, 1.0)), ("lantern", 2, (1.0, 1.0)), ("bench", 1, (1.0, 1.0)), ("chest", 1, (1.0, 1.0))],
-        "landmark": [("watertower", 2, (1.2, 1.4)), ("windmill", 2, (1.2, 1.5)), ("headframe", 1, (1.2, 1.4)), ("orebin", 1, (1.0, 1.2)), ("spoil", 1, (1.2, 1.8))],
-        "start": [("lantern", 1, (1.0, 1.0)), ("barrel", 1, (1.0, 1.0)), ("crate", 1, (1.0, 1.0))],
-        "far": [("mesa_0", 2, (2.5, 4.5)), ("mesa_1", 2, (2.5, 4.5)), ("mesa_2", 2, (2.5, 4.5)), ("pillar", 2, (3.0, 6.0)), ("rock_2", 1, (4.0, 8.0))],
+        "edge": [("drift", 3, (1.0, 1.8)), ("gravel", 3, (1.0, 1.6))],
+        "forest": [("drift", 2, (1.2, 2.2)), ("gravel", 1, (1.2, 2.0))],
+        "open": [("drift", 3, (1.4, 2.4)), ("gravel", 2, (1.2, 2.0))],
+        "rocks": [("drift", 3, (1.4, 2.6)), ("gravel", 2, (1.2, 2.0))],
+        "village": [("barrel", 2, (1.0, 1.0)), ("crate", 2, (1.0, 1.0))],
+        "props": [("barrel", 3, (1.0, 1.0)), ("crate", 3, (1.0, 1.0)), ("box", 1, (1.0, 1.0)), ("bench", 1, (1.0, 1.0))],
+        "landmark": [("drift", 1, (2.0, 3.0))],
+        "start": [("barrel", 1, (1.0, 1.0)), ("crate", 1, (1.0, 1.0))],
+        "far": [],
         "sectors": [(0.0, "start"), (0.06, "open"), (0.18, "rocks"), (0.32, "forest"), (0.43, "village"), (0.52, "rocks"), (0.62, "open"), (0.80, "forest"), (0.97, "start")],
         "line": ("pole", 32.0, -1),
     },
@@ -207,7 +207,7 @@ def dress(T, ev, theme, rng, taken, lim, half, occ):
             if add(kind, x, z, face_road(here, sign), s, RADIUS["landmark"]):
                 landmark_gap = 60
 
-    for _ in range(2800):
+    for _ in range(2800 if K["far"] else 0):
         x = float(rng.uniform(-900, 900))
         z = float(rng.uniform(-700, 700))
         d = float(T.nearest(np.array([x]), np.array([z]))[0][0])

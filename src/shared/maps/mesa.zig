@@ -24,20 +24,20 @@ pub const def: api.Def = .{
     .props = &kit.table,
     .palette = .{
         .sun_dir = .{ -0.40, 0.29, -0.68 },
-        .sun_tint = .{ 1.18, 1.04, 0.84 },
-        .grade_tint = .{ 1.03, 1.01, 0.97 },
-        .grade_sat = 1.12,
-        .fog = 0.0014,
-        .fog_color = .{ 0.88, 0.80, 0.68 },
+        .sun_tint = .{ 1.26, 1.02, 0.74 },
+        .grade_tint = .{ 1.05, 1.00, 0.94 },
+        .grade_sat = 1.16,
+        .fog = 0.0019,
+        .fog_color = .{ 0.94, 0.76, 0.58 },
         .amb_sky = .{ 0.86, 0.94, 1.06 },
-        .amb_ground = .{ 0.66, 0.64, 0.54 },
-        .shade_tint = .{ 0.86, 0.92, 1.02 },
-        .zenith = .{ 0.10, 0.34, 0.66 },
+        .amb_ground = .{ 0.74, 0.58, 0.44 },
+        .shade_tint = .{ 0.84, 0.88, 1.06 },
+        .zenith = .{ 0.10, 0.30, 0.62 },
         .ao = 0.55,
-        .sun_light = .{ 1.18, 1.04, 0.84 },
-        .sky_fill = .{ 0.52, 0.56, 0.66 },
-        .ground_fill = .{ 0.62, 0.50, 0.38 },
-        .haze = 0.3,
+        .sun_light = .{ 1.26, 1.02, 0.74 },
+        .sky_fill = .{ 0.50, 0.54, 0.70 },
+        .ground_fill = .{ 0.72, 0.50, 0.34 },
+        .haze = 0.42,
         .aerial = .{ 0, 0.012, 0.35, 1 },
         .sky = "desert_dusk",
         .sky_sun = 0.6023,
@@ -55,5 +55,5 @@ fn build(b: *api.Builder) void {
 }
 
 fn groundColor(x: f32, z: f32) api.Rgb {
-    return roadkit.ground(x, z, .{ 0.58, 0.55, 0.50 }, .{ 0.80, 0.64, 0.46 }, .{ 0.84, 0.70, 0.50 });
+    return roadkit.ground(x, z, .{ 0.43, 0.40, 0.375 }, .{ 0.86, 0.62, 0.42 }, .{ 0.90, 0.70, 0.48 });
 }
