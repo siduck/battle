@@ -17,15 +17,8 @@ const lag_time: f32 = 0.2;
 const launch_arm: f32 = 3.5;
 
 pub const Puff = struct { pos: Vec3 = .{}, age: f32 = 9, size: f32 = 1 };
-pub const Gust = struct { pos: Vec3 = .{}, seed: f32 = 0, ready: bool = false };
 
 pub var puffs: [fx.puff_cap]Puff = @splat(.{});
-pub var gusts: [fx.wind_count]Gust = @splat(.{});
-pub var gust_dir: Vec3 = .{};
-pub var gust_origin: Vec3 = .{};
-pub var gust_length: f32 = 0;
-pub var gust_gain: f32 = 0;
-var gust_seed: f32 = 1;
 var puff_next: usize = 0;
 var puff_clock: f32 = 0;
 var kick: f32 = 0;
@@ -53,8 +46,6 @@ pub fn reset() void {
     kick = 0;
     armed = true;
     puffs = @splat(.{});
-    gusts = @splat(.{});
-    gust_gain = 0;
 }
 
 pub fn tick(v: vehicle.Vehicle, dt: f32) void {
@@ -82,7 +73,6 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
 
     kick *= @exp(-dt / fx.kick_fall);
     smoke(v, dt);
-    blow(v);
     pace = std.math.clamp(@abs(v.speed) / fastest, 0, 1.2);
     show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed));
 
@@ -127,8 +117,8 @@ pub fn lines(v: vehicle.Vehicle) void {
     const boost: f32 = if (v.rush.tier != .off) 1 else 0;
     const p = @min(pace, 1);
     const want = fx.lines_min + (fx.lines_max - fx.lines_min) * p + fx.lines_nitro * boost;
-    const count: usize = @min(fx.lines_cap, @as(usize, @intFromFloat(want * @max(show, 0.35))));
-    const strength = @min(fx.lines_alpha, show * (0.4 + 0.45 * p + 0.3 * surge + 0.2 * boost));
+    const count: usize = @min(fx.lines_cap, @as(usize, @intFromFloat(want * show)));
+    const strength = @min(fx.lines_alpha, show * (fx.lines_alpha * 0.55 + fx.lines_alpha * 0.3 * p + fx.lines_alpha * 0.4 * boost + 0.1 * surge));
 
     rlgl.rlDrawRenderBatchActive();
     rlgl.rlDisableBackfaceCulling();
@@ -140,20 +130,18 @@ pub fn lines(v: vehicle.Vehicle) void {
         const fi: f32 = @floatFromInt(i);
         const r0 = noise(fi * 91.7 + 3.1);
         const r1 = noise(fi * 37.3 + 1.7);
-        const r2 = noise(fi * 17.9 + 5.3);
         const side: f32 = if (r0 < 0.5) -1 else 1;
-        const on_side = r2 < fx.lines_side_share;
-        const ux = if (on_side) side else side * (fx.lines_corner + (1 - fx.lines_corner) * r1);
-        const uy = if (on_side) r1 * 2 - 1 else (if (noise(fi * 7.7 + 0.3) < 0.5) @as(f32, -1) else 1);
-        const inner = @max(fx.lines_inner, fx.lines_centre / @abs(ux));
-        const phase = @mod(clock * (0.7 + r0 * 0.8) + r1 * 5, 1);
-        const reach = (fx.lines_reach + fx.lines_reach_speed * p + fx.lines_reach_surge * surge) * (0.6 + r1 * 0.8);
-        const from = inner + phase * (1.05 - inner);
+        const uy = fx.lines_top + (fx.lines_bottom - fx.lines_top) * r1;
+        const phase = @mod(clock * (0.5 + r0 * 0.5) + r1 * 5, 1);
+        const reach = (fx.lines_reach + fx.lines_reach_speed * p + fx.lines_reach_surge * surge) * (0.7 + r1 * 0.6);
+        const from = fx.lines_inner + phase * (1.04 - fx.lines_inner);
         const to = from + reach;
-        const wide = view.h / 720 * fx.lines_width * (1 + r0 * 1.2) * (0.8 + 0.8 * p);
-        const a = @min(1, (1 - phase) * phase * 4.5 + 0.25 * (1 - phase)) * strength;
-        const tail: rl.Vector2 = .{ .x = cx + ux * from * cx, .y = cy + uy * from * cy };
-        const head: rl.Vector2 = .{ .x = cx + ux * to * cx, .y = cy + uy * to * cy };
+        const mid = from + reach * 0.5;
+        const wide = view.h / 720 * fx.lines_width * (0.7 + r0 * 0.6);
+        const a = std.math.clamp(@sin(phase * std.math.pi), 0, 1) * strength;
+        const tail: rl.Vector2 = .{ .x = cx + side * from * cx, .y = cy + uy * from * cy };
+        const centre: rl.Vector2 = .{ .x = cx + side * mid * cx, .y = cy + uy * mid * cy };
+        const head: rl.Vector2 = .{ .x = cx + side * to * cx, .y = cy + uy * to * cy };
         const dx = head.x - tail.x;
         const dy = head.y - tail.y;
         const len = @max(1, @sqrt(dx * dx + dy * dy));
@@ -165,55 +153,19 @@ pub fn lines(v: vehicle.Vehicle) void {
         rlgl.rlVertex2f(tail.x, tail.y);
         rlgl.rlVertex2f(tail.x, tail.y);
         rlgl.rlColor4ub(255, 251, 244, alpha);
-        rlgl.rlVertex2f(head.x + nx, head.y + ny);
-        rlgl.rlVertex2f(head.x - nx, head.y - ny);
+        rlgl.rlVertex2f(centre.x + nx, centre.y + ny);
+        rlgl.rlVertex2f(centre.x - nx, centre.y - ny);
+
+        rlgl.rlVertex2f(centre.x - nx, centre.y - ny);
+        rlgl.rlVertex2f(centre.x + nx, centre.y + ny);
+        rlgl.rlColor4ub(255, 251, 244, 0);
+        rlgl.rlVertex2f(head.x, head.y);
+        rlgl.rlVertex2f(head.x, head.y);
     }
 
     rlgl.rlEnd();
     rl.EndBlendMode();
     rlgl.rlEnableBackfaceCulling();
-}
-
-pub fn windStreak(g: Gust) ?struct { from: Vec3, to: Vec3, alpha: f32 } {
-    if (gust_gain <= 0.01 or !g.ready) return null;
-
-    const ahead = g.pos.sub(gust_origin).dot(gust_dir);
-    const fade = fx.smoothstep(fx.wind_far, fx.wind_far - 14, ahead) * fx.smoothstep(-fx.wind_behind, 2, ahead);
-
-    return .{ .from = g.pos, .to = g.pos.sub(gust_dir.scale(gust_length)), .alpha = gust_gain * fx.wind_alpha * fade };
-}
-
-fn blow(v: vehicle.Vehicle) void {
-    const sign: f32 = if (v.speed < 0) -1 else 1;
-    const boost: f32 = if (v.rush.tier != .off) fx.wind_nitro_stretch else 1;
-
-    gust_dir = v.forward().scale(sign);
-    gust_origin = v.pos;
-    gust_gain = if (v.rush.wrecked() or !v.grounded) 0 else fx.smoothstep(fx.wind_from, fx.wind_full, @abs(v.speed));
-    gust_length = @abs(v.speed) * fx.wind_shutter * boost;
-
-    if (gust_gain <= 0.01) return;
-
-    const right = v.right();
-
-    for (&gusts) |*g| {
-        const rel = g.pos.sub(v.pos);
-        const ahead = rel.dot(gust_dir);
-        const across = @abs(rel.dot(right));
-
-        if (g.ready and ahead > -fx.wind_behind and ahead < fx.wind_far + 8 and across < fx.wind_side_max + 4) continue;
-
-        gust_seed += 1;
-
-        const h0 = noise(gust_seed * 12.9);
-        const h1 = noise(gust_seed * 78.2 + 1.3);
-        const h2 = noise(gust_seed * 39.7 + 2.9);
-        const h3 = noise(gust_seed * 5.1 + 7.7);
-        const lateral = (fx.wind_side_min + (fx.wind_side_max - fx.wind_side_min) * h1) * (if (h0 < 0.5) @as(f32, -1) else 1);
-
-        g.pos = v.pos.add(gust_dir.scale(fx.wind_near + (fx.wind_far - fx.wind_near) * h2)).add(right.scale(lateral)).add(.{ .y = fx.wind_low + (fx.wind_high - fx.wind_low) * h3 });
-        g.ready = true;
-    }
 }
 
 fn noise(x: f32) f32 {

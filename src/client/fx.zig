@@ -105,8 +105,6 @@ pub const Fx = struct {
             fire(fx, v, e);
         }
 
-        if (g.racing) windStreaks(fx, v);
-
         for (g.vehicles, 0..) |car, i| {
             if (g.racing or !car.alive() or !(car.boosting or car.boost_start > 0)) continue;
 
@@ -724,16 +722,6 @@ fn motes(fx: Fx, v: View, time: f32) void {
         const fade = std.math.clamp(1 - d / (box * 0.5), 0, 1) * std.math.clamp((d - 0.8) / 1.5, 0, 1);
 
         sprite(fx, v, at, 0.035 + hash(fi, 6) * 0.04, .{ 236, 218, 180 }, fade * 0.45);
-    }
-}
-
-fn windStreaks(fx: Fx, v: View) void {
-    for (speedfeel.gusts) |g| {
-        const w = speedfeel.windStreak(g) orelse continue;
-        const mid = w.from.lerp(w.to, 0.5);
-
-        streak(fx, v, w.from, w.to, speedfx.wind_width, .{ 235, 240, 255 }, w.alpha * 0.45);
-        streak(fx, v, w.from, mid, speedfx.wind_width * 0.6, .{ 255, 255, 255 }, w.alpha);
     }
 }
 
