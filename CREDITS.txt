@@ -1,0 +1,4 @@
+Racing physics ideas
+
+Bike lean spring and lean-limited turning follow the approach of
+JoltPhysics MotorcycleController. Copyright 2021 Jorrit Rouwe. MIT License.
