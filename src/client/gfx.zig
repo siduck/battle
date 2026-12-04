@@ -626,12 +626,11 @@ const lit_fs_car_head =
     \\uniform sampler2D photoSky;
     \\vec3 carSky(vec3 r, float rough, float soft, float near) {
     \\    vec3 sky = mix(reflHorizon, reflSky, sqrt(clamp(r.y, 0.0, 1.0)));
-    \\    if (carShine.w * near > 0.5) {
-    \\        float turn = (atan(r.z, r.x) - carShine.z) * 0.15915 + 0.5;
-    \\        vec2 puv = vec2(fract(turn), min(acos(max(r.y, 0.03)) * 0.5729, 0.9));
-    \\        sky = textureLod(photoSky, puv, 2.0 + rough * 16.0).rgb;
-    \\    }
-    \\    return mix(reflGround, sky, smoothstep(-soft, soft * 0.5, r.y));
+    \\    vec3 grad = mix(reflGround, sky, smoothstep(-soft, soft * 0.5, r.y));
+    \\    if (carShine.w * near < 0.5) return grad;
+    \\    vec2 euv = vec2(atan(r.z, r.x) * 0.15915 + 0.5, acos(clamp(r.y, -1.0, 1.0)) * 0.31831);
+    \\    vec3 e = textureLod(photoSky, euv, 1.5 + 6.0 * sqrt(max(rough - 0.03, 0.0))).rgb;
+    \\    return e * e * 4.8 + grad * 0.2;
     \\}
     \\
 ;
@@ -688,11 +687,6 @@ const lit_fs_car_light =
     \\    spocc *= clamp(1.0 + dot(r, g) * 2.0, 0.0, 1.0);
     \\    float f3 = 1.0 - ndv;
     \\    float fc = (0.14 + 0.86 * f3 * f3 * f3) * coat;
-    \\    envc *= 1.0 + max(dot(envc, vec3(0.33)) - 0.55, 0.0) * coat * 2.5;
-    \\    vec3 cf = normalize(mat3(matNormal) * vec3(0.0, 0.0, 1.0));
-    \\    float rx = dot(r, normalize(cross(vec3(0.0, 1.0, 0.0), cf)));
-    \\    float box = smoothstep(0.24, 0.14, abs(rx)) * smoothstep(0.55, 0.72, r.y) + smoothstep(0.1, 0.04, abs(r.y - 0.42)) * smoothstep(0.35, 0.6, abs(rx));
-    \\    envc = envc * (1.0 - coat * (1.0 - metal) * 0.75 * smoothstep(0.03, -0.05, r.y)) + mix(vec3(0.95, 1.0, 1.08), vec3(1.08, 1.0, 0.92), step(0.0, rx)) * box * 1.5 * coat;
     \\    vec3 spec = envc * (F * carTune.x * carShine.x + fc * (1.0 + glass)) * spocc;
     \\    vec3 hv = normalize(sunDir + v);
     \\    float a = rough * rough;
@@ -700,8 +694,7 @@ const lit_fs_car_light =
     \\    float nh = max(dot(n, hv), 0.0);
     \\    float lobe = exp2((nh - 1.0) * power * 1.4427) * (power + 8.0) * 0.04;
     \\    float sharp = exp2((nh - 1.0) * 2600.0) * 40.0 * coat;
-    \\    float key = exp2((max(dot(n, normalize(v + vec3(0.0, 1.6, 0.0))), 0.0) - 1.0) * 700.0) * 1.4 * coat * spocc;
-    \\    vec3 glint = sunLight.rgb * min((lobe * (f0 + (1.0 - f0) * pow(1.0 - max(dot(hv, v), 0.0), 5.0)) * gloss * carTune.y + sharp) * ndl0 * sunVis, 6.0) * mk.b + key;
+    \\    vec3 glint = sunLight.rgb * min((lobe * (f0 + (1.0 - f0) * pow(1.0 - max(dot(hv, v), 0.0), 5.0)) * gloss * carTune.y + sharp) * ndl0 * sunVis, 6.0) * mk.b;
     \\    glint += sunLight.rgb * fres * coat * smoothstep(-0.1, 0.7, -dot(v, sunDir)) * clamp(dot(n, sunDir) + 0.4, 0.0, 1.0) * 0.6;
     \\    float dielec = coat * (1.0 - metal);
     \\    vec3 col0 = base * min(light, vec3(1.12)) * (1.0 - metal * 0.8) * (1.0 - F);
@@ -1016,6 +1009,35 @@ const photo = struct {
 
     fn yaw(sun: Vec3) f32 {
         return std.math.atan2(sun.z, sun.x) - (sun_u - 0.5) * 2 * std.math.pi;
+    }
+};
+
+const studio = struct {
+    var tex: rl.Texture2D = .{ .id = 0, .width = 0, .height = 0, .mipmaps = 0, .format = 0 };
+    var tried = false;
+
+    fn get() rl.Texture2D {
+        if (tried) return tex;
+
+        tried = true;
+
+        var buf: [512]u8 = undefined;
+        const path = assets.file(&buf, if (assets.mobile) "cars/studio.etc" else "cars/studio.png");
+
+        if (assets.mobile) {
+            tex = etc.load(path) orelse return tex;
+        } else {
+            tex = rl.LoadTexture(path.ptr);
+
+            if (tex.id == 0) return tex;
+
+            rl.GenTextureMipmaps(&tex);
+        }
+
+        rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
+        rl.SetTextureWrap(tex, rl.TEXTURE_WRAP_REPEAT);
+
+        return tex;
     }
 };
 
@@ -2536,7 +2558,7 @@ pub const Renderer = struct {
         rl.SetShaderValue(cs.shader, cs.ground, &gnd, rl.SHADER_UNIFORM_VEC3);
         rl.SetShaderValue(cs.shader, cs.tune, &car_tune, rl.SHADER_UNIFORM_VEC4);
         rl.SetShaderValue(cs.shader, cs.photo, &cloud_slot, rl.SHADER_UNIFORM_INT);
-        car_photo = .{ photo.yaw(r.sun_dir), if (photo.tex.id != 0 and std.c.getenv("DF_NOCARSKY") == null) 1 else 0 };
+        car_photo = .{ 0, if (studio.get().id != 0 and std.c.getenv("DF_NOCARSKY") == null) 1 else 0 };
 
         return cs;
     }
@@ -2550,6 +2572,15 @@ pub const Renderer = struct {
         const look = [4]f32{ car_look[0], car_look[1], car_photo[0], car_photo[1] };
 
         rl.SetShaderValue(cs.shader, cs.shine, &look, rl.SHADER_UNIFORM_VEC4);
+        rlgl.rlActiveTextureSlot(cloud_slot);
+        rlgl.rlEnableTexture(studio.tex.id);
+        rlgl.rlActiveTextureSlot(0);
+
+        defer {
+            rlgl.rlActiveTextureSlot(cloud_slot);
+            rlgl.rlEnableTexture(if (photo.tex.id != 0) photo.tex.id else cloud_tex);
+            rlgl.rlActiveTextureSlot(0);
+        }
 
         for (0..@intCast(model.meshCount)) |i| {
             var material = model.materials[@intCast(model.meshMaterial[i])];

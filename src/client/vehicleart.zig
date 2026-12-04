@@ -805,7 +805,7 @@ const weathered = [_][]const u8{ "Carry", "MOJ 69", "Fat Boy" };
 
 fn lookFor(kind: usize) [2]f32 {
     for (weathered) |name| {
-        if (std.mem.eql(u8, vehicle.specs[kind].name, name)) return .{ 0.6, 0.15 };
+        if (std.mem.eql(u8, vehicle.specs[kind].name, name)) return .{ 1, 0.15 };
     }
 
     return .{ 1, 1 };
