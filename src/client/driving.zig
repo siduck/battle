@@ -875,15 +875,14 @@ pub fn view(g: Game) ?View {
         target = target.lerp(thrown.prev.lerp(thrown.pos, alpha).add(.{ .y = 0.5 }), math.clamp01(thrown.age * 2.5) * 0.7);
     }
 
-    const pace = math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1));
     const settle: f32 = if (g.racing) nitroview.calm_feel else 0;
     const widen: f32 = if (g.racing and place == 0 and out == 0) speedfeel.fov() else 0;
 
     fov_widen = widen;
     const rest_fov = render.base_fov * (1 - speedfx.chase_narrow);
     const fit = if (g.racing and out == 0) fovFit(rest_fov + settle * speedfx.fov_stable, rest_fov + settle * speedfx.fov_calm + widen) else 1;
-    const dist = (chaseDistance(s, pace) + settle * 0.45) * (if (g.racing) nitro.pull() else 1) * fit * (1 - out) + 3.3 * out;
-    const tilt_down: f32 = if (place == 0) 0.07 else 0.14;
+    const dist = chaseDistance(s, rest_fov + settle * speedfx.fov_stable) * fit * (1 + (if (g.racing) speedfx.air_back * nitro.airborne() else 0)) * (1 - out) + 3.3 * out;
+    const tilt_down: f32 = if (place == 0) 0.08 else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - std.math.atan(@tan(tilt_down) / fit));
     var reach = dist;
 
@@ -938,10 +937,13 @@ fn fovFit(stable: f32, shown: f32) f32 {
     return @tan(stable * half) / @tan(shown * half);
 }
 
-fn chaseDistance(s: vehicle.Spec, pace: f32) f32 {
-    if (s.class == .bike) return 2 + s.length * 0.8 + pace * 0.5;
+fn chaseDistance(s: vehicle.Spec, fov: f32) f32 {
+    if (s.class == .bike) return 2 + s.length * 0.8;
 
-    return 1.6 + s.length * 0.6 + s.height * 0.45 + pace * 0.5;
+    const aspect = std.math.clamp(@as(f32, @floatFromInt(rl.GetScreenWidth())) / @as(f32, @floatFromInt(@max(1, rl.GetScreenHeight()))), 1.2, 2.4);
+    const half = @tan(fov * std.math.pi / 360.0) * aspect;
+
+    return s.length * 0.5 + s.width / (2 * speedfx.chase_width * half);
 }
 
 fn clearOfBody(v: vehicle.Vehicle, pos: Vec3, target: Vec3, eye_y: f32, reach: f32) f32 {
@@ -1143,7 +1145,7 @@ pub fn smooth(raw: View, dt: f32) View {
 
     cam_time += dt;
     const narrow = if (attached) 0 else render.base_fov * speedfx.chase_narrow;
-    const want_fov = (if (boost_view) @as(f32, 16) else 0) + speed_fov - narrow;
+    const want_fov = (if (boost_view) speedfx.boost_fov else 0) + speed_fov - narrow;
 
     fov_extra += fov_trim;
     fov_extra += (want_fov - fov_extra) * (1 - @exp(-dt * (if (nitro.snapping()) @as(f32, 60) else if (boost_view) @as(f32, 9) else 3)));

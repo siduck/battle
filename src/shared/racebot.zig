@@ -76,10 +76,10 @@ pub const Field = struct {
     pub fn init(f: *Field, config: race.Config) void {
         const t = &route.track;
         const k = tune(config.difficulty);
-        var rng = std.Random.DefaultPrng.init(0x5eed_0000 + @as(u64, @intFromEnum(config.difficulty)) * 977 + config.laps);
+        var rng = std.Random.DefaultPrng.init(0x5eed_0000 + @as(u64, @backingInt(config.difficulty)) * 977 + config.laps);
         const r = rng.random();
 
-        f.* = .{ .tuning = k, .seed = 0x5eed + @as(u32, @intFromEnum(config.difficulty)) * 977 + config.laps };
+        f.* = .{ .tuning = k, .seed = 0x5eed + @as(u32, @backingInt(config.difficulty)) * 977 + config.laps };
 
         for (&f.bots, 0..) |*b, slot| {
             const side: f32 = if (slot % 2 == 0) -1 else 1;
@@ -691,6 +691,64 @@ test "racing speed is lost only through handling, the same for cars and bikes" {
     try std.testing.expectApproxEqAbs(clean, speedAfter(bike, .facility, 0, .{ .throttle = 1 }), 0.3);
     try std.testing.expectApproxEqAbs(drift, speedAfter(bike, .facility, 0, .{ .throttle = 1, .steer = 1, .brake = true }), 0.8);
     try std.testing.expectApproxEqAbs(grass, speedAfter(bike, .desert, 60, .{ .throttle = 1 }), 0.8);
+}
+
+const Spin = struct { worst: f32, after: f32 };
+
+fn spinRun(kind: u8, dial: f32, input: vehicle.Input, flip: f32) Spin {
+    terrain.current = .facility;
+    terrain.configure();
+
+    var car = vehicle.spawn(kind, .{ .z = -20 }, 0);
+    var out: Spin = .{ .worst = 0, .after = 0 };
+    var t: f32 = 0;
+    const dt: f32 = 1.0 / 60.0;
+
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(&car, &.{});
+    car.speed = dial / 5.76;
+    car.nitro = 1;
+
+    while (t < 3.5) : (t += dt) {
+        var in: vehicle.Input = if (t < 2) input else .{ .throttle = 1 };
+
+        if (flip > 0 and t < 2 and @mod(t, flip * 2) >= flip) in.steer = -in.steer;
+
+        vehicle.step(&car, in, &.{}, dt);
+
+        const slip = std.math.atan2(@abs(car.side), car.speed);
+
+        if (@sqrt(car.speed * car.speed + car.side * car.side) > 8) out.worst = @max(out.worst, slip);
+
+        out.after = slip;
+    }
+
+    return out;
+}
+
+test "no spin outs: full lock, drift and nitro stay under fifty degrees and straighten after release" {
+    const limit = std.math.degreesToRadians(@as(f32, 50));
+    const straight = std.math.degreesToRadians(@as(f32, 10));
+
+    for ([_]u8{ race.carKind(0), race.botKind(4, 0) }) |kind| {
+        for ([_]f32{ 100, 180, 230 }) |dial| {
+            for ([_]vehicle.Input{
+                .{ .throttle = 1, .steer = 1 },
+                .{ .throttle = 1, .steer = 1, .brake = true },
+                .{ .throttle = 0, .steer = 1, .brake = true },
+                .{ .throttle = 1, .steer = 1, .boost = true },
+                .{ .throttle = 1, .steer = 1, .boost = true, .brake = true },
+            }) |input| {
+                for ([_]f32{ 0, 0.5 }) |flip| {
+                    const r = spinRun(kind, dial, input, flip);
+
+                    try std.testing.expect(r.worst < limit);
+                    try std.testing.expect(r.after < straight);
+                }
+            }
+        }
+    }
 }
 
 test "bike lean eases and stays under its limit at full lock" {

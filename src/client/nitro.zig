@@ -12,6 +12,7 @@ const mesh = @import("mesh.zig");
 const assets = @import("assets.zig");
 const haptics = @import("haptics.zig");
 const brawl = @import("brawl.zig");
+const speedfx = @import("speedfx.zig");
 
 const Game = game_mod.Game;
 const Controls = game_mod.Controls;
@@ -30,12 +31,11 @@ var strike_swallowed = false;
 const rival_reach: f32 = 6.5;
 var queued: u8 = 0;
 var sent = false;
-var pull_view: f32 = 1;
+var pinch_view: f32 = 0;
 var rise_view: f32 = 0;
 var sway_view: f32 = 0;
 var sway_clock: f32 = 0;
 var lift_view: f32 = 0;
-var fov_view: f32 = 0;
 var air_view: f32 = 0;
 var lag_y: f32 = 0;
 var height_view: f32 = 0;
@@ -61,11 +61,10 @@ pub fn start(g: *Game) void {
     sent = false;
     trick_latch = false;
     shock_latch = false;
-    pull_view = 1;
+    pinch_view = 0;
     sway_view = 0;
     rise_view = 0;
     lift_view = 0;
-    fov_view = 0;
     air_view = 0;
     kick = 0;
     jolt = 0;
@@ -366,17 +365,10 @@ pub fn update(g: *Game, dt: f32) void {
     const v = g.vehicles[race.player_slot];
     const s = v.rush;
     const tier: rush.Tier = if (s.wrecked() or (s.tier == .shock and s.since > 2.3)) .off else s.tier;
-    const settled: f32 = switch (tier) {
-        .off => 1,
-        .yellow => 1.04,
-        .blue => 1.06,
-        .orange => 1.08,
-        .shock => 0.8,
-    };
 
     punch_view = if (tier == .shock) punch(s.since + g.accumulator) else @max(0, punch_view - dt * 2);
+    pinch_view = if (tier == .off) 0 else std.math.clamp(1 - (s.since + g.accumulator) / speedfx.pinch_time, 0, 1);
 
-    const back = settled + punch_view * 0.22;
     const flying = s.air != .none and !v.grounded;
     const height = v.pos.y;
 
@@ -386,29 +378,19 @@ pub fn update(g: *Game, dt: f32) void {
 
     lag_y += (height - lag_y) * ease(dt, if (flying) 2.4 else 7);
     air_view += ((if (flying) @as(f32, 1) else 0) - air_view) * ease(dt, if (flying) 3 else 6);
-    const wide: f32 = switch (tier) {
-        .off => 0,
-        .yellow => -10,
-        .blue => -8,
-        .orange => -4.6,
-        .shock => -3,
-    };
-
-    pull_view += (back - pull_view) * ease(dt, if (tier == .shock) 12 else if (back < pull_view) 3 else 9);
     rise_view += ((if (tier == .shock and !flying) @as(f32, 0.08) else 0) - rise_view) * ease(dt, if (tier == .shock) 12 else 4);
     sway_view += ((if (tier == .shock) @as(f32, 1) else 0) - sway_view) * ease(dt, if (tier == .shock) 5 else 1.25);
     sway_clock += dt;
 
     const lift: f32 = switch (tier) {
         .off => 0,
-        .yellow => 0.34,
-        .blue => 0.38,
-        .orange => 0.4,
+        .yellow => 0.1,
+        .blue => 0.1,
+        .orange => 0.1,
         .shock => 0,
     };
 
     lift_view += (lift - lift_view) * ease(dt, 6);
-    fov_view += (wide - fov_view) * ease(dt, 5);
     kick = @max(0, kick - dt * 2.4);
     jolt = @max(0, jolt - dt * 2.2);
 
@@ -422,11 +404,11 @@ fn ease(dt: f32, rate: f32) f32 {
 }
 
 pub fn fov() f32 {
-    return fov_view + punch_view * 13 + @sin(kick * std.math.pi) * (if (punch_view > 0) @as(f32, 0) else 4);
+    return pinch_view * speedfx.punch_fov;
 }
 
 pub fn snapping() bool {
-    return punch_view > 0.01;
+    return punch_view > 0.01 or pinch_view > 0.01;
 }
 
 pub fn punch(since: f32) f32 {
@@ -456,8 +438,8 @@ pub fn raise() f32 {
     return rise_view;
 }
 
-pub fn pull() f32 {
-    return pull_view;
+pub fn airborne() f32 {
+    return air_view;
 }
 
 pub fn drop() f32 {
@@ -667,6 +649,14 @@ fn script(g: *Game, input: *vehicle.Input) void {
             },
             'n' => if (t >= at and t < at + 0.05) {
                 g.vehicles[race.player_slot].nitro = std.fmt.parseFloat(f32, fields.next() orelse "1") catch 1;
+            },
+            'k', 's' => {
+                const length = std.fmt.parseFloat(f32, fields.next() orelse "1") catch 1;
+
+                if (t >= at and t < at + length) {
+                    input.steer = std.fmt.parseFloat(f32, fields.next() orelse "0") catch 0;
+                    input.brake = part[0] == 'k';
+                }
             },
             'e' => if (t >= at and t < at + 0.025 and boomed != at) {
                 boomed = at;

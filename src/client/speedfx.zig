@@ -1,6 +1,11 @@
 const std = @import("std");
 
 pub const chase_narrow: f32 = 0.24;
+pub const chase_width: f32 = 0.265;
+pub const boost_fov: f32 = 5.4;
+pub const punch_fov: f32 = -3.5;
+pub const pinch_time: f32 = 0.12;
+pub const air_back: f32 = 0.3;
 
 pub const fov_speed: f32 = 2;
 pub const fov_exponent: f32 = 0.85;
@@ -12,7 +17,7 @@ pub const fov_kick: f32 = 0.5;
 pub const fov_cap: f32 = 2;
 pub const fov_in: f32 = 0.25;
 pub const fov_out: f32 = 0.8;
-pub const fov_wobble: f32 = 2;
+pub const fov_wobble: f32 = 0;
 
 
 pub const lines_from: f32 = 26;
@@ -35,7 +40,7 @@ pub const shake_nitro: f32 = 0.02;
 pub const shake_kick: f32 = 0.2;
 pub const shake_land: f32 = 0.5;
 pub const shake_move: f32 = 0.14;
-pub const shake_roll: f32 = 0.04;
+pub const shake_roll: f32 = 0;
 pub const shake_roll_rate: f32 = 7;
 pub const shake_fov_rate: f32 = 6;
 

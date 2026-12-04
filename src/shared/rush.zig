@@ -23,20 +23,16 @@ pub const Tier = enum(u8) {
 
 pub const Air = enum(u8) { none, jump, barrel };
 
-pub const Tune = struct { top: f32, force: f32, kick: f32, burn: f32 };
+pub const Tune = struct { top: f32, force: f32, burn: f32 };
 
 pub fn tune(t: Tier) Tune {
-    return switch (t) {
-        .off => .{ .top = 1, .force = 0, .kick = 0, .burn = 1 },
-        .yellow => .{ .top = 1.22, .force = 7, .kick = 0.2, .burn = 6 },
-        .blue => .{ .top = 1.33, .force = 8, .kick = 0.25, .burn = 4.3 },
-        .orange => .{ .top = 1.43, .force = 9, .kick = 0.3, .burn = 3.2 },
-        .shock => .{ .top = 1.48, .force = 12, .kick = 0.35, .burn = 3.4 },
-    };
-}
+    if (t == .off) return .{ .top = 1, .force = 0, .burn = 1 };
 
-pub const kick_time: f32 = 0.15;
-pub const kick_cap: f32 = 6;
+    const p = vehicle.racephys;
+    const i = @intFromEnum(t) - 1;
+
+    return .{ .top = p.nitro_top[i], .force = p.nitro_force[i], .burn = p.nitro_burn[i] };
+}
 
 pub const tap_window: f32 = 0.32;
 pub const start_fill: f32 = 0.45;
@@ -331,13 +327,14 @@ pub fn after(v: *Vehicle, dt: f32) void {
         s.air = .none;
         s.air_left = 0;
         s.squash_v = -landingSquash(s.sink);
+        v.body_pitch_v -= @min(s.sink, 14) * vehicle.racephys.land_dip;
         s.settle = 0.9;
         v.yaw_kick = 0;
     }
 
     s.settle = @max(0, s.settle - dt);
     s.squash_prev = s.squash;
-    s.squash_v += (-s.squash * 190 - s.squash_v * 26) * dt;
+    s.squash_v += (-s.squash * vehicle.racephys.land_k - s.squash_v * vehicle.racephys.land_c) * dt;
     s.squash = std.math.clamp(s.squash + s.squash_v * dt, -0.12, 0.12);
 
     if (s.roll != s.roll_goal) {
@@ -511,7 +508,7 @@ pub fn rollPlan(tilt: f32, time: f32) Plan {
 }
 
 pub fn landingSquash(sink: f32) f32 {
-    return std.math.clamp(sink * 0.06, 0, 1);
+    return std.math.clamp(sink * vehicle.racephys.land_kick, 0, vehicle.racephys.land_kick_cap);
 }
 
 pub const Climb = struct { up: f32, roll: f32 };
@@ -757,9 +754,9 @@ pub const Field = struct {
             seen.near_wait = @max(0, seen.near_wait - dt);
 
             if (!s.wrecked()) {
-                if (v.grounded and @abs(v.side) > 2.2 and v.speed > 10) v.nitro = @min(1, v.nitro + dt * 0.14);
+                if (v.grounded and @abs(v.side) > 2.2 and v.speed > 10) v.nitro = @min(1, v.nitro + dt * vehicle.racephys.drift_charge);
 
-                if (s.air != .none and !v.grounded) v.nitro = @min(1, v.nitro + dt * 0.12);
+                if (s.air != .none and !v.grounded) v.nitro = @min(1, v.nitro + dt * vehicle.racephys.air_charge);
 
                 if (s.air != .none or s.settle > 0) guide(state, v, i, dt);
 
@@ -1093,6 +1090,19 @@ fn hold(v: *Vehicle, on: bool, seconds: f32) void {
     while (t < seconds) : (t += 1.0 / 60.0) control(v, .{ .throttle = 1, .boost = on }, 1.0 / 60.0);
 }
 
+test "every tier burns a full bar for its whole burn time" {
+    for ([_]Tier{ .yellow, .blue, .orange, .shock }) |t| {
+        var v = testCar(30);
+        var lit: f32 = 0;
+
+        v.rush.activate(&v, t);
+
+        while (v.rush.tier != .off and lit < 30) : (lit += 1.0 / 60.0) control(&v, .{ .throttle = 1 }, 1.0 / 60.0);
+
+        try std.testing.expectApproxEqAbs(tune(t).burn, lit, 0.05);
+    }
+}
+
 test "one tap is yellow and a double tap with a full bar is a shockwave" {
     var v = testCar(20);
 
@@ -1122,7 +1132,7 @@ test "a second tap inside the blue marker is perfect nitro" {
 
     v.nitro = 0.8;
     hold(&v, true, 0.05);
-    hold(&v, false, 1.2);
+    hold(&v, false, 0.2 * tune(.yellow).burn);
 
     try std.testing.expect(v.rush.perfectReady(v.nitro));
 

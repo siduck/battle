@@ -117,7 +117,7 @@ pub const Rig = struct {
     anims: [*c]rl.ModelAnimation,
     clips: [clip_names.len]usize,
     bones: Bones,
-    gaits: [16]gait.Gait = @splat(.{}),
+    gaits: [17]gait.Gait = @splat(.{}),
     gear: bool = false,
     rider: Track = .{ .clip = .drive, .prev = .drive },
     spine1: usize = 0,
@@ -134,7 +134,7 @@ pub const Rig = struct {
     aim_pitch: f32 = 0,
     looks: [looks.len]Look = @splat(.{}),
     looks_loaded: u32 = 0,
-    shown: [16]u8 = @splat(255),
+    shown: [17]u8 = @splat(255),
     warmed: bool = false,
     ok: bool,
 
@@ -302,7 +302,7 @@ pub const Rig = struct {
     }
 
     fn frame(rig: Rig, clip: Clip, time: f32) f32 {
-        const a = rig.anims[rig.clips[@intFromEnum(clip)]];
+        const a = rig.anims[rig.clips[@backingInt(clip)]];
         const count: f32 = @floatFromInt(@max(a.keyframeCount, 1));
         const f = time * fps;
 
@@ -312,7 +312,7 @@ pub const Rig = struct {
     }
 
     fn anim(rig: Rig, clip: Clip) rl.ModelAnimation {
-        return rig.anims[rig.clips[@intFromEnum(clip)]];
+        return rig.anims[rig.clips[@backingInt(clip)]];
     }
 
     fn posed(rig: Rig, track: Track, bone: usize) Vec3 {
@@ -643,7 +643,7 @@ const Pose = struct {
     frame: [1][*c]rl.Transform,
 };
 
-var poses: [16]Pose = undefined;
+var poses: [17]Pose = undefined;
 
 const Posing = struct {
     rig: *const Rig,
@@ -778,6 +778,12 @@ fn lengthsOf(rig: *const Rig) gait.Lengths {
     return out;
 }
 
+fn slotBot(g: *const game_mod.Game, me: ?game_mod.Bot, i: usize) game_mod.Bot {
+    if (i < g.bots.items.len) return g.bots.items[i];
+
+    return me orelse .{};
+}
+
 fn sightOf(b: game_mod.Bot, pos: Vec3) gait.Sight {
     return .{
         .pos = pos,
@@ -790,13 +796,16 @@ fn sightOf(b: game_mod.Bot, pos: Vec3) gait.Sight {
     };
 }
 
-pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, g: *const game_mod.Game, eye: Vec3, alpha: f32, dt: f32) void {
+pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Models, arts: *const [shared.weapons.count]gunart.Art, g: *const game_mod.Game, eye: Vec3, me: ?game_mod.Bot, alpha: f32, dt: f32) void {
     if (!rig.ok or rig.tier.len == 0 or rig.tier.len > max_joints) return;
+
+    const slots = g.bots.items.len + 1;
 
     if (r.phase == .main) {
         const lengths = lengthsOf(rig);
 
-        for (g.bots.items, 0..) |b, i| {
+        for (0..slots) |i| {
+            const b = slotBot(g, me, i);
             const walk = &rig.gaits[i % rig.gaits.len];
 
             if (!b.active or b.riding) walk.live = false else walk.update(sightOf(b, b.prev.lerp(b.body.pos, alpha)), &lengths, dt);
@@ -810,7 +819,9 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
     var sizes: [poses.len]f32 = undefined;
     var count: usize = 0;
 
-    for (g.bots.items, 0..) |b, i| {
+    for (0..slots) |i| {
+        const b = slotBot(g, me, i);
+
         if (!b.active or b.riding or count == poses.len) continue;
 
         if (r.phase == .main and b.body.pos.sub(eye).length() > 4) {
@@ -866,7 +877,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
     jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .skin = parallel }, pose);
 
     for (shown[0..count], levels[0..count], 0..) |i, level, n| {
-        const b = g.bots.items[i];
+        const b = slotBot(g, me, i);
         const pos = b.prev.lerp(b.body.pos, alpha).add(.{ .y = if (b.dead > 4) -(b.dead - 4) * 0.6 else 0 });
         const basis = Basis.yawed(b.yaw);
         const world = mesh.transform(pos, basis, scale);
@@ -900,6 +911,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         if (b.dead < 0) {
             const aim = shared.math.lookDir(b.yaw, b.pitch);
             const gun_basis = Basis.facing(aim);
+            const size: f32 = if (me != null and i == g.bots.items.len) 1.35 else 1;
 
             if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {
                 render.drawGunBare(r, models, arts, b.weapon, hand, swordBasis(b, Basis.facing(shared.math.flatDir(b.yaw))), 1, level == 0);
@@ -907,7 +919,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
                 continue;
             }
 
-            render.drawGunBare(r, models, arts, b.weapon, hand.sub(aim.scale(render.gripDepth(arts, b.weapon))), gun_basis, 1, level == 0);
+            render.drawGunBare(r, models, arts, b.weapon, hand.sub(aim.scale(render.gripDepth(arts, b.weapon) * size)), gun_basis, size, level == 0);
         }
     }
 }

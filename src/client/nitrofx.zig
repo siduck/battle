@@ -256,6 +256,10 @@ fn hash(seed: f32, i: f32) f32 {
     return s - @floor(s);
 }
 
+fn burnLeft(car: vehicle.Vehicle) f32 {
+    return car.nitro * rush.tune(car.rush.tier).burn;
+}
+
 fn smooth(a: f32, b: f32, x: f32) f32 {
     const t = std.math.clamp((x - a) / (b - a), 0, 1);
 
@@ -1038,7 +1042,7 @@ fn stamp(i: usize, car: vehicle.Vehicle) void {
 
     if (t.live and last.pos[0].sub(pos[0]).flatLength() < @as(f32, if (car.rush.tier == .shock) 1.5 else 0.9)) return;
 
-    t.marks[t.head % trail_cap] = .{ .pos = pos, .age = 0, .tier = car.rush.tier, .joined = t.live, .lit = smooth(0.25, 0.6, car.rush.since) * (1 - smooth(1.9, 2.5, car.rush.since)) };
+    t.marks[t.head % trail_cap] = .{ .pos = pos, .age = 0, .tier = car.rush.tier, .joined = t.live, .lit = smooth(0.25, 0.6, car.rush.since) * smooth(0, 0.6, burnLeft(car)) };
     t.head = (t.head + 1) % trail_cap;
     t.live = true;
 }
@@ -1772,7 +1776,7 @@ fn beams(v: View, car: vehicle.Vehicle, f: Frame, slot: usize) void {
     const ebb = ebbing(car.nitro);
     const grow = smooth(0, 0.12, car.rush.since);
     const toward = back.dot(v.forward);
-    const lit = a.level * grow * (1 - smooth(1.8, 2.6, car.rush.since));
+    const lit = a.level * grow * smooth(0, 0.8, burnLeft(car));
     const ramp = smooth(0.12, 0.55, car.rush.since);
     const count: usize = if (car.twoWheeled()) 1 else 2;
     const sp = cruise(car);

@@ -33,6 +33,7 @@ const settings = @import("settings.zig");
 const vmhands = @import("vmhands.zig");
 const vmkick = @import("kick.zig");
 const aimdebug = @import("aimdebug.zig");
+const thirdcam = @import("thirdcam.zig");
 const jumppadart = @import("jumppadart.zig");
 
 const math = shared.math;
@@ -47,10 +48,35 @@ const Models = models_mod.Models;
 
 pub var base_fov: f32 = 80;
 
+fn thirdAim(v: View) Vec3 {
+    return v.right.scale(thirdcam.side).add(v.up.scale(thirdcam.rise)).sub(v.forward.scale(thirdcam.back)).scale(1 / thirdcam.offsetLength());
+}
+
+pub fn thirdDistance(g: Game, v: View) f32 {
+    if (g.tps <= 0 or g.racing or driving.driving() or air.flying()) return 0;
+
+    const hit = movement.raycast(shared.world.pieces, v.eye, thirdAim(v), thirdcam.offsetLength() + thirdcam.margin);
+
+    return thirdcam.distance(if (hit) |h| h.t else null, g.tps);
+}
+
+fn thirdView(g: Game, v: View) View {
+    const d = thirdDistance(g, v);
+
+    if (!thirdcam.visible(d)) return v;
+
+    var out = v;
+
+    out.eye = v.eye.add(thirdAim(v).scale(d));
+
+    return out;
+}
+
 pub fn camera(g: Game, v: View) rl.Camera3D {
     const riding = driving.driving() or air.flying();
     const c: feel.Camera = if (riding) .{} else feel.camera(g.feel, g.bob, settings.head_bob);
-    const eye = v.eye.add(v.up.scale(c.y));
+    const away = thirdDistance(g, v);
+    const eye = v.eye.add(v.up.scale(c.y)).add(thirdAim(v).scale(away));
     const close: f32 = if (g.racing) brawl.push else 0;
     const car = g.vehicles[shared.race.player_slot];
     const spot = brawl.focus.add(car.forward().scale(-1.9)).add(.{ .y = 1.85 }).add(brawl.outer.scale(0.55));
@@ -61,7 +87,7 @@ pub fn camera(g: Game, v: View) rl.Camera3D {
         .position = v3(from),
         .target = v3(at),
         .up = v3(rotate(v.up, v.forward, c.roll)),
-        .fovy = (base_fov + driving.fov_extra + driving.fov_widen - close * 12) / g.zoom(),
+        .fovy = (base_fov + driving.fov_extra + driving.fov_widen + (if (away > 0) thirdcam.fov_extra * thirdcam.eased(g.tps) else 0) - close * 12) / g.zoom(),
         .projection = rl.CAMERA_PERSPECTIVE,
     };
 }
@@ -1306,8 +1332,25 @@ fn raceRiders(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *co
     rig.aim_pitch = keep[2];
 }
 
-fn drawSoldiers(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, eye: Vec3, dt: f32) void {
-    @call(.never_inline, soldier.draw, .{ r, rig, kit, models, arts, g, eye, g.accumulator / movement.dt, dt });
+fn drawSoldiers(r: *gfx.Renderer, rig: *soldier.Rig, kit: soldier.Kit, models: *const Models, arts: *const [weapons.count]gunart.Art, g: *const Game, eye: Vec3, me: ?game_mod.Bot, dt: f32) void {
+    @call(.never_inline, soldier.draw, .{ r, rig, kit, models, arts, g, eye, me, g.accumulator / movement.dt, dt });
+}
+
+fn selfOf(g: Game) game_mod.Bot {
+    const a = g.arsenal;
+
+    return .{
+        .active = true,
+        .body = g.player,
+        .prev = g.prev_pos,
+        .yaw = g.yaw,
+        .pitch = g.pitch + g.recoil,
+        .weapon = a.current().weapon,
+        .reload = if (a.reloading > 0) a.reloading else 0,
+        .shot = a.flash,
+        .look = settings.character,
+        .colors = settings.outfit(),
+    };
 }
 
 fn on(bit: u32) bool {
@@ -1331,8 +1374,11 @@ fn mark(i: usize) void {
     part_tris_at = gfx.draw_tris;
 }
 
-pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: Game, v: View, dt: f32) void {
+pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.count]gunart.Art, scenery: *propart.Props, rig: *soldier.Rig, kit: soldier.Kit, cars: *const vehicleart.Art, g: Game, view: View, dt: f32) void {
     mark(0);
+
+    const third = thirdcam.visible(thirdDistance(g, view));
+    const v = if (third) thirdView(g, view) else view;
 
     r.ambientBoost(if (indoors(v.eye)) 1.8 else 1);
     r.setDetailMode(0);
@@ -1533,7 +1579,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     r.setSurface(.{ .roughness = 0.7 });
     mark(4);
-    if (on(32)) drawSoldiers(r, rig, kit, models, arts, &g, v.eye, dt);
+    if (on(32)) drawSoldiers(r, rig, kit, models, arts, &g, v.eye, if (third) selfOf(g) else null, dt);
     mark(5);
     r.setSurface(.{ .roughness = 0.5 });
 
@@ -1581,7 +1627,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
     if (g.racing and on(64) and !clean_shot and r.phase != .shadow) leanGun(r, models, arts, g, v);
 
-    if (driving.driving() or air.flying() or clean_shot or !on(64) or g.scopeCover() >= 1) return;
+    if (driving.driving() or air.flying() or clean_shot or !on(64) or g.scopeCover() >= 1 or third) return;
 
     gfx.vm_hip = 1 - g.ads;
     r.clearDepth();
