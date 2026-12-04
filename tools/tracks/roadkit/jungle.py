@@ -341,7 +341,7 @@ class Jungle:
         c = T.pts[i]
         nrm = T.nrm[i]
         tan = T.tan[i]
-        water = self.road_y(i) - 5.2
+        water = self.road_y(i) - 2.8
         ts = np.arange(-230.0, 141.0, 3.0)
         pts = c[None] + nrm[None] * ts[:, None] + tan[None] * (9.0 * np.sin(ts / 37.0) * smooth(14, 40, np.abs(ts)))[:, None]
         T.visual = False
@@ -360,7 +360,7 @@ class Jungle:
         up = pts[-1]
         flow = unit(np.array([pts[-1, 0] - pts[-4, 0], 0.0, pts[-1, 1] - pts[-4, 1]]))
         self.features.append({"kind": "river", "pts": self.river_pts, "water": water, "lo": self.river_pts.min(0) - 30, "hi": self.river_pts.max(0) + 30})
-        self.features.append({"kind": "cliff", "at": up, "face": -flow, "base": water - 1.0, "height": 24.0, "half": 26.0})
+        self.features.append({"kind": "cliff", "at": up, "face": -flow, "base": water - 1.0, "height": 26.0, "half": 24.0})
 
     def side_falls(self):
         T, ev = self.T, self.ev
@@ -380,14 +380,35 @@ class Jungle:
         m = (best + 30) % n
         sign = -1 if ev.curve[m] > 0 else 1
         sign = -sign
-        c = T.pts[m] + T.nrm[m] * sign * 62.0
-        y = self.road_y(m)
+        c = T.pts[m] + T.nrm[m] * sign * 85.0
         face = unit(np.array([-T.nrm[m, 0] * sign, 0.0, -T.nrm[m, 1] * sign]))
         pool = c + np.array([face[0], face[2]]) * 12.0
+        y = min(float(T.height(np.array([pool[0]]), np.array([pool[1]]))[0]), self.road_y(m)) + 0.5
         self.features.append({"kind": "pool", "at": pool, "radius": 13.0, "water": y - 2.6, "lo": pool - 40, "hi": pool + 40})
         self.features.append({"kind": "cliff", "at": c, "face": face, "base": y - 3.6, "height": 30.0, "half": 30.0})
 
         return m, sign, c, face, y
+
+    def wet(self, x, z, pad=0.0):
+        for f in self.features:
+            if f["kind"] == "river":
+                lo, hi = f["lo"], f["hi"]
+
+                if lo[0] < x < hi[0] and lo[1] < z < hi[1] and self.river_dist(np.array([x]), np.array([z]), f["pts"])[0] < 15.0 + pad:
+                    return True
+            elif f["kind"] == "pool":
+                if math.hypot(x - f["at"][0], z - f["at"][1]) < f["radius"] + 8.0 + pad:
+                    return True
+            else:
+                face = np.array([f["face"][0], f["face"][2]])
+                local = np.array([x - f["at"][0], z - f["at"][1]])
+                ahead = local @ face
+                lat = abs(local @ np.array([-face[1], face[0]]))
+
+                if -4.0 < ahead < 30.0 + pad and lat < f["half"] + 4.0:
+                    return True
+
+        return False
 
     def river_dist(self, x, z, pts):
         best = np.full(x.shape, 1e9)
@@ -406,14 +427,17 @@ class Jungle:
 
         for f in self.features:
             if f["kind"] == "cliff":
+                if not f.get("lift"):
+                    continue
+
                 local = np.stack([x - f["at"][0], z - f["at"][1]], -1)
                 face = np.array([f["face"][0], f["face"][2]])
                 side = np.array([-face[1], face[0]])
                 back = -(local @ face)
                 lat = local @ side
                 curve = back + 0.018 * lat * lat
-                top = f["base"] + f["height"] - np.maximum(curve - 8.0, 0) * 0.18 - np.maximum(np.abs(lat) - f["half"], 0) * 0.9
-                inside = (curve > -1.0) & (np.abs(lat) < f["half"] + 40) & (curve < 140)
+                top = f["base"] + f["height"] - np.maximum(curve - 8.0, 0) * 0.18 - np.maximum(np.abs(lat) - f["half"], 0) * 2.5
+                inside = (curve > -1.0) & (np.abs(lat) < f["half"] + 10) & (curve < 140)
                 rise = smooth(-1.0, 7.0, curve)
                 lifted = np.maximum(out, out * (1 - rise) + top * rise)
                 out = np.where(inside, lifted * guard + out * (1 - guard), out)
@@ -428,7 +452,7 @@ class Jungle:
             if f["kind"] == "river":
                 dr = np.full(x.shape, 1e9)
                 dr[box] = self.river_dist(x[box], z[box], f["pts"])
-                bed = f["water"] - 1.5 + np.maximum(dr - 5.0, 0) * 0.62
+                bed = f["water"] - 1.3 + np.maximum(dr - 7.0, 0) * 0.32
             else:
                 dr = np.hypot(x - f["at"][0], z - f["at"][1])
                 bed = f["water"] - 1.4 + np.maximum(dr - f["radius"] + 2.5, 0) * 0.7
@@ -480,7 +504,7 @@ def build_water(J, scene, occ):
         tan = np.gradient(part, axis=0)
         tan /= np.linalg.norm(tan, axis=1, keepdims=True)
         side = np.stack([-tan[:, 1], tan[:, 0]], 1)
-        across = np.linspace(-8.5, 8.5, 4)
+        across = np.linspace(-10.5, 10.5, 4)
         xz = part[:, None, :] + side[:, None, :] * across[None, :, None]
         rows = np.concatenate([xz[..., :1], np.full(xz.shape[:2] + (1,), J.water), xz[..., 1:]], -1)
         mid = part[len(part) // 2]
@@ -500,36 +524,47 @@ def cliff(J, scene, occ, f, rng, falls):
     key = cell_of(at[0], at[1])
     base_y = f["base"]
     h = f["height"]
-    lats = np.linspace(-f["half"] - 10, f["half"] + 10, 23)
-    levels = np.linspace(0, 1, 9)
+    T = J.T
+    lats = np.linspace(-f["half"] - 10, f["half"] + 10, 25)
+    levels = list(np.linspace(0, 1, 9)) + [1.15, 1.35, 1.6, 1.9, 2.3]
     rows = []
+    centre = np.array([at[0], base_y + h * 0.4, at[1]]) - face * 18.0
 
     for lv in levels:
         row = []
 
         for lat in lats:
-            back = -0.018 * lat * lat + 1.0 - lv * 3.5
+            front = min(lv, 1.0)
+            back = -0.018 * lat * lat + 1.0 - front * 3.5
             p = np.array([at[0], 0.0, at[1]]) + side * lat - face * back
             wob = (near.value_noise(np.array([p[0] + lv * 31]), np.array([p[2]]), 0.15, 171)[0] - 0.5) * 3.0
-            p = p + face * wob
+            p = p + face * wob * (1.0 if lv <= 1.0 else 0.4)
             edge = max(abs(lat) - f["half"], 0)
-            top = base_y + h - edge * 0.9
-            p[1] = base_y - 1.5 + (top - base_y + 1.5) * lv
+            top = base_y + h - edge * 2.5
+            p[1] = base_y - 1.5 + (top - base_y + 1.5) * front
+
+            if lv > 1.0:
+                dist = (lv - 1.0) * 40.0
+                p = p - face * dist
+                g = float(T.height(np.array([p[0]]), np.array([p[2]]))[0])
+                p[1] = top + (g - 1.0 - top) * smooth(0.0, 1.0, (lv - 1.0) / 1.3) ** 0.8
+
             row.append(p)
 
         rows.append(row)
 
     rows = np.array(rows)
     pos, tris = strip(rows)
-    nrm = np.gradient(rows, axis=1)
-    up = np.gradient(rows, axis=0)
-    normal = np.cross(up, nrm).reshape(-1, 3)
+    d_lat = np.gradient(rows, axis=1)
+    d_lv = np.gradient(rows, axis=0)
+    normal = np.cross(d_lv, d_lat).reshape(-1, 3)
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
-    normal[(normal @ face) < 0] *= -1
-    uv = np.stack(np.broadcast_arrays(lats[None, :] * 0.08, (rows[..., 1] - base_y) * 0.08), -1).reshape(-1, 2)
+    normal[((pos - centre) * normal).sum(1) < 0] *= -1
+    uv = np.stack(np.broadcast_arrays(lats[None, :] * 0.08, (rows[..., 1] - base_y) * 0.08 + np.array(levels)[:, None] * 0.0), -1).reshape(-1, 2)
     uv = uv - np.floor(uv.min(0))
-    lv = np.repeat(levels[:, None], len(lats), 1).reshape(-1)
-    tint = np.array([0.30, 0.30, 0.27])[None] * (0.85 + 0.3 * lv[:, None]) + np.array([-0.06, 0.02, -0.06])[None] * (1 - lv[:, None])
+    lv = np.repeat(np.minimum(np.array(levels), 1.0)[:, None], len(lats), 1).reshape(-1)
+    up = np.clip(normal[:, 1], 0, 1)
+    tint = np.array([0.32, 0.31, 0.28])[None] * (0.85 + 0.3 * lv[:, None]) * (1 - up[:, None] * 0.5) + np.array([0.12, 0.17, 0.06])[None] * up[:, None]
     scene.add(GROUND, (0, 1, 2), pos, tris, uv, tint, normal, ROCK, ROCK, weight=0.0, key=key, own=True)
 
     for k in range(14):
@@ -542,7 +577,7 @@ def cliff(J, scene, occ, f, rng, falls):
     for k in range(10):
         lat = rng.uniform(-f["half"] - 6, f["half"] + 6)
         p = np.array([at[0], 0.0, at[1]]) + side * lat + face * rng.uniform(2, 6)
-        p[1] = base_y + h * 0.95 - max(abs(lat) - f["half"], 0) * 0.9
+        p[1] = base_y + h * 0.95 - max(abs(lat) - f["half"], 0) * 2.5
         crown_cluster(scene, occ, p + face * -4 + UP * 1.5, rng.uniform(5, 8), rng, (0, 1, 2), key, np.array([0.8, 1.0, 0.68]))
 
     for k, (lat, width) in enumerate(falls):
@@ -552,7 +587,7 @@ def cliff(J, scene, occ, f, rng, falls):
 
         for s in np.linspace(0, 1, 6):
             lip = 1.2 + 2.5 * s * (1 - s) * 1.6 - s * 1.0
-            centre = np.array([at[0], 0.0, at[1]]) + side * lat + face * (lip + (0.018 * lat * lat * -1.0 + 1.0) * -1 + 1.4)
+            centre = np.array([at[0], 0.0, at[1]]) + side * lat + face * (0.018 * lat * lat - 1.0 + 3.5 * (1 - s) + 1.8 + 2.0 * s * (1 - s))
             centre[1] = top_y + (bot_y - top_y) * s
             w = width * (1 + 0.35 * s)
             rowsw.append([centre - side * w / 2, centre + side * w / 2])
@@ -716,6 +751,9 @@ def dress(J, scene, occ, rng, taken):
         return min((i - J.river_at) % n, (J.river_at - i) % n) < pad
 
     def blocked(p, r):
+        if J.wet(float(p[0]), float(p[1]), r):
+            return True
+
         return any((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 < (rr + r) ** 2 for q, rr in taken + out)
 
     def ground(x, z):
@@ -867,8 +905,9 @@ def bridge(J, scene, occ):
         for k in range(len(ids) - 1):
             (p, y), (q, y2) = rows_top[k], rows_top[k + 1]
             u = (k - span) / span
-            arch = J.water + 0.2 + 3.6 * math.sqrt(max(0.0, 1 - (u * 1.25) ** 2))
-            arch2 = J.water + 0.2 + 3.6 * math.sqrt(max(0.0, 1 - (((k + 1 - span) / span) * 1.25) ** 2))
+            rise = max(y - J.water - 1.0, 0.6)
+            arch = J.water + 0.2 + rise * math.sqrt(max(0.0, 1 - (u * 1.25) ** 2))
+            arch2 = J.water + 0.2 + rise * math.sqrt(max(0.0, 1 - (((k + 1 - span) / span) * 1.25) ** 2))
             out_n = np.array([T.nrm[ids[k], 0] * sign, 0.0, T.nrm[ids[k], 1] * sign])
             a = np.array([p[0], arch, p[1]])
             b = np.array([q[0], arch2, q[1]])
@@ -933,7 +972,7 @@ def far_palms(J, scene, occ, rng, taken):
         bush = d < 60 and roll > 0.8
         r = 4.0 if tree else (1.6 if bush else 2.5)
 
-        if not free(x, z, r):
+        if not free(x, z, r) or J.wet(float(x), float(z), r):
             continue
 
         grid.setdefault((int(x // 16), int(z // 16)), []).append((x, z, r))

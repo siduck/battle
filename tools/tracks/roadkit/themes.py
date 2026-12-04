@@ -137,7 +137,6 @@ TROPICAL = {
         {"region": "mud", "rule": "edge", "every": 13, "len": (5, 12), "width": (0.8, 1.4), "tint": (0.92, 0.88, 0.84), "alpha": (0.6, 0.9)},
         {"region": "leaves", "rule": "edge", "every": 10, "len": (4, 9), "width": (1.2, 2.2), "tint": (0.95, 0.95, 0.95), "alpha": (0.7, 1.0)},
         {"region": "puddle", "rule": "random", "every": 30, "len": (2.5, 6), "width": (1.6, 3.2), "tint": (1.0, 1.0, 1.0), "alpha": (0.7, 0.95), "wet": 1.0},
-        {"region": "leaves", "rule": "random", "every": 22, "len": (3, 6), "width": (2, 4), "tint": (0.9, 0.9, 0.9), "alpha": (0.4, 0.7)},
     ],
     "skid": {"tint": (0.16, 0.16, 0.17), "alpha": (0.12, 0.26)},
     "kerb": {"colours": [[0.80, 0.64, 0.12], [0.16, 0.16, 0.15]], "cap": None, "grime": (0.30, 0.38, 0.18)},
