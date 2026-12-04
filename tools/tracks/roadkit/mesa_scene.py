@@ -73,16 +73,17 @@ def grid_normals(rows):
     return n
 
 
-def rock_grid(scene, rows, lods, key, flip=False, ao=None):
+def rock_grid(scene, rows, lods, key, flip=False, ao=None, nsign=None):
     r, c = rows.shape[:2]
     pos, tris = props.strip(rows)
 
     if flip:
         tris = tris[:, ::-1]
 
-    n = grid_normals(rows).reshape(-1, 3) * (-1 if flip else 1)
+    n = grid_normals(rows).reshape(-1, 3) * ((-1 if flip else 1) if nsign is None else nsign)
     along = np.cumsum(np.r_[0, np.linalg.norm(np.diff(rows[:, 0], axis=0), axis=1)])
-    uv = np.stack([np.repeat(along, c) * props.ROCK_TILE * 0.8, pos[:, 1] * props.ROCK_TILE * 0.8], 1)
+    across = np.concatenate([np.zeros((r, 1)), np.cumsum(np.linalg.norm(np.diff(rows, axis=1), axis=2), axis=1)], 1)
+    uv = np.stack([np.repeat(along, c) * props.ROCK_TILE * 0.8, (across.reshape(-1) + rows[:, :1, 1].repeat(c, 1).reshape(-1)) * props.ROCK_TILE * 0.8], 1)
     tint = strata(pos)
     shade = np.ones(len(pos)) if ao is None else ao.reshape(-1)
     scene.add(GROUND, lods, pos, tris, uv, tint, n, props.GROUND_ROCK, weight=0.0, ao=shade, key=key, own=True)
@@ -138,8 +139,8 @@ class Mesa:
         total = s[-1]
         e = dist[0] + (dist[1] - dist[0]) * near.value_noise(s, seed * 7.0, 0.012, seed)
         e += 2.5 * rough * (near.value_noise(s, seed * 3.0, 0.05, seed + 1) - 0.5)
-        gully = np.clip((near.value_noise(s, seed * 9.0, 0.07, seed + 6) - 0.68) * 5.0, 0, 1) * rough
-        e += gully * 4.0
+        gully = np.clip((near.value_noise(s, seed * 9.0, 0.035, seed + 6) - 0.66) * 3.0, 0, 1) * rough
+        e += gully * 3.0
         window = np.minimum(smooth(0, ramp, s), smooth(total, total - ramp, s))
         e += (1 - window) * 12.0
         inner = np.sign(self.kappa[ids]) == sign
@@ -174,7 +175,7 @@ class Mesa:
 
         for k in range(count):
             y = np.minimum(np.floor(talus / 1.6) * 1.6 + 1.6 + k * 1.6, top)
-            push = 1.8 * hardness(y, base[:, 0], base[:, 1]) * rough
+            push = 1.3 * hardness(y, base[:, 0], base[:, 1]) * rough
             lean = (y - talus) * 0.06
             jitter = 0.5 * rough * (near.value_noise(s * 0.3 + k * 1.7, y * 0.4, 0.5, seed + 4) - 0.5)
             out = -push + lean + jitter
@@ -224,7 +225,7 @@ class Mesa:
                     rs = np.unique(np.r_[sel[::4], sel[-1]])
                     cs = np.unique(np.r_[0, 1, np.arange(2, rows.shape[1] - 3, 4), rows.shape[1] - 3, rows.shape[1] - 2, rows.shape[1] - 1])
 
-                rock_grid(self.scene, rows[np.ix_(rs, cs)], (lod,), key, flip, shade[np.ix_(rs, cs)])
+                rock_grid(self.scene, rows[np.ix_(rs, cs)], (lod,), key, flip, shade[np.ix_(rs, cs)], -1 if sign > 0 else 1)
 
         if shadow:
             for k in range(m):
@@ -525,7 +526,7 @@ class Mesa:
                 return np.array([p[0], ya + (yb - ya) * t + lift - sag, p[1]])
 
             p0, p1 = at(t0), at(t1)
-            tip = (p0 + p1) / 2 + [0, -0.9, 0]
+            tip = (p0 + p1) / 2 + [0, -0.6, 0]
             colour = ACCENT[(k + seed) % len(ACCENT)]
 
             for nrm, order in ((tan, [0, 1, 2]), (-tan, [0, 2, 1])):
@@ -710,16 +711,28 @@ class Mesa:
         lim = T.lim[0, 0] + 0.6
         glow_warm = (1.0, 0.82, 0.52)
 
+        rows = []
+        heights = np.linspace(0.9, 6.2, 8)
+
+        for k, i in enumerate(ids[::2]):
+            base = T.pts[i] + T.nrm[i] * inner * (lim - 0.1)
+            y = float(self.ground(base[0], base[1])[0])
+            push = 0.35 * (near.value_noise(k * 0.9 + heights, heights * 0.7, 0.8, 71) - 0.3) + 0.25 * np.sin(heights * 1.3 + k * 0.4)
+            pts = base[None] - T.nrm[i][None] * inner * push[:, None]
+            rows.append(np.stack([pts[:, 0], y + heights, pts[:, 1]], 1))
+
+        rows = np.array(rows)
+        key = props.cell_of(*rows[len(rows) // 2, 0, [0, 2]])
+        rock_grid(self.scene, rows, (0, 1), key, inner > 0, np.full(rows.shape[:2], 1.0))
+
         for k in range(len(ids) - 1):
             i0, i1 = ids[k], ids[k + 1]
-            p0 = T.pts[i0] + T.nrm[i0] * inner * (lim - 0.06)
-            p1 = T.pts[i1] + T.nrm[i1] * inner * (lim - 0.06)
+            p0 = T.pts[i0] + T.nrm[i0] * inner * (lim - 0.75)
+            p1 = T.pts[i1] + T.nrm[i1] * inner * (lim - 0.75)
             y0 = float(self.ground(p0[0], p0[1])[0])
             y1 = float(self.ground(p1[0], p1[1])[0])
             out = -np.array([T.nrm[i0, 0], 0, T.nrm[i0, 1]]) * inner
-            band = (0.98, 0.66, 0.16) if (i0 // 2) % 2 == 0 else (0.96, 0.94, 0.90)
-            props.face(self.scene, [[p0[0], y0 - 0.2, p0[1]], [p1[0], y1 - 0.2, p1[1]], [p1[0], y1 + 0.9, p1[1]], [p0[0], y0 + 0.9, p0[1]]][:: inner], out, props.PAINT, band, lods=(0, 1), glow=True)
-            props.face(self.scene, [[p0[0], y0 + 2.6, p0[1]], [p1[0], y1 + 2.6, p1[1]], [p1[0], y1 + 2.85, p1[1]], [p0[0], y0 + 2.85, p0[1]]][:: inner], out, props.PAINT, glow_warm, lods=(0, 1), glow=True)
+            props.face(self.scene, [[p0[0], y0 + 1.15, p0[1]], [p1[0], y1 + 1.15, p1[1]], [p1[0], y1 + 1.32, p1[1]], [p0[0], y0 + 1.32, p0[1]]][:: inner], out, props.PAINT, glow_warm, lods=(0, 1), glow=True)
 
             if k % 3 == 0:
                 c = T.pts[i0] - T.nrm[i0] * inner * (lim + 0.6)
@@ -843,7 +856,7 @@ class Mesa:
             self.water_tower(c[0], c[1], rng.uniform(0.95, 1.15))
 
         for k, f in enumerate((0.445, 0.466, 0.505, 0.517)):
-            self.bunting(self.idx(f), 14.6, 7.6, k)
+            self.bunting(self.idx(f), 14.6, 8.4, k)
 
         for k, f in enumerate((0.208, 0.222, 0.0, 0.012, 0.988)):
             self.bunting(self.idx(f), 13.0 if f > 0.1 else 13.6, 8.4, k + 3)
@@ -891,6 +904,26 @@ class Mesa:
                     c = T.pts[i] + T.nrm[i] * sign * e + T.tan[i] * rng.uniform(-2, 2)
                     y = float(self.ground(c[0], c[1])[0])
                     props.shrub(self.scene, c[0], y, c[1], rng.uniform(0.45, 1.0), rng)
+                    edge += 1
+
+        for i in range(0, n, 2):
+            f = i / n
+
+            if (0.437 < f < 0.523) or f > 0.965 or f < 0.035:
+                continue
+
+            if self.tunnel and (i - self.tunnel[0]) % n <= (self.tunnel[1] - self.tunnel[0]) % n + 10:
+                continue
+
+            for sign in (-1, 1):
+                if rng.random() < 0.7:
+                    e = T.lim[i, 0] + 3.0 + rng.exponential(14.0)
+                    c = T.pts[i] + T.nrm[i] * sign * e + T.tan[i] * rng.uniform(-2, 2)
+
+                    if any((c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2 < r * r for p, r in self.taken[-60:]):
+                        continue
+
+                    self.scrub(c[0], c[1], int(rng.integers(2, 5)), 2.2, int(rng.integers(1 << 30)))
                     edge += 1
 
         print("mesa edge scrub", edge)
