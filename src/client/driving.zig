@@ -682,7 +682,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 
 const chase_idle: f32 = 0.7;
 const chase_follow: f32 = 4.5;
-const chase_course: f32 = 0.35;
+const chase_course: f32 = 0.6;
 const chase_lead: f32 = 0.1;
 
 fn chaseYaw(v: vehicle.Vehicle) f32 {
@@ -882,7 +882,7 @@ pub fn view(g: Game) ?View {
     const rest_fov = render.base_fov * (1 - speedfx.chase_narrow);
     const fit = if (g.racing and out == 0) fovFit(rest_fov + settle * speedfx.fov_stable, rest_fov + settle * speedfx.fov_calm + widen) else 1;
     const dist = chaseDistance(s, rest_fov + settle * speedfx.fov_stable) * fit * (1 + (if (g.racing) speedfx.air_back * nitro.airborne() else 0)) * (1 - out) + 3.3 * out;
-    const tilt_down: f32 = if (place == 0) 0.03 else 0.14;
+    const tilt_down: f32 = if (place == 0) 0.08 else 0.14;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - std.math.atan(@tan(tilt_down) / fit));
     var reach = dist;
 
