@@ -86,8 +86,12 @@ pub fn seats(v: vehicle.Vehicle) u8 {
     return if (v.spec().length >= 4.6) max_seats else 2;
 }
 
+pub fn saddled(v: vehicle.Vehicle) bool {
+    return v.twoWheeled() or vehicleart.heroes[v.kind].fit.saddle.y > 0;
+}
+
 fn seatLocal(v: vehicle.Vehicle, slot: u8) Vec3 {
-    if (v.twoWheeled()) return bikeSeat(v, slot);
+    if (saddled(v)) return bikeSeat(v, slot);
 
     const s = v.spec();
     const x: f32 = if (slot % 2 == 0) 0.36 else -0.36;
@@ -103,11 +107,11 @@ fn bikeSeat(v: vehicle.Vehicle, slot: u8) Vec3 {
 }
 
 pub fn riderDrop(v: vehicle.Vehicle) f32 {
-    return if (v.twoWheeled()) 0 else 0.82;
+    return if (saddled(v)) 0 else 0.82;
 }
 
 pub fn riderPoint(v: vehicle.Vehicle, alpha: f32, slot: u8) Vec3 {
-    if (v.twoWheeled()) return v.prev.lerp(v.pos, alpha).add(vehicleart.bikeLift(v));
+    if (saddled(v)) return v.prev.lerp(v.pos, alpha).add(vehicleart.bikeLift(v));
 
     return seatPoint(v, alpha, slot);
 }
@@ -115,9 +119,11 @@ pub fn riderPoint(v: vehicle.Vehicle, alpha: f32, slot: u8) Vec3 {
 pub fn riderPose(g: *const Game, i: usize, slot: u8) ?ride.Targets {
     const v = g.vehicles[i];
 
-    if (!v.twoWheeled()) return null;
+    if (!saddled(v)) return null;
 
-    const fit = vehicleart.heroes[v.kind].fit;
+    const hero = vehicleart.heroes[v.kind];
+    const fit = hero.fit;
+    const turn = vehicleart.pose_steer orelse v.steer;
     const seat_at = bikeSeat(v, slot);
 
     if (slot != 0) {
@@ -139,14 +145,14 @@ pub fn riderPose(g: *const Game, i: usize, slot: u8) ?ride.Targets {
 
     var pose: ride.Targets = .{
         .seat = seat_at,
-        .hands = .{ fit.left, fit.right orelse mirrored(fit.left) },
+        .hands = .{ vehicleart.turnedGrip(hero, fit.left, turn), vehicleart.turnedGrip(hero, fit.right orelse mirrored(fit.left), turn) },
         .feet = .{ ankle(fit.peg), ankle(mirrored(fit.peg)) },
         .toes = if (fit.peg.z < -0.2) .{ 0.35, 0.35 } else .{ 0, 0 },
         .knees = .{ fit.knee, fit.knee },
         .lean = fit.lean,
         .hold = .bars,
     };
-    const down = std.math.clamp((1.6 - @abs(v.speed)) / 1.2, 0, 1);
+    const down: f32 = if (v.twoWheeled()) std.math.clamp((1.6 - @abs(v.speed)) / 1.2, 0, 1) else 0;
 
     if (down > 0) {
         const level = Basis.yawed(v.yaw);
@@ -690,7 +696,7 @@ fn chaseYaw(v: vehicle.Vehicle) f32 {
 fn updateRace(g: *Game, dt: f32, c: Controls) void {
     const i = seat orelse return;
 
-    lean = if (place == 0 and !g.vehicles[i].twoWheeled()) brawl.lean_view else 0;
+    lean = if (place == 0 and !saddled(g.vehicles[i])) brawl.lean_view else 0;
 
     if (drives(i)) honking[i] = c.horn or horn_pulse > 0;
 
@@ -1239,7 +1245,7 @@ pub fn splash(g: *Game, at: Vec3, radius: f32, amount: f32) void {
 pub fn absorb(g: *Game, amount: f32, from: Vec3) bool {
     const i = seat orelse return false;
 
-    if (place > 0 or g.vehicles[i].twoWheeled()) return false;
+    if (place > 0 or saddled(g.vehicles[i])) return false;
 
     damage(g, i, amount, from);
 

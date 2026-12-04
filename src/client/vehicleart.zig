@@ -30,6 +30,7 @@ const HeroArt = struct {
     glass: ?rl.Model = null,
     wheel: ?rl.Model = null,
     rear: ?rl.Model = null,
+    fork: ?rl.Model = null,
     shared_wheels: bool = false,
     own_lods: bool = false,
     shine: ?gfx.CarMaps = null,
@@ -92,6 +93,8 @@ pub const Art = struct {
             art.wheel = lod(cars_dir, h.dir, "wheelF", body, null);
             art.rear = lod(cars_dir, h.dir, "wheelR", body, null);
             art.shared_wheels = true;
+
+            if (h.head != null) art.fork = lod(cars_dir, h.dir, "fork", body, null);
         } else if (h.split) {
             art.wheel = load(cars_dir, h.dir, "wheel");
             art.rear = load(cars_dir, h.dir, "wheelR");
@@ -136,7 +139,7 @@ pub const Art = struct {
 
             if (art.rear_shine) |m| m.unload();
 
-            for ([_]?rl.Model{ art.wheel, art.rear }) |l| {
+            for ([_]?rl.Model{ art.wheel, art.rear, art.fork }) |l| {
                 const m = l orelse continue;
 
                 if (art.shared_wheels) albedo(m).* = blank();
@@ -274,7 +277,7 @@ fn stripWheels(model: rl.Model, h: Hero) void {
     }
 }
 
-fn rotate(v: Vec3, axis: Vec3, angle: f32) Vec3 {
+pub fn rotate(v: Vec3, axis: Vec3, angle: f32) Vec3 {
     const c = @cos(angle);
     const s = @sin(angle);
 
@@ -300,7 +303,7 @@ pub fn bodyBasis(v: vehicle.Vehicle) Basis {
     var b = Basis.yawed(v.yaw);
 
     b = rotateBasis(b, b.x, -(v.pitch + v.wheelie));
-    b = rotateBasis(b, b.z, v.bank());
+    b = rotateBasis(b, b.z, pose_lean orelse v.bank());
 
     return b;
 }
@@ -525,6 +528,7 @@ pub var car_full_px: f32 = 70;
 pub var car_mid_px: f32 = 30;
 pub var car_far_px: f32 = 14;
 pub var pose_steer: ?f32 = null;
+pub var pose_lean: ?f32 = null;
 const lod_hyst: f32 = 0.12;
 
 pub var near_cap: usize = 4;
@@ -694,6 +698,18 @@ fn squashed(m: rl.Matrix, basis: Basis, contact: Vec3, k: f32, v: vehicle.Vehicl
     return out;
 }
 
+fn steerAxis(b: Basis, h: Hero) Vec3 {
+    if (h.head == null) return b.y;
+
+    return b.y.scale(@cos(h.rake)).sub(b.z.scale(@sin(h.rake)));
+}
+
+pub fn turnedGrip(h: Hero, grip: Vec3, steer: f32) Vec3 {
+    const head = h.head orelse return grip;
+
+    return head.add(rotate(grip.sub(head), steerAxis(Basis.world, h), -steer));
+}
+
 pub fn bikeLift(v: vehicle.Vehicle) Vec3 {
     return wheelieLift(v, heroes[v.kind]);
 }
@@ -734,15 +750,21 @@ fn drawBike(r: *gfx.Renderer, ha: HeroArt, h: Hero, v: vehicle.Vehicle, alpha: f
     sagged(v, &shell, &tilt);
     drawPart(r, body, mesh.transform(shell, tilt, h.scale), ha.shine);
 
+    const head = h.head orelse h.front;
+    const steer = pose_steer orelse v.steer;
+    const turned = rotateBasis(basis, steerAxis(basis, h), -steer);
+
+    if (level == 0) {
+        if (ha.fork) |f| drawPart(r, f, mesh.transform(at(shell, tilt, head), rotateBasis(tilt, steerAxis(tilt, h), -steer), h.scale), ha.shine);
+    }
+
     if (level == 2) {
         for ([_]Vec3{ h.front, h.rear }) |axle| tyreAt(r, at(pos, basis, axle), basis, s);
     } else {
         if (ha.wheel) |w| {
-            const steered = rotateBasis(basis, basis.y, -v.steer);
+            const spot = at(at(pos, basis, head), turned, h.front.sub(head));
 
-            const spot = at(pos, basis, h.front);
-
-            drawPart(r, w, squashed(mesh.transform(spot, rotateBasis(steered, steered.x, v.spin), h.scale), basis, spot.sub(basis.y.scale(s.wheel)), softness(v, 0), v), ha.shine);
+            drawPart(r, w, squashed(mesh.transform(spot, rotateBasis(turned, turned.x, v.spin), h.scale), basis, spot.sub(basis.y.scale(s.wheel)), softness(v, 0), v), ha.shine);
         }
 
         if (ha.rear) |w| {
@@ -775,7 +797,7 @@ pub fn warm(r: *gfx.Renderer, art: *const Art) void {
     for (art.models, 0..) |slot, kind| {
         const ha = slot orelse continue;
 
-        for ([_]?rl.Model{ ha.body, ha.mid, ha.far, ha.wheel, ha.rear }) |m| {
+        for ([_]?rl.Model{ ha.body, ha.mid, ha.far, ha.wheel, ha.rear, ha.fork }) |m| {
             if (m) |model| r.drawModelLit(model, t);
         }
 
@@ -789,6 +811,10 @@ pub fn warm(r: *gfx.Renderer, art: *const Art) void {
 
         if (shine(if (bike) ha.shine else ha.rear_shine)) |m| {
             if (ha.rear) |w| r.drawCar(w, t, m);
+        }
+
+        if (shine(ha.shine)) |m| {
+            if (ha.fork) |f| r.drawCar(f, t, m);
         }
     }
 }

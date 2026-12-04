@@ -1077,6 +1077,14 @@ fn shotFrame() u32 {
 
 fn rideTest(game: *Game) void {
     if (!driving.driving()) {
+        if (std.c.getenv("DF_CAR")) |pick| {
+            const i = std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch 0;
+
+            if (i < game.vehicles.len and game.vehicles[i].alive()) driving.start(game, i);
+        }
+    }
+
+    if (!driving.driving()) {
         for (game.vehicles, 0..) |v, i| {
             if (v.alive()) {
                 driving.start(game, i);
@@ -1427,6 +1435,7 @@ fn session(ui_dir: []const u8) bool {
     vehicleart.tick = &loadTick;
 
     if (std.c.getenv("DF_CARSTEER")) |d| vehicleart.pose_steer = std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch null;
+    if (std.c.getenv("DF_CARLEAN")) |d| vehicleart.pose_lean = std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch null;
 
     assets.tick = &loadTick;
 

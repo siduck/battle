@@ -224,6 +224,12 @@ fn scene(kind: usize, to: rl.RenderTexture2D, angle: f32, floor: bool, fill: f32
 
     if (ha.glass) |g| part(g, mesh.transform(vec(0, -h.ground, 0), mesh.Basis.world, h.scale), null);
 
+    if (ha.fork) |f| {
+        const head = h.head orelse h.front;
+
+        part(f, mesh.transform(vec(head.x, head.y - h.ground, head.z), mesh.Basis.world, h.scale), ha.shine);
+    }
+
     if (ha.wheel) |w| {
         const bike = s.class == .bike;
 

@@ -17,6 +17,8 @@ pub const Hero = struct {
     fit: ride.Fit = .{},
     own_art: bool = false,
     two_sided: bool = false,
+    head: ?Vec3 = null,
+    rake: f32 = 0,
 };
 
 pub const heroes = [_]Hero{
