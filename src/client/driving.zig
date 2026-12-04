@@ -850,7 +850,7 @@ pub fn view(g: Game) ?View {
     const pace = math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1));
     const settle: f32 = if (g.racing) nitroview.calm_feel else 0;
     const dist = (chaseDistance(s, pace) + settle * 0.45) * (if (g.racing) nitro.pull() else 1) * (1 - out) + 3.3 * out;
-    const orbit = math.lookDir(g.yaw, pitch - @as(f32, if (place == 0) 0.07 else 0.14));
+    const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - @as(f32, if (place == 0) 0.07 else 0.14));
     var reach = dist;
 
     if (movement.raycast(world.pieces, target, orbit.scale(-1), dist)) |hit| reach = @max(1.2, hit.t - 0.3);
@@ -1112,9 +1112,11 @@ pub fn smooth(raw: View, dt: f32) View {
 
     cam_roll += (roll_want - cam_roll) * @min(1, dt * 4);
 
-    if (@abs(cam_roll) > 0.0005 and !attached) {
-        const c = @cos(cam_roll);
-        const sn = @sin(cam_roll);
+    const roll = cam_roll + nitro.swayRoll();
+
+    if (@abs(roll) > 0.0005 and !attached) {
+        const c = @cos(roll);
+        const sn = @sin(roll);
 
         out.right = raw.right.scale(c).add(raw.up.scale(sn));
         out.up = raw.up.scale(c).sub(raw.right.scale(sn));

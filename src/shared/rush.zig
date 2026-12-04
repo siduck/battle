@@ -46,6 +46,8 @@ pub const guard_time: f32 = 2;
 pub const wreck_hold: f32 = race.respawn_time + 0.3;
 pub const knock_time: f32 = 1.1;
 pub const knock_guard: f32 = 2.6;
+pub const fling_time: f32 = 2.2;
+pub const fling_up: f32 = 19;
 const clear_time: f32 = 0.3;
 pub const roll_turn: f32 = 0.6;
 pub const roll_tail: f32 = 0.22;
@@ -546,11 +548,19 @@ fn stun(v: *Vehicle, side: f32) void {
 
     v.yaw_kick += side * 1.6;
     v.jolt_roll = side * 0.25;
+    s.stun = fling_time;
+    s.guard = @max(s.guard, fling_time + 1.5);
 
     if (s.air == .none and s.roll_goal == 0) {
         s.spin = 0;
         s.spin_prev = 0;
         s.spin_goal = side * tau;
+        s.roll = 0;
+        s.roll_prev = 0;
+        s.roll_goal = side * tau;
+        v.grounded = false;
+        v.pos.y += 0.15;
+        v.vy = fling_up;
     }
 }
 
@@ -1236,13 +1246,38 @@ test "a shockwave knocks a rival aside and never wrecks it" {
     f.meet(&state, &cars, 0, 1);
     try std.testing.expectEqual(@as(u16, 1), f.knockdowns[0]);
 
-    var t: f32 = 0;
+    try std.testing.expect(!cars[1].grounded);
+    try std.testing.expect(cars[1].vy > 15);
+    try std.testing.expect(cars[1].rush.roll_goal != 0);
 
-    while (t < 1.5) : (t += 1.0 / 60.0) {
+    var t: f32 = 0;
+    var air: f32 = 0;
+    var top: f32 = 0;
+    const floor = cars[1].pos.y - 0.15;
+
+    while (t < 3) : (t += 1.0 / 60.0) {
         control(&cars[1], .{ .throttle = 1 }, 1.0 / 60.0);
+
+        if (!cars[1].grounded) {
+            cars[1].vy -= gravity / 60.0;
+            cars[1].pos.y += cars[1].vy / 60.0;
+            air += 1.0 / 60.0;
+            top = @max(top, cars[1].pos.y - floor);
+
+            if (cars[1].pos.y <= floor) {
+                cars[1].pos.y = floor;
+                cars[1].vy = 0;
+                cars[1].grounded = true;
+            }
+        }
+
         after(&cars[1], 1.0 / 60.0);
     }
 
+    try std.testing.expect(air > 1.2 and air < 2.0);
+    try std.testing.expect(top > 7);
+    try std.testing.expect(cars[1].grounded);
+    try std.testing.expect(!cars[1].rush.wrecked());
     try std.testing.expect(!cars[1].rush.stunned());
     try std.testing.expect(!cars[1].rush.spinning());
     try std.testing.expect(!state.crashed(1));

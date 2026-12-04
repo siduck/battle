@@ -23,6 +23,9 @@ const all = struct {
     pub const scifi = @import("scifi.zig");
     pub const t6 = @import("t6.zig");
     pub const speedway = @import("speedway.zig");
+    pub const frostline = @import("frostline.zig");
+    pub const mesa = @import("mesa.zig");
+    pub const canopy = @import("canopy.zig");
 };
 
 pub fn get(m: terrain.Map) ?*const Def {

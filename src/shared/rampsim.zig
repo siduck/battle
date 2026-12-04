@@ -278,7 +278,7 @@ test "every ramp takes cars and bikes cleanly" {
     var bad: usize = 0;
     var total: usize = 0;
 
-    for ([_]terrain.Map{ .t6, .speedway }) |map| {
+    for ([_]terrain.Map{ .t6, .speedway, .frostline }) |map| {
         load(map);
 
         for (0..ramps.count) |i| {

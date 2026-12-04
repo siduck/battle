@@ -32,6 +32,8 @@ var queued: u8 = 0;
 var sent = false;
 var pull_view: f32 = 1;
 var rise_view: f32 = 0;
+var sway_view: f32 = 0;
+var sway_clock: f32 = 0;
 var lift_view: f32 = 0;
 var fov_view: f32 = 0;
 var air_view: f32 = 0;
@@ -60,6 +62,7 @@ pub fn start(g: *Game) void {
     trick_latch = false;
     shock_latch = false;
     pull_view = 1;
+    sway_view = 0;
     rise_view = 0;
     lift_view = 0;
     fov_view = 0;
@@ -362,13 +365,13 @@ fn drain(g: *Game) void {
 pub fn update(g: *Game, dt: f32) void {
     const v = g.vehicles[race.player_slot];
     const s = v.rush;
-    const tier: rush.Tier = if (s.wrecked()) .off else s.tier;
+    const tier: rush.Tier = if (s.wrecked() or (s.tier == .shock and s.since > 2.3)) .off else s.tier;
     const settled: f32 = switch (tier) {
         .off => 1,
         .yellow => 1.04,
         .blue => 1.06,
         .orange => 1.08,
-        .shock => 0.87,
+        .shock => 0.8,
     };
 
     punch_view = if (tier == .shock) punch(s.since + g.accumulator) else @max(0, punch_view - dt * 2);
@@ -389,11 +392,13 @@ pub fn update(g: *Game, dt: f32) void {
         .yellow => -10,
         .blue => -8,
         .orange => -4.6,
-        .shock => -8,
+        .shock => -3,
     };
 
     pull_view += (back * (1 + air) - pull_view) * ease(dt, if (tier == .shock) 12 else if (back < pull_view) 3 else 9);
-    rise_view += ((if (tier == .shock and !flying) @as(f32, 0.3) else 0) - rise_view) * ease(dt, if (tier == .shock) 12 else 4);
+    rise_view += ((if (tier == .shock and !flying) @as(f32, 0.08) else 0) - rise_view) * ease(dt, if (tier == .shock) 12 else 4);
+    sway_view += ((if (tier == .shock) @as(f32, 1) else 0) - sway_view) * ease(dt, if (tier == .shock) 5 else 1.25);
+    sway_clock += dt;
 
     const lift: f32 = switch (tier) {
         .off => 0,
@@ -434,6 +439,18 @@ pub fn punch(since: f32) f32 {
 
 pub fn shockPulse() f32 {
     return punch_view;
+}
+
+pub fn swayRoll() f32 {
+    const k = sway_view * sway_view * (3 - 2 * sway_view);
+
+    return k * (0.1 + 0.025 * @sin(sway_clock * 1.3)) + k * 0.004 * @sin(sway_clock * 23);
+}
+
+pub fn swayYaw() f32 {
+    const k = sway_view * sway_view * (3 - 2 * sway_view);
+
+    return k * (0.07 + 0.02 * @sin(sway_clock * 0.9 + 1));
 }
 
 pub fn raise() f32 {
@@ -505,7 +522,6 @@ pub fn pose(v: vehicle.Vehicle, alpha: f32, pos: *Vec3, basis: *mesh.Basis) void
 
 pub fn release() void {
     nitrofx.release();
-    nitroview.release();
 }
 
 var record_frame: u32 = 0;
@@ -565,6 +581,7 @@ pub fn capture(g: *const Game) void {
 var script_spec: ?[]const u8 = null;
 var script_lane: ?f32 = null;
 var script_read = false;
+var boomed: f32 = -1;
 
 fn put(g: *Game, slot: usize, distance: f32, lateral: f32, speed: f32) void {
     const t = &shared.race.route.track;
@@ -651,6 +668,15 @@ fn script(g: *Game, input: *vehicle.Input) void {
             },
             'n' => if (t >= at and t < at + 0.05) {
                 g.vehicles[race.player_slot].nitro = std.fmt.parseFloat(f32, fields.next() orelse "1") catch 1;
+            },
+            'e' => if (t >= at and t < at + 0.025 and boomed != at) {
+                boomed = at;
+                const distance = std.fmt.parseFloat(f32, fields.next() orelse "0") catch 0;
+                const lateral = std.fmt.parseFloat(f32, fields.next() orelse "0") catch 0;
+                var pos = shared.race.route.track.point(distance, lateral);
+
+                pos.y = shared.terrain.height(pos.x, pos.z) + 0.8;
+                nitrofx.wreckBlast(pos, .{});
             },
             'p', 'q', 'r' => if (t >= at and t < at + 0.025) {
                 const distance = std.fmt.parseFloat(f32, fields.next() orelse "0") catch 0;

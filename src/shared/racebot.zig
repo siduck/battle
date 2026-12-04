@@ -641,7 +641,7 @@ pub fn soloLap(map: terrain.Map, kind: u8) !f32 {
 }
 
 test "every vehicle laps t6 at the same pace" {
-    for ([_]terrain.Map{ .t6, .speedway }) |map| {
+    for ([_]terrain.Map{ .t6, .speedway, .frostline }) |map| {
         var fastest: f32 = 1e9;
         var slowest: f32 = 0;
 
@@ -655,6 +655,8 @@ test "every vehicle laps t6 at the same pace" {
         std.debug.print("{s} solo lap {d:.1} s to {d:.1} s\n", .{ @tagName(map), fastest, slowest });
         try std.testing.expect(slowest / fastest < 1.015);
     }
+
+    world.reset(std.heap.page_allocator);
 }
 
 fn speedAfter(kind: u8, map: terrain.Map, x: f32, input: vehicle.Input) f32 {

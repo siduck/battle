@@ -630,6 +630,10 @@ def decal(track, scene, centre, direction, length, width, region, tint, alpha=1.
     x = centre[0] + d[0] * t[:, None] + side[0] * across[None, :]
     z = centre[1] + d[1] * t[:, None] + side[1] * across[None, :]
     y = track.height(x, z) + lift
+
+    if track.cfg.get("crown"):
+        y = y + track.cfg["crown"] * np.clip(1 - (track.nearest(x, z)[2] / track.halfs[0, 0]) ** 2, 0, 1)
+
     uv = np.stack(np.broadcast_arrays(u0 + (u1 - u0) * (t[:, None] / length + 0.5), v0 + (v1 - v0) * (across[None, :] / width + 0.5)), -1)
     verts, tris = props.strip(np.stack([x, y, z], -1))
     scene.add(DECAL, lods, verts, tris, uv.reshape(-1, 2), tint, track.ground_normal(x, z).reshape(-1, 3), 5, weight=alpha)
