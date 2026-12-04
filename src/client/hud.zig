@@ -101,16 +101,22 @@ pub fn draw(g: Game, font: rl.Font, icons: *const icons_mod.Icons, playing: bool
     prompt(g, font, u, cx, cy, pad, &buf);
 
     if (settings.show_fps) {
-        const n = rl.GetFPS();
-        const dot: rl.Color = if (n >= 55) ui.rgba(96, 214, 120, 255) else if (n >= 30) ui.rgba(255, 196, 90, 255) else ui.red;
-        const cells = [_]kit.Cell{.{ .text = print(&buf, "{d} FPS", .{n}), .dot = dot }};
         const anchor = touch.besidePause(w, h);
         const aside = if (theme.view().touch) left_edge else null;
         const px = aside orelse if (touch.shown) anchor.x else 20 * u;
         const py = if (aside != null) theme.view().top else if (touch.shown) anchor.y - 17 * u else 22 * u;
 
-        kit.infoBar(@round(px), @round(py), u, &cells);
+        fpsBadge(@round(px), @round(py), u);
     }
+}
+
+fn fpsBadge(x: f32, y: f32, u: f32) void {
+    var buf: [24]u8 = undefined;
+    const n = rl.GetFPS();
+    const dot: rl.Color = if (n >= 55) ui.rgba(96, 214, 120, 255) else if (n >= 30) ui.rgba(255, 196, 90, 255) else ui.red;
+    const cells = [_]kit.Cell{.{ .text = print(&buf, "{d} FPS", .{n}), .dot = dot }};
+
+    kit.infoBar(x, y, u, &cells);
 }
 
 pub fn raceTime(buf: []u8, value: f32) [:0]const u8 {
@@ -267,6 +273,8 @@ fn raceHud(g: Game, icons: *const icons_mod.Icons, playing: bool, pad: bool) voi
         }
 
         startlights.hud(state, v);
+
+        if (settings.show_fps) fpsBadge(@round(place.x), @round(place.y + place.height + v.sp(8)), v.unit);
 
         brawlview.drawHud(g, icons, place.x, place.y + place.height + v.sp(8), place.width);
     }
