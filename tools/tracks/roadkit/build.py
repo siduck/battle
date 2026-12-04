@@ -1401,7 +1401,7 @@ def write_route(T, out):
     lines = ['const api = @import("api.zig");\n', "pub const samples = [_]api.RouteSample{"]
 
     for i in range(T.n):
-        lines.append(f"    .{{ .x = {T.pts[i, 0]:.2f}, .z = {T.pts[i, 1]:.2f}, .left = {LIM - 1:.2f}, .right = {LIM - 1:.2f} }},")
+        lines.append(f"    .{{ .x = {T.pts[i, 0]:.2f}, .z = {T.pts[i, 1]:.2f}, .left = {HALF_ROAD + 0.6:.2f}, .right = {HALF_ROAD + 0.6:.2f} }},")
 
     lines += ["};\n", "pub const route: api.Route = .{", "    .samples = &samples,", f"    .spacing = {T.spacing:.4f},", "    .grid = .{"]
     tan = T.tan
