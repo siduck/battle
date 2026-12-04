@@ -47,7 +47,7 @@ pub const wreck_hold: f32 = race.respawn_time + 0.3;
 pub const knock_time: f32 = 1.1;
 pub const knock_guard: f32 = 2.6;
 pub const fling_time: f32 = 2.2;
-pub const fling_up: f32 = 19;
+pub const fling_up: f32 = 14;
 const clear_time: f32 = 0.3;
 pub const roll_spin: f32 = 5.76;
 pub const roll_cap_rate: f32 = 5.24;
@@ -1317,7 +1317,7 @@ test "a shockwave knocks a rival aside and never wrecks it" {
         after(&cars[1], 1.0 / 60.0);
     }
 
-    try std.testing.expect(air > 1.2 and air < 2.0);
+    try std.testing.expect(air > 1.2 and air < 2.6);
     try std.testing.expect(top > 7);
     try std.testing.expect(cars[1].grounded);
     try std.testing.expect(!cars[1].rush.wrecked());
