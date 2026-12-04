@@ -12,12 +12,15 @@ const sniper = @import("sniper.zig");
 const gunmag = @import("gunmag.zig");
 const fight_state = @import("brawl.zig");
 const haptics = @import("haptics.zig");
+const enginemodel = @import("enginemodel.zig");
 
 const Vec3 = shared.math.Vec3;
 const weapons = shared.weapons;
 const terrain = shared.terrain;
 const vehicle = shared.vehicle;
 const Game = game_mod.Game;
+const ea = enginemodel.engine_audio;
+const race_rules = shared.race;
 
 pub const Clip = enum {
     gun_nine,
@@ -143,6 +146,8 @@ pub const Clip = enum {
     ui_toast,
     ui_error,
     horn,
+    shift_pop,
+    low_thump,
 };
 
 pub const Ui = enum { hover, click, back, toast, err };
@@ -229,6 +234,11 @@ var engine: ?rl.Music = null;
 var tank_engine: ?rl.Music = null;
 var wind: ?rl.Music = null;
 var wind_bytes: ?[]u8 = null;
+var bot_engines: [ea.bot_voices]?rl.Music = @splat(null);
+var nitro_loop: ?rl.Music = null;
+var scrape_loop: ?rl.Music = null;
+var synth_bytes: [2]?[]u8 = @splat(null);
+var audio_log: ?bool = null;
 var listener: Listener = .{};
 var rng = std.Random.DefaultPrng.init(0x5f3759df);
 var last_variant: usize = 0;
@@ -341,7 +351,7 @@ fn load() void {
     var buf: [512]u8 = undefined;
 
     for (std.enums.values(Clip), 0..) |c, i| {
-        if (c == .horn) continue;
+        if (c == .horn or c == .shift_pop or c == .low_thump) continue;
 
         var sub: [64]u8 = undefined;
         const rel = std.fmt.bufPrint(&sub, "sounds/{s}.ogg", .{fileName(c)}) catch "";
@@ -368,9 +378,16 @@ fn load() void {
     }
 
     hornSound();
+    synthClip(.shift_pop, enginemodel.fillPop, 0.09, 1);
+    synthClip(.low_thump, enginemodel.fillThump, 0.7, 0.9);
     engine = loadLoop(&buf, "sounds/engine.ogg");
     tank_engine = loadLoop(&buf, "sounds/tank_engine.ogg");
     wind = windLoop();
+    nitro_loop = synthLoop(enginemodel.fillNitro, 0);
+    scrape_loop = synthLoop(enginemodel.fillScrape, 1);
+
+    for (&bot_engines) |*m| m.* = loadLoop(&buf, "sounds/engine.ogg");
+
     rl.AttachAudioMixedProcessor(limiter);
     ready.store(true, .release);
 }
@@ -433,6 +450,73 @@ fn hornSound() void {
 
 fn math01(v: f32) f32 {
     return std.math.clamp(v, 0, 1);
+}
+
+const synth_rate = 32000;
+
+fn synthClip(c: Clip, fill: *const fn ([]f32, f32) void, seconds: f32, peak: f32) void {
+    const frames: usize = @intFromFloat(synth_rate * seconds);
+    const raw = std.heap.page_allocator.alloc(f32, frames) catch return;
+    defer std.heap.page_allocator.free(raw);
+    const samples = std.heap.page_allocator.alloc(i16, frames) catch return;
+    defer std.heap.page_allocator.free(samples);
+
+    fill(raw, synth_rate);
+
+    for (raw, samples) |v, *out| out.* = @intFromFloat(std.math.clamp(v * peak, -1, 1) * 0.9 * 32767);
+
+    const wave: rl.Wave = .{ .frameCount = @intCast(frames), .sampleRate = synth_rate, .sampleSize = 16, .channels = 1, .data = samples.ptr };
+    const base = rl.LoadSoundFromWave(wave);
+
+    if (base.frameCount == 0) return;
+
+    const bank = &banks[@intFromEnum(c)];
+
+    bank.sounds[0] = base;
+    bank.sounds[1] = rl.LoadSoundAlias(base);
+    bank.count = 2;
+    bank.own = 2;
+}
+
+fn synthLoop(fill: *const fn ([]f32, f32) void, slot: usize) ?rl.Music {
+    const frames = synth_rate * 2;
+    const overlap = synth_rate / 8;
+    const head = 44;
+    const size = head + frames * 2;
+    const raw = std.heap.page_allocator.alloc(f32, frames + overlap) catch return null;
+    defer std.heap.page_allocator.free(raw);
+    const bytes = std.heap.page_allocator.alloc(u8, size) catch return null;
+
+    fill(raw, synth_rate);
+    enginemodel.seamless(raw, frames);
+
+    @memcpy(bytes[0..4], "RIFF");
+    std.mem.writeInt(u32, bytes[4..8], size - 8, .little);
+    @memcpy(bytes[8..16], "WAVEfmt ");
+    std.mem.writeInt(u32, bytes[16..20], 16, .little);
+    std.mem.writeInt(u16, bytes[20..22], 1, .little);
+    std.mem.writeInt(u16, bytes[22..24], 1, .little);
+    std.mem.writeInt(u32, bytes[24..28], synth_rate, .little);
+    std.mem.writeInt(u32, bytes[28..32], synth_rate * 2, .little);
+    std.mem.writeInt(u16, bytes[32..34], 2, .little);
+    std.mem.writeInt(u16, bytes[34..36], 16, .little);
+    @memcpy(bytes[36..40], "data");
+    std.mem.writeInt(u32, bytes[40..44], frames * 2, .little);
+
+    for (raw[0..frames], 0..) |v, n| std.mem.writeInt(i16, bytes[head + n * 2 ..][0..2], @intFromFloat(std.math.clamp(v, -1, 1) * 0.8 * 32767), .little);
+
+    var m = rl.LoadMusicStreamFromMemory(".wav", bytes.ptr, @intCast(size));
+
+    if (m.frameCount == 0) {
+        std.heap.page_allocator.free(bytes);
+
+        return null;
+    }
+
+    m.looping = true;
+    synth_bytes[slot] = bytes;
+
+    return m;
 }
 
 fn windLoop() ?rl.Music {
@@ -565,6 +649,20 @@ pub fn deinit() void {
 
     if (wind_bytes) |b| std.heap.page_allocator.free(b);
 
+    for (extraLoops()) |loop_stream| {
+        if (loop_stream) |m| rl.UnloadMusicStream(m);
+    }
+
+    for (&synth_bytes) |*b| {
+        if (b.*) |bytes| std.heap.page_allocator.free(bytes);
+
+        b.* = null;
+    }
+
+    for (&bot_engines) |*m| m.* = null;
+
+    nitro_loop = null;
+    scrape_loop = null;
     wind = null;
     wind_bytes = null;
     rl.DetachAudioMixedProcessor(limiter);
@@ -913,7 +1011,7 @@ pub fn hold(on: bool) void {
         }
     }
 
-    for ([_]?rl.Music{ engine, tank_engine, wind }) |loop_stream| {
+    for (allLoops()) |loop_stream| {
         const m = loop_stream orelse continue;
 
         if (on) {
@@ -923,6 +1021,8 @@ pub fn hold(on: bool) void {
 }
 
 pub fn update(g: *const Game, dt: f32) void {
+    driveModel(g, dt);
+
     if (!ready.load(.acquire)) {
         reloadSounds(g);
         mem.slot = g.arsenal.active;
@@ -1324,6 +1424,266 @@ fn feed(g: *const Game) void {
     }
 }
 
+const BotVoice = struct {
+    pitch: f32 = 1,
+    gain: f32 = 0,
+    pos: Vec3 = .{},
+};
+
+const Drive = struct {
+    active: bool = false,
+    engine: enginemodel.Engine = .{},
+    nitro: enginemodel.Nitro = .{},
+    scrape: enginemodel.Scrape = .{},
+    out: enginemodel.Engine.Out = .{},
+    nitro_level: f32 = 0,
+    nitro_strength: f32 = 1,
+    scrape_level: f32 = 0,
+    wind_gain: f32 = 0,
+    wind_pitch: f32 = 1,
+    shifted: bool = false,
+    nitro_started: bool = false,
+    thump: bool = false,
+    hit: f32 = 0,
+    landed: ?enginemodel.Landing = null,
+    was_countdown: bool = false,
+    grounded: bool = true,
+    air_time: f32 = 0,
+    fall: f32 = 0,
+    speed: f32 = 0,
+    scraping: bool = false,
+    clock: f32 = 0,
+    racers: [race_rules.racer_count]enginemodel.Engine = @splat(.{}),
+    bot_slot: [ea.bot_voices]u8 = @splat(255),
+    bots: [ea.bot_voices]BotVoice = @splat(.{}),
+};
+
+var drive: Drive = .{};
+
+fn logging() bool {
+    if (audio_log) |on| return on;
+
+    audio_log = std.c.getenv("DF_AUDIOLOG") != null;
+
+    return audio_log.?;
+}
+
+fn driveModel(g: *const Game, dt: f32) void {
+    const air = @import("air.zig");
+    const d = &drive;
+
+    d.shifted = false;
+    d.nitro_started = false;
+    d.thump = false;
+    d.hit = 0;
+    d.landed = null;
+    d.active = false;
+
+    const seat = driving.seat orelse return;
+
+    if (!g.racing or air.flying()) return;
+
+    const v = g.vehicles[seat];
+    const top = @max(v.topSpeed(), 1);
+    const speed = @abs(v.speed);
+    const frac = speed / top;
+    const countdown = g.race.phase == .countdown;
+    const go = d.was_countdown and !countdown;
+    const rev: f32 = switch (g.race.phase) {
+        .countdown => enginemodel.countdownRev(g.race.countdown, 3),
+        .running => if (g.race.canDrive(race_rules.player_slot)) 1 else 0.2,
+        .results => 0.2,
+    };
+
+    d.active = true;
+    d.was_countdown = countdown;
+    d.clock += dt;
+    d.out = d.engine.step(.{ .speed = speed, .top = top, .grounded = v.grounded, .rev_target = rev, .go = go }, dt);
+    d.shifted = d.out.shifted;
+
+    const boost = d.nitro.step(v.boosting, dt);
+
+    d.nitro_level = boost.level;
+    d.nitro_strength = d.nitro.strength;
+    d.nitro_started = boost.started;
+    d.thump = boost.thump;
+
+    if (v.grounded) {
+        if (!d.grounded and d.air_time > 0.15) {
+            d.landed = enginemodel.landing(d.fall, d.air_time);
+
+            if (d.landed) |l| {
+                if (l.big) d.scrape.hit(l.level, true);
+            }
+        }
+
+        d.air_time = 0;
+        d.fall = 0;
+    } else {
+        d.air_time += dt;
+        d.fall = @max(d.fall, -v.vy);
+    }
+
+    d.grounded = v.grounded;
+
+    const touching = v.scrape > 0;
+    const fresh = touching and !d.scraping;
+    const drop = d.speed - speed;
+
+    d.scraping = touching;
+
+    if ((fresh or drop > ea.hit_drop) and d.scrape.hit_cd <= 0 and d.speed > 4) {
+        const sev = enginemodel.hitSeverity(drop, v.impact);
+
+        d.hit = enginemodel.hitGain(sev);
+        d.scrape.hit(sev, sev > 0.7);
+    }
+
+    d.speed = speed;
+    d.scrape_level = d.scrape.step(if (touching) 0.15 + 0.35 * math01(frac) else 0, dt);
+    d.wind_gain = enginemodel.windGain(frac, v.boosting or v.rush.tier != .off);
+    d.wind_pitch = enginemodel.windPitch(frac);
+
+    botModel(g, v.pos, rev, dt);
+    logFrame(g, frac, v);
+}
+
+fn botModel(g: *const Game, from: Vec3, rev: f32, dt: f32) void {
+    const d = &drive;
+    var closest: enginemodel.Near = .{};
+
+    for (0..race_rules.racer_count) |k| {
+        if (k == race_rules.player_slot) continue;
+
+        const b = g.vehicles[k];
+
+        if (!b.alive() or !b.occupied) continue;
+
+        closest.offer(k, b.pos.distance(from));
+    }
+
+    for (&d.bot_slot) |*slot| {
+        if (slot.* != 255 and !closest.has(slot.*)) slot.* = 255;
+    }
+
+    for (closest.slot) |want| {
+        if (want == 255 or std.mem.indexOfScalar(u8, &d.bot_slot, want) != null) continue;
+
+        const free = std.mem.indexOfScalar(u8, &d.bot_slot, 255) orelse break;
+
+        d.bot_slot[free] = want;
+        d.racers[want] = .{};
+    }
+
+    for (d.bot_slot, 0..) |slot, j| {
+        if (slot == 255) {
+            d.bots[j].gain = 0;
+
+            continue;
+        }
+
+        const b = g.vehicles[slot];
+        const out = d.racers[slot].step(.{ .speed = @abs(b.speed), .top = @max(b.topSpeed(), 1), .grounded = b.grounded, .rev_target = rev }, dt);
+
+        d.bots[j] = .{
+            .pitch = out.pitch * enginemodel.botDetune(slot),
+            .gain = out.gain * enginemodel.botGain(b.pos.distance(from)),
+            .pos = b.pos,
+        };
+    }
+}
+
+fn logFrame(g: *const Game, frac: f32, v: anytype) void {
+    if (!logging()) return;
+
+    const d = &drive;
+    const heard = d.bot_slot.len - std.mem.count(u8, &d.bot_slot, &.{255});
+
+    std.debug.print("AUDIO t={d:.3} phase={s} speed={d:.2} frac={d:.3} gear={d} pitch={d:.3} gain={d:.3} dip={d} nitro={d:.3} thump={d} wind={d:.3} air={d:.2} scrape={d:.3} hit={d:.3} land={d} grounded={d} bots={d}\n", .{
+        d.clock,
+        @tagName(g.race.phase),
+        @abs(v.speed),
+        frac,
+        d.out.gear,
+        d.out.pitch,
+        d.out.gain,
+        @intFromBool(d.shifted),
+        d.nitro_level,
+        @intFromBool(d.thump),
+        d.wind_gain,
+        d.engine.air,
+        d.scrape_level,
+        d.hit,
+        @intFromBool(d.landed != null),
+        @intFromBool(v.grounded),
+        heard,
+    });
+}
+
+fn driveVoices(vol: f32) void {
+    const d = &drive;
+
+    loop(&engine, &tank_engine, d.out.pitch, ea.volume * d.out.gain * vol);
+
+    if (d.shifted) emit(.shift_pop, ea.pop_gain * vol, 1 + (rand() - 0.5) * 0.12, 0);
+
+    if (d.nitro_started) near(.nitro, 0.9 * d.nitro_strength, 0.06);
+
+    if (d.thump) emit(.low_thump, ea.nitro_thump_gain * d.nitro_strength * vol, 0.9, 0);
+
+    if (d.hit > 0) {
+        emit(.crash_metal, d.hit * vol, 1 + (rand() - 0.5) * 0.1, 0);
+        emit(.low_thump, d.hit * 0.8 * vol, 1, 0);
+    }
+
+    if (d.landed) |l| {
+        emit(.land, l.gain * vol, if (l.big) 0.85 else 1.1, 0);
+
+        if (l.big) emit(.low_thump, l.gain * 0.8 * vol, 0.8, 0);
+    }
+
+    layer(nitro_loop, d.nitro_level, ea.nitro_gain * vol, 1);
+    layer(scrape_loop, d.scrape_level, ea.scrape_gain * vol, 0.8 + 0.3 * d.scrape_level);
+    layer(wind, d.wind_gain, vol, d.wind_pitch);
+
+    for (bot_engines, d.bots, d.bot_slot) |maybe, b, slot| {
+        const m = maybe orelse continue;
+
+        if (slot == 255 or b.gain < 0.005) {
+            if (rl.IsMusicStreamPlaying(m)) rl.PauseMusicStream(m);
+
+            continue;
+        }
+
+        const to = b.pos.sub(listener.pos);
+        const dist = to.length();
+        const pan = if (dist > 0.5) to.scale(1 / dist).dot(listener.right) * 0.75 else 0;
+
+        if (!rl.IsMusicStreamPlaying(m)) rl.PlayMusicStream(m);
+
+        rl.SetMusicPitch(m, b.pitch);
+        rl.SetMusicVolume(m, ea.volume * b.gain * vol);
+        rl.SetMusicPan(m, pan);
+        rl.UpdateMusicStream(m);
+    }
+}
+
+fn layer(stream: ?rl.Music, level: f32, gain: f32, pitch: f32) void {
+    const m = stream orelse return;
+
+    if (level < 0.005) {
+        if (rl.IsMusicStreamPlaying(m)) rl.PauseMusicStream(m);
+
+        return;
+    }
+
+    if (!rl.IsMusicStreamPlaying(m)) rl.PlayMusicStream(m);
+
+    rl.SetMusicPitch(m, pitch);
+    rl.SetMusicVolume(m, level * gain);
+    rl.UpdateMusicStream(m);
+}
+
 fn vehicles(g: *const Game, dt: f32) void {
     const air = @import("air.zig");
 
@@ -1357,11 +1717,14 @@ fn vehicles(g: *const Game, dt: f32) void {
 
         return;
     };
+
+    if (!drive.active) quietExtras();
+
     const v = g.vehicles[i];
     const speed = @abs(v.speed);
     const frac = std.math.clamp(speed / @max(v.topSpeed(), 1), 0, 1);
 
-    if (mem.speed - speed > 7) near(.crash_metal, std.math.clamp((mem.speed - speed) / 18, 0.4, 1), 0.1);
+    if (!drive.active and mem.speed - speed > 7) near(.crash_metal, std.math.clamp((mem.speed - speed) / 18, 0.4, 1), 0.1);
 
     if (@abs(v.side) > 3 and speed > 8 and mem.skid_cd <= 0) {
         near(.skid, 0.6, 0.1);
@@ -1370,11 +1733,14 @@ fn vehicles(g: *const Game, dt: f32) void {
 
     mem.speed = speed;
 
-    if (v.boosting and !mem.boosting) near(.nitro, 0.9, 0.06);
+    if (!drive.active and v.boosting and !mem.boosting) near(.nitro, 0.9, 0.06);
 
     mem.boosting = v.boosting;
 
     const vol = settings.volume(.sfx);
+
+    if (drive.active) return driveVoices(vol);
+
     const over: f32 = if (g.racing) math01((speed / @max(v.topSpeed(), 1) - 1) / 0.48) * 0.2 else 0;
 
     if (v.twoWheeled()) loop(&engine, &tank_engine, 1.15 + frac * 1.25 + over, 0.45 * vol) else loop(&engine, &tank_engine, 0.7 + frac * 1.0 + over, 0.5 * vol);
@@ -1398,6 +1764,7 @@ fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {
 
 pub fn reset() void {
     hold(false);
+    drive = .{};
 
     if (ready.load(.acquire)) stopLoops();
     mem = .{};
@@ -1415,4 +1782,39 @@ fn stopLoops() void {
     if (wind) |m| {
         if (rl.IsMusicStreamPlaying(m)) rl.StopMusicStream(m);
     }
+
+    quietExtras();
+}
+
+fn extraLoops() [2 + ea.bot_voices]?rl.Music {
+    var out: [2 + ea.bot_voices]?rl.Music = undefined;
+
+    out[0] = nitro_loop;
+    out[1] = scrape_loop;
+
+    for (bot_engines, 0..) |m, i| out[2 + i] = m;
+
+    return out;
+}
+
+fn allLoops() [3 + 2 + ea.bot_voices]?rl.Music {
+    var out: [3 + 2 + ea.bot_voices]?rl.Music = undefined;
+
+    out[0] = engine;
+    out[1] = tank_engine;
+    out[2] = wind;
+
+    for (extraLoops(), 0..) |m, i| out[3 + i] = m;
+
+    return out;
+}
+
+fn quietExtras() void {
+    for (extraLoops()) |loop_stream| {
+        const m = loop_stream orelse continue;
+
+        if (rl.IsMusicStreamPlaying(m)) rl.StopMusicStream(m);
+    }
+
+    drive.bot_slot = @splat(255);
 }
