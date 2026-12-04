@@ -754,6 +754,9 @@ def kerbs(track, scene, ortho):
             bend = smooth_loop((second * track.nrm).sum(1) / 9.0, 5)
             flag = (bend * sign > track.cfg["kerb_bend"]) & (np.abs(bend) < 1.0 / (track.halfs[:, side] + 2.0))
 
+            if "kerb_outer" in track.cfg:
+                flag |= -bend * sign > track.cfg["kerb_outer"]
+
         for k in track.cfg.get("kerbs", []):
             if k["side"] == sign:
                 flag[np.arange(k["from"], k["to"]) % track.n] = True

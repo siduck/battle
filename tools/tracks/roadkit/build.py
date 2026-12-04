@@ -24,7 +24,7 @@ from paint import REGION as KIT_REGION
 from scene import CUTOUT, DECAL, GROUND, ROAD, SOLID, Occluders, Scene
 
 SPACING = 2.0
-HALF_ROAD = 8.0
+HALF_ROAD = 6.5
 LIM = HALF_ROAD + 3.0
 FIELD_HALF = 720.0
 FIELD_STEP = 2.5
@@ -125,7 +125,7 @@ class Track:
         self.lim = np.full((self.n, 2), LIM)
         self.lo = 0
         self.hi = self.n
-        self.cfg = {"kerb_bend": 0.0026, "kerbs": []}
+        self.cfg = {"kerb_bend": 0.0026, "kerb_outer": 0.0065, "kerbs": []}
         self.coarse = self.pts[::4]
         self.visual = False
         bend = np.roll(self.pts, -4, 0) + np.roll(self.pts, 4, 0) - 2 * self.pts
@@ -638,13 +638,13 @@ def road(T, scene, ev, theme):
             hl, hr = T.halfs[i]
             inner = np.linspace(-hl + ew, hr - ew, across + 1)
             strips = [
-                (np.array([-hl - 0.45, -hl - 0.1, -hl + 0.3]), "edge", -1),
-                (np.array([-hl + 0.3, -hl + 0.5]), "paint", -1),
+                (np.array([-hl - 0.45, -hl - 0.1, -hl + 0.25]), "edge", -1),
+                (np.array([-hl + 0.25, -hl + 0.5]), "paint", -1),
                 (np.array([-hl + 0.5, -hl + ew]), "blend", -1),
                 (inner, "main", 0),
                 (np.array([hr - ew, hr - 0.5]), "blend", 1),
-                (np.array([hr - 0.5, hr - 0.3]), "paint", 1),
-                (np.array([hr - 0.3, hr + 0.1, hr + 0.45]), "edge", 1),
+                (np.array([hr - 0.5, hr - 0.25]), "paint", 1),
+                (np.array([hr - 0.25, hr + 0.1, hr + 0.45]), "edge", 1),
             ]
             rows.append((i, raw, strips))
 
@@ -682,7 +682,7 @@ def road(T, scene, ev, theme):
                 shade = shade * (1 - depth)
                 off = offs - line[idx, None]
                 breakup = 0.55 + 0.9 * near.value_noise(along, offs * 0.3, 1 / 21.0, 15)
-                old = 0.07 * np.exp(-((off / 2.3) ** 2)) * breakup
+                old = 0.12 * np.exp(-((off / 2.1) ** 2)) * breakup
                 event = np.clip(ev.brake[idx, None] + ev.apex[idx, None] * 0.55 + ev.exit[idx, None] * 0.5, 0, 1.2)
                 pairs = 0.11 * np.exp(-(((np.abs(off) - 0.85) / 0.38) ** 2)) * event * (0.5 + near.value_noise(along, offs, 1 / 9.0, 16))
                 shade = shade * (1 - (old + pairs) * A["rubber"] * (1 - repaired * 0.7))
@@ -699,7 +699,7 @@ def road(T, scene, ev, theme):
 
                 if kind == "paint":
                     worn = np.clip(ev.apex[idx, None] * 0.35 + ev.brake[idx, None] * 0.1 + lobes * 0.5, 0, 0.8)
-                    wear = np.clip(0.95 - theme["paint"]["wear"] * (0.5 + 0.5 * near.value_noise(along, offs, 0.35, 21)) - worn * 0.5, 0.35, 1.0)
+                    wear = np.clip(1.0 - theme["paint"]["wear"] * 0.35 * (0.5 + 0.5 * near.value_noise(along, offs, 0.35, 21)) - worn * 0.3, 0.55, 1.0)
                     colour = np.array(theme["paint"]["edge"])[None, None] * wear[..., None] + tint * (1 - wear[..., None]) * 0.9
                     scene.add(GROUND, (lod,), verts, tris, np.zeros((len(verts), 2)), colour.reshape(-1, 3), normal, PAINT_LAYER, A["edge_layer"], (lobes * creep * 0.7).reshape(-1), key=key, wet=wet.reshape(-1))
                 elif kind in ("edge", "blend"):
@@ -786,17 +786,12 @@ def markings(T, scene, ev, theme, line, zones):
         for end in (-1.16, 1.16):
             near.decal(T, scene, front - tan[s] * 0.55 + right * end, tan[s], 1.1, 0.16, "line", white, 0.9, 0.04, (0, 1))
 
-    centre = P["centre"]
-    lane_alpha = float(np.clip(1.05 - P["wear"], 0.45, 0.95))
+    lane_alpha = float(np.clip(1.08 - P["wear"] * 0.4, 0.7, 0.97))
 
-    if P["style"] == "double":
-        line_run(T, scene, -0.17, 0.13, centre, lane_alpha)
-        line_run(T, scene, 0.17, 0.13, centre, lane_alpha)
-    else:
-        line_run(T, scene, 0.0, 0.15, centre, lane_alpha, (2, 5))
+    for o in (-hl / 3, hl / 3):
+        line_run(T, scene, o, 0.16, P["centre"], lane_alpha, (2, 5))
 
-    for o in (-hl / 2, hl / 2):
-        line_run(T, scene, o, 0.14, P["edge"], lane_alpha * 0.9, (2, 5))
+    chevrons(T, scene, ev, P["edge"])
 
     skid = theme["skid"]
 
@@ -836,6 +831,20 @@ def markings(T, scene, ev, theme, line, zones):
 
     for spec in theme["decals"]:
         place_decals(T, scene, ev, rng, spec, line)
+
+
+def chevrons(T, scene, ev, tint):
+    n = T.n
+
+    for s in ev.starts:
+        for back in (30, 22, 14):
+            i = (s - back) % n
+            tip = T.pts[i] + T.tan[i] * 0.7
+
+            for arm in (-1, 1):
+                d = T.tan[i] * 0.7 + T.nrm[i] * arm * 1.5
+                length = float(np.linalg.norm(d))
+                near.decal(T, scene, tip - d * 0.5, d, length + 0.2, 0.26, "line", tint, 0.92, 0.039, (0, 1))
 
 
 def place_decals(T, scene, ev, rng, spec, line):

@@ -1,6 +1,6 @@
 # Trackside materials
 
-Surface textures from Poly Haven, https://polyhaven.com, CC0 1.0: asphalt_pit_lane, leafy_grass, forest_ground_04, gravelly_sand, rock_face_03, concrete_floor_worn_001, concrete_wall_008, box_profile_metal_sheet, pine_bark.
+Surface textures from Poly Haven, https://polyhaven.com, CC0 1.0: asphalt_track (road grain, normal and roughness), asphalt_pit_lane, leafy_grass, forest_ground_04, gravelly_sand, rock_face_03, concrete_floor_worn_001, concrete_wall_008, box_profile_metal_sheet, pine_bark.
 
 Tree, branch and shrub images rendered from the Poly Haven models fir_sapling_medium and shrub_01, https://polyhaven.com, CC0 1.0.
 

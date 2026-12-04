@@ -12,6 +12,34 @@ from textures import fbm, noise, write
 
 SIZE = 1024
 LUM = np.array([0.3, 0.59, 0.11], np.float32)
+ROAD_SRC = Path(os.environ.get("ROAD_SRC", os.path.expanduser("~/ssd/track-engine/near/tex")))
+
+
+def photo(name, size):
+    im = Image.open(ROAD_SRC / f"{name}_2k.jpg").convert("RGB").resize((size, size), Image.LANCZOS)
+
+    return np.asarray(im, np.float32) / 255
+
+
+def track_grain(size, seed, warm, contrast):
+    a = photo("asphalt_track_diff", size)
+    lum = a @ LUM
+    rel = lum / lum.mean()
+    broad = fbm(size, [128, 256, 512], seed) - 0.5
+    v = 0.5 * (1 + (rel - 1) * contrast) + broad * 0.06
+    rgb = np.stack([v * warm[0], v * warm[1], v * warm[2]], -1)
+
+    return norm(rgb)
+
+
+def track_normal(size):
+    n = photo("asphalt_track_nor_gl", size)
+    r = photo("asphalt_track_rough", size)[..., 0]
+    xy = np.clip(0.5 + (n[..., :2] - 0.5) * 2.5, 0, 1)
+    polish = fbm(size, [96, 256, 512], 251) - 0.5
+    rough = np.clip(0.55 + (r - r.mean()) * 6 + polish * 0.6, 0, 1)
+
+    return np.dstack([xy, rough])
 
 
 def norm(rgb, mean=0.5):
@@ -75,49 +103,6 @@ def aggregate(size, seed, fine, coarse, amount):
     chips = np.clip(chips, -2, 2) * 0.5
 
     return grain * fine + chips * amount
-
-
-def asphalt_arctic(size):
-    broad = fbm(size, [128, 256, 512], 201) - 0.5
-    agg = aggregate(size, 202, 0.07, 3.2, 0.08)
-    pale = stones(size, 2600, 1.2, 2.6, 203)
-    pale = np.clip(pale - 1.2, 0, 1) * 0.35
-    salt = np.clip(fbm(size, [48, 160], 204) - 0.6, 0, 1) * 1.6
-    streak = tile_blur(noise(size, 8, 205), 2)
-    streak = np.asarray(Image.fromarray(streak, mode="F").resize((size // 32, size), Image.BOX).resize((size, size), Image.BICUBIC), np.float32)
-    salt = salt * (0.6 + 0.8 * streak)
-    v = 0.5 + broad * 0.09 + agg + pale + salt * 0.05
-    rgb = np.stack([v * 0.97, v * 0.995, v * 1.04], -1)
-    rgb += salt[..., None] * np.array([0.01, 0.015, 0.025])
-
-    return norm(rgb)
-
-
-def asphalt_desert(size):
-    broad = fbm(size, [128, 256, 512], 211) - 0.5
-    agg = aggregate(size, 212, 0.05, 2.2, 0.05)
-    edge = voronoi_edges(size, 5, 213)
-    crack = np.clip(1 - edge / 1.6, 0, 1) ** 1.5
-    gate = np.clip((fbm(size, [128, 384], 216) - 0.42) * 4, 0, 1)
-    fine_edge = voronoi_edges(size, 14, 214)
-    craze = np.clip(1 - fine_edge / 1.4, 0, 1) * (fbm(size, [96, 256], 215) > 0.55)
-    fill = np.clip(1 - edge / 7.0, 0, 1) - crack
-    v = 0.5 + broad * 0.08 + agg - crack * 0.17 * gate - craze * 0.06 + fill * 0.04
-    rgb = np.stack([v * 1.045, v * 1.0, v * 0.93], -1)
-    rgb += (fill * 0.06)[..., None] * np.array([0.9, 0.7, 0.4])
-
-    return norm(rgb)
-
-
-def asphalt_wet(size):
-    broad = fbm(size, [96, 256, 512], 221) - 0.5
-    agg = aggregate(size, 222, 0.045, 1.8, 0.045)
-    damp = np.clip(fbm(size, [64, 192], 223) - 0.45, 0, 1) * 1.4
-    tar = np.clip(voronoi_edges(size, 3, 224) < 2.0, 0, 1) * (fbm(size, [128], 225) > 0.5) * 0.12
-    v = 0.5 + broad * 0.07 + agg - damp * 0.1 - tar
-    rgb = np.stack([v * 0.98, v * 1.0, v * 1.01], -1)
-
-    return norm(rgb)
 
 
 def snow(size):
@@ -283,9 +268,10 @@ REGION = {
 
 def main():
     layers = {
-        "g8": asphalt_arctic,
-        "g9": asphalt_desert,
-        "g10": asphalt_wet,
+        "g1": track_normal,
+        "g8": lambda n: track_grain(n, 261, (0.985, 0.995, 1.02), 0.85),
+        "g9": lambda n: track_grain(n, 262, (1.03, 1.0, 0.95), 0.95),
+        "g10": lambda n: track_grain(n, 263, (0.99, 1.0, 1.01), 0.8),
         "g11": snow,
         "g12": sand,
         "g13": laterite,
