@@ -611,6 +611,8 @@ const lit_fs_road =
 const lit_fs_open = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_road ++ lit_fs_tint ++ lit_fs_tail;
 const lit_fs_opaque = lit_fs_head ++ lit_fs_pre ++ "\n" ++ lit_fs_post ++ lit_fs_deco ++ lit_fs_tail;
 const lit_fs_plain = lit_fs_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
+const lit_fs_plain_cut = lit_fs_head ++ lit_fs_fog ++ lit_fs_start ++ "\n" ++ lit_fs_cut ++ "\n" ++ lit_fs_post ++ lit_fs_layer ++ lit_fs_light;
+const inst_names = [_][:0]const u8{ "sway", "swayTime", "matId", "layered", "uvScale", "layerContrast", "detail", "glassAlpha", "roughness", "metallic" };
 
 const lit_fs_car_head =
     \\uniform sampler2D texture1;
@@ -1315,6 +1317,13 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
         rlgl.rlSetUniform(sh.locs[@intCast(rl.SHADER_LOC_MAP_DIFFUSE)], &slot, rl.SHADER_UNIFORM_INT, 1);
     }
 
+    const bump = material.maps[@intCast(rl.MATERIAL_MAP_NORMAL)].texture.id;
+
+    if (bump > 0) {
+        rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
+        rlgl.rlEnableTexture(bump);
+    }
+
     _ = rlgl.rlEnableVertexArray(mesh.vaoId);
     rlgl.rlEnableVertexBuffer(vbo);
 
@@ -1336,6 +1345,11 @@ pub fn drawFromBuffer(mesh: rl.Mesh, material: rl.Material, vbo: c_uint, base: u
         rlgl.rlDrawVertexArrayInstanced(0, mesh.vertexCount, @intCast(count));
     }
 
+    if (bump > 0) {
+        rlgl.rlActiveTextureSlot(rl.MATERIAL_MAP_NORMAL);
+        rlgl.rlDisableTexture();
+    }
+
     if (diffuse.texture.id > 0) {
         rlgl.rlActiveTextureSlot(0);
         rlgl.rlDisableTexture();
@@ -1351,6 +1365,9 @@ pub const Renderer = struct {
     lit_open: rl.Shader,
     open_locs: Locs,
     lit_inst: rl.Shader,
+    lit_inst_cut: rl.Shader,
+    cut_locs: Locs,
+    inst_vals: [inst_names.len]f32 = @splat(0),
     lit_solid: rl.Shader,
     solid_locs: Locs,
     solid_material: rl.Material,
@@ -1432,6 +1449,11 @@ pub const Renderer = struct {
 
         var lit_inst = fastShader(lit_inst_vs, lit_fs_plain);
 
+        assets.pace();
+
+        var lit_inst_cut = fastShader(lit_inst_vs, lit_fs_plain_cut);
+
+        lit_inst_cut.locs[@intCast(rl.SHADER_LOC_VERTEX_INSTANCETRANSFORM)] = rl.GetShaderLocationAttrib(lit_inst_cut, "instanceTransform");
         assets.pace();
 
         const depth = shader(depth_vs, depth_fs);
@@ -1520,6 +1542,8 @@ pub const Renderer = struct {
             .lit_open = lit_open,
             .open_locs = locsFor(lit_open),
             .lit_inst = lit_inst,
+            .lit_inst_cut = lit_inst_cut,
+            .cut_locs = locsFor(lit_inst_cut),
             .lit_solid = lit_solid,
             .solid_locs = locsFor(lit_solid),
             .solid_material = solid_material,
@@ -1871,6 +1895,7 @@ pub const Renderer = struct {
         r.setLit(r.lit_open, r.open_locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_solid, r.solid_locs, view, sun, texel, env_unit, shadow_unit);
         r.setLit(r.lit_inst, r.inst_locs, view, sun, texel, env_unit, shadow_unit);
+        r.setLit(r.lit_inst_cut, r.cut_locs, view, sun, texel, env_unit, shadow_unit);
         r.setSurface(.{});
 
         r.sky_at = sky_at;
@@ -2054,6 +2079,7 @@ pub const Renderer = struct {
         }
 
         rl.SetShaderValue(r.lit_inst, mat_id_loc, &id, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[2] = id;
     }
 
     pub fn setDeco(r: *Renderer, on: bool) void {
@@ -2091,6 +2117,9 @@ pub const Renderer = struct {
         rl.SetShaderValue(r.lit_inst, contrast_loc, &contrast, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, layered_loc, &mode, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, matlib_loc, &unit, rl.SHADER_UNIFORM_INT);
+        r.inst_vals[3] = mode;
+        r.inst_vals[4] = scale;
+        r.inst_vals[5] = contrast;
     }
 
     pub fn setGlass(r: *Renderer, alpha: f32) void {
@@ -2099,6 +2128,7 @@ pub const Renderer = struct {
         rlgl.rlDrawRenderBatchActive();
         r.blend(alpha > 0);
         rl.SetShaderValue(r.lit_inst, r.inst_locs.glass, &alpha, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[7] = alpha;
 
         if (alpha > 0) rlgl.rlDisableDepthMask() else rlgl.rlEnableDepthMask();
     }
@@ -2130,6 +2160,7 @@ pub const Renderer = struct {
         const v: f32 = if (on and shared.terrain.current != .prism and shared.terrain.current != .courtyard) 4 else 0;
 
         rl.SetShaderValue(r.lit_inst, r.inst_locs.detail, &v, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[6] = v;
     }
 
     pub fn setDetail(r: *Renderer, on: bool) void {
@@ -2149,6 +2180,8 @@ pub const Renderer = struct {
         r.litPair("metallic", &s.metallic, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, r.inst_locs.roughness, &s.roughness, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, r.inst_locs.metallic, &s.metallic, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[8] = s.roughness;
+        r.inst_vals[9] = s.metallic;
     }
 
     pub fn setSway(r: *Renderer, amount: f32) void {
@@ -2164,6 +2197,26 @@ pub const Renderer = struct {
 
         rl.SetShaderValue(r.lit_inst, sway_loc, &boosted, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(r.lit_inst, sway_time_loc, &t, rl.SHADER_UNIFORM_FLOAT);
+        r.inst_vals[0] = boosted;
+        r.inst_vals[1] = t;
+    }
+
+    fn instShader(r: *Renderer, material: rl.Material, two_sided: bool) rl.Shader {
+        if (r.phase == .shadow) return r.depth_inst;
+
+        const t = material.maps[@intCast(rl.MATERIAL_MAP_DIFFUSE)].texture;
+        const alpha = t.format == rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 or t.format == rl.PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA;
+
+        if (!two_sided or !alpha or t.id == rlgl.rlGetTextureIdDefault()) return r.lit_inst;
+
+        const sh = r.lit_inst_cut;
+        const matlib_unit = matlib_slot;
+
+        for (inst_names, r.inst_vals) |name, v| rl.SetShaderValue(sh, rl.GetShaderLocation(sh, name), &v, rl.SHADER_UNIFORM_FLOAT);
+
+        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "matLib"), &matlib_unit, rl.SHADER_UNIFORM_INT);
+
+        return sh;
     }
 
     pub fn drawInstanced(r: *Renderer, model: rl.Model, transforms: []const rl.Matrix, two_sided: bool) void {
@@ -2176,7 +2229,7 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = if (r.phase == .shadow) r.depth_inst else r.lit_inst;
+            material.shader = r.instShader(material, two_sided);
             drawMeshBatch(model.meshes[i], material, transforms);
         }
 
@@ -2193,7 +2246,7 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = if (r.phase == .shadow) r.depth_inst else r.lit_inst;
+            material.shader = r.instShader(material, two_sided);
             drawFromBuffer(model.meshes[i], material, vbo, start * 64, count);
         }
 
@@ -2210,7 +2263,7 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = if (r.phase == .shadow) r.depth_inst else r.lit_inst;
+            material.shader = r.instShader(material, two_sided);
             drawFromBuffer(model.meshes[i], material, vbo, 0, count);
         }
 

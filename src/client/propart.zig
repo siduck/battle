@@ -13,6 +13,7 @@ const Vec3 = shared.math.Vec3;
 const pvs = @import("pvs.zig");
 const assets = @import("assets.zig");
 const occlude = @import("occlude.zig");
+const etc = @import("etc.zig");
 const propao = @import("propao.zig");
 const jobs = @import("jobs.zig");
 
@@ -524,6 +525,8 @@ fn loadSteps(slot: *Slot, dir: []const u8, stem: []const u8, file: []const u8, b
 
         if (model.meshCount == 0) break;
 
+        etc.apply(model, path);
+
         if (step_used == step_pool.len) break;
 
         tint(model, file);
@@ -771,6 +774,8 @@ pub const Props = struct {
 
         if (model.meshCount == 0) return;
 
+        etc.apply(model, path);
+
         const file = props.info(@fromBackingInt(@intCast(i))).file;
         var own: ?[]occlude.Box = null;
         var ao = propao.source(model, path);
@@ -790,6 +795,8 @@ pub const Props = struct {
                 const lod = rl.LoadModel(lod_path.ptr);
 
                 if (lod.meshCount > 0) {
+                    etc.apply(lod, lod_path);
+
                     tint(lod, std.mem.sliceTo(file, 0));
 
                     if (ao) |*src| propao.transfer(lod, src, lod_path);
