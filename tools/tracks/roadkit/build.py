@@ -17,6 +17,7 @@ import numpy as np
 import dress
 import lap as layout
 import near
+import pace
 import path
 import props
 import themes
@@ -793,11 +794,6 @@ def markings(T, scene, ev, theme, line, zones):
         for end in (-1.16, 1.16):
             near.decal(T, scene, front - tan[s] * 0.55 + right * end, tan[s], 1.1, 0.16, "line", white, 0.9, 0.04, (0, 1))
 
-    lane_alpha = float(np.clip(1.08 - P["wear"] * 0.4, 0.7, 0.97))
-
-    for o in (-hl / 3, hl / 3):
-        line_run(T, scene, o, 0.16, P["centre"], lane_alpha, (2, 5))
-
     chevrons(T, scene, ev, P["edge"])
 
     skid = theme["skid"]
@@ -1501,6 +1497,7 @@ def main():
     tally(scene, "markings")
     before = known(scene)
     T.cfg["kerb_colours"] = theme["kerb"]["colours"]
+    T.cfg["kerb_stripe"] = pace.KERB_STRIPE
     near.kerbs(T, scene, NoOrtho())
     kerb_wear(T, added(scene, before), theme)
     tally(scene, "kerbs")
@@ -1514,6 +1511,11 @@ def main():
         taken += __import__(theme["extra"]).build(T, scene, occ, rng, theme, ev)
 
     tally(scene, "scenery")
+    avoid = [(J.river_at, 18)] if J else []
+    pace.features(T, scene, np.random.default_rng(41), ev, theme, line, avoid)
+    tally(scene, "pace road")
+    pace.place(T, scene, np.random.default_rng(43), ev, theme, avoid)
+    tally(scene, "pace props")
 
     if J:
         taken += jungle.dress(J, scene, occ, rng, taken)

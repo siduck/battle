@@ -786,7 +786,7 @@ def kerbs(track, scene, ortho):
         for k in range(0, len(fine) - 1, 2):
             seg = fine[k : k + 3]
             pts, n = seg[:, :2], seg[:, 2:]
-            blue = (k // 2) % 2 == 0
+            blue = (k // track.cfg.get("kerb_stripe", 2)) % 2 == 0
             colours = track.cfg.get("kerb_colours", [[0.10, 0.45, 0.66], [0.84, 0.83, 0.80]])
             tint = colours[0] if blue else colours[1]
             tint = tuple(np.array(tint) * (0.88 + 0.2 * value_noise(pts[0, 0], pts[0, 1], 0.7, 31)))
