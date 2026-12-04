@@ -79,6 +79,24 @@ pub const Palette = struct {
     aerial: [4]f32 = .{ 0, 0, 0, 0 },
     sky: []const u8 = "",
     sky_sun: f32 = 0.6,
+    look: Look = .{},
+};
+
+pub const Look = struct {
+    on: bool = false,
+    contrast: f32 = 0,
+    sat: f32 = 1,
+    gamma: f32 = 1,
+    vignette: f32 = 0,
+    lift: [3]f32 = .{ 0, 0, 0 },
+    gain: [3]f32 = .{ 1, 1, 1 },
+    glow: f32 = 0,
+    shadow: [3]f32 = .{ 0, 0, 0 },
+    high: [3]f32 = .{ 0, 0, 0 },
+    gloss: f32 = 0,
+    wet: f32 = 0,
+    rim: f32 = 0,
+    road: f32 = 1,
 };
 
 pub const Scatter = struct {

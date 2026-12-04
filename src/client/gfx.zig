@@ -632,6 +632,7 @@ const lit_fs_car_head =
     \\    vec3 e = textureLod(photoSky, euv, 1.5 + 6.0 * sqrt(max(rough - 0.03, 0.0))).rgb;
     \\    return e * e * 3.0 + grad * 0.2;
     \\}
+    \\uniform float carRim;
     \\
 ;
 
@@ -708,6 +709,8 @@ const lit_fs_car_light =
     \\    col = max(col, base * 0.8 * (1.0 - metal * 0.6));
     \\    vec3 over = max(col - carTune.w, 0.0);
     \\    col = min(col, vec3(carTune.w)) + (1.0 - carTune.w) * (1.0 - exp(-over / (1.0 - carTune.w))) + spec + glint;
+    \\    float rimk = pow(1.0 - ndv, 3.0) * spocc * (0.3 + 0.7 * max(dot(-v, sunDir), 0.0)) * smoothstep(-0.3, 0.4, g.y);
+    \\    col += mix(reflHorizon, sunLight.rgb, 0.6) * rimk * carRim;
     \\    col = airFog(col, dist);
     \\    finalColor = vec4(col, 1.0);
     \\}
@@ -840,6 +843,7 @@ const CarShader = struct {
     tune: c_int,
     shine: c_int,
     photo: c_int,
+    rim: c_int,
 };
 
 var car_shader: ?CarShader = null;
@@ -2525,6 +2529,7 @@ pub const Renderer = struct {
                 .tune = rl.GetShaderLocation(sh, "carTune"),
                 .shine = rl.GetShaderLocation(sh, "carShine"),
                 .photo = rl.GetShaderLocation(sh, "photoSky"),
+                .rim = rl.GetShaderLocation(sh, "carRim"),
             };
 
             if (std.c.getenv("DF_CARTUNE")) |spec| {
@@ -2562,6 +2567,10 @@ pub const Renderer = struct {
         rl.SetShaderValue(cs.shader, cs.tune, &car_tune, rl.SHADER_UNIFORM_VEC4);
         rl.SetShaderValue(cs.shader, cs.photo, &cloud_slot, rl.SHADER_UNIFORM_INT);
         car_photo = .{ 0, if (studio.get().id != 0 and std.c.getenv("DF_NOCARSKY") == null) 1 else 0 };
+
+        const rim = @import("look.zig").current().rim;
+
+        rl.SetShaderValue(cs.shader, cs.rim, &rim, rl.SHADER_UNIFORM_FLOAT);
 
         return cs;
     }
