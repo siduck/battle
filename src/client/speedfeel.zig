@@ -3,37 +3,29 @@ const rl = @import("raylib");
 const shared = @import("shared");
 const theme = @import("theme.zig");
 const vehicleart = @import("vehicleart.zig");
+const fx = @import("speedfx.zig");
+const rlgl = @import("rlgl");
 
 const vehicle = shared.vehicle;
 const Vec3 = shared.math.Vec3;
 
-const fastest: f32 = vehicle.racing_handling.top * 1.48;
+
+const fastest: f32 = vehicle.racing_handling.top * 1.3;
 const accel_full: f32 = 8;
 const accel_smooth: f32 = 0.12;
 const lag_time: f32 = 0.2;
-const fov_in: f32 = 0.25;
-const fov_out: f32 = 0.8;
-const fov_speed: f32 = 13;
-const fov_surge: f32 = 6;
-const fov_dive: f32 = 2.5;
-const back_speed: f32 = 0.9;
-const back_surge: f32 = 1.3;
-const back_dive: f32 = 0.6;
-const low_speed: f32 = 0.35;
-const lines_from: f32 = 7;
-const lines_full: f32 = 16;
-const line_cap = 40;
-const kick_fall: f32 = 0.35;
-const kick_fov: f32 = 4;
-const kick_back: f32 = 0.7;
-const launch_below: f32 = 20;
-const puff_life: f32 = 0.9;
-const puff_every: f32 = 0.045;
-const puff_cap = 16;
+const launch_arm: f32 = 3.5;
 
 pub const Puff = struct { pos: Vec3 = .{}, age: f32 = 9, size: f32 = 1 };
+pub const Gust = struct { pos: Vec3 = .{}, seed: f32 = 0, ready: bool = false };
 
-pub var puffs: [puff_cap]Puff = @splat(.{});
+pub var puffs: [fx.puff_cap]Puff = @splat(.{});
+pub var gusts: [fx.wind_count]Gust = @splat(.{});
+pub var gust_dir: Vec3 = .{};
+pub var gust_origin: Vec3 = .{};
+pub var gust_length: f32 = 0;
+pub var gust_gain: f32 = 0;
+var gust_seed: f32 = 1;
 var puff_next: usize = 0;
 var puff_clock: f32 = 0;
 var kick: f32 = 0;
@@ -61,6 +53,8 @@ pub fn reset() void {
     kick = 0;
     armed = true;
     puffs = @splat(.{});
+    gusts = @splat(.{});
+    gust_gain = 0;
 }
 
 pub fn tick(v: vehicle.Vehicle, dt: f32) void {
@@ -81,19 +75,20 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
 
     if (@abs(v.speed) < 3 or accel < -4) armed = true;
 
-    if (armed and accel > 3.5 and v.speed < launch_below and v.grounded) {
+    if (armed and accel > launch_arm and v.speed < fx.launch_below and v.grounded) {
         kick = 1;
         armed = false;
     }
 
-    kick *= @exp(-dt / kick_fall);
+    kick *= @exp(-dt / fx.kick_fall);
     smoke(v, dt);
+    blow(v);
     pace = std.math.clamp(@abs(v.speed) / fastest, 0, 1.2);
-    show = smoothstep(lines_from, lines_full, @abs(v.speed));
+    show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed));
 
-    const fov_want = fov_speed * std.math.pow(f32, pace, 0.85) + fov_surge * @max(lag, 0) - fov_dive * @max(-lag, 0) + kick_fov * kick;
+    const fov_want = fx.fov_speed * std.math.pow(f32, pace, fx.fov_exponent) + fx.fov_surge * @max(lag, 0) - fx.fov_dive * @max(-lag, 0) + fx.fov_kick * kick;
 
-    fov_now += (fov_want - fov_now) * (1 - @exp(-dt / (if (fov_want > fov_now) fov_in else fov_out)));
+    fov_now += (fov_want - fov_now) * (1 - @exp(-dt / (if (fov_want > fov_now) fx.fov_in else fx.fov_out)));
 
     if (flying and v.grounded) landed = 1;
 
@@ -107,17 +102,19 @@ pub fn fov() f32 {
 }
 
 pub fn back() f32 {
-    return back_speed * pace + back_surge * @max(lag, 0) - back_dive * @max(-lag, 0) + kick_back * kick;
+    return fx.back_speed * pace + fx.back_surge * @max(lag, 0) - fx.back_dive * @max(-lag, 0) + fx.back_kick * kick;
 }
 
 pub fn low() f32 {
-    return low_speed * pace;
+    return fx.low_speed * pace;
 }
 
 pub fn rumble(v: vehicle.Vehicle) f32 {
     if (!v.grounded) return 0;
 
-    return 0.012 + 0.07 * std.math.pow(f32, pace, 1.4) + 0.05 * @max(lag, 0) + 0.08 * kick + landed * landed * 0.3;
+    const boost: f32 = if (v.rush.tier != .off) fx.shake_nitro else 0;
+
+    return fx.shake_base + fx.shake_speed * std.math.pow(f32, pace, fx.shake_exponent) + fx.shake_surge * @max(lag, 0) + fx.shake_kick * kick + landed * landed * fx.shake_land + boost;
 }
 
 pub fn lines(v: vehicle.Vehicle) void {
@@ -125,51 +122,98 @@ pub fn lines(v: vehicle.Vehicle) void {
 
     const view = theme.view();
     const cx = view.w * 0.5;
-    const cy = view.h * 0.46;
+    const cy = view.h * 0.5;
     const surge = @max(lag, 0) + kick * 0.5;
     const boost: f32 = if (v.rush.tier != .off) 1 else 0;
-    const p = @min(pace, 1.2);
-    const count: usize = @min(line_cap, @as(usize, @intFromFloat(14 + 26 * @min(p, 1))));
-    const strength = @min(0.85, show * (0.4 + 0.45 * p + 0.3 * surge + 0.2 * boost));
+    const p = @min(pace, 1);
+    const want = fx.lines_min + (fx.lines_max - fx.lines_min) * p + fx.lines_nitro * boost;
+    const count: usize = @min(fx.lines_cap, @as(usize, @intFromFloat(want * @max(show, 0.35))));
+    const strength = @min(fx.lines_alpha, show * (0.4 + 0.45 * p + 0.3 * surge + 0.2 * boost));
 
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlDisableBackfaceCulling();
     rl.BeginBlendMode(rl.BLEND_ADDITIVE);
+    rlgl.rlSetTexture(0);
+    rlgl.rlBegin(rlgl.RL_QUADS);
 
     for (0..count) |i| {
         const fi: f32 = @floatFromInt(i);
         const r0 = noise(fi * 91.7 + 3.1);
         const r1 = noise(fi * 37.3 + 1.7);
-        const slot: f32 = @floatFromInt((i * 17) % line_cap);
-        const turn = (slot + r0 * 0.9) / @as(f32, line_cap);
-        const fan = @mod(turn * 2, 1);
-        const ang = (if (turn < 0.5) -0.6 + fan * 1.55 else std.math.pi - 0.95 + fan * 1.55);
-        const dx = @cos(ang);
-        const dy = @sin(ang);
-        const tx = if (dx > 0.001) (view.w - cx) / dx else if (dx < -0.001) -cx / dx else 1e9;
-        const ty = if (dy > 0.001) (view.h - cy) / dy else if (dy < -0.001) -cy / dy else 1e9;
-        const edge = @min(tx, ty);
+        const r2 = noise(fi * 17.9 + 5.3);
+        const side: f32 = if (r0 < 0.5) -1 else 1;
+        const on_side = r2 < fx.lines_side_share;
+        const ux = if (on_side) side else side * (fx.lines_corner + (1 - fx.lines_corner) * r1);
+        const uy = if (on_side) r1 * 2 - 1 else (if (noise(fi * 7.7 + 0.3) < 0.5) @as(f32, -1) else 1);
+        const inner = @max(fx.lines_inner, fx.lines_centre / @abs(ux));
         const phase = @mod(clock * (0.7 + r0 * 0.8) + r1 * 5, 1);
-        const start = edge * (0.5 + phase * 0.62);
-        const len = edge * (0.08 + 0.32 * @min(p, 1) + 0.18 * surge) * (0.6 + r1 * 0.8);
-        const wide = view.h / 720 * (1.5 + r0 * 1.8) * (0.8 + 0.8 * @min(p, 1));
-        const a = @min(1, (1 - phase) * phase * 4.5) * strength;
-        const ex = cx + dx * (start + len);
-        const ey = cy + dy * (start + len);
-        const mid: rl.Vector2 = .{ .x = cx + dx * (start + len * 0.55), .y = cy + dy * (start + len * 0.55) };
+        const reach = (fx.lines_reach + fx.lines_reach_speed * p + fx.lines_reach_surge * surge) * (0.6 + r1 * 0.8);
+        const from = inner + phase * (1.05 - inner);
+        const to = from + reach;
+        const wide = view.h / 720 * fx.lines_width * (1 + r0 * 1.2) * (0.8 + 0.8 * p);
+        const a = @min(1, (1 - phase) * phase * 4.5 + 0.25 * (1 - phase)) * strength;
+        const tail: rl.Vector2 = .{ .x = cx + ux * from * cx, .y = cy + uy * from * cy };
+        const head: rl.Vector2 = .{ .x = cx + ux * to * cx, .y = cy + uy * to * cy };
+        const dx = head.x - tail.x;
+        const dy = head.y - tail.y;
+        const len = @max(1, @sqrt(dx * dx + dy * dy));
+        const nx = -dy / len * wide;
+        const ny = dx / len * wide;
+        const alpha: u8 = @intFromFloat(std.math.clamp(a, 0, 1) * 255);
 
-        streak(.{ .x = cx + dx * start, .y = cy + dy * start }, ex, ey, dx, dy, wide, a * 0.7);
-        streak(mid, ex, ey, dx, dy, wide * 0.8, a * 0.6);
+        rlgl.rlColor4ub(255, 251, 244, 0);
+        rlgl.rlVertex2f(tail.x, tail.y);
+        rlgl.rlVertex2f(tail.x, tail.y);
+        rlgl.rlColor4ub(255, 251, 244, alpha);
+        rlgl.rlVertex2f(head.x + nx, head.y + ny);
+        rlgl.rlVertex2f(head.x - nx, head.y - ny);
     }
 
+    rlgl.rlEnd();
     rl.EndBlendMode();
+    rlgl.rlEnableBackfaceCulling();
 }
 
-fn streak(tail: rl.Vector2, ex: f32, ey: f32, dx: f32, dy: f32, wide: f32, alpha: f32) void {
-    const color: rl.Color = .{ .r = 255, .g = 251, .b = 244, .a = @intFromFloat(std.math.clamp(alpha, 0, 1) * 255) };
-    const p1: rl.Vector2 = .{ .x = ex - dy * wide, .y = ey + dx * wide };
-    const p2: rl.Vector2 = .{ .x = ex + dy * wide, .y = ey - dx * wide };
+pub fn windStreak(g: Gust) ?struct { from: Vec3, to: Vec3, alpha: f32 } {
+    if (gust_gain <= 0.01 or !g.ready) return null;
 
-    rl.DrawTriangle(tail, p1, p2, color);
-    rl.DrawTriangle(tail, p2, p1, color);
+    const ahead = g.pos.sub(gust_origin).dot(gust_dir);
+    const fade = fx.smoothstep(fx.wind_far, fx.wind_far - 14, ahead) * fx.smoothstep(-fx.wind_behind, 2, ahead);
+
+    return .{ .from = g.pos, .to = g.pos.sub(gust_dir.scale(gust_length)), .alpha = gust_gain * fx.wind_alpha * fade };
+}
+
+fn blow(v: vehicle.Vehicle) void {
+    const sign: f32 = if (v.speed < 0) -1 else 1;
+    const boost: f32 = if (v.rush.tier != .off) fx.wind_nitro_stretch else 1;
+
+    gust_dir = v.forward().scale(sign);
+    gust_origin = v.pos;
+    gust_gain = if (v.rush.wrecked() or !v.grounded) 0 else fx.smoothstep(fx.wind_from, fx.wind_full, @abs(v.speed));
+    gust_length = @abs(v.speed) * fx.wind_shutter * boost;
+
+    if (gust_gain <= 0.01) return;
+
+    const right = v.right();
+
+    for (&gusts) |*g| {
+        const rel = g.pos.sub(v.pos);
+        const ahead = rel.dot(gust_dir);
+        const across = @abs(rel.dot(right));
+
+        if (g.ready and ahead > -fx.wind_behind and ahead < fx.wind_far + 8 and across < fx.wind_side_max + 4) continue;
+
+        gust_seed += 1;
+
+        const h0 = noise(gust_seed * 12.9);
+        const h1 = noise(gust_seed * 78.2 + 1.3);
+        const h2 = noise(gust_seed * 39.7 + 2.9);
+        const h3 = noise(gust_seed * 5.1 + 7.7);
+        const lateral = (fx.wind_side_min + (fx.wind_side_max - fx.wind_side_min) * h1) * (if (h0 < 0.5) @as(f32, -1) else 1);
+
+        g.pos = v.pos.add(gust_dir.scale(fx.wind_near + (fx.wind_far - fx.wind_near) * h2)).add(right.scale(lateral)).add(.{ .y = fx.wind_low + (fx.wind_high - fx.wind_low) * h3 });
+        g.ready = true;
+    }
 }
 
 fn noise(x: f32) f32 {
@@ -181,7 +225,7 @@ fn noise(x: f32) f32 {
 fn smoke(v: vehicle.Vehicle, dt: f32) void {
     for (&puffs) |*p| p.age += dt;
 
-    if (kick < 0.25 or v.speed > launch_below or !v.grounded or v.rush.wrecked()) {
+    if (kick < 0.25 or v.speed > fx.launch_below or !v.grounded or v.rush.wrecked()) {
         puff_clock = 0;
 
         return;
@@ -189,7 +233,7 @@ fn smoke(v: vehicle.Vehicle, dt: f32) void {
 
     puff_clock += dt;
 
-    if (puff_clock < puff_every) return;
+    if (puff_clock < fx.puff_every) return;
 
     puff_clock = 0;
 
@@ -200,21 +244,15 @@ fn smoke(v: vehicle.Vehicle, dt: f32) void {
     for ([_]f32{ -1, 1 }) |side| {
         const at = v.pos.add(basis.x.scale(side * s.width * 0.42)).add(rear.scale(s.length * 0.36)).add(.{ .y = 0.18 });
 
-        puffs[puff_next] = .{ .pos = at, .age = 0, .size = 0.7 + kick * 0.6 };
-        puff_next = (puff_next + 1) % puff_cap;
+        puffs[puff_next] = .{ .pos = at, .age = 0, .size = (0.7 + kick * 0.6) * fx.puff_size };
+        puff_next = (puff_next + 1) % fx.puff_cap;
     }
 }
 
 pub fn puffShape(p: Puff) ?struct { at: Vec3, size: f32, alpha: f32 } {
-    if (p.age >= puff_life) return null;
+    if (p.age >= fx.puff_life) return null;
 
-    const u = p.age / puff_life;
+    const u = p.age / fx.puff_life;
 
-    return .{ .at = p.pos.add(.{ .y = u * 0.5 }), .size = p.size * (0.5 + u * 1.6), .alpha = (1 - u) * (1 - u) * 0.42 };
-}
-
-fn smoothstep(a: f32, b: f32, x: f32) f32 {
-    const t = std.math.clamp((x - a) / (b - a), 0, 1);
-
-    return t * t * (3 - 2 * t);
+    return .{ .at = p.pos.add(.{ .y = u * 0.5 }), .size = p.size * (0.5 + u * 1.6), .alpha = (1 - u) * (1 - u) * fx.puff_alpha };
 }

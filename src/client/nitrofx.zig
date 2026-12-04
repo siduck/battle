@@ -6,6 +6,7 @@ const gfx = @import("gfx.zig");
 const mesh = @import("mesh.zig");
 const vehicleart = @import("vehicleart.zig");
 const nitro = @import("nitro.zig");
+const speedfx = @import("speedfx.zig");
 const pvs = @import("pvs.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
@@ -1617,12 +1618,12 @@ fn flames(v: View, car: vehicle.Vehicle, f: Frame, slot: usize, near: bool) void
     const ch = car.spec().height;
     const swell: f32 = 1 + 0.3 * @exp(-car.rush.since * 6);
     const pace = 0.8 + 0.2 * cruise(car);
-    const reach: f32 = swell * pace * switch (tier) {
+    const reach: f32 = swell * pace * speedfx.flame_reach * switch (tier) {
         .yellow => cw * 0.95,
         .blue => ch * 1.3,
         else => ch * 2.1,
     };
-    const root: f32 = cw * switch (tier) {
+    const root: f32 = cw * speedfx.flame_root * switch (tier) {
         .yellow => @as(f32, 0.17),
         .blue => 0.11,
         else => 0.14,

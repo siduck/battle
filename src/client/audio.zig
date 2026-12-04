@@ -4,6 +4,7 @@ const shared = @import("shared");
 const assets = @import("assets.zig");
 const pack = @import("pack.zig");
 const settings = @import("settings.zig");
+const speedfx = @import("speedfx.zig");
 const game_mod = @import("game.zig");
 const driving = @import("driving.zig");
 const reload = @import("reload.zig");
@@ -511,8 +512,8 @@ fn breeze(level: f32, volume: f32) void {
 
     if (!rl.IsMusicStreamPlaying(m)) rl.PlayMusicStream(m);
 
-    rl.SetMusicPitch(m, 0.75 + level * 0.6);
-    rl.SetMusicVolume(m, level * level * 0.4 * volume);
+    rl.SetMusicPitch(m, speedfx.wind_audio_pitch + level * speedfx.wind_audio_pitch_gain);
+    rl.SetMusicVolume(m, std.math.pow(f32, level, speedfx.wind_audio_curve) * speedfx.wind_audio_volume * volume);
     rl.UpdateMusicStream(m);
 }
 
@@ -1378,7 +1379,7 @@ fn vehicles(g: *const Game, dt: f32) void {
 
     if (v.twoWheeled()) loop(&engine, &tank_engine, 1.15 + frac * 1.25 + over, 0.45 * vol) else loop(&engine, &tank_engine, 0.7 + frac * 1.0 + over, 0.5 * vol);
 
-    breeze(if (g.racing) @import("nitroview.zig").feel else 0, vol);
+    breeze(if (g.racing) speedfx.windLevel(v.speed, v.rush.tier != .off) else 0, vol);
 }
 
 fn loop(active: *?rl.Music, other: *?rl.Music, pitch: f32, volume: f32) void {

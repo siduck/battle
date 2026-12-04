@@ -641,3 +641,78 @@ test "only barrel ramps roll: whole turns that never speed up, done before a lev
 
     try calm(watch);
 }
+
+const Pace = struct { hit: [4]f32, peak: f32, end: f32, at2: f32 };
+
+fn pace(taps: u8, from: f32, seconds: f32) Pace {
+    const t = &route.track;
+    var d: f32 = 40;
+    var start = t.point(d, 0);
+
+    start.y = terrain.height(start.x, start.z);
+
+    var car = vehicle.spawn(race.carKind(0), start, 0);
+    var time: f32 = 0;
+    var out: Pace = .{ .hit = @splat(-1), .peak = 0, .end = 0, .at2 = 0 };
+
+    car.racing = true;
+    car.occupied = true;
+    vehicle.settle(&car, &.{});
+    car.speed = from;
+    car.nitro = if (taps == 0) 0 else 1;
+
+    while (time < seconds) : (time += dt) {
+        const here = t.point(d, 0);
+        const ahead = t.point(d + 2, 0);
+        const tap = time < 0.05 or (taps == 2 and time > 0.1 and time < 0.15);
+
+        car.pos.x = here.x;
+        car.pos.z = here.z;
+        car.yaw = std.math.atan2(ahead.x - here.x, ahead.z - here.z);
+        car.side = 0;
+        car.yaw_rate = 0;
+        vehicle.step(&car, .{ .throttle = 1, .boost = taps != 0 and tap }, &.{}, dt);
+        d += car.speed * dt;
+
+        const now = shown(car.speed);
+
+        out.peak = @max(out.peak, now);
+
+        if (out.at2 == 0 and time >= 2) out.at2 = now;
+
+        for ([_]f32{ 100, 180, 220, 250 }, &out.hit) |m, *h| {
+            if (h.* < 0 and now >= m) h.* = time;
+        }
+    }
+
+    out.end = shown(car.speed);
+
+    std.debug.print("from {d:.0} dial, {d} taps: 100 {d:.2} s, 180 {d:.2} s, 220 {d:.2} s, 250 {d:.2} s, at 2 s {d:.0}, peak {d:.0}, end {d:.0}\n", .{ shown(from), taps, out.hit[0], out.hit[1], out.hit[2], out.hit[3], out.at2, out.peak, out.end });
+
+    return out;
+}
+
+fn shown(speed: f32) f32 {
+    return speed * 3.6 * 1.6;
+}
+
+test "asphalt pace: launch, top end, nitro push and fall back" {
+    load(.t6);
+
+    const launch = pace(0, 0, 20);
+
+    try std.testing.expect(launch.hit[0] > 2 and launch.hit[0] < 3);
+    try std.testing.expect(launch.hit[1] > 5.5 and launch.hit[1] < 7);
+    try std.testing.expect(launch.hit[2] > 0 and launch.hit[2] < 13);
+    try std.testing.expect(launch.end < 231);
+
+    const yellow = pace(1, dial(207), 8);
+
+    try std.testing.expect(yellow.at2 - 207 > 40);
+    try std.testing.expect(yellow.peak < 282);
+
+    const shock = pace(2, dial(207), 8);
+
+    try std.testing.expect(shock.peak > 300 and shock.peak < 345);
+    try std.testing.expect(shock.end < 236);
+}

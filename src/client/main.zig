@@ -1074,7 +1074,7 @@ var fixed_step: ?f32 = null;
 var rec_frame: u32 = 0;
 var rec_taken: u32 = 0;
 
-fn raceRecord(time: f32) void {
+fn raceRecord(game: *const Game, time: f32) void {
     const spec = std.c.getenv("DF_RACEREC") orelse return;
     var it = std.mem.tokenizeScalar(u8, std.mem.sliceTo(spec, 0), ',');
     const start = std.fmt.parseFloat(f32, it.next() orelse "30") catch 30;
@@ -1093,6 +1093,7 @@ fn raceRecord(time: f32) void {
 
     rlgl.rlDrawRenderBatchActive();
     theme.screenshot(path.ptr);
+    std.debug.print("RECFOV {d} speed={d:.1} fov={d:.1}\n", .{ rec_taken, game.vehicles[shared.race.player_slot].speed * 3.6, render.base_fov + driving.fov_extra });
     rec_taken += 1;
 
     if (rec_taken >= count) std.c.exit(0);
@@ -2590,7 +2591,7 @@ fn session(ui_dir: []const u8) bool {
         if (game.racing) nitro.capture(&game);
         if (game.racing) raceonline.capture();
 
-        if (game.racing) raceRecord(game.time);
+        if (game.racing) raceRecord(&game, game.time);
 
         if (std.c.getenv("DF_SHOT")) |shot_path| {
             shot_frames += 1;

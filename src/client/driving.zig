@@ -12,6 +12,7 @@ const assets = @import("assets.zig");
 const mesh = @import("mesh.zig");
 const haptics = @import("haptics.zig");
 const speedfeel = @import("speedfeel.zig");
+const speedfx = @import("speedfx.zig");
 
 const vehicle = shared.vehicle;
 const movement = shared.movement;
@@ -365,7 +366,7 @@ fn raceTick(g: *Game, c: Controls) void {
         const rough: f32 = if (!v.paved and v.grounded) math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1)) * 0.08 else 0;
 
         speedfeel.tick(v, dt);
-        speed_fov = nitroview.calm_feel * 10 + speedfeel.fov() + nitro.fov();
+        speed_fov = nitroview.calm_feel * speedfx.fov_calm + speedfeel.fov() + nitro.fov();
         cam_shake = @max(cam_shake * @exp(-dt * 7), @max(@max(v.impact * 0.6, nitro.shake(v)), @max(rough, speedfeel.rumble(v))));
         g.player.pos = seatPoint(v, 1, place).sub(.{ .y = 0.9 });
         g.player.vel = v.forward().scale(v.speed);
@@ -963,7 +964,6 @@ fn hoodEye(v: vehicle.Vehicle, alpha: f32) Vec3 {
     return pos.add(basis.y.scale(s.height * 0.9)).add(v.forward().scale(s.length * 0.2));
 }
 
-const chase_narrow: f32 = 0.24;
 const max_lag: f32 = 0.1;
 var cam_time: f32 = 0;
 pub var cam_shake: f32 = 0;
@@ -972,6 +972,7 @@ pub var fov_extra: f32 = 0;
 pub var boost_view = false;
 var speed_fov: f32 = 0;
 var cam_roll: f32 = 0;
+var fov_trim: f32 = 0;
 var roll_want: f32 = 0;
 pub var lean: f32 = 0;
 pub var lean_test = false;
@@ -1124,9 +1125,10 @@ pub fn smooth(raw: View, dt: f32) View {
     if (!attached) cam_pos.y = @max(cam_pos.y, terrain.height(cam_pos.x, cam_pos.z) + 0.5);
 
     cam_time += dt;
-    const narrow = if (attached) 0 else render.base_fov * chase_narrow;
+    const narrow = if (attached) 0 else render.base_fov * speedfx.chase_narrow;
     const want_fov = (if (boost_view) @as(f32, 16) else 0) + speed_fov - narrow;
 
+    fov_extra += fov_trim;
     fov_extra += (want_fov - fov_extra) * (1 - @exp(-dt * (if (nitro.snapping()) @as(f32, 60) else if (boost_view) @as(f32, 9) else 3)));
 
     if (cam_want < cam_reach) cam_reach = cam_want else cam_reach += (cam_want - cam_reach) * (1 - @exp(-dt * (if (nitro.snapping()) @as(f32, 22) else 3.7)));
@@ -1135,7 +1137,11 @@ pub fn smooth(raw: View, dt: f32) View {
 
     cam_roll += (roll_want - cam_roll) * @min(1, dt * 4);
 
-    const roll = cam_roll + nitro.swayRoll();
+    fov_trim = if (attached) 0 else @sin(cam_time * speedfx.shake_fov_rate) * cam_shake * speedfx.fov_wobble;
+    fov_extra += fov_trim;
+    fov_trim = -fov_trim;
+
+    const roll = cam_roll + nitro.swayRoll() + (if (attached) 0 else @sin(cam_time * speedfx.shake_roll_rate + 0.7) * cam_shake * speedfx.shake_roll);
 
     if (@abs(roll) > 0.0005 and !attached) {
         const c = @cos(roll);
@@ -1145,7 +1151,7 @@ pub fn smooth(raw: View, dt: f32) View {
         out.up = raw.up.scale(c).sub(raw.right.scale(sn));
     }
 
-    out.eye = cam_pos.add(.{ .x = @sin(cam_time * 47) * cam_shake * 0.35, .y = @sin(cam_time * 61 + 1.1) * cam_shake * 0.25, .z = @sin(cam_time * 53 + 2.3) * cam_shake * 0.35 });
+    out.eye = cam_pos.add(.{ .x = @sin(cam_time * 47) * cam_shake * speedfx.shake_move, .y = @sin(cam_time * 61 + 1.1) * cam_shake * speedfx.shake_move * 0.7, .z = @sin(cam_time * 53 + 2.3) * cam_shake * speedfx.shake_move });
     last_eye = out.eye;
 
     return out;
