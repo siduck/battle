@@ -52,3 +52,23 @@ All bikes: original materials baked onto one atlas with normal and roughness/met
 "Classic 900" (classic) is based on "Triumph motorbike" by alban (https://sketchfab.com/alban)
 (https://sketchfab.com/3d-models/triumph-motorbike-b4141e61ada9458f9d6c2acaebea6ee8), CC-BY-4.0. Badges and plate
 painted out; scanned wheels and front forks replaced with modelled ones.
+"Artura" (artura) is based on "2023 McLaren Artura" by Ddiaz Design (https://sketchfab.com/ddiaz-design)
+(https://sketchfab.com/3d-models/2023-mclaren-artura-d393abd807f04d62b96b1bd82119b5d4), CC-BY-4.0. Reduced with meshoptimizer,
+hidden parts removed, interior baked into the glass, maps baked from the full model onto one body atlas and two wheel atlases
+(tools/blender/vehicles/fleet/arturabake.py, arturapaint.py). Badges kept.
+This work is based on "2023 McLaren Artura" (https://sketchfab.com/3d-models/2023-mclaren-artura-d393abd807f04d62b96b1bd82119b5d4) by Ddiaz Design (https://sketchfab.com/ddiaz-design) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+"GT3 RS" (gt3rs) is based on "Porsche GT3 RS" by Black Snow (https://sketchfab.com/BlackSnow02)
+(https://sketchfab.com/3d-models/e738eae819c34d19a31dd066c45e0f3d), CC-BY-4.0. Reduced with meshoptimizer, hidden parts
+removed, interior baked into the glass, lamp internals baked into the lamp lenses, maps baked from the full model onto one
+body atlas and two wheel atlases (tools/blender/vehicles/fleet/gt3rsbake.py, gt3rspaint.py). Repainted Shark Blue. Badges kept.
+This work is based on "Porsche GT3 RS" (https://sketchfab.com/3d-models/e738eae819c34d19a31dd066c45e0f3d) by Black Snow (https://sketchfab.com/BlackSnow02) licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/).
+"Centenario" (centenario) is based on "Lamborghini Centenario Roadster SDC" by SDC PERFORMANCE (https://sketchfab.com/Lambo_SC04)
+(https://sketchfab.com/3d-models/938d3e3642cf4ea895c62c2a4bf6fc08), CC-BY-4.0. Reduced with meshoptimizer, hidden parts
+removed, engine baked into the rear glass, lamp internals baked into the lamp lenses, maps baked from the full model onto one
+body atlas and two wheel atlases (tools/blender/vehicles/fleet/centeroadbake.py, centeroadpaint.py). Exposed carbon kept. Badges kept.
+This work is based on "Lamborghini Centenario Roadster SDC" (https://sketchfab.com/3d-models/938d3e3642cf4ea895c62c2a4bf6fc08) by SDC PERFORMANCE™️ (https://sketchfab.com/Lambo_SC04) licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/).
+"Trevita" (trevita) is based on "a8 koenigsegg ccxr trevita" by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2)
+(https://sketchfab.com/3d-models/a8-koenigsegg-ccxr-trevita-91847e70bda54f48af1f1bcf2acb2d14), CC-BY-4.0. Source mesh kept,
+headlight glow cards removed, lamp internals baked into the lamp lenses, maps baked from the model onto one body atlas and
+two wheel atlases (tools/blender/vehicles/fleet/trevitabake.py, trevitapaint.py). Source carbon weave kept. Badges kept.
+This work is based on "a8 koenigsegg ccxr trevita" (https://sketchfab.com/3d-models/a8-koenigsegg-ccxr-trevita-91847e70bda54f48af1f1bcf2acb2d14) by amogusstrikesback2 (https://sketchfab.com/amogusstrikesback2) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

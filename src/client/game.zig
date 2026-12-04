@@ -3190,6 +3190,15 @@ pub const Game = struct {
 
         g.vehicles[index] = vehicle.spawn(@intCast(index), .{ .x = at.x, .y = terrain.height(at.x, at.z), .z = at.z }, g.yaw + car_turn);
         vehicle.settle(&g.vehicles[index], world.pieces);
+
+        const next = if (std.c.getenv("DF_CARNEXT")) |d| std.fmt.parseInt(usize, std.mem.sliceTo(d, 0), 10) catch return else return;
+
+        if (next >= g.vehicles.len or next == index) return;
+
+        const beside = at.add(fwd.cross(math.up).scale(-3.2));
+
+        g.vehicles[next] = vehicle.spawn(@intCast(next), .{ .x = beside.x, .y = terrain.height(beside.x, beside.z), .z = beside.z }, g.yaw + car_turn);
+        vehicle.settle(&g.vehicles[next], world.pieces);
     }
 
     pub fn vehicleTest(g: *Game) void {

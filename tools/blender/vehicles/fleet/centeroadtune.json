@@ -1,0 +1,148 @@
+{
+ "high_agree": 0.95,
+ "gap_half": 0.0016,
+ "gap_lip": 0.003,
+ "gap_bend": 0.18,
+ "gap_ao": 0.008,
+ "gap_dark": 0.5,
+ "gap_occ": 0.25,
+ "paint": [
+  0.14,
+  0.145,
+  0.16
+ ],
+ "paint_var": 0.04,
+ "paint_rough": 0.06,
+ "paint_metal": 0.1,
+ "grime": 0.035,
+ "black": [
+  0.06,
+  0.06,
+  0.065
+ ],
+ "black_rough": 0.45,
+ "carbon": [
+  0.13,
+  0.135,
+  0.145
+ ],
+ "carbon_rough": 0.32,
+ "tow": 0.009,
+ "twill": 0.45,
+ "caliper": [
+  0.75,
+  0.06,
+  0.05
+ ],
+ "in_ao0": 0.4,
+ "in_fall": 0.5,
+ "in_gain": 0.6,
+ "in_void": [
+  0.02,
+  0.02,
+  0.022
+ ],
+ "frit": 0.022,
+ "glass_tint": [
+  0.6,
+  0.63,
+  0.68
+ ],
+ "rim": [
+  0.12,
+  0.12,
+  0.13
+ ],
+ "lip": [
+  0.22,
+  0.22,
+  0.23
+ ],
+ "lip_in": 0.9,
+ "brake_dust": 0.06,
+ "rim_rough": 0.32,
+ "rim_metal": 0.7,
+ "disc": [
+  0.5,
+  0.5,
+  0.51
+ ],
+ "tyre": 0.075,
+ "high_full": 0.995,
+ "letter_gain": 2.5,
+ "tail": [
+  0.7,
+  0.04,
+  0.04
+ ],
+ "tail_base": 0.35,
+ "tail_gain": 2.0,
+ "gloss_black": [
+  0.03,
+  0.03,
+  0.033
+ ],
+ "mesh": [
+  0.09,
+  0.09,
+  0.095
+ ],
+ "pipe": [
+  0.5,
+  0.48,
+  0.45
+ ],
+ "mirror": [
+  0.75,
+  0.77,
+  0.8
+ ],
+ "lip_rough": 0.3,
+ "nut": [
+  0.06,
+  0.06,
+  0.065
+ ],
+ "nut_ring": [
+  0.7,
+  0.08,
+  0.06
+ ],
+ "head_gain": 0.32,
+ "head_desat": 0.6,
+ "head_tint": [
+  0.95,
+  0.98,
+  1.0
+ ],
+ "lamp_void": [
+  0.03,
+  0.03,
+  0.032
+ ],
+ "led_from": 0.97,
+ "led_to": 1.1,
+ "led": [
+  0.95,
+  0.97,
+  1.0
+ ],
+ "disc_metal": 0.55,
+ "coat": 0.35,
+ "accent": [
+  0.3,
+  0.07,
+  0.56
+ ],
+ "accent_rough": 0.09,
+ "gap_texels": 0.9,
+ "wcarbon": [
+  0.16,
+  0.165,
+  0.18
+ ],
+ "wcarbon_rough": 0.12,
+ "wheel_tow": 0.006,
+ "head_pct": 88,
+ "head_cap": 0.4
+}
