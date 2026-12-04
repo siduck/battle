@@ -779,7 +779,7 @@ test "a car stranded off the track is put back on it facing forward" {
 test "backdrop floor stays under every race road" {
     const registry = @import("maps/registry.zig");
 
-    for ([_]terrain.Map{ .t6, .speedway, .frostline, .mesa, .canopy }) |m| {
+    for ([_]terrain.Map{ .frostline, .mesa, .canopy }) |m| {
         const d = registry.get(m).?;
         const floor = registry.api.floorBelow(d);
         const r = d.route orelse continue;

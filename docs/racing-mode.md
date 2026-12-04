@@ -1,5 +1,7 @@
 # Racing mode design
 
+Update: Club Circuit (T6) and Sunline Speedway are removed. The Racing maps are Frostline Pass, Mesa Run and Canopy Loop, and the sections below that name T6 or the Speedway are history.
+
 Status: Stage 0 approved, including the requirement that Racing always offers every car independently of Combat map vehicle lists. Stages 1 and 2 are built (rules and bots on Highway and T6). Updated with the user's later request: bikes with melee combat, and car drivers who lean out and shoot.
 
 ## Scope
@@ -523,7 +525,6 @@ The supplied measurements are estimates until verified in the map stages. No lap
 
 | Working map | Source | Starting facts to verify | Route plan |
 |---|---|---|---|
-| Club Circuit, tag `t6` | Sketchfab `20f5d0c0c1e24f4fbea45270f333988c`, timokorkalainen, CC-BY | About 460 x 350 m, 15.5 m per model unit, 463k triangles, four 8192 textures | Use the existing closed paved loop, estimated near 850 m |
 
 Each map credits its author, source URL, CC-BY license URL and a summary of modifications in packaged map credits and the project credits. Real place names and sponsor logos are not retained in game.
 

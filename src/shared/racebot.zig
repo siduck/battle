@@ -640,8 +640,8 @@ pub fn soloLap(map: terrain.Map, kind: u8) !f32 {
     return state.racers[0].best_lap;
 }
 
-test "every vehicle laps t6 at the same pace" {
-    for ([_]terrain.Map{ .t6, .speedway, .frostline }) |map| {
+test "every vehicle laps each race map at the same pace" {
+    for ([_]terrain.Map{ .frostline, .mesa, .canopy }) |map| {
         var fastest: f32 = 1e9;
         var slowest: f32 = 0;
 

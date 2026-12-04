@@ -79,18 +79,6 @@ pub var list: [max]Ramp = @splat(.{});
 pub var count: usize = 0;
 var loaded: terrain.Map = .facility;
 
-const club = [_]Spot{
-    .{ .distance = 290, .lateral = 1.0, .kind = .barrel, .side = 1, .clear = 84 },
-    .{ .distance = 654, .lateral = -2.5, .kind = .jump, .clear = 96 },
-    .{ .distance = 774, .lateral = -2, .kind = .barrel, .side = -1, .clear = 110 },
-};
-
-const speedway = [_]Spot{
-    .{ .distance = 880, .lateral = -2.5, .kind = .jump, .clear = 100 },
-    .{ .distance = 990, .lateral = 1.0, .kind = .barrel, .side = 1, .clear = 84 },
-    .{ .distance = 1230, .lateral = -2, .kind = .barrel, .side = -1, .clear = 90 },
-};
-
 const roadkit = [_]Spot{
     .{ .distance = 224, .lateral = -2.5, .kind = .jump, .clear = 100 },
     .{ .distance = 600, .lateral = 1.0, .kind = .barrel, .side = 1, .clear = 84 },
@@ -100,8 +88,6 @@ const roadkit = [_]Spot{
 
 pub fn spots(map: terrain.Map) []const Spot {
     return switch (map) {
-        .t6 => &club,
-        .speedway => &speedway,
         .frostline, .mesa, .canopy => &roadkit,
         else => &.{},
     };

@@ -7,7 +7,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "speedway"))
 sys.path.insert(0, str(HERE.parent / "near"))
 sys.path.insert(0, str(HERE.parent / "scan"))
 sys.path.insert(0, os.environ.get("PYLIB", os.path.expanduser("~/.cache/battle/pylib")))

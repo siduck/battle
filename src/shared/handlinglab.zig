@@ -539,8 +539,8 @@ fn casualLap(map: terrain.Map, kind: u8, device: Device, react: f32, brakes: boo
     return out;
 }
 
-test "a casual keyboard driver laps t6 without spinning, falling or resetting" {
-    for ([_]terrain.Map{ .t6, .speedway }) |map| {
+test "a casual keyboard driver laps the race maps without spinning, falling or resetting" {
+    for ([_]terrain.Map{ .mesa, .canopy }) |map| {
         for ([_]u8{ car_kind, bike_kind }) |kind| {
             const lap = casualLap(map, kind, .keys, 0.25, true);
 
@@ -557,7 +557,7 @@ test "handling lab" {
     if (comptime !@import("builtin").link_libc) return;
     if (std.c.getenv("DF_LAB") == null) return;
 
-    for ([_]terrain.Map{ .t6, .speedway }) |map| {
+    for ([_]terrain.Map{ .mesa, .canopy }) |map| {
         const racebot = @import("racebot.zig");
 
         std.debug.print("bot solo lap {s}: car {d:.2}s, bike {d:.2}s\n", .{ @tagName(map), racebot.soloLap(map, car_kind) catch -1, racebot.soloLap(map, bike_kind) catch -1 });
@@ -589,11 +589,11 @@ test "handling lab" {
 
         for ([_]f32{ 12, 25 }) |a| landingTest(kind, a);
 
-        loadTrack(.t6);
+        loadTrack(.mesa);
 
         for ([_]f32{ 8, 20, 40 }) |a| wallTest(kind, a);
 
-        for ([_]terrain.Map{ .t6, .speedway }) |map| {
+        for ([_]terrain.Map{ .mesa, .canopy }) |map| {
             for ([_]struct { device: Device, react: f32, brakes: bool }{
                 .{ .device = .keys, .react = 0.15, .brakes = true },
                 .{ .device = .keys, .react = 0.25, .brakes = true },
@@ -921,7 +921,7 @@ pub fn feelLab() void {
 
         for ([_]f32{ 0.3, 1.0, 2.0 }) |hold| shoulderTest(kind, hold, true);
 
-        loadTrack(.t6);
+        loadTrack(.mesa);
 
         for ([_]f32{ 8, 20 }) |a| wallTest(kind, a);
     }
@@ -945,7 +945,7 @@ test "lap log" {
     lap_log = true;
 
     for ([_]u8{ car_kind, bike_kind }) |kind| {
-        const lap = casualLap(.t6, kind, if (std.c.getenv("DF_LAPPAD") != null) .pad else .keys, if (std.c.getenv("DF_LAPPAD") != null) 0.22 else 0.25, false);
+        const lap = casualLap(.mesa, kind, if (std.c.getenv("DF_LAPPAD") != null) .pad else .keys, if (std.c.getenv("DF_LAPPAD") != null) 0.22 else 0.25, false);
 
         std.debug.print("  {s}: lap {d:.1}s, off road {d:.1}%, hits {d}, falls {d}\n", .{ vehicle.specs[kind].name, lap.time, lap.offroad, lap.hits, lap.falls });
     }
@@ -977,7 +977,7 @@ test "bot laps" {
 
     const racebot = @import("racebot.zig");
 
-    for ([_]terrain.Map{ .t6, .speedway }) |m| {
+    for ([_]terrain.Map{ .mesa, .canopy }) |m| {
         std.debug.print("{s}:", .{@tagName(m)});
 
         for (0..vehicle.count) |kind| std.debug.print(" {d:.2}", .{racebot.soloLap(m, @intCast(kind)) catch -1});
