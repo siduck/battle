@@ -255,14 +255,14 @@ def banana(scene, x, y, z, size, rng, rect=None, tone=None, allow=(0, 1, 2)):
             card(scene, [x, y - 0.1, z], turn + k * np.pi / count, width, size, rect, tone, (lod,), key, lean=rng.uniform(-0.15, 0.15) * size)
 
 
-def impostor(scene, occ, x, y, z, height, rng, rect=None, allow=(0, 1, 2)):
-    key = cell_of(x, z)
+def impostor(scene, occ, x, y, z, height, rng, rect=None, allow=(0, 1, 2), far=False):
+    key = (1000 + int(np.floor(x / 290.0)), 1000 + int(np.floor(z / 290.0))) if far else cell_of(x, z)
     rect = TREES[int(rng.integers(len(TREES)))] if rect is None else rect
     tone = np.array([0.95, 1.02, 0.9]) * rng.uniform(0.8, 1.1)
     turn = rng.uniform(0, np.pi)
     width = height * (rect[3] - rect[1]) / (rect[4] - rect[2])
 
-    for lod, count in ((0, 3), (1, 3), (2, 2)):
+    for lod, count in ((0, 2), (1, 2), (2, 2)) if far else ((0, 3), (1, 3), (2, 2)):
         if lod not in allow:
             continue
 
@@ -968,7 +968,7 @@ def far_palms(J, scene, occ, rng, taken):
             continue
 
         roll = rng.random()
-        tree = roll < 0.6 or d > 200
+        tree = roll < 0.6 or d > 110
         bush = d < 60 and roll > 0.8
         r = 4.0 if tree else (1.6 if bush else 2.5)
 
@@ -977,18 +977,18 @@ def far_palms(J, scene, occ, rng, taken):
 
         grid.setdefault((int(x // 16), int(z // 16)), []).append((x, z, r))
 
-        allow = reach(d)
+        allow = reach(d) if d < 110 else (0, 1, 2)
 
         if bush:
             banana(scene, float(x), float(y), float(z), rng.uniform(2.2, 4.5), rng, allow=allow)
         elif tree:
-            impostor(scene, occ, float(x), float(y), float(z), rng.uniform(9.0, 20.0) * (1.0 if d < 200 else 1.3), rng, allow=allow)
+            impostor(scene, occ, float(x), float(y), float(z), rng.uniform(9.0, 20.0) * (1.0 if d < 200 else 1.3), rng, allow=allow, far=d >= 110)
         else:
             palm(scene, occ, float(x), float(y), float(z), rng.uniform(9.0, 17.0), rng, full=d < 90, allow=allow)
 
         count += 1
 
-        if count >= 32000:
+        if count >= 20000:
             break
 
     print("far trees", count)
