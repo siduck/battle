@@ -29,6 +29,7 @@ var accel: f32 = 0;
 var lag: f32 = 0;
 var fov_now: f32 = 0;
 var pace: f32 = 0;
+var slow_speed: f32 = 0;
 var show: f32 = 0;
 var clock: f32 = 0;
 var flying = false;
@@ -41,6 +42,7 @@ pub fn reset() void {
     lag = 0;
     fov_now = 0;
     pace = 0;
+    slow_speed = 0;
     show = 0;
     landed = 0;
     kick = 0;
@@ -73,7 +75,8 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
 
     kick *= @exp(-dt / fx.kick_fall);
     smoke(v, dt);
-    pace = std.math.clamp(@abs(v.speed) / fastest, 0, 1.2);
+    slow_speed += (@abs(v.speed) - slow_speed) * (1 - @exp(-dt / fx.pace_settle));
+    pace = std.math.clamp(slow_speed / fastest, 0, 1.2);
     show = fx.smoothstep(fx.lines_from, fx.lines_full, @abs(v.speed));
 
     const fov_want = fx.fov_speed * std.math.pow(f32, pace, fx.fov_exponent) + fx.fov_surge * @max(lag, 0) - fx.fov_dive * @max(-lag, 0) + fx.fov_kick * kick;
@@ -85,6 +88,10 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     flying = !v.grounded;
     landed = @max(0, landed - dt * 3);
     clock += dt * (1.2 + 3.6 * pace);
+}
+
+pub fn travel() f32 {
+    return slow_speed;
 }
 
 pub fn fov() f32 {

@@ -53,6 +53,7 @@ pub const cam_yaw_omega: f32 = 13;
 pub const cam_yaw_reach: f32 = 0.5;
 pub const cam_step_cap: f32 = 0.033;
 pub const cam_blend: f32 = 24;
+pub const pace_settle: f32 = 0.2;
 pub const cam_slip_cap: f32 = 0.2;
 
 pub const kick_fall: f32 = 0.35;

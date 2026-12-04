@@ -27,8 +27,8 @@ fn tone(k: f32) rl.Color {
     return if (k > 0.5) theme.teal else if (k > 0.25) theme.sun else theme.coral;
 }
 
-pub fn drawHud(g: Game, icons: *const icons_mod.Icons, x: f32, y: f32, w: f32) void {
-    if (!g.racing or g.race.phase == .results) return;
+pub fn drawHud(g: Game, icons: *const icons_mod.Icons, x: f32, y: f32, w: f32) f32 {
+    if (!g.racing or g.race.phase == .results) return 0;
 
     const v = theme.view();
     const car = g.vehicles[race.player_slot];
@@ -50,6 +50,8 @@ pub fn drawHud(g: Game, icons: *const icons_mod.Icons, x: f32, y: f32, w: f32) v
     pops(g, v);
     banner(v);
     countdown(g, v);
+
+    return box[1];
 }
 
 pub var cells: [rules.category_count]rl.Rectangle = undefined;

@@ -881,7 +881,7 @@ pub fn view(g: Game) ?View {
         target = target.lerp(thrown.prev.lerp(thrown.pos, alpha).add(.{ .y = 0.5 }), math.clamp01(thrown.age * 2.5) * 0.7);
     }
 
-    const pace = math.clamp01(@abs(v.speed) / @max(v.topSpeed(), 1));
+    const pace = math.clamp01((if (g.racing) speedfeel.travel() else @abs(v.speed)) / @max(v.topSpeed(), 1));
     const settle: f32 = if (g.racing) nitroview.calm_feel else 0;
     const dist = (chaseDistance(s, pace) + settle * 0.45 + (if (g.racing) speedfeel.back() else 0)) * (if (g.racing) nitro.pull() else 1) * (1 - out) + 3.3 * out;
     const orbit = math.lookDir(g.yaw + (if (g.racing) nitro.swayYaw() else 0), pitch - @as(f32, if (place == 0) 0.07 else 0.14));

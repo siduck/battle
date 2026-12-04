@@ -274,9 +274,9 @@ fn raceHud(g: Game, icons: *const icons_mod.Icons, playing: bool, pad: bool) voi
 
         startlights.hud(state, v);
 
-        if (settings.show_fps) fpsBadge(@round(place.x), @round(place.y + place.height + v.sp(8)), v.unit);
+        const below = brawlview.drawHud(g, icons, place.x, place.y + place.height + v.sp(8), place.width);
 
-        brawlview.drawHud(g, icons, place.x, place.y + place.height + v.sp(8), place.width);
+        if (settings.show_fps) fpsBadge(@round(place.x), @round(place.y + place.height + below + v.sp(16)), @min(v.h / 900, v.w / 1500));
     }
 }
 
