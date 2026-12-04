@@ -681,7 +681,7 @@ pub fn update(g: *Game, dt: f32, c: Controls) void {
 }
 
 const chase_idle: f32 = 0.7;
-const chase_follow: f32 = speedfx.cam_yaw_follow;
+var cam_yaw_vel: f32 = 0;
 const chase_course: f32 = 0.6;
 const air_look: f32 = 0.22;
 const chase_lead: f32 = 0.1;
@@ -720,10 +720,14 @@ fn updateRace(g: *Game, dt: f32, c: Controls) void {
 
         const air = if (v.rush.air != .none and !v.grounded) math.clamp01(v.rush.air_time / 0.4) else 0;
 
-        const limit = speedfx.cam_yaw_rate * dt;
+        const step = @min(dt, speedfx.cam_step_cap);
+        const omega = speedfx.cam_yaw_omega;
 
-        g.yaw += std.math.clamp(diff * (1 - @exp(-dt * chase_follow)), -limit, limit);
+        cam_yaw_vel += (omega * omega * std.math.clamp(diff, -speedfx.cam_yaw_reach, speedfx.cam_yaw_reach) - 2 * omega * cam_yaw_vel) * step;
+        g.yaw += cam_yaw_vel * step;
         g.pitch += (-0.12 - air_look * air - g.pitch) * @min(1, dt * 2);
+    } else {
+        cam_yaw_vel = 0;
     }
 
     if (leaning) g.yaw = v.yaw + gunArc(g.yaw - v.yaw, dt);

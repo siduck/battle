@@ -49,9 +49,10 @@ pub const shake_fov_rate: f32 = 6;
 pub const shake_rate_x: f32 = 5.3;
 pub const shake_rate_y: f32 = 6.7;
 pub const shake_rate_z: f32 = 8.1;
-pub const cam_yaw_follow: f32 = 9;
+pub const cam_yaw_omega: f32 = 13;
+pub const cam_yaw_reach: f32 = 0.5;
+pub const cam_step_cap: f32 = 0.033;
 pub const cam_blend: f32 = 24;
-pub const cam_yaw_rate: f32 = 3;
 pub const cam_slip_cap: f32 = 0.2;
 
 pub const kick_fall: f32 = 0.35;
