@@ -295,9 +295,7 @@ pub const lunge: f32 = 12;
 pub const lunge_cap: f32 = 3;
 
 pub const max_pickups = 16;
-pub const pickup_spacing: f32 = 140;
 pub const pickup_respawn: f32 = 14;
-pub const pickup_clear: f32 = 100;
 pub const pickup_reach: f32 = 0.9;
 
 pub const Pickup = struct {
@@ -534,8 +532,6 @@ pub const Field = struct {
                 f.arm(i, pistol);
             }
         }
-
-        f.scatter(&race.route.track);
     }
 
     pub fn arsenal(f: *Field, slot: usize) void {
@@ -544,29 +540,6 @@ pub const Field = struct {
             f.fighters[slot].mags[t.weapon()] = gunSpec(t).mag;
             f.fighters[slot].spare[t.weapon()] = arsenal_spare;
         }
-    }
-
-    pub fn scatter(f: *Field, t: *const race.route.Track) void {
-        f.pickup_count = 0;
-
-        if (t.count < 2) return;
-
-        const count = std.math.clamp(@as(usize, @intFromFloat(t.length / pickup_spacing)), 3, max_pickups);
-        const clear = @min(pickup_clear, t.length * 0.2);
-        const gap = (t.length - clear * 2) / @as(f32, @floatFromInt(count));
-
-        for (f.pickups[0..count], 0..) |*p, k| {
-            const d = clear + gap * (@as(f32, @floatFromInt(k)) + 0.5);
-            const sample = t.at(t.indexAt(d));
-            const room = if (k % 2 == 0) -std.math.clamp(sample.left - 1.6, 0, 5) else std.math.clamp(sample.width_right - 1.6, 0, 5);
-            const lat = room * (0.15 + unitRand(f.seed, @intCast(k), 13) * 0.55);
-            var pos = t.point(d, lat);
-
-            pos.y = terrain.height(pos.x, pos.z);
-            p.* = .{ .pos = pos, .tool = f.roll(@intCast(k), 17), .distance = d, .lateral = lat };
-        }
-
-        f.pickup_count = @intCast(count);
     }
 
     fn roll(f: *const Field, k: u32, salt: u32) Tool {
