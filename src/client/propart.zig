@@ -125,6 +125,8 @@ pub var coarse_ramp: f32 = 20;
 pub var near_start: f32 = 10;
 pub var near_ramp: f32 = 8;
 pub var shrink_band: f32 = 0.25;
+pub var reach_scale: f32 = 1;
+pub var far_cap: f32 = 1e9;
 
 const Pass = struct {
     p: *Props,
@@ -546,7 +548,7 @@ fn tolerance(slot: *const Slot, flat: f32) f32 {
 
     const t = @min((flat - near_start) / @max(near_ramp, 0.001), 1);
 
-    return (lod_tolerance + (far_tolerance - lod_tolerance) * t) * bias;
+    return (lod_tolerance + (@min(far_tolerance, far_cap) - lod_tolerance) * t) * bias;
 }
 
 fn choose(slot: *const Slot, flat: f32, lod_from: f32, before: u8) usize {
@@ -882,7 +884,7 @@ pub const Props = struct {
             else => 1000,
         };
 
-        return if (shadow) @min(base, if (group == .bush) @as(f32, 30) else @as(f32, 75)) else base;
+        return if (shadow) @min(base, if (group == .bush) @as(f32, 30) else @as(f32, 75)) else base * reach_scale;
     }
 
 

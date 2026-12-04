@@ -19,7 +19,7 @@ extern fn __system_property_get(name: [*:0]const u8, value: *[92]u8) callconv(.c
 const tex_array: c_uint = 0x8C1A;
 const texture_slot: c_int = 2;
 const lod_count = 3;
-const lod_reach = [lod_count - 1]f32{ 14, 56 };
+pub var lod_reach = [lod_count - 1]f32{ 75, 210 };
 const reach: f32 = 2000;
 const stride = 20;
 const max_chunks = 2048;

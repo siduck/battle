@@ -1721,7 +1721,18 @@ fn session(ui_dir: []const u8) bool {
     var pad: Pad = .{};
     var touch: touch_mod.Touch = .{};
 
-    if (race.active) {
+    propart.reach_scale = 1;
+    propart.near_start = 10;
+    propart.far_cap = 1e9;
+
+    trackside.lod_reach = .{ 75, 210 };
+
+    if (race.active and std.c.getenv("DF_OLDLOD") != null) {
+        trackside.lod_reach = .{ 14, 56 };
+    } else if (race.active) {
+        propart.reach_scale = 2.2;
+        propart.near_start = 45;
+        propart.far_cap = 3;
         game.startRace(race.config);
         driving.race_auto = bench.active or std.c.getenv("DF_RACE_AUTO") != null;
         race_wrong = std.c.getenv("DF_RACE_WRONG") != null;
