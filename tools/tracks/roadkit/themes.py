@@ -5,7 +5,7 @@ GRASS, DIRT, GRAVEL, ROCK, CONCRETE = 2, 3, 4, 6, 7
 ARCTIC = {
     "tag": "frostline",
     "name": "Frostline Pass",
-    "kit": "alpine",
+    "kit": "frost",
     "asphalt": {
         "layer": ASPHALT_ARCTIC,
         "base": (0.30, 0.31, 0.335),
@@ -45,16 +45,16 @@ ARCTIC = {
         "gravel": (0.52, 0.52, 0.54),
         "patchy": 0.18,
     },
-    "rock": {"cool": (0.40, 0.42, 0.47), "warm": (0.50, 0.46, 0.42), "dark": (0.24, 0.25, 0.28), "snow_line": 18.0, "snow": (0.88, 0.91, 0.97), "moss": 0.0},
+    "rock": {"cool": (0.30, 0.32, 0.36), "warm": (0.40, 0.37, 0.34), "dark": (0.16, 0.17, 0.20), "snow_line": 18.0, "snow": (0.88, 0.91, 0.97), "moss": 0.0, "snow_slope": (0.74, 0.93)},
     "light": {"sun_dir": [-0.52, 0.42, -0.74], "sun_light": [1.06, 1.0, 0.92], "sky_fill": [0.56, 0.64, 0.80], "ground_fill": [0.60, 0.62, 0.68]},
     "haze": (0.72, 0.78, 0.90),
-    "forest": {"cards": "spruce", "density": 1.2, "near": 45, "tone": (0.80, 0.86, 0.84)},
+    "forest": {"cards": "spruce", "density": 2.6, "near": 40, "tone": (0.80, 0.86, 0.84)},
     "far": "peaks",
     "gallery": {"roof": (0.60, 0.61, 0.63), "body": (0.66, 0.67, 0.68), "cap": (0.88, 0.91, 0.97)},
     "flags": [(0.72, 0.12, 0.10), (0.10, 0.32, 0.62), (0.90, 0.90, 0.88)],
     "tent": (0.12, 0.30, 0.62),
     "tent_b": (0.70, 0.14, 0.10),
-    "boulders": 260,
+    "boulders": 0,
 }
 
 DESERT = {

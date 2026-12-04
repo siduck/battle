@@ -1,0 +1,7 @@
+Frostline Pass props and textures
+
+Baked from Poly Haven assets (https://polyhaven.com), CC0 1.0:
+models fir_tree_01, pine_sapling_medium, boulder_01, rock_face_01, rock_face_02, rock_07, namaqualand_cliff_01, tree_stump_01, dead_tree_trunk;
+textures snow_field_aerial, snow_04, asphalt_snow, rock_face_03, cliff_side, rocky_gravel, knotted_pine_bark, brown_planks_05, stained_pine, grey_roof_tiles.
+
+Chalets, cabin, snow bank, snow fence and avalanche barrier are modelled in tools/tracks/frostline/bake and baked with those textures.

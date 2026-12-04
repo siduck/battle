@@ -371,7 +371,8 @@ def rock_tone(pos, nrm, crease, d, tint, theme):
     green = np.clip(up * 0.7 + (moss - 0.5) * 1.4, 0, 0.75) * max(r["moss"], 0.15 if theme["far"] == "peaks" else 0.0)
     colour = colour * (1 - green[:, None]) + tint * green[:, None]
     line = y + 26 * (near.value_noise(x, z, 0.008, 60) - 0.5) + 10 * (near.value_noise(x, z, 0.03, 62) - 0.5)
-    snow = smooth(r["snow_line"], r["snow_line"] + 30.0, line) * smooth(0.45, 0.75, ny + 0.12 * (mid - 0.5))
+    lo, hi = r.get("snow_slope", (0.45, 0.75))
+    snow = smooth(r["snow_line"], r["snow_line"] + 30.0, line) * smooth(lo, hi, ny + 0.12 * (mid - 0.5))
     colour = colour * (1 - snow[:, None] * 0.85) + np.array(r["snow"]) * snow[:, None] * 0.85
 
     return haze(colour, d, theme)
