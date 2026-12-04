@@ -25,6 +25,7 @@ pub const racephys = struct {
     pub const nitro_burn = [4]f32{ 7.1, 5.0, 3.6, 3.4 };
     pub const nitro_knee: f32 = 1.2;
     pub const over_bleed: f32 = 8;
+    pub const wall_floor: f32 = 0.06;
     pub const drift_charge: f32 = 0.19;
     pub const bike_drift_angle: f32 = 0.3;
     pub const bike_drift_lean: f32 = 0.1;
@@ -614,11 +615,17 @@ const wall_loss: f32 = 0.012;
 const wall_loss_cap: f32 = 0.35;
 const wall_turn: f32 = 0.05;
 
+fn wallLoss(into: f32) f32 {
+    const floor_loss: f32 = if (into > 2) racephys.wall_floor else 0;
+
+    return std.math.clamp(floor_loss + (into - 2) * wall_loss, 0, wall_loss_cap);
+}
+
 fn scrapeWall(v: *Vehicle, vel: Vec3, n: Vec3, into: f32) f32 {
     const fresh = v.scrape <= 0;
     const flat = Vec3{ .x = vel.x, .z = vel.z };
     const along = flat.add(n.scale(into));
-    const keep = if (fresh) 1 - std.math.clamp((into - 2) * wall_loss, 0, wall_loss_cap) else 0.997;
+    const keep = if (fresh) 1 - wallLoss(into) else 0.997;
     const out = along.scale(keep).add(n.scale(@min(into * 0.12, 1.5)));
 
     turnToward(v, along, if (fresh) 0.75 else 0.2, wall_turn);
@@ -680,7 +687,7 @@ fn deflect(v: *Vehicle, pieces: []const map.Piece, part: Vec3, dir_sign: f32) bo
 
         const fresh = v.scrape <= 0;
         const into = vel.flatLength() * @abs(sn);
-        const keep = c * (if (fresh) 1 - std.math.clamp((into - 2) * wall_loss, 0, wall_loss_cap) * 0.5 else 1);
+        const keep = c * (if (fresh) 1 - wallLoss(into) * 0.5 else 1);
         const out = Vec3{ .x = (vel.x * c - vel.z * sn) * keep, .z = (vel.x * sn + vel.z * c) * keep };
 
         v.pos.x = to.x;
