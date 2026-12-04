@@ -1118,7 +1118,7 @@ test "a second tap inside the blue marker is perfect nitro" {
 
     v.nitro = 0.8;
     hold(&v, true, 0.05);
-    hold(&v, false, 1.2);
+    hold(&v, false, 0.2 * tune(.yellow).burn);
 
     try std.testing.expect(v.rush.perfectReady(v.nitro));
 
