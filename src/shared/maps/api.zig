@@ -76,6 +76,9 @@ pub const Palette = struct {
     sky_fill: [3]f32 = .{ 0.7, 0.73, 0.8 },
     ground_fill: [3]f32 = .{ 0.56, 0.59, 0.66 },
     haze: f32 = 0,
+    aerial: [4]f32 = .{ 0, 0, 0, 0 },
+    sky: []const u8 = "",
+    sky_sun: f32 = 0.6,
 };
 
 pub const Scatter = struct {
