@@ -717,7 +717,7 @@ class Mesa:
         for k, i in enumerate(ids[::2]):
             base = T.pts[i] + T.nrm[i] * inner * (lim - 0.1)
             y = float(self.ground(base[0], base[1])[0])
-            push = 0.35 * (near.value_noise(k * 0.9 + heights, heights * 0.7, 0.8, 71) - 0.3) + 0.25 * np.sin(heights * 1.3 + k * 0.4)
+            push = 0.55 + 0.3 * near.value_noise(k * 0.9 + heights, heights * 0.7, 0.8, 71) + 0.2 * np.sin(heights * 1.3 + k * 0.4)
             pts = base[None] - T.nrm[i][None] * inner * push[:, None]
             rows.append(np.stack([pts[:, 0], y + heights, pts[:, 1]], 1))
 

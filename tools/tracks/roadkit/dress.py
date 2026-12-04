@@ -25,7 +25,7 @@ KITS = {
         "props": [("barrel", 3, (1.0, 1.0)), ("crate", 3, (1.0, 1.0)), ("box", 1, (1.0, 1.0)), ("bench", 1, (1.0, 1.0))],
         "landmark": [("drift", 1, (2.0, 3.0))],
         "start": [("barrel", 1, (1.0, 1.0)), ("crate", 1, (1.0, 1.0))],
-        "far": [("drift", 1, (2.0, 4.0))],
+        "far": [],
         "sectors": [(0.0, "start"), (0.06, "open"), (0.18, "rocks"), (0.32, "forest"), (0.43, "village"), (0.52, "rocks"), (0.62, "open"), (0.80, "forest"), (0.97, "start")],
         "line": ("pole", 32.0, -1),
     },
@@ -207,7 +207,7 @@ def dress(T, ev, theme, rng, taken, lim, half, occ):
             if add(kind, x, z, face_road(here, sign), s, RADIUS["landmark"]):
                 landmark_gap = 60
 
-    for _ in range(2800):
+    for _ in range(2800 if K["far"] else 0):
         x = float(rng.uniform(-900, 900))
         z = float(rng.uniform(-700, 700))
         d = float(T.nearest(np.array([x]), np.array([z]))[0][0])
