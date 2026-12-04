@@ -39,6 +39,20 @@ pub const racephys = struct {
     pub const lean_turn_floor: f32 = 0.95;
     pub const lean_g: f32 = gravity * 1.05 * 1.15 / @tan(lean_cap);
     pub const air_charge: f32 = 0.14;
+    pub const guard_speed: f32 = 12;
+    pub const yaw_cap: f32 = 2.6;
+    pub const slip_soft: f32 = 0.8;
+    pub const slip_hard: f32 = 0.87;
+    pub const align_rate: f32 = 6;
+
+    pub fn slipGuard(gap: f32, dt: f32) f32 {
+        const off = std.math.atan2(@sin(gap), @cos(gap));
+        const excess = @abs(off) - slip_soft;
+
+        if (excess <= 0) return 0;
+
+        return std.math.sign(off) * @max(@min(excess, align_rate * dt), excess + slip_soft - slip_hard);
+    }
 
     pub fn slipGrip(slip: f32) f32 {
         return 1 - (1 - grip_slid) * math.clamp01((@abs(slip) - grip_peak) / (grip_slide - grip_peak));
@@ -1092,8 +1106,13 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const fwd0 = v.forward();
     const right0 = v.right();
     const world_vel = fwd0.scale(v.speed).add(right0.scale(v.side));
+    const guarded = v.racing and v.grounded and world_vel.flatLength() > racephys.guard_speed;
+
+    if (guarded) v.yaw_rate = std.math.clamp(v.yaw_rate, -racephys.yaw_cap, racephys.yaw_cap);
 
     v.yaw -= v.yaw_rate * dt + v.yaw_kick * dt;
+
+    if (guarded) v.yaw += racephys.slipGuard(std.math.atan2(world_vel.x, world_vel.z) - v.yaw, dt);
     v.yaw_kick = math.approach(v.yaw_kick, 0, dt * (3 + @abs(v.yaw_kick) * 2));
 
     const fwd = v.forward();

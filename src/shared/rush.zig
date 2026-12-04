@@ -1089,6 +1089,19 @@ fn hold(v: *Vehicle, on: bool, seconds: f32) void {
     while (t < seconds) : (t += 1.0 / 60.0) control(v, .{ .throttle = 1, .boost = on }, 1.0 / 60.0);
 }
 
+test "every tier burns a full bar for its whole burn time" {
+    for ([_]Tier{ .yellow, .blue, .orange, .shock }) |t| {
+        var v = testCar(30);
+        var lit: f32 = 0;
+
+        v.rush.activate(&v, t);
+
+        while (v.rush.tier != .off and lit < 30) : (lit += 1.0 / 60.0) control(&v, .{ .throttle = 1 }, 1.0 / 60.0);
+
+        try std.testing.expectApproxEqAbs(tune(t).burn, lit, 0.05);
+    }
+}
+
 test "one tap is yellow and a double tap with a full bar is a shockwave" {
     var v = testCar(20);
 
@@ -1118,7 +1131,7 @@ test "a second tap inside the blue marker is perfect nitro" {
 
     v.nitro = 0.8;
     hold(&v, true, 0.05);
-    hold(&v, false, 1.2);
+    hold(&v, false, 0.2 * tune(.yellow).burn);
 
     try std.testing.expect(v.rush.perfectReady(v.nitro));
 
