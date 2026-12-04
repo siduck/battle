@@ -32,8 +32,6 @@ var pace: f32 = 0;
 var slow_speed: f32 = 0;
 var show: f32 = 0;
 var clock: f32 = 0;
-var flying = false;
-var landed: f32 = 0;
 var ready = false;
 
 pub fn reset() void {
@@ -44,7 +42,6 @@ pub fn reset() void {
     pace = 0;
     slow_speed = 0;
     show = 0;
-    landed = 0;
     kick = 0;
     armed = true;
     puffs = @splat(.{});
@@ -53,7 +50,6 @@ pub fn reset() void {
 pub fn tick(v: vehicle.Vehicle, dt: f32) void {
     if (!ready) {
         last_speed = v.speed;
-        flying = !v.grounded;
         ready = true;
     }
 
@@ -83,35 +79,11 @@ pub fn tick(v: vehicle.Vehicle, dt: f32) void {
 
     fov_now += (fov_want - fov_now) * (1 - @exp(-dt / (if (fov_want > fov_now) fx.fov_in else fx.fov_out)));
 
-    if (flying and v.grounded) landed = 1;
-
-    flying = !v.grounded;
-    landed = @max(0, landed - dt * 3);
     clock += dt * (1.2 + 3.6 * pace);
 }
 
-pub fn travel() f32 {
-    return slow_speed;
-}
-
 pub fn fov() f32 {
-    return fov_now;
-}
-
-pub fn back() f32 {
-    return fx.back_speed * pace + fx.back_surge * @max(lag, 0) - fx.back_dive * @max(-lag, 0) + fx.back_kick * kick;
-}
-
-pub fn low() f32 {
-    return fx.low_speed * pace;
-}
-
-pub fn rumble(v: vehicle.Vehicle) f32 {
-    if (!v.grounded) return 0;
-
-    const boost: f32 = if (v.rush.tier != .off) fx.shake_nitro else 0;
-
-    return fx.shake_base + fx.shake_speed * std.math.pow(f32, pace, fx.shake_exponent) + fx.shake_surge * @max(lag, 0) + fx.shake_kick * kick + landed * landed * fx.shake_land + boost;
+    return @min(fx.fov_cap, fov_now);
 }
 
 pub fn lines(v: vehicle.Vehicle) void {

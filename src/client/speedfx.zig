@@ -1,22 +1,19 @@
 const std = @import("std");
 
-pub const chase_narrow: f32 = 0.3125;
+pub const chase_narrow: f32 = 0.24;
 
-pub const fov_speed: f32 = 24;
+pub const fov_speed: f32 = 2;
 pub const fov_exponent: f32 = 0.85;
-pub const fov_calm: f32 = 8;
-pub const fov_surge: f32 = 6;
-pub const fov_dive: f32 = 2.5;
-pub const fov_kick: f32 = 5;
+pub const fov_calm: f32 = 6;
+pub const fov_stable: f32 = 10;
+pub const fov_surge: f32 = 0.5;
+pub const fov_dive: f32 = 0.5;
+pub const fov_kick: f32 = 0.5;
+pub const fov_cap: f32 = 2;
 pub const fov_in: f32 = 0.25;
 pub const fov_out: f32 = 0.8;
 pub const fov_wobble: f32 = 2;
 
-pub const back_speed: f32 = 1.2;
-pub const back_surge: f32 = 1.3;
-pub const back_dive: f32 = 0.6;
-pub const back_kick: f32 = 0.7;
-pub const low_speed: f32 = 0.5;
 
 pub const lines_from: f32 = 26;
 pub const lines_full: f32 = 40;
@@ -34,10 +31,6 @@ pub const lines_top: f32 = -0.95;
 pub const lines_bottom: f32 = 0.2;
 
 
-pub const shake_base: f32 = 0.0;
-pub const shake_speed: f32 = 0.012;
-pub const shake_exponent: f32 = 1.5;
-pub const shake_surge: f32 = 0.0;
 pub const shake_nitro: f32 = 0.02;
 pub const shake_kick: f32 = 0.2;
 pub const shake_land: f32 = 0.5;
@@ -49,15 +42,10 @@ pub const shake_fov_rate: f32 = 6;
 pub const shake_rate_x: f32 = 5.3;
 pub const shake_rate_y: f32 = 6.7;
 pub const shake_rate_z: f32 = 8.1;
-pub const cam_yaw_omega: f32 = 13;
-pub const cam_yaw_reach: f32 = 0.5;
-pub const cam_step_cap: f32 = 0.033;
-pub const cam_blend: f32 = 24;
+pub const cam_blend: f32 = 12;
 pub const pace_settle: f32 = 0.2;
-pub const cam_slip_cap: f32 = 0.2;
 
 pub const kick_fall: f32 = 0.35;
-pub const kick_back_fall: f32 = 0.7;
 pub const launch_below: f32 = 26;
 pub const puff_life: f32 = 1.1;
 pub const puff_every: f32 = 0.03;
@@ -65,8 +53,8 @@ pub const puff_cap = 28;
 pub const puff_alpha: f32 = 0.6;
 pub const puff_size: f32 = 1.25;
 
-pub const flame_reach: f32 = 1.4;
-pub const flame_root: f32 = 1.25;
+pub const flame_reach: f32 = 1;
+pub const flame_root: f32 = 1;
 
 pub const wind_audio_from: f32 = 8;
 pub const wind_audio_full: f32 = 40;

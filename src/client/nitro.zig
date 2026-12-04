@@ -378,14 +378,13 @@ pub fn update(g: *Game, dt: f32) void {
 
     const back = settled + punch_view * 0.22;
     const flying = s.air != .none and !v.grounded;
-    const air: f32 = if (flying) -0.16 else 0;
     const height = v.pos.y;
 
     if (!flying and air_view < 0.01) lag_y = height;
 
     height_view = height;
 
-    lag_y += (height - lag_y) * ease(dt, if (flying) 8 else 7);
+    lag_y += (height - lag_y) * ease(dt, if (flying) 2.4 else 7);
     air_view += ((if (flying) @as(f32, 1) else 0) - air_view) * ease(dt, if (flying) 3 else 6);
     const wide: f32 = switch (tier) {
         .off => 0,
@@ -395,7 +394,7 @@ pub fn update(g: *Game, dt: f32) void {
         .shock => -3,
     };
 
-    pull_view += (back * (1 + air) - pull_view) * ease(dt, if (tier == .shock) 12 else if (back < pull_view) 3 else 9);
+    pull_view += (back - pull_view) * ease(dt, if (tier == .shock) 12 else if (back < pull_view) 3 else 9);
     rise_view += ((if (tier == .shock and !flying) @as(f32, 0.08) else 0) - rise_view) * ease(dt, if (tier == .shock) 12 else 4);
     sway_view += ((if (tier == .shock) @as(f32, 1) else 0) - sway_view) * ease(dt, if (tier == .shock) 5 else 1.25);
     sway_clock += dt;
