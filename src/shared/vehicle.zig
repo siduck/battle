@@ -22,7 +22,7 @@ pub const racephys = struct {
     pub const drift_range: f32 = 0.1;
     pub const nitro_top = [4]f32{ 1.22, 1.26, 1.28, 1.30 };
     pub const nitro_force = [4]f32{ 9, 10.8, 12, 14 };
-    pub const nitro_burn = [4]f32{ 7.1, 5.0, 3.6, 3.4 };
+    pub const nitro_burn = [4]f32{ 10.5, 7.5, 5.5, 5.0 };
     pub const nitro_knee: f32 = 1.2;
     pub const over_bleed: f32 = 8;
     pub const wall_floor: f32 = 0.06;
@@ -32,13 +32,13 @@ pub const racephys = struct {
     pub const ellipse_floor: f32 = 0.5;
     pub const regrip_time: f32 = 1;
     pub const regrip_depth: f32 = 0.5;
-    pub const drift_charge: f32 = 0.19;
+    pub const drift_charge: f32 = 0.28;
     pub const bike_drift_angle: f32 = 0.3;
     pub const bike_drift_lean: f32 = 0.1;
     pub const lean_hz: f32 = 10;
     pub const lean_turn_floor: f32 = 0.95;
     pub const lean_g: f32 = gravity * 1.05 * 1.15 / @tan(lean_cap);
-    pub const air_charge: f32 = 0.10;
+    pub const air_charge: f32 = 0.14;
 
     pub fn slipGrip(slip: f32) f32 {
         return 1 - (1 - grip_slid) * math.clamp01((@abs(slip) - grip_peak) / (grip_slide - grip_peak));
