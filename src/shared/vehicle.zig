@@ -602,7 +602,7 @@ fn scrapeWall(v: *Vehicle, vel: Vec3, n: Vec3, into: f32) f32 {
     const keep = if (fresh) 1 - std.math.clamp((into - 2) * wall_loss, 0, wall_loss_cap) else 0.997;
     const out = along.scale(keep).add(n.scale(@min(into * 0.12, 1.5)));
 
-    turnToward(v, along, if (fresh) 0.75 else 0.2);
+    turnToward(v, along, if (fresh) 0.75 else 0.2, wall_turn);
 
     v.speed = out.dot(v.forward());
     v.side = out.dot(v.right());
@@ -634,14 +634,18 @@ fn pry(v: *Vehicle, pieces: []const map.Piece, throttle: f32, dt: f32) void {
     v.yaw += std.math.clamp(diff, -unstick_turn * dt, unstick_turn * dt);
 }
 
-fn turnToward(v: *Vehicle, course: Vec3, share: f32) void {
+fn turnToward(v: *Vehicle, course: Vec3, share: f32, cap: f32) void {
     if (course.flatLength() < 2) return;
 
     const way = if (v.speed < 0) course.scale(-1) else course;
     const want = std.math.atan2(way.x, way.z);
     const diff = std.math.atan2(@sin(want - v.yaw), @cos(want - v.yaw));
 
-    if (@abs(diff) < 1.4) v.yaw += std.math.clamp(diff * share, -wall_turn, wall_turn);
+    if (@abs(diff) >= 1.4) return;
+
+    const limit = if (v.grounded and v.rush.air == .none and v.rush.tier == .off) cap else std.math.inf(f32);
+
+    v.yaw += std.math.clamp(diff * share, -limit, limit);
 }
 
 fn deflect(v: *Vehicle, pieces: []const map.Piece, part: Vec3, dir_sign: f32) bool {
@@ -662,7 +666,7 @@ fn deflect(v: *Vehicle, pieces: []const map.Piece, part: Vec3, dir_sign: f32) bo
 
         v.pos.x = to.x;
         v.pos.z = to.z;
-        turnToward(v, out, 0.6);
+        turnToward(v, out, 0.6, wall_turn);
         v.speed = out.dot(v.forward());
         v.side = out.dot(v.right());
         v.yaw_rate *= 0.4;
@@ -790,7 +794,7 @@ fn straighten(v: *Vehicle) void {
 
     const vel = v.forward().scale(v.speed).add(v.right().scale(v.side));
 
-    turnToward(v, vel, 0.75);
+    turnToward(v, vel, 0.75, std.math.inf(f32));
     v.speed = vel.dot(v.forward());
     v.side = vel.dot(v.right());
     v.yaw_rate *= 0.3;
@@ -1002,8 +1006,9 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
     const steer_target = std.math.clamp(input.steer, -1, 1) * @max(steer_limit, h.steer * 0.18);
     const toward_center = @abs(steer_target) < @abs(v.steer);
 
-    const wheel_in: f32 = if (v.racing) 10 else 3.5;
-    const wheel_back: f32 = if (v.racing) 14 else 6;
+    const quick = v.racing and !two;
+    const wheel_in: f32 = if (quick) 10 else 3.5;
+    const wheel_back: f32 = if (quick) 14 else 6;
 
     v.steer = math.approach(v.steer, steer_target, dt * (if (toward_center) wheel_back else wheel_in));
 
