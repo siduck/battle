@@ -585,6 +585,8 @@ fn switchRide(ride: *usize, class: Class) void {
 }
 
 const car_cols = 5;
+const card_pad: f32 = 8;
+const card_cap: f32 = 9;
 const grid_rows = (@as(usize, @max(rosterCount(.car), rosterCount(.bike))) + car_cols - 1) / car_cols;
 
 const Setup = struct {
@@ -685,10 +687,7 @@ fn raceTabs(l: Setup, active: usize, focused: bool, a: f32) ?usize {
 
         if (theme.press(theme.tag("raceclass", i), kit.hit(r))) chosen = i;
 
-        if (on) {
-            racePicked(r, s, if (focused) 2.6 else 1.4, a);
-            kit.fill(.{ .x = r.x + l.g.n(1), .y = r.y + r.height - 3 * s, .width = r.width - l.g.n(2), .height = 3 * s }, kit.yellow, a);
-        }
+        if (on) racePicked(r, s, if (focused) 2 else 1.3, a);
 
         const icon_w = l.g.n(4);
         const between = l.g.n(1);
@@ -742,29 +741,15 @@ fn raceStart(l: Setup, focused: bool, e: theme.Reveal) bool {
     return click;
 }
 
-fn raceName(name: [:0]const u8, cx: f32, cy: f32, room: f32, s: f32, color: rl.Color) void {
-    const cap = 10.5 * s;
-    const gap = std.mem.lastIndexOfScalar(u8, name, ' ');
+fn raceCard(r: rl.Rectangle, s: f32, kind: usize, chosen: bool, focused: bool, a: f32) void {
+    if (chosen) racePicked(r, s, if (focused) 1.6 else 1.3, a) else racePlate(r, s, if (kit.hovering(r)) kit.raised else kit.slab, a);
 
-    if (gap == null or frame.width(theme.body, name, cap) <= room) return frame.centred(theme.body, name, cx, cy, cap, room, color);
-
-    var buf: [32]u8 = undefined;
-    var tail: [32]u8 = undefined;
-    const first = std.fmt.bufPrintSentinel(&buf, "{s}", .{name[0..gap.?]}, 0) catch name;
-    const second = std.fmt.bufPrintSentinel(&tail, "{s}", .{name[gap.? + 1 ..]}, 0) catch "";
-
-    frame.centred(theme.body, first, cx, cy - 8 * s, cap, room, color);
-    frame.centred(theme.body, second, cx, cy + 8 * s, cap, room, color);
-}
-
-fn raceCard(r: rl.Rectangle, g: Grid, s: f32, kind: usize, chosen: bool, focused: bool, a: f32) void {
-    if (chosen) racePicked(r, s, if (focused) 2.4 else 1.3, a) else racePlate(r, s, if (kit.hovering(r)) kit.raised else kit.slab, a);
-
-    const name_h = g.n(6);
-    const shot: rl.Rectangle = .{ .x = r.x + g.n(1), .y = r.y + g.n(2), .width = r.width - g.n(2), .height = @floor((r.height - g.n(2) - name_h) / g.u) * g.u };
+    const pad = @round(card_pad * s);
+    const cap = @round(card_cap * s);
+    const shot: rl.Rectangle = .{ .x = r.x + pad, .y = r.y + pad, .width = r.width - 2 * pad, .height = r.height - 3 * pad - cap };
 
     garage.picture(kind, shot, a);
-    raceName(shared.vehicle.specs[kind].name, r.x + r.width / 2, r.y + r.height - g.n(2) - name_h / 2, r.width - g.n(2), s, theme.fade(kit.cream, a));
+    frame.centred(theme.body, shared.vehicle.specs[kind].name, r.x + r.width / 2, r.y + r.height - pad - cap / 2, cap, r.width - 2 * pad, theme.fade(kit.cream, a));
 }
 
 fn raceStage(l: Setup, ride: usize, laps: u8, turn: f32) void {
@@ -902,7 +887,7 @@ fn raceSetup(v: View, in: Input, focus: *usize, ride: *usize, laps: *usize, diff
         const f = e.move(.{ .x = x, .y = y, .width = @round(card_w), .height = @round(card_h) });
         const click = theme.press(theme.tag("racecar", kind), f);
 
-        raceCard(f, l.g, s, kind, kind == ride.*, focus.* == 0, e.a);
+        raceCard(f, s, kind, kind == ride.*, focus.* == 0, e.a);
 
         if (click) {
             ride.* = kind;
@@ -1590,7 +1575,7 @@ pub fn run(ui_dir: []const u8, apply: *const fn () void) ?Map {
     }
 
     if (std.c.getenv("DF_LOADSHOT") != null) {
-        shared.terrain.current = .coast;
+        shared.terrain.current = std.meta.stringToEnum(Map, std.mem.sliceTo(std.c.getenv("DF_LOADMAP") orelse "coast", 0)) orelse .coast;
 
         while (!rl.WindowShouldClose()) mapselect.loading("Loading map", 0.5);
     }

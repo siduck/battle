@@ -17,7 +17,7 @@ cleanup() {
 
 trap cleanup EXIT
 
-mkdir -p "$work/home/.config/dronefire" "$out"
+mkdir -p "$work/home/.config/dronefire" "$out" "$out/large"
 
 views="
 desert 45 118 44 -0.28
@@ -53,7 +53,7 @@ while read -r map azimuth dist height pitch; do
 
 	cam=$(awk -v a="$azimuth" -v d="$dist" -v h="$height" -v p="$pitch" 'BEGIN { r = a * 3.14159265 / 180; printf "%.2f,%.2f,%.2f,%.4f,%.3f", -sin(r) * d, h, -cos(r) * d, r, p }')
 	printf 'tuning=1\nfov=%s\nshow_fps=0\n' "${FOV:-50}" >"$work/home/.config/dronefire/settings.ini"
-	env -u XDG_CONFIG_HOME HOME="$work/home" DF_MUTE=1 DF_NOHUD=1 DF_HOLDCAM=1 DF_WIN=960x480 DF_MAP="$map" DF_CAM="$cam" "$game" </dev/null >"$work/$map.log" 2>&1 &
+	env -u XDG_CONFIG_HOME HOME="$work/home" DF_MUTE=1 DF_NOHUD=1 DF_HOLDCAM=1 DF_WIN=1600x800 DF_MAP="$map" DF_CAM="$cam" "$game" </dev/null >"$work/$map.log" 2>&1 &
 	gpid=$!
 	sleep "${WAIT:-25}"
 	window=$(xdotool search --name dronefire | head -n1)
@@ -61,6 +61,7 @@ while read -r map azimuth dist height pitch; do
 	kill "$gpid" 2>/dev/null
 	wait "$gpid" 2>/dev/null || true
 	gpid=
-	ffmpeg -nostdin -loglevel error -y -i "$work/$map.png" -vf scale=480:240:flags=lanczos -pix_fmt rgb24 -compression_level 9 -pred mixed "$out/$map.png"
-	echo "$map $cam $(stat -c%s "$out/$map.png")"
+	ffmpeg -nostdin -loglevel error -y -i "$work/$map.png" -vf scale=800:400:flags=lanczos -q:v 3 "$out/$map.jpg"
+	ffmpeg -nostdin -loglevel error -y -i "$work/$map.png" -vf scale=1600:800:flags=lanczos -q:v 3 "$out/large/$map.jpg"
+	echo "$map $cam $(stat -c%s "$out/$map.jpg")"
 done <<<"$views"
