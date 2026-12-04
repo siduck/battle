@@ -1005,6 +1005,10 @@ pub fn step(v: *Vehicle, raw: Input, pieces: []const map.Piece, dt: f32) void {
 
             v.speed = math.approach(v.speed, top, @max(ease_down, if (v.paved) 0 else h.offroad_drag) * dt);
         }
+    } else if (v.racing and v.speed > 0) {
+        if (v.boosting) v.speed += nitroDrive(v.speed, top, rush.tune(v.rush.tier).force) * swell * dt;
+
+        if (throttle > 0) v.speed += throttle * raceDrive(v.speed, h.top * surface) * dt;
     }
 
     const steer_limit = h.steer / (1 + @abs(v.speed) / 16);
