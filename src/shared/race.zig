@@ -699,3 +699,17 @@ test "a car stranded off the track is put back on it facing forward" {
     try std.testing.expectEqual(@as(u8, 1), state.racers[player_slot].next_gate);
     try std.testing.expect(state.takeResetNotice());
 }
+
+test "backdrop floor stays under every race road" {
+    const registry = @import("maps/registry.zig");
+
+    for ([_]terrain.Map{ .t6, .speedway, .frostline, .mesa, .canopy }) |m| {
+        const d = registry.get(m).?;
+        const floor = registry.api.floorBelow(d);
+        const r = d.route orelse continue;
+
+        try std.testing.expect(floor < d.floor_y + 0.001);
+
+        for (r.samples) |sample| try std.testing.expect(d.height(sample.x, sample.z) > floor + 1);
+    }
+}
