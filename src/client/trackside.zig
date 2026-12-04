@@ -4,6 +4,7 @@ const rl = @import("raylib");
 const rlgl = @import("rlgl");
 const shared = @import("shared");
 const gfx = @import("gfx.zig");
+const grading = @import("look.zig");
 const pvs = @import("pvs.zig");
 const etc = @import("etc.zig");
 const glproc = @import("glproc.zig");
@@ -89,6 +90,7 @@ const Program = struct {
     sun: c_int,
     maps: c_int,
     aerial: c_int,
+    road_look: c_int,
 };
 
 const vs =
@@ -164,6 +166,7 @@ const fs_head =
     \\uniform mediump sampler2DArray maps;
     \\uniform vec3 fogColor;
     \\uniform vec3 sunDir;
+    \\uniform vec4 roadLook;
     \\out vec4 finalColor;
     \\vec3 airColor() {
     \\    return fogColor + vec3(0.5, 0.45, 0.36) * inscat;
@@ -177,28 +180,30 @@ const fs_road = fs_head ++
     \\    float broad = texture(maps, vec3(uv0.yx * 0.137, layer.x)).g;
     \\    vec3 c = a * tint.rgb * 3.0 * (0.72 + broad * 0.56);
     \\    if (layer.x < 0.5 || (layer.x > 7.5 && layer.x < 10.5)) {
+    \\        c *= roadLook.z;
     \\        vec3 nm = texture(maps, vec3(uv0, 1.0)).rgb;
     \\        vec2 slope = nm.xy * 2.0 - 1.0;
     \\        c *= 1.0 + (slope.x * sunDir.x - slope.y * sunDir.z) * sunVis * 0.85;
     \\        vec3 nn = normalize(vec3(slope.x * 0.8, 1.0, -slope.y * 0.8));
     \\        vec3 v = normalize(eyeDir);
-    \\        float rough = clamp(mix(0.42, 0.92, nm.b) - wet * 0.3, 0.12, 1.0);
+    \\        float rough = clamp(mix(0.42, 0.92, nm.b) - max(wet, roadLook.y) * 0.3 - roadLook.x * 0.22, 0.12, 1.0);
     \\        float fres = 0.04 + 0.96 * pow(1.0 - max(dot(nn, v), 0.0), 5.0);
     \\        float gloss = 1.0 - rough;
-    \\        c = mix(c, fogColor * 1.02, min(fres * (0.25 + gloss * 0.9) + sheen * 0.35, 0.85));
+    \\        c = mix(c, fogColor * (1.02 + roadLook.x * 0.12), min((fres * (0.25 + gloss * 0.9) + sheen * 0.35) * (1.0 + roadLook.x), 0.88));
     \\        vec3 hv = normalize(sunDir + v);
     \\        float r2 = rough * rough;
     \\        float power = min(2.0 / (r2 * r2), 300.0);
     \\        float lobe = exp2((max(dot(nn, hv), 0.0) - 1.0) * power * 1.4427) * (power + 8.0) * 0.012;
-    \\        c += vec3(1.0, 0.94, 0.82) * min(lobe, 2.0) * sunVis * (0.04 + fres) * gloss;
+    \\        c += vec3(1.0, 0.94, 0.82) * min(lobe, 2.0) * sunVis * (0.04 + fres) * gloss * (1.0 + roadLook.x * 2.0);
     \\    }
-    \\    if (wet > 0.01) {
+    \\    float wt = max(wet, layer.x < 0.5 ? roadLook.y : 0.0);
+    \\    if (wt > 0.01) {
     \\        vec3 v = normalize(eyeDir);
     \\        float graze = 1.0 - clamp(v.y, 0.0, 1.0);
     \\        vec3 r = vec3(-v.x, v.y, -v.z);
     \\        float glint = pow(max(dot(r, sunDir), 0.0), 12.0) * sunVis;
-    \\        c = mix(c * (1.0 - 0.38 * wet), fogColor * 1.08, wet * (0.1 + 0.72 * graze * graze));
-    \\        c += vec3(1.0, 0.95, 0.85) * glint * wet * 0.55;
+    \\        c = mix(c * (1.0 - 0.38 * wt), fogColor * 1.08, wt * (0.1 + 0.72 * graze * graze));
+    \\        c += vec3(1.0, 0.95, 0.85) * glint * wt * 0.55;
     \\    }
     \\    finalColor = vec4(mix(c, airColor(), fog), 1.0);
     \\}
@@ -266,6 +271,7 @@ fn program(comptime fragment: [:0]const u8) Program {
         .sun = rl.GetShaderLocation(sh, "sunDir"),
         .maps = rl.GetShaderLocation(sh, "maps"),
         .aerial = rl.GetShaderLocation(sh, "aerial"),
+        .road_look = rl.GetShaderLocation(sh, "roadLook"),
     };
 }
 
@@ -615,6 +621,11 @@ fn pass(r: *gfx.Renderer, eye: Vec3, kind: Kind, mvp: rlgl.Matrix) void {
     rlgl.rlSetUniform(p.sun, &sun, rl.SHADER_UNIFORM_VEC3, 1);
     rlgl.rlSetUniform(p.maps, &slot, rl.SHADER_UNIFORM_INT, 1);
     rlgl.rlSetUniform(p.aerial, &r.aerial, rl.SHADER_UNIFORM_VEC4, 1);
+
+    const lk = grading.current();
+    const road_look = [4]f32{ lk.gloss, lk.wet, lk.road, 0 };
+
+    rlgl.rlSetUniform(p.road_look, &road_look, rl.SHADER_UNIFORM_VEC4, 1);
     rlgl.rlActiveTextureSlot(texture_slot);
     glBindTexture(tex_array, textures[@intFromEnum(set)]);
 

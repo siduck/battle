@@ -5,6 +5,7 @@ const rlgl = @import("rlgl");
 const shared = @import("shared");
 const theme = @import("theme.zig");
 const kit = @import("kit.zig");
+const grading = @import("look.zig");
 const game_mod = @import("game.zig");
 
 const Game = game_mod.Game;
@@ -240,7 +241,7 @@ var calm_cap: f32 = 0.4;
 var focus_x: f32 = 0.5;
 var focus_y: f32 = 0.42;
 
-const Pass = struct { shader: rl.Shader, aim: c_int, look: c_int, dome: c_int, bowl: c_int, pace: c_int, fo: c_int, bx: c_int, lv: c_int, ef: c_int, hero: c_int, hero_on: c_int };
+const Pass = struct { shader: rl.Shader, cg: c_int, aim: c_int, look: c_int, dome: c_int, bowl: c_int, pace: c_int, fo: c_int, bx: c_int, lv: c_int, ef: c_int, hero: c_int, hero_on: c_int };
 const Flare = struct { shader: rl.Shader, sun: c_int, hero: c_int, cover: c_int };
 
 const Kind = enum { plain, smear, shock, dome };
@@ -306,18 +307,23 @@ const hero_fs =
     \\out vec4 finalColor;
     \\uniform sampler2D texture0;
     \\uniform float graded;
+    \\
+++ grading.glsl ++
     \\void main() {
     \\    vec4 a = texture(texture0, uv);
     \\    vec3 c = a.rgb;
     \\    vec3 g = (c * 1.508 - dot(c, vec3(0.074, 0.2489, 0.0251))) * vec3(1.035, 1.0, 0.9475);
     \\    g = g * (0.7 + g * (0.9 - 0.6 * g));
-    \\    finalColor = vec4(mix(c, max(g, 0.0), graded * a.a), a.a);
+    \\    c = mix(c, max(g, 0.0), graded * a.a);
+    \\    if (a.a > 0.004) c = colorGrade(c / a.a, vec2(uv.x, 1.0 - uv.y)) * a.a;
+    \\    finalColor = vec4(c, a.a);
     \\}
 ;
 
 var hero_rt: ?rl.RenderTexture2D = null;
 var hero_shader: ?rl.Shader = null;
 var hero_graded: c_int = -1;
+var hero_cg: c_int = -1;
 
 pub fn heroTarget(w: c_int, h: c_int) rl.RenderTexture2D {
     if (hero_rt) |rt| {
@@ -346,6 +352,7 @@ pub fn heroComposite(graded: bool) void {
     if (hero_shader == null) {
         hero_shader = @import("gfx.zig").mediumShader(hero_vs, hero_fs);
         hero_graded = rl.GetShaderLocation(hero_shader.?, "graded");
+        hero_cg = rl.GetShaderLocation(hero_shader.?, "cg");
     }
 
     const sh = hero_shader.?;
@@ -353,7 +360,10 @@ pub fn heroComposite(graded: bool) void {
     const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rt.texture.width), .height = @floatFromInt(-rt.texture.height) };
     const dst = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(rl.GetScreenWidth()), .height = @floatFromInt(rl.GetScreenHeight()) };
 
+    const grade = grading.uniforms();
+
     rl.SetShaderValue(sh, hero_graded, &on, rl.SHADER_UNIFORM_FLOAT);
+    rl.SetShaderValueV(sh, hero_cg, &grade, rl.SHADER_UNIFORM_VEC4, 5);
     rl.BeginShaderMode(sh);
     rl.BeginBlendMode(rl.BLEND_ALPHA_PREMULTIPLY);
     rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
@@ -384,6 +394,8 @@ fn passSource(comptime kind: Kind, comptime graded: bool, comptime stage: Stage)
         \\uniform vec4 ef;
         \\uniform sampler2D hero;
         \\uniform float heroOn;
+        \\
+    ++ grading.glsl ++
         \\void main() {
         \\
     ;
@@ -515,10 +527,10 @@ fn passSource(comptime kind: Kind, comptime graded: bool, comptime stage: Stage)
             \\
         else
             "") ++
-        \\    finalColor = vec4(hc + clamp(outc, 0.0, 1.0) * (1.0 - hh.a), 1.0);
+        \\    finalColor = vec4(colorGrade(hc + clamp(outc, 0.0, 1.0) * (1.0 - hh.a), uv), 1.0);
         \\}
     else
-        \\    finalColor = vec4(outc, 1.0);
+        \\    finalColor = vec4(colorGrade(outc, uv), 1.0);
         \\}
     ;
     const early_out = if (kind == .shock)
@@ -555,7 +567,7 @@ fn passer(kind: Kind, graded: bool, stage: Stage) Pass {
         },
     };
 
-    slot.* = .{ .shader = sh, .aim = rl.GetShaderLocation(sh, "aim"), .look = rl.GetShaderLocation(sh, "look"), .dome = rl.GetShaderLocation(sh, "dome"), .bowl = rl.GetShaderLocation(sh, "bowl"), .pace = rl.GetShaderLocation(sh, "pace"), .fo = rl.GetShaderLocation(sh, "fo"), .bx = rl.GetShaderLocation(sh, "bx"), .lv = rl.GetShaderLocation(sh, "lv"), .ef = rl.GetShaderLocation(sh, "ef"), .hero = rl.GetShaderLocation(sh, "hero"), .hero_on = rl.GetShaderLocation(sh, "heroOn") };
+    slot.* = .{ .shader = sh, .cg = rl.GetShaderLocation(sh, "cg"), .aim = rl.GetShaderLocation(sh, "aim"), .look = rl.GetShaderLocation(sh, "look"), .dome = rl.GetShaderLocation(sh, "dome"), .bowl = rl.GetShaderLocation(sh, "bowl"), .pace = rl.GetShaderLocation(sh, "pace"), .fo = rl.GetShaderLocation(sh, "fo"), .bx = rl.GetShaderLocation(sh, "bx"), .lv = rl.GetShaderLocation(sh, "lv"), .ef = rl.GetShaderLocation(sh, "ef"), .hero = rl.GetShaderLocation(sh, "hero"), .hero_on = rl.GetShaderLocation(sh, "heroOn") };
 
     return slot.*.?;
 }
@@ -817,12 +829,15 @@ fn screen(scene: rl.Texture2D, f: Field, graded: bool, w: f32, h: f32, stage: St
     rlgl.rlDrawRenderBatchActive();
     rlgl.rlDisableColorBlend();
 
+    const grade = grading.uniforms();
+
     for ([_]Kind{ .plain, .smear, .shock, .dome }) |kind| {
         const p = passer(kind, graded, stage);
 
         const aim = [2]f32{ f.focus[0], 1 - f.focus[1] };
 
         rl.SetShaderValue(p.shader, p.aim, &aim, rl.SHADER_UNIFORM_VEC2);
+        rl.SetShaderValueV(p.shader, p.cg, &grade, rl.SHADER_UNIFORM_VEC4, 5);
 
         const look = if (kind == .shock or kind == .dome) f.look else [4]f32{ 0, 0, 0, f.look[3] };
         const pace: f32 = if (kind != .plain) f.pace else 0;

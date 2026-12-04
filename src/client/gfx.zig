@@ -622,6 +622,7 @@ const lit_fs_car_head =
     \\uniform vec3 reflHorizon;
     \\uniform vec3 reflGround;
     \\uniform vec4 carTune;
+    \\uniform float carRim;
     \\
 ;
 
@@ -683,6 +684,8 @@ const lit_fs_car_light =
     \\    vec3 col = base * min(light, vec3(1.12)) * (1.0 - metal * 0.8) * (1.0 - F);
     \\    vec3 over = max(col - carTune.w, 0.0);
     \\    col = min(col, vec3(carTune.w)) + (1.0 - carTune.w) * (1.0 - exp(-over / (1.0 - carTune.w))) + spec + glint;
+    \\    float rimk = pow(1.0 - ndv, 3.0) * spocc * (0.3 + 0.7 * max(dot(-v, sunDir), 0.0)) * smoothstep(-0.3, 0.4, g.y);
+    \\    col += mix(reflHorizon, sunLight.rgb, 0.6) * rimk * carRim;
     \\    col = airFog(col, dist);
     \\    finalColor = vec4(col, 1.0);
     \\}
@@ -813,6 +816,7 @@ const CarShader = struct {
     horizon: c_int,
     ground: c_int,
     tune: c_int,
+    rim: c_int,
 };
 
 var car_shader: ?CarShader = null;
@@ -2465,6 +2469,7 @@ pub const Renderer = struct {
                 .horizon = rl.GetShaderLocation(sh, "reflHorizon"),
                 .ground = rl.GetShaderLocation(sh, "reflGround"),
                 .tune = rl.GetShaderLocation(sh, "carTune"),
+                .rim = rl.GetShaderLocation(sh, "carRim"),
             };
 
             if (std.c.getenv("DF_CARTUNE")) |spec| {
@@ -2500,6 +2505,10 @@ pub const Renderer = struct {
         rl.SetShaderValue(cs.shader, cs.horizon, &hor, rl.SHADER_UNIFORM_VEC3);
         rl.SetShaderValue(cs.shader, cs.ground, &gnd, rl.SHADER_UNIFORM_VEC3);
         rl.SetShaderValue(cs.shader, cs.tune, &car_tune, rl.SHADER_UNIFORM_VEC4);
+
+        const rim = @import("look.zig").current().rim;
+
+        rl.SetShaderValue(cs.shader, cs.rim, &rim, rl.SHADER_UNIFORM_FLOAT);
 
         return cs;
     }
