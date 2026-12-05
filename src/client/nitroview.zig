@@ -360,6 +360,7 @@ pub fn heroComposite() void {
     rl.BeginBlendMode(rl.BLEND_ALPHA_PREMULTIPLY);
     rl.DrawTexturePro(rt.texture, src, dst, .{}, 0, rl.WHITE);
     rl.EndBlendMode();
+    rl.EndShaderMode();
 }
 
 const Stage = enum { whole, early, late };
