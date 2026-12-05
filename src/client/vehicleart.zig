@@ -815,7 +815,7 @@ const looks = [_]Look{
     .{ .name = "488 Challenge", .look = .{ 1, 1, 0.65 } },
     .{ .name = "Nevera", .look = .{ 1, 1, 1.3 } },
     .{ .name = "CSL Hommage", .look = .{ 1, 1, 1.15 } },
-    .{ .name = "Trevita", .look = .{ 1, 1, 0.8 } },
+    .{ .name = "Trevita", .look = .{ 1, 1, 1.55 } },
 };
 
 fn lookFor(kind: usize) [3]f32 {
