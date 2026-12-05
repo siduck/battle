@@ -6,10 +6,10 @@ import bpy
 from mathutils import Vector
 
 argv = sys.argv[sys.argv.index("--") + 1 :]
-SRC, NAME, OUT, WORK = argv[:4]
+SOLDIER, OUT, NAME, WORK = argv[:4]
 os.makedirs(WORK, exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=os.path.join(SRC, "soldier.glb"))
+bpy.ops.import_scene.gltf(filepath=SOLDIER)
 
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o)
@@ -23,7 +23,7 @@ def load(path):
     return next(o for o in new if o.type == "ARMATURE"), next(o for o in new if o.type == "MESH")
 
 
-rig, body = load(os.path.join(SRC, NAME + ".glb"))
+rig, body = load(os.path.join(OUT, NAME + ".glb"))
 lods = [load(os.path.join(OUT, f"{NAME}.lod{k}.glb")) for k in (1, 2, 3)]
 act = bpy.data.actions["Idle_Loop"]
 ad = rig.animation_data_create()
@@ -73,6 +73,29 @@ for k in range(8):
     aim(360 * k / 8, 0.0, (0, 0, 1.0))
     sc.render.filepath = os.path.join(card, f"f{k}.png")
     bpy.ops.render.render(write_still=True)
+
+if os.environ.get("POSES", "1") == "1":
+    sh.light = "STUDIO"
+    sc.render.film_transparent = False
+    sc.world = bpy.data.worlds.new("w")
+    sc.world.color = (0.16, 0.16, 0.17)
+    sc.render.resolution_x, sc.render.resolution_y = 360, 480
+    cam.data.ortho_scale = 2.1
+
+    for clip, frac in (("Jog_Fwd_Loop", 0.25), ("Crouch_Idle_Loop", 0.3), ("Pistol_Aim_Neutral", 0.5), ("Pistol_Reload", 0.4)):
+        a2 = bpy.data.actions[clip]
+        ad.action = a2
+
+        if hasattr(ad, "action_slot") and len(getattr(a2, "slots", [])):
+            ad.action_slot = a2.slots[0]
+
+        f0, f1 = a2.frame_range
+        sc.frame_set(int(f0 + (f1 - f0) * frac))
+
+        for side, az in (("f", -30), ("s", 95)):
+            aim(az, 0.14, (0, 0, 0.9))
+            sc.render.filepath = os.path.join(WORK, f"pose_{clip}_{side}.png")
+            bpy.ops.render.render(write_still=True)
 
 rig.animation_data.action = None
 
