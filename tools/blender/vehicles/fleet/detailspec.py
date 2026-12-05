@@ -203,7 +203,7 @@ CARS = {
         "src": os.path.expanduser(os.environ.get("TREVITA_SRC", "~/ai/models/cars/20-koenigsegg-ccxr-trevita/src/scene.gltf")),
         "yaw": 0,
         "length": 4.293,
-        "drop": r"^lights_brakes_glows",
+        "drop": r"^lights_(brakes|position_back|reverse)_glows",
         "drop_mats": r"^$",
         "wheels": r"^Wheel(FL|FR|BL|BR)_pivot_(rims|tires)",
         "hidden": r"^$",
