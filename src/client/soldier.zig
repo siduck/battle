@@ -36,7 +36,9 @@ pub const auto_look: u8 = 255;
 const bot_colors = [_]u16{ 0x000, 0x112, 0x043, 0x011 };
 
 pub var near_pixels: f32 = 240;
+pub var mid_pixels: f32 = 120;
 pub var far_pixels: f32 = 56;
+pub var card_pixels: f32 = 24;
 pub var near_cap: usize = 4;
 pub var hysteresis: f32 = 0.15;
 pub var old_soldiers = false;
@@ -91,10 +93,29 @@ fn tints(colors: u16) [3][4]f32 {
 }
 
 pub const Look = struct {
-    lods: [3]rl.Model = undefined,
+    lods: [4]rl.Model = undefined,
+    count: usize = 0,
+    card: ?Card = null,
     mask: ?rl.Texture2D = null,
     mean: [3]f32 = .{ 0.5, 0.5, 0.5 },
     ok: bool = false,
+
+    fn slot(l: Look, level: usize) usize {
+        if (l.count >= 4) return @min(level, 3);
+
+        return switch (level) {
+            0 => 0,
+            1, 2 => 1,
+            else => 2,
+        };
+    }
+};
+
+const card_frames = 8;
+
+pub const Card = struct {
+    quads: [card_frames]rl.Mesh,
+    material: rl.Material,
 };
 
 pub const Track = struct {
@@ -103,7 +124,7 @@ pub const Track = struct {
     prev: Clip = .idle,
     prev_time: f32 = 0,
     blend: f32 = 1,
-    level: u8 = 3,
+    level: u8 = 255,
 };
 
 pub const Bones = struct {
@@ -294,7 +315,7 @@ pub const Rig = struct {
             return model;
         }
 
-        var model = l.lods[@min(level, 2)];
+        var model = l.lods[l.slot(level)];
 
         model.boneMatrices = bones;
 
@@ -377,15 +398,24 @@ fn loadLook(dir: []const u8, name: []const u8) Look {
         else
             std.fmt.bufPrintSentinel(&buf, "{s}/{s}.lod{d}.glb", .{ dir, name, k }, 0)) catch return look;
 
-        if (!assets.exists(path)) return look;
+        if (!assets.exists(path)) {
+            if (k == 3) break;
+
+            return look;
+        }
 
         assets.pace();
 
         const model = rl.LoadModel(path.ptr);
 
-        if (model.meshCount == 0 or model.materialCount < 2 or model.boneMatrices == null) return look;
+        if (model.meshCount == 0 or model.materialCount < 2 or model.boneMatrices == null) {
+            if (k == 3) break;
+
+            return look;
+        }
 
         lod.* = model;
+        look.count = k + 1;
     }
 
     const own = &look.lods[0].materials[1].maps[rl.MATERIAL_MAP_ALBEDO];
@@ -399,10 +429,11 @@ fn loadLook(dir: []const u8, name: []const u8) Look {
         rl.SetTextureFilter(own.texture, rl.TEXTURE_FILTER_TRILINEAR);
     }
 
-    for (look.lods[1..]) |lod| lod.materials[1].maps[rl.MATERIAL_MAP_ALBEDO].texture = own.texture;
+    for (look.lods[1..look.count]) |lod| lod.materials[1].maps[rl.MATERIAL_MAP_ALBEDO].texture = own.texture;
 
-    for (look.lods) |lod| mesh.dropCpu(lod);
+    for (look.lods[0..look.count]) |lod| mesh.dropCpu(lod);
 
+    look.card = loadCard(dir, name);
     look.mask = loadMask(dir, name);
     look.mean = loadMeans(dir, name);
     look.ok = true;
@@ -432,6 +463,64 @@ fn loadMask(dir: []const u8, name: []const u8) ?rl.Texture2D {
     rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
 
     return texture;
+}
+
+var card_index: [6]u16 = .{ 0, 1, 2, 0, 2, 3 };
+
+fn loadCard(dir: []const u8, name: []const u8) ?Card {
+    var buf: [512]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}.card.{s}", .{ dir, name, if (assets.mobile) "etc" else "png" }, 0) catch return null;
+
+    if (!assets.exists(path)) return null;
+
+    const texture = if (assets.mobile) etc.load(path) orelse return null else mips.load(path.ptr);
+
+    if (texture.id == 0) return null;
+
+    if (!assets.mobile) rl.SetTextureFilter(texture, rl.TEXTURE_FILTER_TRILINEAR);
+
+    var card: Card = .{ .quads = undefined, .material = rl.LoadMaterialDefault() };
+
+    card.material.maps[rl.MATERIAL_MAP_ALBEDO].texture = texture;
+
+    for (&card.quads, 0..) |*q, k| {
+        const left: f32 = @as(f32, @floatFromInt(k)) / card_frames;
+        const right: f32 = @as(f32, @floatFromInt(k + 1)) / card_frames;
+        var pos = [12]f32{ -0.5, 0, 0, 0.5, 0, 0, 0.5, 2, 0, -0.5, 2, 0 };
+        var nrm = [12]f32{ 0, 0.6, 0.8, 0, 0.6, 0.8, 0, 0.6, 0.8, 0, 0.6, 0.8 };
+        var uv = [8]f32{ left, 1, right, 1, right, 0, left, 0 };
+        var idx = card_index;
+
+        q.* = std.mem.zeroes(rl.Mesh);
+        q.vertexCount = 4;
+        q.triangleCount = 2;
+        q.vertices = &pos;
+        q.normals = &nrm;
+        q.texcoords = &uv;
+        q.indices = &idx;
+        rl.UploadMesh(q, false);
+        q.vertices = null;
+        q.normals = null;
+        q.texcoords = null;
+        q.indices = &card_index;
+    }
+
+    return card;
+}
+
+fn drawCard(r: *gfx.Renderer, card: *const Card, pos: Vec3, basis: Basis, eye: Vec3) void {
+    const to: Vec3 = .{ .x = eye.x - pos.x, .z = eye.z - pos.z };
+
+    if (to.length() < 0.01) return;
+
+    const face = to.normalize();
+    const up: Vec3 = .{ .y = 1 };
+    const step = std.math.tau / @as(f32, card_frames);
+    const frame: i32 = @intFromFloat(@round(std.math.atan2(face.dot(basis.x), face.dot(basis.z)) / step));
+    var material = card.material;
+
+    material.shader = r.lit;
+    rl.DrawMesh(card.quads[@intCast(@mod(frame, card_frames))], material, mesh.transform(pos, .{ .x = up.cross(face), .y = up, .z = face }, scale));
 }
 
 fn loadMeans(dir: []const u8, name: []const u8) [3]f32 {
@@ -480,11 +569,16 @@ pub fn colorsOf(b: game_mod.Bot, slot: usize) u16 {
 }
 
 fn levelFor(px: f32, last: u8) u8 {
-    const want: u8 = if (px >= near_pixels) 0 else if (px >= far_pixels) 1 else 2;
+    const edges = [4]f32{ near_pixels, mid_pixels, far_pixels, card_pixels };
+    var want: u8 = 0;
 
-    if (last > 2 or want == last) return want;
+    for (edges) |e| {
+        if (px < e) want += 1;
+    }
 
-    const edge = if (@min(want, last) == 0) near_pixels else far_pixels;
+    if (last > 4 or want == last) return want;
+
+    const edge = edges[@min(want, last)];
 
     if (want + 1 == last or want == last + 1) {
         if (@abs(px - edge) < edge * hysteresis) return last;
@@ -876,7 +970,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         shown[count] = i;
         sizes[count] = gfx.pixelSize(b.body.pos.add(.{ .y = 0.9 }), 1.8);
-        levels[count] = if (r.phase == .main) levelFor(sizes[count], rig.shown[i % rig.shown.len]) else 2;
+        levels[count] = if (r.phase == .main) levelFor(sizes[count], rig.shown[i % rig.shown.len]) else 3;
         count += 1;
     }
 
@@ -933,6 +1027,15 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const basis = Basis.yawed(b.yaw);
         const world = mesh.transform(pos, basis, scale);
         const look = lookOf(b, i);
+
+        if (level == 4 and r.phase == .main) {
+            if (rig.looks[@min(look, looks.len - 1)].card) |*card| {
+                drawCard(r, card, pos, basis, eye);
+
+                continue;
+            }
+        }
+
         const dressed = dress(r, rig, look, if (test_colors != 0) test_colors else colorsOf(b, i));
 
         if (parallel) {
@@ -1207,7 +1310,7 @@ fn warm(r: *gfx.Renderer, rig: *Rig, eye: Vec3) void {
     const t = mesh.transform(eye.add(.{ .y = -500 }), Basis.yawed(0), 0.001);
 
     for (0..looks.len) |look| {
-        for (0..3) |level| r.drawModel(rig.wear(look, level, rig.model.boneMatrices), t);
+        for (0..4) |level| r.drawModel(rig.wear(look, level, rig.model.boneMatrices), t);
     }
 }
 
@@ -1227,7 +1330,7 @@ fn riderLevel(seat: Vec3, track: ?*Track) u8 {
 
     if (rider_old) return if (px >= far_pixels) 0 else 1;
 
-    const t = track orelse return levelFor(px, 3);
+    const t = track orelse return levelFor(px, 255);
     const level = levelFor(px, t.level);
 
     t.level = level;

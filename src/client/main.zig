@@ -1924,6 +1924,10 @@ fn session(ui_dir: []const u8) bool {
 
     if (std.c.getenv("DF_CHARFAR")) |t| soldier.far_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch soldier.far_pixels;
 
+    if (std.c.getenv("DF_CHARMID")) |t| soldier.mid_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch soldier.mid_pixels;
+
+    if (std.c.getenv("DF_CARDPX")) |t| soldier.card_pixels = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch soldier.card_pixels;
+
     if (vehicle_art) if (std.c.getenv("DF_VEHCAM")) |pick| game.vehicleCamera(std.fmt.parseInt(u8, std.mem.sliceTo(pick, 0), 10) catch 0);
 
     if (std.c.getenv("DF_CAM")) |spec| placeCamera(&game, std.mem.sliceTo(spec, 0));
