@@ -2799,12 +2799,15 @@ pub const Renderer = struct {
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
+            const own = material.maps[0].texture;
+
             material.shader = if (skin_depth) r.depth_skin else if (r.phase == .shadow) r.depth else r.litFor(material);
 
             if (skin_depth) material.maps[0].texture = .{ .id = rlgl.rlGetTextureIdDefault(), .width = 1, .height = 1, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
 
             tally(model.meshes[i], 1);
             rl.DrawMesh(model.meshes[i], material, transform);
+            material.maps[0].texture = own;
         }
     }
 
