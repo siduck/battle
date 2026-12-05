@@ -691,7 +691,8 @@ const lit_fs_car_light =
     \\    spocc *= clamp(1.0 + dot(r, g) * 2.0, 0.0, 1.0);
     \\    float f3 = 1.0 - mix(ndv, max(dot(g, v), 0.02), step(0.5, paint));
     \\    float fc = (0.05 + 0.95 * f3 * f3 * f3) * coat;
-    \\    vec3 spec = envc * (F * carTune.x * carShine.x + fc * (1.0 + glass)) * spocc;
+    \\    float flake = fract(sin(dot(floor(uv * 4096.0), vec2(12.9898, 78.233))) * 43758.547);
+    \\    vec3 spec = envc * (F * carTune.x * carShine.x + fc * (1.0 + glass)) * spocc * (1.0 + (flake - 0.5) * 0.4 * coat * (1.0 - smoothstep(4.0, 20.0, dist)));
     \\    vec3 hv = normalize(sunDir + v);
     \\    float a = rough * rough;
     \\    float power = min(2.0 / (a * a), 400.0);
@@ -818,7 +819,11 @@ fn carMap(dir: []const u8, name: []const u8, part: []const u8, kind: []const u8)
 
         if (!assets.exists(path)) return null;
 
-        return etc.load(path);
+        const packed_tex = etc.load(path) orelse return null;
+
+        rl.SetTextureFilter(packed_tex, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
+
+        return packed_tex;
     }
 
     const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}/{s}.{s}.png", .{ dir, name, part, kind }, 0) catch return null;
@@ -831,6 +836,7 @@ fn carMap(dir: []const u8, name: []const u8, part: []const u8, kind: []const u8)
 
     rl.GenTextureMipmaps(&tex);
     rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_TRILINEAR);
+    rl.SetTextureFilter(tex, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
 
     return tex;
 }
