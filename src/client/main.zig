@@ -499,7 +499,7 @@ fn bakeSky(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void 
 fn staticWanted() bool {
     const map = shared.terrain.current;
 
-    return settings.shadows == 0 and std.c.getenv("DF_NOSTATIC") == null and static_map != map and map != .prism and map != .courtyard and map != .facility;
+    return std.c.getenv("DF_NOSTATIC") == null and static_map != map and map != .prism and map != .courtyard and map != .facility;
 }
 
 fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
@@ -699,7 +699,6 @@ var boom_timer: f32 = 1;
 var menu: menu_mod.Menu = .{};
 var loadout: loadout_mod.Loadout = .{};
 
-var shadows_cleared = false;
 var static_map: ?shared.terrain.Map = null;
 var ao_map: ?shared.terrain.Map = null;
 var vsync_on = true;
@@ -1444,7 +1443,6 @@ pub fn main() void {
     @import("net.zig").restoreLogin();
 
     menu.touch_enabled = touch_mod.active();
-    gfx.shadow_res = if (assets.mobile) @min(1024, settings.shadowRes()) else settings.shadowRes();
     applyLive();
 
     theme.syncDpi();
@@ -1503,7 +1501,6 @@ fn session(ui_dir: []const u8) bool {
     go_home = false;
     show_loading = false;
     tick_progress = 0;
-    shadows_cleared = false;
     gfx.clock = null;
     world_done.store(false, .release);
     race.resetSelection();
@@ -2552,25 +2549,6 @@ fn session(ui_dir: []const u8) bool {
         const cam = if (std.c.getenv("DF_RCAM")) |spec| rideCamera(&game, render.camera(game, now), std.mem.sliceTo(spec, 0)) else render.camera(game, now);
 
         camLog(&game, cam);
-
-        renderer.shadows_on = settings.shadows > 0 and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility;
-
-        if (settings.shadows > 0 and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility) {
-            shadows_cleared = false;
-
-            for (0..renderer.cascades) |cascade| {
-                renderer.beginShadow(game.player.pos, cascade);
-                render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, frame_dt);
-                renderer.endShadow();
-            }
-        } else if (!shadows_cleared) {
-            shadows_cleared = true;
-
-            for (0..renderer.cascades) |cascade| {
-                renderer.beginShadow(game.player.pos, cascade);
-                renderer.endShadow();
-            }
-        }
 
         if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
 

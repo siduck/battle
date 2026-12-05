@@ -61,9 +61,8 @@ pub fn sceneLens(fovy_deg: f32) kick.Lens {
 
 pub const far_plane: f32 = 800;
 
-pub var shadow_res: c_int = if (assets.mobile) 1024 else 2048;
 const shadow_slot: c_int = 13;
-const shadow_slot_far: c_int = 12;
+const shade_dark: f32 = 0.66;
 const env_slot: c_int = 14;
 const cloud_slot: c_int = 11;
 var cloud_tex: c_uint = 0;
@@ -82,8 +81,6 @@ var solid_matlib_loc: c_int = -2;
 const ground_map_slot: c_int = 6;
 const part_slot: c_int = 3;
 const static_res: c_int = 2048;
-const shadow_span: f32 = if (assets.mobile) 60 else 40;
-const shadow_span_far: f32 = 160;
 
 extern fn glClear(mask: c_uint) callconv(.c) void;
 extern fn glGenFramebuffers(n: c_int, ids: *c_uint) callconv(.c) void;
@@ -302,9 +299,8 @@ const lit_fs_head =
     \\uniform vec3 ambSky;
     \\uniform vec3 ambGround;
     \\uniform vec3 shadeTint;
-    \\uniform sampler2D shadowMapFar;
-    \\uniform mat4 lightVPFar;
-    \\uniform float cascades;
+    \\uniform highp vec4 shadowBias;
+    \\uniform vec3 shadeFill;
     \\uniform float detail;
     \\uniform vec3 sunDir;
     \\uniform vec2 sunAz;
@@ -345,6 +341,20 @@ const lit_fs_head =
     \\uniform float tinted;
     \\const float layScale[64] = float[64](0.25, 1.25, 0.8, 0.5, 0.8, 1.0, 0.8, 0.6, 1.4, 2.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.83, 1.0, 0.63, 1.0, 0.42, 1.0, 0.9, 1.0, 0.9, 1.0, 1.0, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.25, 1.0, 0.33, 1.0, 1.0, 1.0, 0.67, 1.0, 0.33, 1.0, 0.83, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.67, 1.0, 0.5, 1.0, 0.5, 1.0);
     \\out vec4 finalColor;
+    \\float sunShadow(vec3 n, float ndl) {
+    \\    if (staticShadow < 0.5 || ndl <= 0.0) return 1.0;
+    \\    highp vec4 lp = lightVP * vec4(worldPos + n * (shadowBias.x + shadowBias.y * (1.0 - ndl)), 1.0);
+    \\    highp vec3 sp = lp.xyz * 0.5 + 0.5;
+    \\    highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
+    \\    if (min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return 1.0;
+    \\    highp float o = shadowTexel * 0.5;
+    \\    highp float ref = sp.z - shadowBias.z;
+    \\    float lit = texture(shadowMap, vec3(sp.xy + vec2(-o, -o), ref));
+    \\    lit += texture(shadowMap, vec3(sp.xy + vec2(o, -o), ref));
+    \\    lit += texture(shadowMap, vec3(sp.xy + vec2(-o, o), ref));
+    \\    lit += texture(shadowMap, vec3(sp.xy + vec2(o, o), ref));
+    \\    return mix(1.0, lit * 0.25, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
+    \\}
     \\
 ;
 
@@ -544,21 +554,10 @@ const lit_fs_grounded =
 
 const lit_fs_light =
     \\    float ndl = max(dot(n, sunDir), 0.0);
-    \\    if (staticShadow > 0.5 && ndl > 0.0) {
-    \\        highp vec4 lp = lightVP * vec4(worldPos + n * (0.12 + 0.2 * (1.0 - ndl)), 1.0);
-    \\        highp vec3 sp = lp.xyz * 0.5 + 0.5;
-    \\        highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
-    \\        if (min(rim.x, rim.y) > 0.0 && sp.z < 1.0) {
-    \\            highp float o = shadowTexel;
-    \\            highp float ref = sp.z - 0.0006 - 0.0016 * (1.0 - ndl);
-    \\            float lit = texture(shadowMap, vec3(sp.xy + vec2(-0.4, -1.2) * o, ref));
-    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(1.2, -0.4) * o, ref));
-    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(0.4, 1.2) * o, ref));
-    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(-1.2, 0.4) * o, ref));
-    \\            ndl *= mix(1.0, lit * 0.25, smoothstep(0.0, 0.03, min(rim.x, rim.y)));
-    \\        }
-    \\    }
+    \\    float vis = sunShadow(n, ndl);
     \\    vec3 fill = mix(groundFill.rgb, skyFill.rgb, n.y * 0.5 + 0.5);
+    \\    fill *= mix(shadeFill, vec3(1.0), vis * smoothstep(0.0, 0.25, ndl));
+    \\    ndl *= vis;
     \\    vec3 light = fill + sunLight.rgb * ndl + 0.06 * max(n.y, 0.0);
     \\    vec3 col = base * min(light, vec3(1.12));
     \\    col = airFog(col, dist);
@@ -655,23 +654,10 @@ const lit_fs_car_light =
     \\    base *= mix(1.0, carTune.z, glass);
     \\    rough = max(rough, 0.05);
     \\    float ndl0 = max(dot(n, sunDir), 0.0);
-    \\    float ndl = ndl0;
-    \\    if (staticShadow > 0.5 && ndl > 0.0) {
-    \\        highp vec4 lp = lightVP * vec4(worldPos + g * (0.12 + 0.2 * (1.0 - ndl)), 1.0);
-    \\        highp vec3 sp = lp.xyz * 0.5 + 0.5;
-    \\        highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
-    \\        if (min(rim.x, rim.y) > 0.0 && sp.z < 1.0) {
-    \\            highp float o = shadowTexel;
-    \\            highp float ref = sp.z - 0.0006 - 0.0016 * (1.0 - ndl);
-    \\            float lit = texture(shadowMap, vec3(sp.xy + vec2(-0.4, -1.2) * o, ref));
-    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(1.2, -0.4) * o, ref));
-    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(0.4, 1.2) * o, ref));
-    \\            lit += texture(shadowMap, vec3(sp.xy + vec2(-1.2, 0.4) * o, ref));
-    \\            ndl *= mix(1.0, lit * 0.25, smoothstep(0.0, 0.03, min(rim.x, rim.y)));
-    \\        }
-    \\    }
-    \\    float sunVis = ndl0 > 0.0 ? ndl / ndl0 : 0.0;
+    \\    float sunVis = sunShadow(g, max(dot(g, sunDir), 0.0));
+    \\    float ndl = ndl0 * sunVis;
     \\    vec3 fill = mix(groundFill.rgb, skyFill.rgb, n.y * 0.5 + 0.5);
+    \\    fill *= mix(shadeFill, vec3(1.0), sunVis * smoothstep(0.0, 0.25, ndl0));
     \\    vec3 light = fill + sunLight.rgb * ndl + 0.06 * max(n.y, 0.0);
     \\    float ndv = max(dot(n, v), 0.02);
     \\    vec3 r = reflect(-v, n);
@@ -910,9 +896,9 @@ const Locs = struct {
     grade_sat: c_int,
     post: c_int,
     fog_color: c_int,
-    shadow_map_far: c_int,
-    light_vp_far: c_int,
-    cascades: c_int,
+    shadow_bias: c_int,
+    shade_fill: c_int,
+    static_on: c_int,
     detail: c_int,
     prism: c_int,
     glass: c_int,
@@ -943,9 +929,9 @@ fn locsFor(sh: rl.Shader) Locs {
         .grade_sat = rl.GetShaderLocation(sh, "gradeSat"),
         .post = rl.GetShaderLocation(sh, "postFx"),
         .fog_color = rl.GetShaderLocation(sh, "fogColor"),
-        .shadow_map_far = rl.GetShaderLocation(sh, "shadowMapFar"),
-        .light_vp_far = rl.GetShaderLocation(sh, "lightVPFar"),
-        .cascades = rl.GetShaderLocation(sh, "cascades"),
+        .shadow_bias = rl.GetShaderLocation(sh, "shadowBias"),
+        .shade_fill = rl.GetShaderLocation(sh, "shadeFill"),
+        .static_on = rl.GetShaderLocation(sh, "staticShadow"),
         .detail = rl.GetShaderLocation(sh, "detail"),
         .prism = rl.GetShaderLocation(sh, "prism"),
         .glass = rl.GetShaderLocation(sh, "glassAlpha"),
@@ -1458,20 +1444,13 @@ pub const Renderer = struct {
     aerial: [4]f32 = .{ 0, 0, 0, 0 },
     ground_xf: [3]f32 = .{ 0, 0, 0 },
     sea_time: f32 = 0,
-    shadow_fbo: c_uint,
-    shadow_depth: c_uint,
-    shadow_fbo_far: c_uint = 0,
-    shadow_depth_far: c_uint = 0,
     static_fbo: c_uint = 0,
     static_depth: c_uint = 0,
     static_texel: f32 = 1.0 / @as(f32, @floatFromInt(static_res)),
     static_size: c_int = static_res,
     static_metres: f32 = 0.1,
     coarse: bool = false,
-    light_vp_far: rl.Matrix = .{},
-    cascades: u8 = if (assets.mobile) 1 else 2,
     static_shadow: bool = false,
-    shadows_on: bool = true,
     fog_color: [3]f32 = .{ 0.62, 0.80, 0.96 },
     post: bool = false,
     ssao: bool = true,
@@ -1568,39 +1547,15 @@ pub const Renderer = struct {
         lit_material.shader = lit;
         sky_material.shader = sky;
 
-        const fbo = rlgl.rlLoadFramebuffer();
-
-        rlgl.rlEnableFramebuffer(fbo);
-
-        const shadow_tex = rlgl.rlLoadTextureDepth(shadow_res, shadow_res, false);
-
-        rlgl.rlFramebufferAttach(fbo, shadow_tex, rlgl.RL_ATTACHMENT_DEPTH, rlgl.RL_ATTACHMENT_TEXTURE2D, 0);
-        _ = rlgl.rlFramebufferComplete(fbo);
-        rlgl.rlDisableFramebuffer();
-
         var depth_material = rl.LoadMaterialDefault();
 
         depth_material.shader = depth;
-
-        var far_fbo: c_uint = 0;
-        var far_tex: c_uint = 0;
-
-        if (!assets.mobile) {
-            far_fbo = rlgl.rlLoadFramebuffer();
-            rlgl.rlEnableFramebuffer(far_fbo);
-            far_tex = rlgl.rlLoadTextureDepth(shadow_res, shadow_res, false);
-            rlgl.rlFramebufferAttach(far_fbo, far_tex, rlgl.RL_ATTACHMENT_DEPTH, rlgl.RL_ATTACHMENT_TEXTURE2D, 0);
-            _ = rlgl.rlFramebufferComplete(far_fbo);
-            rlgl.rlDisableFramebuffer();
-        }
 
         return .{
             .post = !assets.mobile and std.c.getenv("DF_POST") != null,
             .ssao = std.c.getenv("DF_NOAO") == null,
             .bloom = std.c.getenv("DF_NOBLOOM") == null,
             .fxaa = std.c.getenv("DF_NOFXAA") == null,
-            .shadow_fbo_far = far_fbo,
-            .shadow_depth_far = far_tex,
             .lit = lit,
             .lit_open = lit_open,
             .open_locs = locsFor(lit_open),
@@ -1638,8 +1593,6 @@ pub const Renderer = struct {
                 .photo_yaw = rl.GetShaderLocation(sky, "photoYaw"),
             },
             .env = env,
-            .shadow_fbo = fbo,
-            .shadow_depth = shadow_tex,
             .sun_dir = sun.dir,
             .sun_color = sun.color,
             .env_scale = sun.env_scale * env_boost,
@@ -1665,44 +1618,6 @@ pub const Renderer = struct {
         r.haze = p.haze;
         r.aerial = p.aerial;
         photo.want(p.sky, p.sky_sun);
-    }
-
-    pub fn beginShadow(r: *Renderer, focus: Vec3, cascade: usize) void {
-        const far = cascade > 0;
-        const span: f32 = if (far) shadow_span_far else shadow_span;
-        const snap: f32 = span * 2 / @as(f32, @floatFromInt(shadow_res));
-        const look = r.sun_dir.neg();
-        const ref: Vec3 = if (@abs(r.sun_dir.y) > 0.97) .{ .z = 1 } else .{ .y = 1 };
-        const side = look.cross(ref).normalize();
-        const lift = side.cross(look);
-        const a = @round(focus.dot(side) / snap) * snap;
-        const b = @round(focus.dot(lift) / snap) * snap;
-        const center = side.scale(a).add(lift.scale(b)).add(look.scale(focus.dot(look)));
-        const eye = center.add(r.sun_dir.scale(160));
-        const light_cam: rl.Camera3D = .{
-            .position = .{ .x = eye.x, .y = eye.y, .z = eye.z },
-            .target = .{ .x = center.x, .y = center.y, .z = center.z },
-            .up = if (@abs(r.sun_dir.y) > 0.97) .{ .z = 1 } else .{ .y = 1 },
-            .fovy = span,
-            .projection = rl.CAMERA_ORTHOGRAPHIC,
-        };
-
-        r.phase = .shadow;
-        r.skip = false;
-        rlgl.rlDrawRenderBatchActive();
-        rlgl.rlSetClipPlanes(1, 400);
-        rlgl.rlEnableFramebuffer(if (far) r.shadow_fbo_far else r.shadow_fbo);
-        rlgl.rlViewport(0, 0, shadow_res, shadow_res);
-        rlgl.rlClearScreenBuffers();
-        rl.BeginMode3D(light_cam);
-        lightOrtho(span / 2, span / 2);
-
-        const view = retype(rm.Matrix, rlgl.rlGetMatrixModelview());
-        const proj = retype(rm.Matrix, rlgl.rlGetMatrixProjection());
-
-        const vp = retype(rl.Matrix, rm.MatrixMultiply(view, proj));
-
-        if (far) r.light_vp_far = vp;
     }
 
     fn staticTarget(r: *Renderer) void {
@@ -1946,11 +1861,6 @@ pub const Renderer = struct {
             rlgl.rlEnableTexture(r.ground_map.id);
         }
 
-        if (r.cascades > 1) {
-            rlgl.rlActiveTextureSlot(shadow_slot_far);
-            rlgl.rlEnableTexture(r.shadow_depth_far);
-        }
-
         rlgl.rlActiveTextureSlot(0);
 
         rlgl.rlEnableShader(r.sky.id);
@@ -2012,6 +1922,16 @@ pub const Renderer = struct {
         if (on) rlgl.rlEnableColorBlend() else rlgl.rlDisableColorBlend();
     }
 
+    fn shadeFill(r: *const Renderer) [3]f32 {
+        const sky = r.sky_fill;
+        const lum = @max(sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11, 0.01);
+        var out: [3]f32 = undefined;
+
+        for (&out, sky) |*o, c| o.* = shade_dark * (0.6 + 0.4 * c / lum);
+
+        return out;
+    }
+
     fn setLit(r: *Renderer, sh: rl.Shader, l: Locs, view: [3]f32, sun: [3]f32, texel: f32, env_unit: c_int, shadow_unit: c_int) void {
         rlgl.rlEnableShader(sh.id);
         rlgl.rlSetUniform(l.env_map, &env_unit, rl.SHADER_UNIFORM_INT, 1);
@@ -2055,20 +1975,20 @@ pub const Renderer = struct {
         sh.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] = normal_loc;
         rlgl.rlSetUniform(normal_loc, &normal_unit, rl.SHADER_UNIFORM_INT, 1);
 
-        const static_on: f32 = if (r.static_shadow and !r.shadows_on) 1 else 0;
+        const static_on: f32 = if (r.static_shadow) 1 else 0;
+        const t = r.static_metres;
+        const bias = [4]f32{ t * 1.2, t * 2.5, t * 0.6 / 399, 0.05 };
+        const fill = r.shadeFill();
 
-        rl.SetShaderValue(sh, rl.GetShaderLocation(sh, "staticShadow"), &static_on, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(sh, l.static_on, &static_on, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValue(sh, l.shadow_bias, &bias, rl.SHADER_UNIFORM_VEC4);
+        rl.SetShaderValue(sh, l.shade_fill, &fill, rl.SHADER_UNIFORM_VEC3);
 
         const post_on: f32 = if (r.in_post) 1 else 0;
-        const far_unit = shadow_slot_far;
-        const cascades: f32 = if (r.shadows_on) @floatFromInt(r.cascades) else 0;
         const no_detail: f32 = 0;
 
         rl.SetShaderValue(sh, l.post, &post_on, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(sh, l.fog_color, if (hazy) &r.haze_color else &r.fog_color, rl.SHADER_UNIFORM_VEC3);
-        rlgl.rlSetUniform(l.shadow_map_far, &far_unit, rl.SHADER_UNIFORM_INT, 1);
-        rl.SetShaderValueMatrix(sh, l.light_vp_far, r.light_vp_far);
-        rl.SetShaderValue(sh, l.cascades, &cascades, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(sh, l.detail, &no_detail, rl.SHADER_UNIFORM_FLOAT);
 
         const prism_on: f32 = if (shared.terrain.current == .prism) 1 else 0;
@@ -2723,8 +2643,6 @@ pub const Renderer = struct {
         glproc.bindSampler(@intCast(macro_slot), 0);
         rlgl.rlEnableColorBlend();
         rlgl.rlActiveTextureSlot(shadow_slot);
-        rlgl.rlDisableTexture();
-        rlgl.rlActiveTextureSlot(shadow_slot_far);
         rlgl.rlDisableTexture();
         rlgl.rlActiveTextureSlot(env_slot);
         rlgl.rlDisableTexture();

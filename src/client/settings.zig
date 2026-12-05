@@ -39,7 +39,6 @@ pub var vibration_strength: f32 = 1;
 pub var head_bob = false;
 
 pub var preset: Preset = .high;
-pub var shadows: u8 = if (assets.mobile) 0 else 0;
 pub var effects: u8 = if (assets.mobile) 0 else 1;
 pub var msaa = true;
 pub var render_scale: f32 = 1;
@@ -89,16 +88,11 @@ pub const crosshair_colors = [_]rl.Color{
     .{ .r = 90, .g = 230, .b = 255, .a = 255 },
     .{ .r = 255, .g = 90, .b = 90, .a = 255 },
 };
-pub const shadow_names = [_][:0]const u8{ "Off", "Medium", "High" };
 pub const effects_names = [_][:0]const u8{ "Off", "High", "Ultra" };
 pub const preset_names = [_][:0]const u8{ "Low", "Medium", "High", "Custom" };
 
 pub fn crosshairColor() rl.Color {
     return crosshair_colors[@min(crosshair_color, crosshair_colors.len - 1)];
-}
-
-pub fn shadowRes() c_int {
-    return if (shadows <= 1) 1024 else 2048;
 }
 
 pub fn volume(kind: enum { sfx, ui }) f32 {
@@ -113,19 +107,16 @@ pub fn applyPreset(p: Preset) void {
 
     switch (p) {
         .low => {
-            shadows = 0;
             effects = 0;
             render_scale = 0.7;
             view_dist = 0.6;
         },
         .medium => {
-            shadows = if (assets.mobile) 0 else 0;
             effects = if (assets.mobile) 0 else 1;
             render_scale = 0.85;
             view_dist = 0.8;
         },
         .high => {
-            shadows = if (assets.mobile) 0 else 0;
             effects = if (assets.mobile) 0 else 1;
             render_scale = 1;
             view_dist = 1;
@@ -245,7 +236,7 @@ const Field = struct {
     ptr: union(enum) { f: *f32, b: *bool, u: *u8, w: *u16, s: *[16]u8 },
 };
 
-fn fields() [60 + character_count]Field {
+fn fields() [59 + character_count]Field {
     return .{
         .{ .name = "master", .ptr = .{ .f = &master } },
         .{ .name = "sfx", .ptr = .{ .f = &sfx } },
@@ -273,7 +264,6 @@ fn fields() [60 + character_count]Field {
         .{ .name = "vibration", .ptr = .{ .b = &vibration } },
         .{ .name = "vibration_strength", .ptr = .{ .f = &vibration_strength } },
         .{ .name = "head_bob", .ptr = .{ .b = &head_bob } },
-        .{ .name = "shadows", .ptr = .{ .u = &shadows } },
         .{ .name = "effects", .ptr = .{ .u = &effects } },
         .{ .name = "msaa", .ptr = .{ .b = &msaa } },
         .{ .name = "render_scale", .ptr = .{ .f = &render_scale } },
@@ -378,7 +368,6 @@ pub fn load() void {
 
     if (tuning < tuning_level) retune();
 
-    shadows = @min(shadows, 2);
     effects = if (assets.mobile) 0 else @min(effects, 2);
     left_curve = std.math.clamp(left_curve, 1, 3);
     right_curve = std.math.clamp(right_curve, 1, 3);

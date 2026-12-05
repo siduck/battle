@@ -19,7 +19,6 @@ const Map = shared.terrain.Map;
 const Vec3 = shared.math.Vec3;
 
 const map: Map = .coast;
-const focus: Vec3 = .{ .x = -4, .y = 4, .z = -8 };
 
 const Stage = enum { idle, renderer, ground, operator, warm, ready };
 
@@ -149,13 +148,7 @@ pub fn step() void {
 
             if (shared.maps.get(map)) |d| renderer.applyPalette(d.palette);
 
-            renderer.shadows_on = false;
             renderer.post = false;
-
-            for (0..renderer.cascades) |cascade| {
-                renderer.beginShadow(focus, cascade);
-                renderer.endShadow();
-            }
 
             memlog.at("backdrop ground");
             stage = .operator;

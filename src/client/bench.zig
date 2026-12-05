@@ -288,7 +288,6 @@ pub fn configure() void {
     settings.render_scale = scale;
     settings.view_dist = 1;
     settings.fov = 80;
-    settings.shadows = 0;
     settings.effects = 0;
     settings.show_fps = false;
     settings.vibration = false;

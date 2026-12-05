@@ -93,7 +93,6 @@ const sticks = [_]Item{
 
 const graphics_desktop = [_]Item{
     .{ .label = "Quality", .icon = .sparkles, .kind = .preset },
-    .{ .label = "Shadows", .icon = .shadow, .kind = .{ .choice = .{ .ptr = &settings.shadows, .names = &settings.shadow_names } }, .note = "Medium / High apply after restart", .custom = true },
     .{ .label = "Render scale", .icon = .scaling, .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "View distance", .icon = .telescope, .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "Effects", .icon = .wand, .kind = .{ .choice = .{ .ptr = &settings.effects, .names = &settings.effects_names } }, .note = "Lighting, ambient occlusion, glow", .custom = true },
@@ -105,7 +104,6 @@ const graphics_desktop = [_]Item{
 
 const graphics_mobile = [_]Item{
     .{ .label = "Quality", .icon = .sparkles, .kind = .preset },
-    .{ .label = "Shadows", .icon = .shadow, .kind = .{ .choice = .{ .ptr = &settings.shadows, .names = &settings.shadow_names } }, .note = "Medium / High apply after restart", .custom = true },
     .{ .label = "Render scale", .icon = .scaling, .kind = .{ .slider = .{ .ptr = &settings.render_scale, .min = 0.5, .max = 1, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "View distance", .icon = .telescope, .kind = .{ .slider = .{ .ptr = &settings.view_dist, .min = 0.4, .max = 1.5, .step = 0.05, .fmt = .percent } }, .custom = true },
     .{ .label = "Benchmark", .icon = .timer, .kind = .bench, .note = "All 12 maps, about 8 minutes" },
