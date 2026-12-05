@@ -844,6 +844,7 @@ const CarShader = struct {
     shine: c_int,
     photo: c_int,
     rim: c_int,
+    normal: c_int,
 };
 
 var car_shader: ?CarShader = null;
@@ -2530,6 +2531,7 @@ pub const Renderer = struct {
                 .shine = rl.GetShaderLocation(sh, "carShine"),
                 .photo = rl.GetShaderLocation(sh, "photoSky"),
                 .rim = rl.GetShaderLocation(sh, "carRim"),
+                .normal = rl.GetShaderLocation(sh, "texture2"),
             };
 
             if (std.c.getenv("DF_CARTUNE")) |spec| {
@@ -2561,6 +2563,11 @@ pub const Renderer = struct {
         const gnd = gradeColor(r, ground);
 
         r.setLit(cs.shader, cs.locs, car_eye, sun, r.static_texel, env_slot, shadow_slot);
+
+        const normal_unit: c_int = rl.MATERIAL_MAP_NORMAL;
+
+        cs.shader.locs[@intCast(rl.SHADER_LOC_MAP_NORMAL)] = cs.normal;
+        rlgl.rlSetUniform(cs.normal, &normal_unit, rl.SHADER_UNIFORM_INT, 1);
         rl.SetShaderValue(cs.shader, cs.sky, &sky, rl.SHADER_UNIFORM_VEC3);
         rl.SetShaderValue(cs.shader, cs.horizon, &hor, rl.SHADER_UNIFORM_VEC3);
         rl.SetShaderValue(cs.shader, cs.ground, &gnd, rl.SHADER_UNIFORM_VEC3);
