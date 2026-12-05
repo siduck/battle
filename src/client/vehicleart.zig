@@ -808,6 +808,7 @@ const looks = [_]Look{
     .{ .name = "Carry", .look = .{ 1, 0.15, 1 } },
     .{ .name = "MOJ 69", .look = .{ 1, 0.15, 1 } },
     .{ .name = "Fat Boy", .look = .{ 1, 0.15, 1 } },
+    .{ .name = "Venom F5", .look = .{ 1, 1, 0.9 } },
 };
 
 fn lookFor(kind: usize) [3]f32 {
