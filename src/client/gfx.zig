@@ -73,11 +73,10 @@ var car_axes: [2]Vec3 = .{ .{ .x = 1 }, .{ .z = 1 } };
 pub const dyn_span: f32 = 32;
 pub var dyn_focus: Vec3 = .{};
 var dyn_axes: [2]Vec3 = .{ .{ .x = 1 }, .{ .z = 1 } };
-const shade_dark: f32 = 0.66;
 
-pub var light_look = [4]f32{ 0.25, 1.12, 1.0, 1.4 };
+pub var light_look = [4]f32{ 0.2, 0.95, 1.0, 1.12 };
 pub var tone_look = [2]f32{ 0.9, 0.7 };
-pub var amb_shape = [4]f32{ 0.8, 0.9, 0.3, 0.9 };
+pub var amb_shape = [4]f32{ 1.0, 0.1, 0.9, 0.5 };
 
 var tuned = false;
 
@@ -98,66 +97,22 @@ fn tuneOnce() void {
 }
 
 var amb_key: [9]f32 = @splat(-1);
-var amb_cache: [9][3]f32 = undefined;
+var amb_cache: [4][3]f32 = undefined;
 
-fn skyRadiance(d: Vec3, sky: [3]f32, ground: [3]f32, sun_light: [3]f32, sun: Vec3) [3]f32 {
-    var out: [3]f32 = undefined;
+fn ambientSH(sky: [3]f32, ground: [3]f32, sun: Vec3) [4][3]f32 {
+    const flat = (Vec3{ .x = sun.x, .z = sun.z }).normalize();
+    var out: [4][3]f32 = undefined;
 
-    if (d.y >= 0) {
-        const horizon = (1 - d.y) * (1 - d.y);
-        const glow = std.math.pow(f32, @max(d.dot(sun), 0), 4) * amb_shape[1];
+    for (0..3) |c| {
+        const mean = (sky[c] + ground[c]) * 0.5 * amb_shape[0];
 
-        for (&out, sky, sun_light) |*o, s, l| o.* = s * (0.8 + amb_shape[2] * horizon) + l * glow;
-    } else {
-        const flat = (Vec3{ .x = d.x, .z = d.z }).normalize();
-        const toward = @max(-flat.dot((Vec3{ .x = sun.x, .z = sun.z }).normalize()), 0);
-
-        for (&out, ground, sun_light) |*o, g, l| o.* = g * amb_shape[3] + g * l * 0.25 * toward;
+        out[0][c] = mean;
+        out[1][c] = mean * amb_shape[1] * flat.x;
+        out[2][c] = (sky[c] - ground[c]) * 0.5 * amb_shape[0];
+        out[3][c] = mean * amb_shape[1] * flat.z;
     }
 
     return out;
-}
-
-fn ambientSH(sky: [3]f32, ground: [3]f32, sun_light: [3]f32, sun: Vec3) [9][3]f32 {
-    const rows = 24;
-    const cols = 48;
-    var proj: [9][3]f32 = @splat(@splat(0));
-    var mean = [3]f32{ 0, 0, 0 };
-
-    for (0..rows) |i| {
-        const theta = (@as(f32, @floatFromInt(i)) + 0.5) / rows * std.math.pi;
-        const dw = std.math.sin(theta) * (std.math.pi / @as(f32, rows)) * (std.math.tau / @as(f32, cols));
-
-        for (0..cols) |j| {
-            const phi = (@as(f32, @floatFromInt(j)) + 0.5) / cols * std.math.tau;
-            const d = Vec3{ .x = std.math.sin(theta) * std.math.cos(phi), .y = std.math.cos(theta), .z = std.math.sin(theta) * std.math.sin(phi) };
-            const l = skyRadiance(d, sky, ground, sun_light, sun);
-            const basis = [9]f32{ 0.282095, 0.488603 * d.x, 0.488603 * d.y, 0.488603 * d.z, 1.092548 * d.x * d.y, 1.092548 * d.y * d.z, 1.092548 * d.x * d.z, 0.315392 * (3 * d.y * d.y - 1), 0.546274 * (d.x * d.x - d.z * d.z) };
-
-            for (&proj, basis) |*p, b| {
-                for (p, l) |*c, v| c.* += v * b * dw;
-            }
-        }
-    }
-
-    const band = [9]f32{ 1, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25 };
-    const k = [9]f32{ 0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 1.092548, 0.315392, 0.546274 };
-
-    for (&proj, band, k) |*p, a, b| {
-        for (p) |*c| c.* *= a * b;
-    }
-
-    for (&mean, sky, ground) |*m, s, g| m.* = (s + g) * 0.5;
-
-    const old = mean[0] * 0.3 + mean[1] * 0.59 + mean[2] * 0.11;
-    const now = proj[0][0] * 0.3 + proj[0][1] * 0.59 + proj[0][2] * 0.11;
-    const scale = amb_shape[0] * old / @max(now, 0.001);
-
-    for (&proj) |*p| {
-        for (p) |*c| c.* *= scale;
-    }
-
-    return proj;
 }
 const env_slot: c_int = 14;
 const cloud_slot: c_int = 11;
@@ -461,20 +416,19 @@ const lit_fs_head =
     \\uniform vec3 partMean;
     \\uniform float tinted;
     \\uniform highp float skinned;
-    \\uniform vec3 shAmb[9];
+    \\uniform highp float sway;
+    \\uniform vec3 shAmb[4];
     \\uniform vec4 lightLook;
     \\uniform vec2 toneLook;
     \\vec3 ambientSH(vec3 n) {
     \\    vec3 c = shAmb[0] + shAmb[1] * n.x + shAmb[2] * n.y + shAmb[3] * n.z;
-    \\    c += shAmb[4] * (n.x * n.y) + shAmb[5] * (n.y * n.z) + shAmb[6] * (n.x * n.z);
-    \\    c += shAmb[7] * (3.0 * n.y * n.y - 1.0) + shAmb[8] * (n.x * n.x - n.z * n.z);
     \\    return max(c, vec3(0.0));
     \\}
     \\vec3 toneMap(vec3 c) {
     \\    float l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0001);
     \\    float x = l * l * toneLook.x;
     \\    float t = sqrt(clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0));
-    \\    return min(c * mix(1.0, t / l, toneLook.y * smoothstep(0.25, 0.8, l)), vec3(1.0));
+    \\    return min(c * mix(1.0, t / l, toneLook.y * smoothstep(0.6, 1.0, l)), vec3(1.0));
     \\}
     \\const float layScale[64] = float[64](0.25, 1.25, 0.8, 0.5, 0.8, 1.0, 0.8, 0.6, 1.4, 2.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.83, 1.0, 0.63, 1.0, 0.42, 1.0, 0.9, 1.0, 0.9, 1.0, 1.0, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.25, 1.0, 0.33, 1.0, 1.0, 1.0, 0.67, 1.0, 0.33, 1.0, 0.83, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.67, 1.0, 0.5, 1.0, 0.5, 1.0);
     \\out vec4 finalColor;
@@ -733,25 +687,31 @@ const lit_fs_light =
     \\    float ndl = max(ndl0, 0.0);
     \\    float vis = sunShadow(n, ndl);
     \\    float actor = max(skinned, sheen);
-    \\    vec3 fill = ambientSH(n) * (1.0 + 0.25 * actor);
-    \\    fill *= mix(shadeFill, vec3(1.0), vis * smoothstep(0.0, 0.25, ndl));
-    \\    float key = clamp((ndl0 + lightLook.x) / (1.0 + lightLook.x), 0.0, 1.0) * vis;
-    \\    vec3 light = fill + sunLight.rgb * key * lightLook.y;
-    \\    vec3 v = (viewPos - worldPos) / max(dist, 0.001);
-    \\    float ndv = max(dot(n, v), 0.0);
-    \\    float fres = pow(1.0 - ndv, 3.0);
-    \\    vec3 h = normalize(sunDir + v);
-    \\    float nh = max(dot(n, h), 0.0);
-    \\    float a = max(roughness * roughness, 0.03);
-    \\    float a2 = a * a;
-    \\    float dd = nh * nh * (a2 - 1.0) + 1.0;
-    \\    float f0 = mix(0.04, 0.5, metallic);
-    \\    float spec = min(a2 / (3.14159 * dd * dd), 24.0) * 0.25 * (f0 + (1.0 - f0) * fres * fres) * ndl * vis * (1.0 + 2.0 * sheen);
-    \\    vec3 tintS = mix(vec3(1.0), base * 3.0, min(metallic * 3.0, 1.0));
-    \\    vec3 col = base * min(light, vec3(lightLook.w)) * (1.0 - metallic * 0.4);
-    \\    vec3 r = reflect(-v, n);
-    \\    col += tintS * (sunLight.rgb * spec + mix(groundFill.rgb, skyFill.rgb * 1.3, smoothstep(-0.15, 0.2, r.y)) * (f0 + (1.0 - f0) * fres * fres) * (1.0 - roughness) * (0.4 + 0.6 * sheen) * (0.5 + 0.5 * min(metallic * 3.0, 1.0)));
-    \\    col += mix(skyFill.rgb, sunLight.rgb, 0.6) * mix(vec3(1.0), base * 2.5, 0.4) * fres * actor * lightLook.z * (0.35 + 0.65 * max(-dot(v, sunDir), 0.0)) * smoothstep(-0.4, 0.3, n.y);
+    \\    vec3 fill = ambientSH(n) * (1.0 + 0.2 * actor);
+    \\    fill *= mix(shadeFill * (sway > 0.0 ? 0.75 : 1.0), vec3(1.0), vis * smoothstep(0.0, 0.25, ndl));
+    \\    float wrap = sway > 0.0 ? 0.0 : lightLook.x;
+    \\    float key = clamp((ndl0 + wrap) / (1.0 + wrap), 0.0, 1.0) * vis;
+    \\    vec3 light = fill + sunLight.rgb * key * lightLook.y + 0.06 * max(n.y, 0.0);
+    \\    vec3 col = base * min(light, vec3(lightLook.w));
+    \\    float shiny = clamp(max(metallic * 3.0, sheen), 0.0, 1.0);
+    \\    if (shiny + actor > 0.01) {
+    \\        vec3 v = (viewPos - worldPos) / max(dist, 0.001);
+    \\        float ndv = max(dot(n, v), 0.0);
+    \\        float fres = pow(1.0 - ndv, 3.0);
+    \\        vec3 h = normalize(sunDir + v);
+    \\        float nh = max(dot(n, h), 0.0);
+    \\        float a = max(roughness * roughness, 0.03);
+    \\        float a2 = a * a;
+    \\        float dd = nh * nh * (a2 - 1.0) + 1.0;
+    \\        float f0 = mix(0.04, 0.5, metallic);
+    \\        float fr = f0 + (1.0 - f0) * fres * fres;
+    \\        float spec = min(a2 / (3.14159 * dd * dd), 24.0) * 0.25 * fr * ndl * vis * (1.0 + 2.0 * sheen);
+    \\        vec3 tintS = mix(vec3(1.0), base * 3.0, min(metallic * 3.0, 1.0));
+    \\        vec3 r = reflect(-v, n);
+    \\        col *= 1.0 - metallic * 0.4;
+    \\        col += shiny * tintS * (sunLight.rgb * spec + mix(groundFill.rgb, skyFill.rgb * 1.3, smoothstep(-0.15, 0.2, r.y)) * fr * (1.0 - roughness) * (0.4 + 0.6 * sheen));
+    \\        col += mix(skyFill.rgb, sunLight.rgb, 0.6) * mix(vec3(1.0), base * 2.5, 0.4) * fres * actor * lightLook.z * (0.35 + 0.65 * max(-dot(v, sunDir), 0.0)) * smoothstep(-0.4, 0.3, n.y);
+    \\    }
     \\    col = toneMap(col);
     \\    col = airFog(col, dist);
     \\    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);
@@ -2308,13 +2268,13 @@ pub const Renderer = struct {
         return .{ t * 1.5, t * 3, t * 1.0 / 59, if (r.car_on) 1 / @as(f32, @floatFromInt(atlas_w)) else 0 };
     }
 
-    pub fn ambientCoeffs(r: *const Renderer, sun: [3]f32) [9][3]f32 {
+    pub fn ambientCoeffs(r: *const Renderer, sun: [3]f32) [4][3]f32 {
         const key = [9]f32{ r.sky_fill[0], r.sky_fill[1], r.sky_fill[2], r.ground_fill[0], r.ground_fill[1], r.ground_fill[2], sun[0], sun[1], sun[2] };
 
         if (std.mem.eql(f32, &key, &amb_key)) return amb_cache;
 
         amb_key = key;
-        amb_cache = ambientSH(r.sky_fill, r.ground_fill, r.sun_light, .{ .x = sun[0], .y = sun[1], .z = sun[2] });
+        amb_cache = ambientSH(r.sky_fill, r.ground_fill, .{ .x = sun[0], .y = sun[1], .z = sun[2] });
 
         return amb_cache;
     }
@@ -2324,7 +2284,7 @@ pub const Renderer = struct {
         const lum = @max(sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11, 0.01);
         var out: [3]f32 = undefined;
 
-        for (&out, sky) |*o, c| o.* = shade_dark * (0.6 + 0.4 * c / lum);
+        for (&out, sky) |*o, c| o.* = amb_shape[2] * (1 - amb_shape[3] + amb_shape[3] * c / lum);
 
         return out;
     }
@@ -2387,7 +2347,7 @@ pub const Renderer = struct {
         const look = light_look;
         const tone = tone_look;
 
-        rl.SetShaderValueV(sh, l.sh_amb, &amb, rl.SHADER_UNIFORM_VEC3, 9);
+        rl.SetShaderValueV(sh, l.sh_amb, &amb, rl.SHADER_UNIFORM_VEC3, 4);
         rl.SetShaderValue(sh, l.light_look, &look, rl.SHADER_UNIFORM_VEC4);
         rl.SetShaderValue(sh, l.tone_look, &tone, rl.SHADER_UNIFORM_VEC2);
 
