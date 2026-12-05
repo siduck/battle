@@ -14,7 +14,10 @@ into `src/client/assets/characters/` and register the character so it shows up o
 profile's operator row.
 
 Make all the LODs and billboards again for the existing roster with
-`tools/blender/characters/lods/build.sh [names]`.
+`tools/blender/characters/lods/build.sh [names]`. `LOD0=5000` first trims LOD0 itself to 5,000
+triangles in place, after deleting small floating islands (under 200 triangles whose median
+distance to the rest of the mesh is over 6 cm, or under 40 triangles and over 4 cm).
+`ISLAND_TRIS` and `ISLAND_GAP` change those limits.
 
 ## What to download from Meshy
 
