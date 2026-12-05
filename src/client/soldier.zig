@@ -747,13 +747,20 @@ const Posing = struct {
     skin: bool,
 };
 
-const carry_drop: f32 = 0.35;
+const carry_tip: f32 = 0.38;
+const carry_cant: f32 = 0.32;
+const carry_pitch: f32 = -0.05;
 const carry_pole: rl.Vector3 = .{ .x = 0.6, .y = -1, .z = -0.1 };
 
 fn carryAim(b: game_mod.Bot, walk: *const gait.Gait) Vec3 {
-    const down: f32 = if (walk.move == .sprint and !(b.shot > 0) and !b.ready) carry_drop else 0;
+    return shared.math.lookDir(b.yaw + carry_tip * walk.carry, b.pitch + carry_pitch * walk.carry);
+}
 
-    return shared.math.lookDir(b.yaw, b.pitch - down);
+fn carryBasis(b: game_mod.Bot, walk: *const gait.Gait) Basis {
+    const aim = carryAim(b, walk);
+    const level = Basis.facing(aim);
+
+    return turn(level, level.z, carry_cant * walk.carry);
 }
 
 fn twoHanded(class: shared.weapons.Class) bool {
@@ -943,7 +950,6 @@ fn sightOf(b: game_mod.Bot, pos: Vec3) gait.Sight {
         .reloading = b.reload > 0,
         .shooting = b.shot > 0,
         .alert = b.seen > 0,
-        .ready = b.ready,
         .gun = !shared.weapons.isMelee(shared.weapons.specs[b.weapon]),
     };
 }
@@ -1037,7 +1043,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         holds[n] = carryOf(rig, arts, who, &rig.gaits[i % rig.gaits.len], size);
 
-        if (who.ready and holds[n] != null) pitches[n] = std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit);
+        if (holds[n] != null) pitches[n] = std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit) * 0.6;
     }
 
     jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .holds = holds[0..count], .pitches = pitches[0..count], .skin = parallel }, pose);
@@ -1083,7 +1089,7 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         if (b.dead < 0) {
             const aim = carryAim(b, &rig.gaits[i % rig.gaits.len]);
-            const gun_basis = Basis.facing(aim);
+            const gun_basis = carryBasis(b, &rig.gaits[i % rig.gaits.len]);
             const size: f32 = if (me != null and i == g.bots.items.len) 1.35 else 1;
 
             if (shared.weapons.isMelee(shared.weapons.specs[b.weapon])) {

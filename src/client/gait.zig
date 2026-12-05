@@ -22,6 +22,9 @@ const snap_turn: f32 = std.math.degreesToRadians(65);
 const ready_angle: f32 = std.math.degreesToRadians(45);
 const ready_hold: f32 = 1.2;
 const teleport: f32 = 2.5;
+const carry_start: f32 = 0.8;
+const carry_full: f32 = 1.6;
+const carry_rate: f32 = 7;
 const legs_blend_time: f32 = 0.15;
 const top_blend_time: f32 = 0.12;
 
@@ -42,7 +45,6 @@ pub const Sight = struct {
     reloading: bool,
     shooting: bool,
     alert: bool,
-    ready: bool,
     gun: bool,
 };
 
@@ -58,6 +60,7 @@ pub const Gait = struct {
     rest: f32 = 0,
     shift: f32 = 0,
     ready: f32 = 0,
+    carry: f32 = 0,
     legs: Layer = .{},
     old_legs: Layer = .{},
     legs_blend: f32 = 1,
@@ -105,9 +108,13 @@ pub const Gait = struct {
         if (s.shooting or s.alert) g.ready = ready_hold else g.ready = @max(0, g.ready - dt);
 
         const sideways = g.move != .stand and (g.back or @abs(heading) > ready_angle);
-        const raised = s.gun and (s.ready or (g.move != .sprint and (g.ready > 0 or sideways)));
-        const act: ?Clip = if (s.dead) .death else if (s.reloading) .reload else if (s.shooting) .shoot else if (raised) .aim else null;
+        const raised = s.gun and g.move != .sprint and (g.ready > 0 or sideways);
+        const act: ?Clip = if (s.dead) .death else if (s.reloading) .reload else if (s.shooting) .shoot else if (raised) .aim else if (s.gun) .idle else null;
         const legs: Clip = if (s.dead) .death else if (g.move != .stand) loco(g.move) else act orelse .idle;
+
+        const hold: f32 = if (act == null or act.? == .idle) std.math.clamp((pace - carry_start) / carry_full, 0, 1) else 0;
+
+        g.carry += (hold - g.carry) * (1 - @exp(-dt * carry_rate));
 
         g.stepLegs(legs, heading, pace, lengths, dt);
         g.stepTop(act orelse legs, lengths, dt);

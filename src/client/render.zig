@@ -48,6 +48,7 @@ const View = game_mod.View;
 const Models = models_mod.Models;
 
 pub var base_fov: f32 = 80;
+pub var third_orbit: ?f32 = null;
 
 fn thirdAim(v: View) Vec3 {
     return v.right.scale(thirdcam.side).add(v.up.scale(thirdcam.rise)).sub(v.forward.scale(thirdcam.back)).scale(1 / thirdcam.offsetLength());
@@ -81,8 +82,17 @@ pub fn camera(g: Game, v: View) rl.Camera3D {
     const close: f32 = if (g.racing) brawl.push else 0;
     const car = g.vehicles[shared.race.player_slot];
     const spot = brawl.focus.add(car.forward().scale(-1.9)).add(.{ .y = 1.85 }).add(brawl.outer.scale(0.55));
-    const from = if (close > 0.001) eye.lerp(spot, close * 0.9) else eye;
-    const at = if (close > 0.001) eye.add(v.forward.scale(brawl.focus.distance(eye))).lerp(brawl.focus, close * 0.9) else eye.add(v.forward);
+    var from = if (close > 0.001) eye.lerp(spot, close * 0.9) else eye;
+    var at = if (close > 0.001) eye.add(v.forward.scale(brawl.focus.distance(eye))).lerp(brawl.focus, close * 0.9) else eye.add(v.forward);
+
+    if (third_orbit) |turn| {
+        if (away > 0) {
+            const swung = rotate(thirdAim(v), v.up, turn);
+
+            from = v.eye.add(swung.scale(3.4));
+            at = v.eye.add(.{ .y = -0.6 });
+        }
+    }
 
     return .{
         .position = v3(from),
@@ -1367,7 +1377,6 @@ fn selfOf(g: Game) game_mod.Bot {
         .prev = g.prev_pos,
         .yaw = g.yaw + selfTurn(),
         .pitch = g.pitch + g.recoil,
-        .ready = true,
         .weapon = a.current().weapon,
         .reload = if (a.reloading > 0) a.reloading else 0,
         .shot = a.flash,

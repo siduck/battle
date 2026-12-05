@@ -2036,6 +2036,7 @@ fn session(ui_dir: []const u8) bool {
     tps_run = std.c.getenv("DF_TPSRUN") != null;
     tps_jog = std.c.getenv("DF_TPSJOG") != null;
     tps_slow = std.c.getenv("DF_TPSSLOW") != null;
+    if (std.c.getenv("DF_TPSORBIT")) |t| render.third_orbit = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     if (std.c.getenv("DF_TPSYAW")) |t| tps_yaw = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     if (std.c.getenv("DF_SEAT")) |pick| driving.start_place = std.fmt.parseInt(u8, std.mem.sliceTo(pick, 0), 10) catch 0;
     if (vehicle_art) if (std.c.getenv("DF_DRIVE")) |pick| driving.start(&game, std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch 0);
