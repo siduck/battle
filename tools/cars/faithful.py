@@ -135,36 +135,55 @@ def tile_size(doc, base, mat_index):
     return max(Image.open(os.path.join(base, src["uri"])).size)
 
 
-def layout(doc, base, used, wheel_mats):
-    big = sorted([m for m in used if tile_size(doc, base, m) >= 1024], key=lambda m: m not in wheel_mats)
-    small = [m for m in used if 0 < tile_size(doc, base, m) < 1024]
-    flat = [m for m in used if tile_size(doc, base, m) == 0]
-    slots_big = [(1024, 0), (1024, 1024), (0, 0)]
-    slots_small = [(0, 1024), (512, 1024), (0, 1536), (512, 1536)]
-    tiles = {}
+def pow2(n):
+    return 1 << max(6, int(np.ceil(np.log2(max(n, 1)))))
 
-    if len(big) > 3:
-        raise SystemExit(f"too many 1024 textures: {big}")
 
-    for m, s in zip(big, slots_big):
-        tiles[m] = (s[0], s[1], 1024)
+def pack(sizes, order, atlas):
+    free = [(0, 0, atlas)]
+    out = {}
 
-    free = slots_small[:]
+    for m in order:
+        want = sizes[m]
+        fits = sorted((f for f in free if f[2] >= want), key=lambda f: (f[2], f[1], f[0]))
 
-    if len(big) < 3:
-        x, y = slots_big[len(big)]
-        free += [(x, y), (x + 512, y), (x, y + 512), (x + 512, y + 512)]
+        if not fits:
+            return None
 
-    for m in small:
-        s = free.pop(0)
-        tiles[m] = (s[0], s[1], 512)
+        x, y, sz = fits[0]
+        free.remove(fits[0])
 
-    flat_slot = free.pop(0)
+        while sz > want:
+            sz //= 2
+            free += [(x + sz, y, sz), (x, y + sz, sz), (x + sz, y + sz, sz)]
 
-    for m in flat:
-        tiles[m] = (flat_slot[0], flat_slot[1], 512)
+        out[m] = (x, y, sz)
 
-    return tiles, flat_slot
+    return out
+
+
+def layout(doc, base, used, wheel_mats, cap):
+    global ATLAS, MASK
+    textured = [m for m in used if tile_size(doc, base, m) > 0]
+    sizes = {m: pow2(tile_size(doc, base, m)) if m in textured else 64 for m in used}
+    sizes[-1] = 64
+    order = sorted(sizes, key=lambda m: (-sizes[m], m not in wheel_mats, m))
+    shrink = 1
+
+    while True:
+        for atlas in (2048, 4096):
+            if atlas > cap:
+                continue
+
+            tiles = pack({m: max(min(v, 256), v // shrink) for m, v in sizes.items()}, order, atlas)
+
+            if tiles:
+                ATLAS, MASK = atlas, atlas // 2
+                flat = tiles.pop(-1)
+
+                return tiles, flat, shrink
+
+        shrink *= 2
 
 
 def to_atlas(uv, tile):
@@ -175,7 +194,7 @@ def to_atlas(uv, tile):
 
 
 def flat_uv(n, slot):
-    return np.tile([(slot[0] + 256) / ATLAS, (slot[1] + 256) / ATLAS], (n, 1))
+    return np.tile([(slot[0] + slot[2] / 2) / ATLAS, (slot[1] + slot[2] / 2) / ATLAS], (n, 1))
 
 
 def merge(items):
@@ -295,6 +314,7 @@ def main():
     ap.add_argument("--wheels", default=r"(?i)^wheel")
     ap.add_argument("--front-tag", default=r"(?i)wheel_?f|front")
     ap.add_argument("--drop", default=r"(?i)glows?(_|$)")
+    ap.add_argument("--atlas-cap", type=int, default=4096)
     ap.add_argument("--mid", default="7448,4409")
     ap.add_argument("--distant", type=int, default=1327)
     args = ap.parse_args()
@@ -358,15 +378,19 @@ def main():
         c["radius"] *= s
 
     used = sorted({it["material"] for it in items if it["material"] not in glassy})
-    tiles, flat_slot = layout(doc, base, used, {i["material"] for i in wheel_items})
+    tiles, flat_slot, shrink = layout(doc, base, used, {i["material"] for i in wheel_items}, args.atlas_cap)
     atlas = Image.new("RGB", (ATLAS, ATLAS), (0, 0, 0))
 
     for m, (x, y, sz) in tiles.items():
         atlas.paste(image(doc, base, m, sz), (x, y))
 
+    uv_out = int(sum(((it["uv"] < -0.01) | (it["uv"] > 1.01)).any(1).sum() for it in items if it["uv"] is not None))
+
     for it in items:
-        if it["material"] in glassy or it["uv"] is None or it["material"] not in tiles:
+        if it["material"] in glassy or it["material"] not in tiles:
             it["auv"] = flat_uv(len(it["pos"]), flat_slot)
+        elif it["uv"] is None or tile_size(doc, base, it["material"]) == 0:
+            it["auv"] = flat_uv(len(it["pos"]), tiles[it["material"]])
         else:
             it["auv"] = to_atlas(it["uv"], tiles[it["material"]])
 
@@ -377,7 +401,7 @@ def main():
     for m in used:
         mat = doc["materials"][m]
         pbr = mat.get("pbrMetallicRoughness", {})
-        x, y, sz = tiles.get(m, (flat_slot[0], flat_slot[1], 512))
+        x, y, sz = tiles[m]
         x0, y0, n = int(x * k), int(y * k), int(sz * k)
         rough = np.full((n, n), pbr.get("roughnessFactor", 1.0), np.float32)
         metal = np.full((n, n), pbr.get("metallicFactor", 1.0), np.float32)
@@ -418,16 +442,19 @@ def main():
     glass = [it for it in rest if it["material"] in glassy]
     body = [it for it in rest if it["material"] not in glassy]
     wheel_out = {}
+    boxes = [tiles[i["material"]] for c in corners for i in c["items"] if i["material"] in tiles]
+    crop = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[0] + b[2] for b in boxes), max(b[1] + b[2] for b in boxes))
+    pot = lambda v: v & (v - 1) == 0
+
+    if not (pot(crop[2] - crop[0]) and pot(crop[3] - crop[1])):
+        crop = (0, 0, ATLAS, ATLAS)
+
 
     for label, want_front in (("wheel", True), ("wheelR", False)):
         c = next(c for c in corners if (c in fronts) == want_front and c["centre"][0] < 0)
         its = [dict(i, pos=i["pos"] - c["centre"]) for i in c["items"]]
         wm = merge(its)
-        wm["uv"] = np.stack(((wm["uv"][:, 0] - 0.5) * 2, wm["uv"][:, 1]), 1).astype(np.float32)
-
-        if wm["uv"][:, 0].min() < 0:
-            raise SystemExit("wheel textures must sit in the right half of the atlas")
-
+        wm["uv"] = np.stack(((wm["uv"][:, 0] * ATLAS - crop[0]) / (crop[2] - crop[0]), (wm["uv"][:, 1] * ATLAS - crop[1]) / (crop[3] - crop[1])), 1).astype(np.float32)
         wheel_out[label] = (wm, c)
 
     glass_m = merge(glass) if glass else None
@@ -437,8 +464,8 @@ def main():
     body_src = len(body_m["idx"]) // 3
     target = args.budget - wheel_tris - glass_tris
     body_m = simplify(body_m, target)
-    wheel_atlas = atlas.crop((ATLAS // 2, 0, ATLAS, ATLAS))
-    report = {"scale": float(s), "offset": t.tolist(), "axle_residual": float(resid), "source_tris": sum(len(i["idx"]) // 3 for i in items), "body_source": body_src, "body_target": target, "dropped": dropped}
+    wheel_atlas = atlas.crop(crop)
+    report = {"scale": float(s), "offset": t.tolist(), "axle_residual": float(resid), "source_tris": sum(len(i["idx"]) // 3 for i in items), "body_source": body_src, "body_target": target, "dropped": dropped, "atlas": ATLAS, "downscaled": shrink, "uv_outside": uv_out}
     plain = lambda nm, a=1.0: {"name": nm, "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, a], "metallicFactor": 0, "roughnessFactor": 1}, "doubleSided": True}
     report["body"] = write_glb(f"{args.dest}/body.glb", "body", body_m, plain("body_mat"), png_bytes(atlas))
 
@@ -466,7 +493,7 @@ def main():
     report["total"] = report["body"] + glass_tris + 2 * report["wheel"] + 2 * report["wheelR"]
     Image.fromarray(np.clip(mask * 255 + 0.5, 0, 255).astype(np.uint8)).save(f"{args.dest}/body.mat.png")
     Image.fromarray(np.full((64, 64, 3), 128, np.uint8)).save(f"{args.dest}/body.nrm.png")
-    wmask = (np.clip(mask[:, MASK // 2 :] * 255 + 0.5, 0, 255)).astype(np.uint8)
+    wmask = (np.clip(mask[crop[1] // 2 : crop[3] // 2, crop[0] // 2 : crop[2] // 2] * 255 + 0.5, 0, 255)).astype(np.uint8)
 
     for label in ("wheel", "wheelR"):
         Image.fromarray(wmask).save(f"{args.dest}/{label}.mat.png")
