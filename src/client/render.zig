@@ -1,6 +1,7 @@
 const std = @import("std");
 const pvs = @import("pvs.zig");
 const track = @import("track.zig");
+const trackside = @import("trackside.zig");
 const occlude = @import("occlude.zig");
 const rl = @import("raylib");
 const shared = @import("shared");
@@ -1428,6 +1429,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setDeco(false);
 
     if (shared.terrain.current != .courtyard and on(2) and !casting) drawChunks(r, v);
+
+    if (casting and on(2)) trackside.drawShadow(r);
 
     if (on(4) and !casting) {
         r.setDetailMode(0);

@@ -275,6 +275,28 @@ const fs_decal = fs_head ++
     \\}
 ;
 
+const depth_vs =
+    \\#version 330
+    \\layout(location = 0) in vec3 vertexPosition;
+    \\uniform mat4 mvp;
+    \\uniform highp vec4 origin;
+    \\void main() {
+    \\    gl_Position = mvp * vec4(origin.xyz + vertexPosition * origin.w, 1.0);
+    \\}
+;
+
+const depth_fs =
+    \\#version 330
+    \\out vec4 finalColor;
+    \\void main() {
+    \\    finalColor = vec4(1.0);
+    \\}
+;
+
+var depth_program: ?rl.Shader = null;
+var depth_mvp: c_int = -1;
+var depth_origin: c_int = -1;
+
 var programs: [kind_count]Program = undefined;
 var programs_ready = false;
 var textures: [3]c_uint = .{ 0, 0, 0 };
@@ -713,6 +735,41 @@ pub fn drawOpaque(r: *gfx.Renderer, eye: Vec3) void {
     pass(r, eye, .road, mvp);
     pass(r, eye, .solid, mvp);
     pass(r, eye, .ground, mvp);
+}
+
+pub fn drawShadow(r: *gfx.Renderer) void {
+    if (chunks.len == 0 or r.skip) return;
+
+    const sh = depth_program orelse made: {
+        const made = gfx.shader(depth_vs, depth_fs);
+
+        depth_mvp = rl.GetShaderLocation(made, "mvp");
+        depth_origin = rl.GetShaderLocation(made, "origin");
+        depth_program = made;
+
+        break :made made;
+    };
+
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlEnableShader(sh.id);
+    rlgl.rlSetUniformMatrix(depth_mvp, transform());
+
+    for (chunks) |*c| {
+        if (!gfx.inDynamic(c.center, c.radius)) continue;
+
+        for (c.parts[1]) |part| {
+            if (part.kind != .solid) continue;
+
+            rlgl.rlSetUniform(depth_origin, &part.origin, rl.SHADER_UNIFORM_VEC4, 1);
+            _ = rlgl.rlEnableVertexArray(part.vao);
+            rlgl.rlDrawVertexArrayElements(0, @intCast(part.count), null);
+            gfx.draw_calls += 1;
+            gfx.draw_tris += part.count / 3;
+        }
+    }
+
+    rlgl.rlDisableVertexArray();
+    rlgl.rlDisableShader();
 }
 
 pub fn drawCutout(r: *gfx.Renderer, eye: Vec3) void {
