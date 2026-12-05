@@ -29,8 +29,8 @@ const clip_names = [_][]const u8{ "Pistol_Idle_Loop", "Jog_Fwd_Loop", "Pistol_Ai
 const fps: f32 = 60;
 pub const scale: f32 = 0.95;
 
-pub const looks: [settings.character_count][]const u8 = .{ "swat", "hazmat", "storm", "helm", "crimson_ronin", "diver", "ember_nomad", "ironclad", "neon_gunslinger", "neon_revenant", "signal" };
-pub const look_names: [settings.character_count][:0]const u8 = .{ "SWAT", "Hazmat", "Storm", "Helm", "Crimson Ronin", "Diver", "Ember Nomad", "Ironclad", "Neon Gunslinger", "Neon Revenant", "Signal" };
+pub const looks: [settings.character_count][]const u8 = .{ "swat", "hazmat", "storm", "helm", "crimson_ronin", "diver", "ember_nomad", "ironclad", "neon_gunslinger", "neon_revenant", "signal", "vanguard" };
+pub const look_names: [settings.character_count][:0]const u8 = .{ "SWAT", "Hazmat", "Storm", "Helm", "Crimson Ronin", "Diver", "Ember Nomad", "Ironclad", "Neon Gunslinger", "Neon Revenant", "Signal", "Vanguard" };
 pub const auto_look: u8 = 255;
 
 const bot_colors = [_]u16{ 0x000, 0x112, 0x043, 0x011 };
