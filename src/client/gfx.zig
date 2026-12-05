@@ -74,6 +74,91 @@ pub const dyn_span: f32 = 32;
 pub var dyn_focus: Vec3 = .{};
 var dyn_axes: [2]Vec3 = .{ .{ .x = 1 }, .{ .z = 1 } };
 const shade_dark: f32 = 0.66;
+
+pub var light_look = [4]f32{ 0.25, 1.12, 1.0, 1.4 };
+pub var tone_look = [2]f32{ 0.9, 0.7 };
+pub var amb_shape = [4]f32{ 0.8, 0.9, 0.3, 0.9 };
+
+var tuned = false;
+
+fn parseInto(comptime name: [:0]const u8, out: []f32) void {
+    const spec = std.c.getenv(name) orelse return;
+    var it = std.mem.tokenizeScalar(u8, std.mem.sliceTo(spec, 0), ',');
+
+    for (out) |*o| o.* = std.fmt.parseFloat(f32, it.next() orelse return) catch o.*;
+}
+
+fn tuneOnce() void {
+    if (tuned) return;
+
+    tuned = true;
+    parseInto("DF_LIGHT", &light_look);
+    parseInto("DF_TONE", &tone_look);
+    parseInto("DF_AMB", &amb_shape);
+}
+
+var amb_key: [9]f32 = @splat(-1);
+var amb_cache: [9][3]f32 = undefined;
+
+fn skyRadiance(d: Vec3, sky: [3]f32, ground: [3]f32, sun_light: [3]f32, sun: Vec3) [3]f32 {
+    var out: [3]f32 = undefined;
+
+    if (d.y >= 0) {
+        const horizon = (1 - d.y) * (1 - d.y);
+        const glow = std.math.pow(f32, @max(d.dot(sun), 0), 4) * amb_shape[1];
+
+        for (&out, sky, sun_light) |*o, s, l| o.* = s * (0.8 + amb_shape[2] * horizon) + l * glow;
+    } else {
+        const flat = (Vec3{ .x = d.x, .z = d.z }).normalize();
+        const toward = @max(-flat.dot((Vec3{ .x = sun.x, .z = sun.z }).normalize()), 0);
+
+        for (&out, ground, sun_light) |*o, g, l| o.* = g * amb_shape[3] + g * l * 0.25 * toward;
+    }
+
+    return out;
+}
+
+fn ambientSH(sky: [3]f32, ground: [3]f32, sun_light: [3]f32, sun: Vec3) [9][3]f32 {
+    const rows = 24;
+    const cols = 48;
+    var proj: [9][3]f32 = @splat(@splat(0));
+    var mean = [3]f32{ 0, 0, 0 };
+
+    for (0..rows) |i| {
+        const theta = (@as(f32, @floatFromInt(i)) + 0.5) / rows * std.math.pi;
+        const dw = std.math.sin(theta) * (std.math.pi / @as(f32, rows)) * (std.math.tau / @as(f32, cols));
+
+        for (0..cols) |j| {
+            const phi = (@as(f32, @floatFromInt(j)) + 0.5) / cols * std.math.tau;
+            const d = Vec3{ .x = std.math.sin(theta) * std.math.cos(phi), .y = std.math.cos(theta), .z = std.math.sin(theta) * std.math.sin(phi) };
+            const l = skyRadiance(d, sky, ground, sun_light, sun);
+            const basis = [9]f32{ 0.282095, 0.488603 * d.x, 0.488603 * d.y, 0.488603 * d.z, 1.092548 * d.x * d.y, 1.092548 * d.y * d.z, 1.092548 * d.x * d.z, 0.315392 * (3 * d.y * d.y - 1), 0.546274 * (d.x * d.x - d.z * d.z) };
+
+            for (&proj, basis) |*p, b| {
+                for (p, l) |*c, v| c.* += v * b * dw;
+            }
+        }
+    }
+
+    const band = [9]f32{ 1, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25 };
+    const k = [9]f32{ 0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 1.092548, 0.315392, 0.546274 };
+
+    for (&proj, band, k) |*p, a, b| {
+        for (p) |*c| c.* *= a * b;
+    }
+
+    for (&mean, sky, ground) |*m, s, g| m.* = (s + g) * 0.5;
+
+    const old = mean[0] * 0.3 + mean[1] * 0.59 + mean[2] * 0.11;
+    const now = proj[0][0] * 0.3 + proj[0][1] * 0.59 + proj[0][2] * 0.11;
+    const scale = amb_shape[0] * old / @max(now, 0.001);
+
+    for (&proj) |*p| {
+        for (p) |*c| c.* *= scale;
+    }
+
+    return proj;
+}
 const env_slot: c_int = 14;
 const cloud_slot: c_int = 11;
 var cloud_tex: c_uint = 0;
@@ -375,6 +460,22 @@ const lit_fs_head =
     \\uniform vec4 partTint[3];
     \\uniform vec3 partMean;
     \\uniform float tinted;
+    \\uniform highp float skinned;
+    \\uniform vec3 shAmb[9];
+    \\uniform vec4 lightLook;
+    \\uniform vec2 toneLook;
+    \\vec3 ambientSH(vec3 n) {
+    \\    vec3 c = shAmb[0] + shAmb[1] * n.x + shAmb[2] * n.y + shAmb[3] * n.z;
+    \\    c += shAmb[4] * (n.x * n.y) + shAmb[5] * (n.y * n.z) + shAmb[6] * (n.x * n.z);
+    \\    c += shAmb[7] * (3.0 * n.y * n.y - 1.0) + shAmb[8] * (n.x * n.x - n.z * n.z);
+    \\    return max(c, vec3(0.0));
+    \\}
+    \\vec3 toneMap(vec3 c) {
+    \\    float l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0001);
+    \\    float x = l * l * toneLook.x;
+    \\    float t = sqrt(clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0));
+    \\    return min(c * mix(1.0, t / l, toneLook.y * smoothstep(0.25, 0.8, l)), vec3(1.0));
+    \\}
     \\const float layScale[64] = float[64](0.25, 1.25, 0.8, 0.5, 0.8, 1.0, 0.8, 0.6, 1.4, 2.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.83, 1.0, 0.63, 1.0, 0.42, 1.0, 0.9, 1.0, 0.9, 1.0, 1.0, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.25, 1.0, 0.33, 1.0, 1.0, 1.0, 0.67, 1.0, 0.33, 1.0, 0.83, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.67, 1.0, 0.5, 1.0, 0.5, 1.0);
     \\out vec4 finalColor;
     \\float diskShadow(mediump sampler2DShadow map, highp vec3 p, highp float radius) {
@@ -628,13 +729,30 @@ const lit_fs_grounded =
 ;
 
 const lit_fs_light =
-    \\    float ndl = max(dot(n, sunDir), 0.0);
+    \\    float ndl0 = dot(n, sunDir);
+    \\    float ndl = max(ndl0, 0.0);
     \\    float vis = sunShadow(n, ndl);
-    \\    vec3 fill = mix(groundFill.rgb, skyFill.rgb, n.y * 0.5 + 0.5);
+    \\    float actor = max(skinned, sheen);
+    \\    vec3 fill = ambientSH(n) * (1.0 + 0.25 * actor);
     \\    fill *= mix(shadeFill, vec3(1.0), vis * smoothstep(0.0, 0.25, ndl));
-    \\    ndl *= vis;
-    \\    vec3 light = fill + sunLight.rgb * ndl + 0.06 * max(n.y, 0.0);
-    \\    vec3 col = base * min(light, vec3(1.12));
+    \\    float key = clamp((ndl0 + lightLook.x) / (1.0 + lightLook.x), 0.0, 1.0) * vis;
+    \\    vec3 light = fill + sunLight.rgb * key * lightLook.y;
+    \\    vec3 v = (viewPos - worldPos) / max(dist, 0.001);
+    \\    float ndv = max(dot(n, v), 0.0);
+    \\    float fres = pow(1.0 - ndv, 3.0);
+    \\    vec3 h = normalize(sunDir + v);
+    \\    float nh = max(dot(n, h), 0.0);
+    \\    float a = max(roughness * roughness, 0.03);
+    \\    float a2 = a * a;
+    \\    float dd = nh * nh * (a2 - 1.0) + 1.0;
+    \\    float f0 = mix(0.04, 0.5, metallic);
+    \\    float spec = min(a2 / (3.14159 * dd * dd), 24.0) * 0.25 * (f0 + (1.0 - f0) * fres * fres) * ndl * vis * (1.0 + 2.0 * sheen);
+    \\    vec3 tintS = mix(vec3(1.0), base * 3.0, min(metallic * 3.0, 1.0));
+    \\    vec3 col = base * min(light, vec3(lightLook.w)) * (1.0 - metallic * 0.4);
+    \\    vec3 r = reflect(-v, n);
+    \\    col += tintS * (sunLight.rgb * spec + mix(groundFill.rgb, skyFill.rgb * 1.3, smoothstep(-0.15, 0.2, r.y)) * (f0 + (1.0 - f0) * fres * fres) * (1.0 - roughness) * (0.4 + 0.6 * sheen) * (0.5 + 0.5 * min(metallic * 3.0, 1.0)));
+    \\    col += mix(skyFill.rgb, sunLight.rgb, 0.6) * mix(vec3(1.0), base * 2.5, 0.4) * fres * actor * lightLook.z * (0.35 + 0.65 * max(-dot(v, sunDir), 0.0)) * smoothstep(-0.4, 0.3, n.y);
+    \\    col = toneMap(col);
     \\    col = airFog(col, dist);
     \\    finalColor = vec4(col, glassAlpha > 0.0 ? glassAlpha : 1.0);
     \\}
@@ -1018,6 +1136,9 @@ const Locs = struct {
     detail: c_int,
     prism: c_int,
     glass: c_int,
+    sh_amb: c_int,
+    light_look: c_int,
+    tone_look: c_int,
 };
 
 fn locsFor(sh: rl.Shader) Locs {
@@ -1057,6 +1178,9 @@ fn locsFor(sh: rl.Shader) Locs {
         .detail = rl.GetShaderLocation(sh, "detail"),
         .prism = rl.GetShaderLocation(sh, "prism"),
         .glass = rl.GetShaderLocation(sh, "glassAlpha"),
+        .sh_amb = rl.GetShaderLocation(sh, "shAmb"),
+        .light_look = rl.GetShaderLocation(sh, "lightLook"),
+        .tone_look = rl.GetShaderLocation(sh, "toneLook"),
     };
 }
 
@@ -2184,6 +2308,17 @@ pub const Renderer = struct {
         return .{ t * 1.5, t * 3, t * 1.0 / 59, if (r.car_on) 1 / @as(f32, @floatFromInt(atlas_w)) else 0 };
     }
 
+    pub fn ambientCoeffs(r: *const Renderer, sun: [3]f32) [9][3]f32 {
+        const key = [9]f32{ r.sky_fill[0], r.sky_fill[1], r.sky_fill[2], r.ground_fill[0], r.ground_fill[1], r.ground_fill[2], sun[0], sun[1], sun[2] };
+
+        if (std.mem.eql(f32, &key, &amb_key)) return amb_cache;
+
+        amb_key = key;
+        amb_cache = ambientSH(r.sky_fill, r.ground_fill, r.sun_light, .{ .x = sun[0], .y = sun[1], .z = sun[2] });
+
+        return amb_cache;
+    }
+
     pub fn shadeFill(r: *const Renderer) [3]f32 {
         const sky = r.sky_fill;
         const lum = @max(sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11, 0.01);
@@ -2245,6 +2380,16 @@ pub const Renderer = struct {
         rl.SetShaderValue(sh, l.static_on, &static_on, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(sh, l.shadow_bias, &bias, rl.SHADER_UNIFORM_VEC4);
         rl.SetShaderValue(sh, l.shade_fill, &fill, rl.SHADER_UNIFORM_VEC3);
+
+        tuneOnce();
+
+        const amb = r.ambientCoeffs(sun);
+        const look = light_look;
+        const tone = tone_look;
+
+        rl.SetShaderValueV(sh, l.sh_amb, &amb, rl.SHADER_UNIFORM_VEC3, 9);
+        rl.SetShaderValue(sh, l.light_look, &look, rl.SHADER_UNIFORM_VEC4);
+        rl.SetShaderValue(sh, l.tone_look, &tone, rl.SHADER_UNIFORM_VEC2);
 
         const dyn_unit = dyn_slot;
         const dyn = r.dynBias();

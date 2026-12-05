@@ -1667,7 +1667,7 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.clearDepth();
     r.viewmodelProjection();
     r.ambientBoost(if (indoors(v.eye)) 2.1 else 1.35);
-    r.setSurface(.{ .roughness = 0.5, .metallic = 0.08 });
+    r.setSurface(.{ .roughness = 0.36, .metallic = 0.3 });
 
     const held_art = arts[g.arsenal.current().weapon];
     var aim_art = held_art;
