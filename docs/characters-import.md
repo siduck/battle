@@ -37,12 +37,14 @@ distance to the rest of the mesh is over 6 cm, or under 40 triangles and over 4 
      5000), `<name>.m1.etc` (2048), `.normal.etc`, `.mask.png` and `.mask.etc` (team colour
      parts: uniform, gear, gloves and boots), `.parts` and the first-person hands
      `vmhands_<name>.jpg` and `.etc`.
-2. `lods/glblod.py` builds LOD1, LOD2 and LOD3 (2000, 1000 and 500 triangles) from LOD0 with
+2. `lods/downsize.py` shrinks the base colour to `TEX` (default 1024: at 3 m in game it looks
+   the same as 2048 and needs a quarter of the memory) and writes the matching `.m1.etc`.
+3. `lods/glblod.py` builds LOD1, LOD2 and LOD3 (2000, 1000 and 500 triangles) from LOD0 with
    meshoptimizer. The LODs keep LOD0's UVs and skin weights, embed no texture and share LOD0's.
-3. `lods/char_lods.py` poses the model with the game's clips and renders the run, crouch, aim
+4. `lods/char_lods.py` poses the model with the game's clips and renders the run, crouch, aim
    and reload frames, the LOD wireframes and the 8 billboard views. `lods/card_pack.py` packs the
    views into `<name>.card.png` and `<name>.card.etc` (512x128 ETC2).
-4. With `INSTALL=1` and a display name, `register.py` adds the character in three places:
+5. With `INSTALL=1` and a display name, `register.py` adds the character in three places:
    - `soldier.looks` and `soldier.look_names` in `src/client/soldier.zig`
    - `character_count` and a `colors_<name>` settings field in `src/client/settings.zig`
    - the theatre label in `src/client/profileview.zig`
