@@ -501,16 +501,51 @@ fn bakeSky(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void 
 fn staticWanted() bool {
     const map = shared.terrain.current;
 
-    return settings.shadows == 0 and std.c.getenv("DF_NOSTATIC") == null and static_map != map and map != .prism and map != .courtyard and map != .facility;
+    return std.c.getenv("DF_NOSTATIC") == null and static_map != map and map != .prism and map != .courtyard and map != .facility;
+}
+
+var shadow_draws: u64 = 0;
+var shadow_tris: u64 = 0;
+
+fn nearestCar(game: *const Game, eye: shared.math.Vec3) ?shared.vehicle.Vehicle {
+    var best: ?shared.vehicle.Vehicle = null;
+    var reach: f32 = 14 * 14;
+
+    for (game.vehicles) |car| {
+        if (!car.alive()) continue;
+
+        const d = car.pos.sub(eye);
+        const gap = d.dot(d);
+
+        if (gap < reach) {
+            reach = gap;
+            best = car;
+        }
+    }
+
+    return best;
+}
+
+fn dynamicWanted() bool {
+    const map = shared.terrain.current;
+
+    return std.c.getenv("DF_NODYN") == null and map != .prism and map != .courtyard and map != .facility;
 }
 
 fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
     var centre = now;
 
+    const play = if (shared.maps.current()) |d| d.play else 75;
+    const span = 2 * (play + 10);
+
     centre.eye = .{ .y = 10 };
-    r.beginStatic(.{}, 170);
+    propart.Props.shadow_reach = span * 0.75;
+    propart.Props.shadow_bush = span * 0.75;
+    r.beginStatic(.{}, span);
     render.statics(r, set, scenery, centre);
     r.endShadow();
+    propart.Props.shadow_reach = 75;
+    propart.Props.shadow_bush = 30;
     static_map = shared.terrain.current;
 }
 
@@ -694,7 +729,6 @@ var boom_timer: f32 = 1;
 var menu: menu_mod.Menu = .{};
 var loadout: loadout_mod.Loadout = .{};
 
-var shadows_cleared = false;
 var static_map: ?shared.terrain.Map = null;
 var ao_map: ?shared.terrain.Map = null;
 var vsync_on = true;
@@ -989,6 +1023,7 @@ fn placeTestAssets(g: *Game, list: []const u8) void {
 
     const dist = if (std.c.getenv("DF_ASSET_DIST")) |t| std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 4 else 4;
     const turn = if (std.c.getenv("DF_ASSET_YAW")) |t| std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0 else 0;
+    const lift = if (std.c.getenv("DF_ASSET_LIFT")) |t| std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0 else 0;
     const fwd = shared.math.flatDir(g.yaw);
     const side = fwd.cross(shared.math.up);
     var offset: f32 = -(row - 1.5) / 2;
@@ -1000,7 +1035,7 @@ fn placeTestAssets(g: *Game, list: []const u8) void {
         const ground = shared.terrain.height(at.x, at.z);
 
         offset += half * 2 + 1.5;
-        render.test_spots[i] = mesh_mod.transform(.{ .x = at.x, .y = ground, .z = at.z }, mesh_mod.Basis.yawed(g.yaw + std.math.pi + turn), 1);
+        render.test_spots[i] = mesh_mod.transform(.{ .x = at.x, .y = ground + lift, .z = at.z }, mesh_mod.Basis.yawed(g.yaw + std.math.pi + turn), 1);
     }
 
     g.bots_off = true;
@@ -1440,7 +1475,6 @@ pub fn main() void {
     @import("net.zig").restoreLogin();
 
     menu.touch_enabled = touch_mod.active();
-    gfx.shadow_res = if (assets.mobile) @min(1024, settings.shadowRes()) else settings.shadowRes();
     applyLive();
 
     theme.syncDpi();
@@ -1499,7 +1533,6 @@ fn session(ui_dir: []const u8) bool {
     go_home = false;
     show_loading = false;
     tick_progress = 0;
-    shadows_cleared = false;
     gfx.clock = null;
     world_done.store(false, .release);
     race.resetSelection();
@@ -2555,23 +2588,26 @@ fn session(ui_dir: []const u8) bool {
 
         if (carlab.active()) carlab.frame(&renderer, &cars, &game);
 
-        renderer.shadows_on = settings.shadows > 0 and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility;
+        if (dynamicWanted()) {
+            const eye = shared.math.Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+            const ahead = shared.math.Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
 
-        if (settings.shadows > 0 and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility) {
-            shadows_cleared = false;
+            const draws_from = gfx.draw_calls;
+            const tris_from = gfx.draw_tris;
 
-            for (0..renderer.cascades) |cascade| {
-                renderer.beginShadow(game.player.pos, cascade);
-                render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, frame_dt);
+            renderer.beginDynamic(eye, ahead);
+            render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, frame_dt);
+            renderer.endShadow();
+
+            if (if (std.c.getenv("DF_NOCARMAP") == null) driving.current(&game) orelse nearestCar(&game, eye) else null) |car| {
+                const alpha = game.accumulator / shared.movement.dt;
+
+                renderer.beginCar(car.prev.lerp(car.pos, alpha).add(.{ .y = 0.7 }));
+                render.carCasters(&renderer, &cars, game);
                 renderer.endShadow();
             }
-        } else if (!shadows_cleared) {
-            shadows_cleared = true;
-
-            for (0..renderer.cascades) |cascade| {
-                renderer.beginShadow(game.player.pos, cascade);
-                renderer.endShadow();
-            }
+            shadow_draws = gfx.draw_calls - draws_from;
+            shadow_tris = gfx.draw_tris - tris_from;
         }
 
         if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
@@ -2741,6 +2777,8 @@ fn session(ui_dir: []const u8) bool {
         dropDepth(true);
         rl.EndDrawing();
         gputime.endFrame();
+        renderer.dyn_on = false;
+        renderer.car_on = false;
 
         if (bench.active) {
             const fresh = gputime.serial != bench_gpu;
@@ -2754,7 +2792,7 @@ fn session(ui_dir: []const u8) bool {
         if (std.c.getenv("DF_TRIS") != null and !bench.active) {
             if (@mod(rl.GetTime(), 5) < frame_dt) {
                 propart.dumpTris();
-                std.debug.print("frame draws {d} tris {d} trackside {d} cars {d} parts {any}\n", .{ gfx.draw_calls, gfx.draw_tris, trackside.drawn_tris, render.car_tris, render.part_tris });
+                std.debug.print("frame draws {d} tris {d} trackside {d} cars {d} parts {any} shadow draws {d} tris {d}\n", .{ gfx.draw_calls, gfx.draw_tris, trackside.drawn_tris, render.car_tris, render.part_tris, shadow_draws, shadow_tris });
             }
 
             gfx.draw_calls = 0;

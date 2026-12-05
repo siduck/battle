@@ -882,6 +882,9 @@ pub const Props = struct {
 
     }
 
+    pub var shadow_reach: f32 = 75;
+    pub var shadow_bush: f32 = 30;
+
     fn reach(group: props.Group, shadow: bool) f32 {
         const base: f32 = switch (group) {
             .ground => 55,
@@ -893,7 +896,7 @@ pub const Props = struct {
 
         const stretch = if (group == .rock) @min(reach_scale, 1.3) else reach_scale;
 
-        return if (shadow) @min(base, if (group == .bush) @as(f32, 30) else @as(f32, 75)) else base * stretch;
+        return if (shadow) @min(base, if (group == .bush) shadow_bush else shadow_reach) else base * stretch;
     }
 
 

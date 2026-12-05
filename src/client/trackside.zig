@@ -91,6 +91,11 @@ const Program = struct {
     maps: c_int,
     aerial: c_int,
     road_look: c_int,
+    dyn_vp: c_int,
+    dyn_map: c_int,
+    dyn_bias: c_int,
+    dyn_shade: c_int,
+    dyn_scale: c_int,
 };
 
 const vs =
@@ -107,6 +112,8 @@ const vs =
     \\uniform vec2 fogParam;
     \\uniform vec4 aerial;
     \\uniform vec3 sunDir;
+    \\uniform highp mat4 dynVP;
+    \\out highp vec3 dynPos;
     \\out float inscat;
     \\out highp vec2 uv0;
     \\out highp vec2 uv1;
@@ -146,6 +153,7 @@ const vs =
     \\    sheen = g2 * g2 * g2 * 0.34;
     \\    wet = vertexAux.z;
     \\    eyeDir = toEye / max(dist, 0.1);
+    \\    dynPos = (dynVP * vec4(world + vec3(0.0, 0.04, 0.0), 1.0)).xyz * 0.5 + 0.5;
     \\    gl_Position = mvp * vec4(world, 1.0);
     \\}
 ;
@@ -167,9 +175,27 @@ const fs_head =
     \\uniform vec3 fogColor;
     \\uniform vec3 sunDir;
     \\uniform vec4 roadLook;
+    \\uniform mediump sampler2DShadow dynMap;
+    \\uniform highp vec4 dynBias;
+    \\uniform float dynShade;
+    \\uniform highp float dynScale;
+    \\in highp vec3 dynPos;
     \\out vec4 finalColor;
     \\vec3 airColor() {
     \\    return fogColor + vec3(0.5, 0.45, 0.36) * inscat;
+    \\}
+    \\float dynLight() {
+    \\    if (dynBias.w < 0.5) return 1.0;
+    \\    highp vec2 rim = min(dynPos.xy, 1.0 - dynPos.xy);
+    \\    if (min(rim.x, rim.y) <= 0.0 || dynPos.z >= 1.0) return 1.0;
+    \\    highp float ref = dynPos.z - dynBias.z;
+    \\    highp vec2 du = vec2(dynPos.x * dynScale, dynPos.y);
+    \\    float d = texture(dynMap, vec3(du, ref));
+    \\    if (dynBias.w > 1.5) {
+    \\        highp vec2 o = vec2(dynScale, 1.0) * (0.5 / 2048.0);
+    \\        d = 0.25 * (texture(dynMap, vec3(du - o, ref)) + texture(dynMap, vec3(du + o, ref)) + texture(dynMap, vec3(du + vec2(o.x, -o.y), ref)) + texture(dynMap, vec3(du + vec2(-o.x, o.y), ref)));
+    \\    }
+    \\    return mix(1.0, d, smoothstep(0.0, 0.08, min(rim.x, rim.y)));
     \\}
     \\void main() {
     \\
@@ -196,6 +222,7 @@ const fs_road = fs_head ++
     \\        float lobe = exp2((max(dot(nn, hv), 0.0) - 1.0) * power * 1.4427) * (power + 8.0) * 0.012;
     \\        c += vec3(1.0, 0.94, 0.82) * min(lobe, 2.0) * sunVis * (0.04 + fres) * gloss * (1.0 + roadLook.x * 2.0);
     \\    }
+    \\    c *= mix(1.0, dynShade, (1.0 - dynLight()) * sunVis);
     \\    float wt = max(wet, layer.x < 0.5 ? roadLook.y : 0.0);
     \\    if (wt > 0.01) {
     \\        vec3 v = normalize(eyeDir);
@@ -220,6 +247,7 @@ const fs_ground = fs_head ++
     \\        float graze = 1.0 - clamp(normalize(eyeDir).y, 0.0, 1.0);
     \\        c = mix(c * (1.0 - 0.3 * wet), fogColor * 1.05, wet * (0.1 + 0.5 * graze * graze));
     \\    }
+    \\    c *= mix(1.0, dynShade, (1.0 - dynLight()) * sunVis);
     \\    finalColor = vec4(mix(c, airColor(), fog), 1.0);
     \\}
 ;
@@ -247,6 +275,28 @@ const fs_decal = fs_head ++
     \\}
 ;
 
+const depth_vs =
+    \\#version 330
+    \\layout(location = 0) in vec3 vertexPosition;
+    \\uniform mat4 mvp;
+    \\uniform highp vec4 origin;
+    \\void main() {
+    \\    gl_Position = mvp * vec4(origin.xyz + vertexPosition * origin.w, 1.0);
+    \\}
+;
+
+const depth_fs =
+    \\#version 330
+    \\out vec4 finalColor;
+    \\void main() {
+    \\    finalColor = vec4(1.0);
+    \\}
+;
+
+var depth_program: ?rl.Shader = null;
+var depth_mvp: c_int = -1;
+var depth_origin: c_int = -1;
+
 var programs: [kind_count]Program = undefined;
 var programs_ready = false;
 var textures: [3]c_uint = .{ 0, 0, 0 };
@@ -272,6 +322,11 @@ fn program(comptime fragment: [:0]const u8) Program {
         .maps = rl.GetShaderLocation(sh, "maps"),
         .aerial = rl.GetShaderLocation(sh, "aerial"),
         .road_look = rl.GetShaderLocation(sh, "roadLook"),
+        .dyn_vp = rl.GetShaderLocation(sh, "dynVP"),
+        .dyn_map = rl.GetShaderLocation(sh, "dynMap"),
+        .dyn_bias = rl.GetShaderLocation(sh, "dynBias"),
+        .dyn_shade = rl.GetShaderLocation(sh, "dynShade"),
+        .dyn_scale = rl.GetShaderLocation(sh, "dynScale"),
     };
 }
 
@@ -626,6 +681,19 @@ fn pass(r: *gfx.Renderer, eye: Vec3, kind: Kind, mvp: rlgl.Matrix) void {
     const road_look = [4]f32{ lk.gloss, lk.wet, lk.road, 0 };
 
     rlgl.rlSetUniform(p.road_look, &road_look, rl.SHADER_UNIFORM_VEC4, 1);
+
+    const dyn_unit = gfx.dyn_slot;
+    const dyn = r.dynBias();
+    const shade: f32 = 0.45;
+
+    rl.SetShaderValueMatrix(p.shader, p.dyn_vp, r.dyn_vp);
+    rlgl.rlSetUniform(p.dyn_map, &dyn_unit, rl.SHADER_UNIFORM_INT, 1);
+    rlgl.rlSetUniform(p.dyn_bias, &dyn, rl.SHADER_UNIFORM_VEC4, 1);
+    rlgl.rlSetUniform(p.dyn_shade, &shade, rl.SHADER_UNIFORM_FLOAT, 1);
+
+    const scale = gfx.shadowAtlas()[0];
+
+    rlgl.rlSetUniform(p.dyn_scale, &scale, rl.SHADER_UNIFORM_FLOAT, 1);
     rlgl.rlActiveTextureSlot(texture_slot);
     glBindTexture(tex_array, textures[@intFromEnum(set)]);
 
@@ -667,6 +735,41 @@ pub fn drawOpaque(r: *gfx.Renderer, eye: Vec3) void {
     pass(r, eye, .road, mvp);
     pass(r, eye, .solid, mvp);
     pass(r, eye, .ground, mvp);
+}
+
+pub fn drawShadow(r: *gfx.Renderer) void {
+    if (chunks.len == 0 or r.skip) return;
+
+    const sh = depth_program orelse made: {
+        const made = gfx.shader(depth_vs, depth_fs);
+
+        depth_mvp = rl.GetShaderLocation(made, "mvp");
+        depth_origin = rl.GetShaderLocation(made, "origin");
+        depth_program = made;
+
+        break :made made;
+    };
+
+    rlgl.rlDrawRenderBatchActive();
+    rlgl.rlEnableShader(sh.id);
+    rlgl.rlSetUniformMatrix(depth_mvp, transform());
+
+    for (chunks) |*c| {
+        if (!gfx.inDynamic(c.center, c.radius)) continue;
+
+        for (c.parts[1]) |part| {
+            if (part.kind != .solid) continue;
+
+            rlgl.rlSetUniform(depth_origin, &part.origin, rl.SHADER_UNIFORM_VEC4, 1);
+            _ = rlgl.rlEnableVertexArray(part.vao);
+            rlgl.rlDrawVertexArrayElements(0, @intCast(part.count), null);
+            gfx.draw_calls += 1;
+            gfx.draw_tris += part.count / 3;
+        }
+    }
+
+    rlgl.rlDisableVertexArray();
+    rlgl.rlDisableShader();
 }
 
 pub fn drawCutout(r: *gfx.Renderer, eye: Vec3) void {
