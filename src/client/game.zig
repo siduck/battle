@@ -3214,10 +3214,20 @@ pub const Game = struct {
 
         if (next >= g.vehicles.len or next == index) return;
 
-        const beside = at.add(fwd.cross(math.up).scale(-3.2));
+        const gap: f32 = if (std.c.getenv("DF_CARGAP")) |d| std.fmt.parseFloat(f32, std.mem.sliceTo(d, 0)) catch 3.2 else 3.2;
+        const beside = at.add(fwd.cross(math.up).scale(-gap));
 
         g.vehicles[next] = vehicle.spawn(@intCast(next), .{ .x = beside.x, .y = terrain.height(beside.x, beside.z), .z = beside.z }, g.yaw + car_turn);
         vehicle.settle(&g.vehicles[next], world.pieces);
+
+        const third = if (std.c.getenv("DF_CARTHIRD")) |d| std.fmt.parseInt(usize, std.mem.sliceTo(d, 0), 10) catch return else return;
+
+        if (third >= g.vehicles.len or third == index or third == next) return;
+
+        const across = at.add(fwd.cross(math.up).scale(gap));
+
+        g.vehicles[third] = vehicle.spawn(@intCast(third), .{ .x = across.x, .y = terrain.height(across.x, across.z), .z = across.z }, g.yaw + car_turn);
+        vehicle.settle(&g.vehicles[third], world.pieces);
     }
 
     pub fn vehicleTest(g: *Game) void {
