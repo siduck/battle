@@ -8,6 +8,7 @@ const occlude = @import("occlude.zig");
 const assets = @import("assets.zig");
 const matlib = @import("matlib.zig");
 const etc = @import("etc.zig");
+const carstudio = @import("carstudio.zig");
 const kick = @import("kick.zig");
 
 const Vec3 = shared.math.Vec3;
@@ -623,16 +624,26 @@ const lit_fs_car_head =
     \\uniform vec3 reflGround;
     \\uniform vec4 carTune;
     \\uniform vec4 carShine;
+    \\uniform vec3 carSH[9];
+    \\const float PI = 3.14159265;
     \\uniform sampler2D photoSky;
-    \\vec3 carSky(vec3 r, float rough, float soft, float near) {
-    \\    vec3 sky = mix(reflHorizon, reflSky, sqrt(clamp(r.y, 0.0, 1.0)));
-    \\    vec3 grad = mix(reflGround, sky, smoothstep(-soft, soft * 0.5, r.y));
-    \\    if (carShine.w * near < 0.5) return grad;
-    \\    vec2 euv = vec2(atan(r.z, r.x) * 0.15915 + 0.5, acos(clamp(r.y, -1.0, 1.0)) * 0.31831);
-    \\    vec3 e = textureLod(photoSky, euv, 1.5 + 6.0 * sqrt(max(rough - 0.03, 0.0))).rgb;
-    \\    return e * e * 3.0 + grad * 0.2;
+    \\vec3 carIrradiance(vec3 d) {
+    \\    vec3 e = carSH[0] + carSH[1] * d.y + carSH[2] * d.z + carSH[3] * d.x + carSH[4] * (d.x * d.y) + carSH[5] * (d.y * d.z) + carSH[6] * (3.0 * d.z * d.z - 1.0) + carSH[7] * (d.x * d.z) + carSH[8] * (d.x * d.x - d.y * d.y);
+    \\    vec3 sky = mix(reflGround, reflSky, d.y * 0.5 + 0.5);
+    \\    return max(e, 0.0) * 0.8 + sky * sky * 0.2;
     \\}
-    \\uniform float carRim;
+    \\vec3 carEnv(vec3 r, float lod) {
+    \\    vec2 euv = vec2(atan(r.z, r.x) * 0.15915 + 0.5, acos(clamp(r.y, -1.0, 1.0)) * 0.31831);
+    \\    vec3 e = textureLod(photoSky, euv, lod).rgb;
+    \\    vec3 sky = mix(reflGround, reflSky, smoothstep(-0.1, 0.3, r.y));
+    \\    return e * e * 4.8 + sky * sky * 0.2;
+    \\}
+    \\vec3 envBRDF(vec3 f0, float rough, float nv) {
+    \\    vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    \\    float a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    \\    vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+    \\    return f0 * ab.x + ab.y;
+    \\}
     \\
 ;
 
@@ -653,8 +664,7 @@ const lit_fs_car_light =
     \\    float metal = mk.g;
     \\    float glass = 1.0 - smoothstep(0.025, 0.05, rough);
     \\    base *= mix(1.0, carTune.z, glass);
-    \\    base = max(base, vec3(0.045) * (1.0 - glass));
-    \\    rough = max(rough, 0.05);
+    \\    rough = clamp(rough, 0.05, 1.0);
     \\    float ndl0 = max(dot(n, sunDir), 0.0);
     \\    float ndl = ndl0;
     \\    if (staticShadow > 0.5 && ndl > 0.0) {
@@ -671,46 +681,47 @@ const lit_fs_car_light =
     \\            ndl *= mix(1.0, lit * 0.25, smoothstep(0.0, 0.03, min(rim.x, rim.y)));
     \\        }
     \\    }
-    \\    float sunVis = ndl0 > 0.0 ? ndl / ndl0 : 0.0;
-    \\    vec3 fill = mix(groundFill.rgb, skyFill.rgb, n.y * 0.5 + 0.5);
-    \\    vec3 light = fill + sunLight.rgb * ndl + 0.06 * max(n.y, 0.0);
-    \\    float ndv = max(dot(n, v), 0.02);
-    \\    vec3 r = reflect(-v, n);
-    \\    float gloss = 1.0 - rough;
-    \\    float fres = pow(1.0 - ndv, 5.0);
-    \\    vec3 f0 = mix(vec3(0.04), base, metal);
-    \\    vec3 F = f0 + (max(vec3(gloss * gloss), f0) - f0) * fres;
-    \\    float soft = 0.04 + rough * 0.7;
-    \\    float near = step(dist, 60.0);
-    \\    float coat = carShine.y * (1.0 - smoothstep(0.12, 0.3, rough)) * near;
-    \\    float paint = coat * (1.0 - metal);
-    \\    vec3 re = normalize(mix(r, reflect(-v, g), step(0.5, paint)));
-    \\    vec3 envc = carSky(re, rough, soft, near);
-    \\    envc = mix(envc, (reflSky + reflHorizon * 2.0 + reflGround) * 0.25, smoothstep(0.2, 0.8, rough) * (1.0 - carShine.w * near * 0.7));
-    \\    float spocc = clamp(mk.b * 1.5 - 0.25, 0.0, 1.0);
-    \\    spocc *= clamp(1.0 + dot(r, g) * 2.0, 0.0, 1.0);
-    \\    float f3 = 1.0 - mix(ndv, max(dot(g, v), 0.02), step(0.5, paint));
-    \\    float fc = (0.05 + 0.95 * f3 * f3 * f3) * coat;
-    \\    float flake = fract(sin(dot(floor(uv * 4096.0), vec2(12.9898, 78.233))) * 43758.547);
-    \\    vec3 spec = envc * (F * carTune.x * carShine.x * (1.0 - paint) + fc * (1.0 + glass)) * spocc;
-    \\    vec3 hv = normalize(sunDir + v);
+    \\    vec3 alb = pow(base, vec3(2.2));
+    \\    vec3 f0 = mix(vec3(0.04), alb, metal);
+    \\    vec3 kd = alb * (1.0 - metal);
     \\    float a = rough * rough;
-    \\    float power = min(2.0 / (a * a), 400.0);
-    \\    float nh = max(dot(n, hv), 0.0);
-    \\    float lobe = exp2((nh - 1.0) * power * 1.4427) * (power + 8.0) * 0.04;
-    \\    float sharp = exp2((nh - 1.0) * 2600.0) * 40.0 * coat;
-    \\    vec3 glint = sunLight.rgb * min((lobe * (f0 + (1.0 - f0) * pow(1.0 - max(dot(hv, v), 0.0), 5.0)) * gloss * carTune.y + sharp) * ndl0 * sunVis, 6.0) * mk.b;
-    \\    glint += sunLight.rgb * fres * coat * smoothstep(-0.1, 0.7, -dot(v, sunDir)) * clamp(dot(n, sunDir) + 0.4, 0.0, 1.0) * 0.6;
-    \\    float dielec = coat * (1.0 - metal);
-    \\    glint *= mix(1.0, 0.4 + 1.2 * flake, coat * (1.0 - smoothstep(4.0, 20.0, dist)));
-    \\    vec3 col0 = base * min(light, vec3(1.12)) * (1.0 - metal * 0.8) * (1.0 - F);
-    \\    vec3 col = col0;
-    \\    col = max(col, base * 0.8 * (1.0 - metal * 0.6));
-    \\    vec3 over = max(col - carTune.w, 0.0);
-    \\    col = min(col, vec3(carTune.w)) + (1.0 - carTune.w) * (1.0 - exp(-over / (1.0 - carTune.w))) + spec + glint;
-    \\    float rimk = pow(1.0 - ndv, 3.0) * spocc * (0.3 + 0.7 * max(dot(-v, sunDir), 0.0)) * smoothstep(-0.3, 0.4, g.y);
-    \\    col += mix(reflHorizon, sunLight.rgb, 0.6) * rimk * carRim;
-    \\    col = airFog(col, dist);
+    \\    float nv = max(dot(n, v), 0.001);
+    \\    vec3 h = normalize(sunDir + v);
+    \\    float nh = max(dot(n, h), 0.0);
+    \\    float lh = max(dot(sunDir, h), 0.0);
+    \\    float a2 = a * a;
+    \\    float dd = nh * nh * (a2 - 1.0) + 1.0;
+    \\    float gv = ndl0 * sqrt(nv * nv * (1.0 - a2) + a2);
+    \\    float gl = nv * sqrt(ndl0 * ndl0 * (1.0 - a2) + a2);
+    \\    float spec = a2 / (PI * dd * dd) * 0.5 / max(gv + gl, 0.00001);
+    \\    float flh = pow(1.0 - lh, 5.0);
+    \\    vec3 fs = f0 + (1.0 - f0) * flh;
+    \\    float f90 = 0.5 + 2.0 * rough * lh * lh;
+    \\    float burley = (1.0 + (f90 - 1.0) * pow(1.0 - ndl0, 5.0)) * (1.0 + (f90 - 1.0) * pow(1.0 - nv, 5.0)) / PI;
+    \\    float near = step(dist, 60.0);
+    \\    float coat = carShine.y * near * (1.0 - glass * 0.5) * (1.0 - smoothstep(0.85, 0.95, metal)) * (1.0 - smoothstep(0.55, 0.8, rough));
+    \\    float flake = fract(sin(dot(floor(uv * 4096.0), vec2(12.9898, 78.233))) * 43758.547);
+    \\    vec3 sun = pow(sunLight.rgb, vec3(2.2)) * 2.5;
+    \\    vec3 direct = (kd * burley + fs * min(spec, 60.0) * mix(1.0, 0.4 + 1.2 * flake, coat * (1.0 - smoothstep(4.0, 20.0, dist)))) * sun * ndl;
+    \\    float ao = mk.b;
+    \\    vec3 brdf = envBRDF(f0, rough, nv);
+    \\    vec3 ems = vec3(1.0) - (envBRDF(vec3(1.0), rough, nv) - envBRDF(vec3(0.0), rough, nv)) - envBRDF(vec3(0.0), rough, nv);
+    \\    vec3 favg = f0 + (1.0 - f0) / 21.0;
+    \\    vec3 fms = brdf * favg / (1.0 - ems * favg);
+    \\    vec3 diffuse = kd * carIrradiance(n) * ao * (1.0 - (brdf + fms * ems));
+    \\    vec3 r = reflect(-v, n);
+    \\    vec3 rc = reflect(-v, g);
+    \\    float horizon = clamp(1.0 + dot(r, g) * 2.0, 0.0, 1.0);
+    \\    float specOcc = clamp(pow(nv + ao, exp2(-16.0 * a - 1.0)) - 1.0 + ao, 0.0, 1.0) * horizon * horizon;
+    \\    float sharp = step(0.5, coat);
+    \\    vec3 env = carShine.w * near > 0.5 ? carEnv(mix(r, rc, sharp), mix(7.0 * sqrt(rough), 3.5, sharp)) : carIrradiance(r);
+    \\    vec3 baseEnv = mix(env, carIrradiance(r), sharp * smoothstep(0.1, 0.5, rough));
+    \\    vec3 col = diffuse + direct + (baseEnv * brdf + carIrradiance(r) * fms * ems) * specOcc * carShine.x;
+    \\    float fc = (0.04 + 0.96 * pow(1.0 - max(dot(g, v), 0.0), 5.0)) * coat * 0.6;
+    \\    col = col * (1.0 - fc) + env * fc * horizon + sun * fc * pow(max(dot(g, h), 0.0), 900.0) * 40.0 * ndl;
+    \\    col *= carTune.w;
+    \\    col = clamp((col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14), 0.0, 1.0);
+    \\    col = airFog(pow(col, vec3(1.0 / 2.2)), dist);
     \\    finalColor = vec4(col, 1.0);
     \\}
 ;
@@ -847,13 +858,13 @@ const CarShader = struct {
     tune: c_int,
     shine: c_int,
     photo: c_int,
-    rim: c_int,
+    sh: c_int,
 };
 
 var car_shader: ?CarShader = null;
 var car_dirty = true;
 var car_eye = [3]f32{ 0, 0, 0 };
-pub var car_tune = [4]f32{ 1.4, 1, 0.45, 0.72 };
+pub var car_tune = [4]f32{ 1.4, 1, 0.45, 1.6 };
 pub var car_look = [3]f32{ 1, 1, 1 };
 var car_photo = [2]f32{ 0, 0 };
 
@@ -2533,7 +2544,7 @@ pub const Renderer = struct {
                 .tune = rl.GetShaderLocation(sh, "carTune"),
                 .shine = rl.GetShaderLocation(sh, "carShine"),
                 .photo = rl.GetShaderLocation(sh, "photoSky"),
-                .rim = rl.GetShaderLocation(sh, "carRim"),
+                .sh = rl.GetShaderLocation(sh, "carSH"),
             };
 
             if (std.c.getenv("DF_CARTUNE")) |spec| {
@@ -2572,9 +2583,7 @@ pub const Renderer = struct {
         rl.SetShaderValue(cs.shader, cs.photo, &cloud_slot, rl.SHADER_UNIFORM_INT);
         car_photo = .{ 0, if (studio.get().id != 0 and std.c.getenv("DF_NOCARSKY") == null) 1 else 0 };
 
-        const rim = @import("look.zig").current().rim;
-
-        rl.SetShaderValue(cs.shader, cs.rim, &rim, rl.SHADER_UNIFORM_FLOAT);
+        rl.SetShaderValueV(cs.shader, cs.sh, &carstudio.sh, rl.SHADER_UNIFORM_VEC3, 9);
 
         return cs;
     }

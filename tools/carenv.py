@@ -31,19 +31,19 @@ def soft(x, edge, width):
 def studio():
     x, y, z, el, az = directions()
     img = np.zeros((H, W, 3))
-    upper = 0.62 + 0.14 * np.clip(y, 0, 1)
-    lower = 0.5 + 0.08 * np.exp(el / 30)
+    upper = 0.5 + 0.14 * np.clip(y, 0, 1)
+    lower = 0.16 + 0.12 * np.exp(el / 12)
     base = np.where(el >= 0, upper, lower)
     base += 0.1 * np.exp(-np.abs(el) / 6)
     img += base[..., None] * np.array([1.0, 1.0, 1.02])
 
     top = np.exp(-((x / np.maximum(y, 0.05)) ** 2) / 0.35 - ((z / np.maximum(y, 0.05)) ** 2) / 1.0) * (y > 0)
-    img += top[..., None] * 3.8
+    img += top[..., None] * 2.4
 
     for centre in (70.0, 250.0):
         d = np.abs((az - centre + 180) % 360 - 180)
         strip = soft(d, 5.0, 2.5) * soft(np.abs(el - 30), 38, 8.0)
-        img += strip[..., None] * 3.6
+        img += strip[..., None] * 2.2
 
     ring = np.exp(-((el - 32) ** 2) / (2 * 12**2))
     img += ring[..., None] * 0.6
@@ -75,8 +75,32 @@ def chain(lin):
     return levels
 
 
+def irradiance_sh(lin):
+    x, y, z, el, _ = directions()
+    solid = np.cos(np.radians(el)) * (2 * np.pi / W) * (np.pi / H)
+    basis = [np.full_like(x, 0.282095), 0.488603 * y, 0.488603 * z, 0.488603 * x, 1.092548 * x * y, 1.092548 * y * z, 0.315392 * (3 * z * z - 1), 1.092548 * x * z, 0.546274 * (x * x - y * y)]
+    norm = [0.282095, 0.488603, 0.488603, 0.488603, 1.092548, 1.092548, 0.315392, 1.092548, 0.546274]
+    band = [np.pi] + [2 * np.pi / 3] * 3 + [np.pi / 4] * 5
+    out = []
+
+    for b, k, a in zip(basis, norm, band):
+        coeff = (lin * (b * solid)[..., None]).sum(axis=(0, 1))
+        out.append(coeff * a * k / np.pi)
+
+    return out
+
+
+def write_sh(coeffs):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "client", "carstudio.zig")
+    values = ", ".join(f"{v:.5f}" for c in coeffs for v in c)
+
+    with open(path, "w") as f:
+        f.write(f"pub const sh = [27]f32{{ {values} }};\n")
+
+
 def main():
     lin = studio()
+    write_sh(irradiance_sh(lin))
     levels = chain(lin)
     levels[0].save(os.path.join(OUT, "studio.png"))
 
