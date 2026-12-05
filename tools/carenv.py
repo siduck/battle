@@ -37,11 +37,14 @@ def studio():
     base += 0.1 * np.exp(-np.abs(el) / 6)
     img += base[..., None] * np.array([1.0, 1.0, 1.02])
 
-    top = np.exp(-((x / np.maximum(y, 0.05)) ** 2) / 0.18 - ((z / np.maximum(y, 0.05)) ** 2) / 0.6) * (y > 0)
-    img += top[..., None] * 1.6
+    top = np.exp(-((x / np.maximum(y, 0.05)) ** 2) / 0.35 - ((z / np.maximum(y, 0.05)) ** 2) / 1.0) * (y > 0)
+    img += top[..., None] * 3.2
+
+    ring = np.exp(-((el - 32) ** 2) / (2 * 12**2))
+    img += ring[..., None] * 0.6
 
     side = np.exp(-(((az - 150 + 180) % 360 - 180) ** 2) / (2 * 28**2) - ((el - 18) ** 2) / (2 * 16**2))
-    img += side[..., None] * 1.2 * np.array([1.0, 0.99, 0.97])
+    img += side[..., None] * 2.2 * np.array([1.0, 0.99, 0.97])
 
     fill = np.exp(-(((az + 40 + 180) % 360 - 180) ** 2) / (2 * 35**2) - ((el - 25) ** 2) / (2 * 20**2))
     img += fill[..., None] * 0.5 * np.array([0.96, 0.99, 1.04])
