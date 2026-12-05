@@ -1028,24 +1028,22 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
         const world = mesh.transform(pos, basis, scale);
         const look = lookOf(b, i);
 
-        if (level == 4 and r.phase == .main) {
-            if (rig.looks[@min(look, looks.len - 1)].card) |*card| {
-                drawCard(r, card, pos, basis, eye);
+        const card = if (level == 4 and r.phase == .main) rig.looks[@min(look, looks.len - 1)].card else null;
 
-                continue;
-            }
-        }
-
-        const dressed = dress(r, rig, look, if (test_colors != 0) test_colors else colorsOf(b, i));
-
-        if (parallel) {
-            r.drawModel(rig.wear(look, level, &poses[n].bones), world);
+        if (card) |*c| {
+            drawCard(r, c, pos, basis, eye);
         } else {
-            skin(rig, rig.model, n);
-            r.drawModel(rig.wear(look, level, rig.model.boneMatrices), world);
-        }
+            const dressed = dress(r, rig, look, if (test_colors != 0) test_colors else colorsOf(b, i));
 
-        if (dressed) undress(r);
+            if (parallel) {
+                r.drawModel(rig.wear(look, level, &poses[n].bones), world);
+            } else {
+                skin(rig, rig.model, n);
+                r.drawModel(rig.wear(look, level, rig.model.boneMatrices), world);
+            }
+
+            if (dressed) undress(r);
+        }
 
         const place = struct {
             fn at(p: Vec3, bs: Basis, local: Vec3) Vec3 {
