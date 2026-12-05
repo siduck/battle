@@ -1547,9 +1547,13 @@ fn tint(model: rl.Model, file: []const u8) void {
     }
 
     if (std.mem.indexOf(u8, file, "japan/cherry") != null) {
-        for (mats) |*m| m.maps[0].color = .{ .r = 255, .g = 208, .b = 226, .a = 255 };
+        if (shared.terrain.menu_extras) {
+            for (mats) |*m| m.maps[0].color = .{ .r = 255, .g = 208, .b = 226, .a = 255 };
 
-        blossomPatches(model);
+            blossomPatches(model);
+        } else {
+            for (mats) |*m| m.maps[0].color = .{ .r = 255, .g = 202, .b = 216, .a = 255 };
+        }
     }
 
     if (std.mem.indexOf(u8, file, "Desertjar") != null) {
