@@ -505,10 +505,17 @@ fn staticWanted() bool {
 fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
     var centre = now;
 
+    const play = if (shared.maps.current()) |d| d.play else 75;
+    const span = 2 * (play + 10);
+
     centre.eye = .{ .y = 10 };
-    r.beginStatic(.{}, 170);
+    propart.Props.shadow_reach = span * 0.75;
+    propart.Props.shadow_bush = span * 0.75;
+    r.beginStatic(.{}, span);
     render.statics(r, set, scenery, centre);
     r.endShadow();
+    propart.Props.shadow_reach = 75;
+    propart.Props.shadow_bush = 30;
     static_map = shared.terrain.current;
 }
 

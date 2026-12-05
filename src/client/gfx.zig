@@ -1466,6 +1466,7 @@ pub const Renderer = struct {
     static_depth: c_uint = 0,
     static_texel: f32 = 1.0 / @as(f32, @floatFromInt(static_res)),
     static_size: c_int = static_res,
+    static_metres: f32 = 0.1,
     coarse: bool = false,
     light_vp_far: rl.Matrix = .{},
     cascades: u8 = if (assets.mobile) 1 else 2,
@@ -1701,7 +1702,7 @@ pub const Renderer = struct {
 
         const vp = retype(rl.Matrix, rm.MatrixMultiply(view, proj));
 
-        if (far) r.light_vp_far = vp else r.light_vp = vp;
+        if (far) r.light_vp_far = vp;
     }
 
     fn staticTarget(r: *Renderer) void {
@@ -1756,8 +1757,8 @@ pub const Renderer = struct {
     pub fn beginStatic(r: *Renderer, focus: Vec3, span: f32) void {
         const look = r.sun_dir.neg();
         const up: Vec3 = if (@abs(r.sun_dir.y) > 0.97) .{ .z = 1 } else .{ .y = 1 };
-        const side = look.cross(up).normalize();
-        const lift = side.cross(look);
+        const side0 = look.cross(up).normalize();
+        const lift0 = side0.cross(look);
         const half = span / 2;
         var low: f32 = std.math.floatMax(f32);
         var high: f32 = -std.math.floatMax(f32);
@@ -1779,27 +1780,56 @@ pub const Renderer = struct {
         low -= 2;
         high += 24;
 
-        var min_s: f32 = std.math.floatMax(f32);
-        var max_s: f32 = -std.math.floatMax(f32);
-        var min_l: f32 = std.math.floatMax(f32);
-        var max_l: f32 = -std.math.floatMax(f32);
-        var depth: f32 = 0;
+        var corners: [8]Vec3 = undefined;
 
-        for (0..8) |k| {
-            const p: Vec3 = .{
+        for (&corners, 0..) |*p, k| {
+            p.* = .{
                 .x = focus.x + if (k & 1 == 0) -half else half,
                 .y = if (k & 2 == 0) low else high,
                 .z = focus.z + if (k & 4 == 0) -half else half,
             };
-            const s = p.dot(side);
-            const l = p.dot(lift);
-
-            min_s = @min(min_s, s);
-            max_s = @max(max_s, s);
-            min_l = @min(min_l, l);
-            max_l = @max(max_l, l);
-            depth += p.dot(look) / 8;
         }
+
+        var best: f32 = std.math.floatMax(f32);
+        var side = side0;
+        var lift = lift0;
+        var min_s: f32 = 0;
+        var max_s: f32 = 0;
+        var min_l: f32 = 0;
+        var max_l: f32 = 0;
+
+        for (0..90) |step| {
+            const a = @as(f32, @floatFromInt(step)) * std.math.pi / 180;
+            const s_axis = side0.scale(@cos(a)).add(lift0.scale(@sin(a)));
+            const l_axis = s_axis.cross(look);
+            var lo_s: f32 = std.math.floatMax(f32);
+            var hi_s: f32 = -std.math.floatMax(f32);
+            var lo_l: f32 = std.math.floatMax(f32);
+            var hi_l: f32 = -std.math.floatMax(f32);
+
+            for (corners) |p| {
+                lo_s = @min(lo_s, p.dot(s_axis));
+                hi_s = @max(hi_s, p.dot(s_axis));
+                lo_l = @min(lo_l, p.dot(l_axis));
+                hi_l = @max(hi_l, p.dot(l_axis));
+            }
+
+            const score = @max(hi_s - lo_s, hi_l - lo_l);
+
+            if (score < best) {
+                best = score;
+                side = s_axis;
+                lift = l_axis;
+                min_s = lo_s;
+                max_s = hi_s;
+                min_l = lo_l;
+                max_l = hi_l;
+            }
+        }
+
+        var depth: f32 = 0;
+
+        for (corners) |p| depth += p.dot(look) / 8;
 
         const hw = (max_s - min_s) / 2;
         const hh = (max_l - min_l) / 2;
@@ -1808,11 +1838,12 @@ pub const Renderer = struct {
         const light_cam: rl.Camera3D = .{
             .position = .{ .x = eye.x, .y = eye.y, .z = eye.z },
             .target = .{ .x = center.x, .y = center.y, .z = center.z },
-            .up = .{ .x = up.x, .y = up.y, .z = up.z },
+            .up = .{ .x = lift.x, .y = lift.y, .z = lift.z },
             .fovy = span,
             .projection = rl.CAMERA_ORTHOGRAPHIC,
         };
 
+        r.static_metres = @max(hw, hh) * 2 / @as(f32, @floatFromInt(r.static_size));
         r.staticTarget();
         r.phase = .shadow;
         r.skip = false;
