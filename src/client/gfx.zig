@@ -639,7 +639,8 @@ const lit_fs_car_head =
 const lit_fs_car_light =
     \\    vec4 mk = texture(texture1, uv);
     \\    vec3 g = normalize(worldNormal);
-    \\    vec3 n = normalize(mat3(matNormal) * (texture(texture2, uv).rgb * 2.0 - 1.0));
+    \\    vec3 tn = texture(texture2, uv).rgb * 2.0 - 1.0;
+    \\    vec3 n = dot(tn, tn) < 0.04 ? g : normalize(mat3(matNormal) * tn);
     \\    if (!gl_FrontFacing) {
     \\        g = -g;
     \\        n = -n;
