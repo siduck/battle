@@ -625,6 +625,7 @@ const lit_fs_car_head =
     \\uniform vec4 carTune;
     \\uniform vec4 carShine;
     \\uniform vec3 carSH[9];
+    \\uniform mat4 matModel;
     \\const float PI = 3.14159265;
     \\uniform sampler2D photoSky;
     \\vec3 carIrradiance(vec3 d) {
@@ -681,6 +682,7 @@ const lit_fs_car_light =
     \\            ndl *= mix(1.0, lit * 0.25, smoothstep(0.0, 0.03, min(rim.x, rim.y)));
     \\        }
     \\    }
+    \\    metal *= smoothstep(0.85, 0.95, metal);
     \\    vec3 alb = pow(base, vec3(2.2));
     \\    vec3 f0 = mix(vec3(0.04), alb, metal);
     \\    vec3 kd = alb * (1.0 - metal);
@@ -699,11 +701,12 @@ const lit_fs_car_light =
     \\    float f90 = 0.5 + 2.0 * rough * lh * lh;
     \\    float burley = (1.0 + (f90 - 1.0) * pow(1.0 - ndl0, 5.0)) * (1.0 + (f90 - 1.0) * pow(1.0 - nv, 5.0)) / PI;
     \\    float near = step(dist, 60.0);
-    \\    float coat = carShine.y * near * (1.0 - glass * 0.5) * (1.0 - smoothstep(0.85, 0.95, metal)) * (1.0 - smoothstep(0.55, 0.8, rough));
+    \\    float coat = carShine.y * near * mix(0.25, 1.0, smoothstep(0.02, 0.12, dot(alb, vec3(0.2126, 0.7152, 0.0722)))) * (1.0 - glass * 0.5) * (1.0 - smoothstep(0.85, 0.95, metal)) * (1.0 - smoothstep(0.55, 0.8, rough));
     \\    float flake = fract(sin(dot(floor(uv * 4096.0), vec2(12.9898, 78.233))) * 43758.547);
     \\    vec3 sun = pow(sunLight.rgb, vec3(2.2)) * 2.5;
     \\    vec3 direct = (kd * burley + fs * min(spec, 60.0) * mix(1.0, 0.4 + 1.2 * flake, coat * (1.0 - smoothstep(4.0, 20.0, dist)))) * sun * ndl;
-    \\    float ao = mk.b;
+    \\    float lift = worldPos.y - matModel[3].y;
+    \\    float ao = mk.b * mix(0.35, 1.0, smoothstep(0.05, 0.75, lift)) * mix(1.0, 0.55, smoothstep(0.0, -0.7, g.y));
     \\    vec3 brdf = envBRDF(f0, rough, nv);
     \\    vec3 ems = vec3(1.0) - (envBRDF(vec3(1.0), rough, nv) - envBRDF(vec3(0.0), rough, nv)) - envBRDF(vec3(0.0), rough, nv);
     \\    vec3 favg = f0 + (1.0 - f0) / 21.0;
