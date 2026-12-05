@@ -146,6 +146,8 @@ pub const specs = [_]Spec{
     .{ .name = "Atomic", .class = .bike, .length = 2.25, .width = 0.87, .height = 1.18, .seat = 1.01, .wheel = 0.3405, .top_speed = 50.0, .accel = 18.0, .steer = 0.5, .grip = 8.0, .hp = 300, .tilt = 0.5 },
     .{ .name = "Night Rod", .class = .bike, .length = 2.38, .width = 0.81, .height = 1.08, .seat = 0.66, .wheel = 0.326, .top_speed = 45.0, .accel = 15.0, .steer = 0.5, .grip = 8.0, .hp = 300, .tilt = 0.54 },
     .{ .name = "MOJ 69", .class = .bike, .length = 1.98, .width = 0.78, .height = 1.02, .seat = 0.72, .wheel = 0.304, .top_speed = 47.0, .accel = 16.0, .steer = 0.5, .grip = 8.0, .hp = 300 },
+    .{ .name = "Trevita old", .length = 4.29, .width = 2.06, .height = 1.13, .seat = 0.33, .wheel = 0.334, .top_speed = 46.8, .accel = 15.4, .steer = 0.5, .grip = 10.1, .hp = 620 },
+    .{ .name = "Trevita source 31k", .length = 4.29, .width = 2.06, .height = 1.13, .seat = 0.33, .wheel = 0.334, .top_speed = 46.8, .accel = 15.4, .steer = 0.5, .grip = 10.1, .hp = 620 },
 };
 
 pub const Handling = struct {
@@ -279,6 +281,8 @@ pub const axles = [_][2]Vec3{
     .{ .{ .x = 0, .y = 0.3412, .z = 0.7855 }, .{ .x = 0, .y = 0.3576, .z = -0.7686 } },
     .{ .{ .x = 0, .y = 0.3319, .z = 0.8638 }, .{ .x = 0, .y = 0.3303, .z = -0.8264 } },
     .{ .{ .x = 0, .y = 0.304, .z = 0.5685 }, .{ .x = 0, .y = 0.302, .z = -0.8014 } },
+    .{ .{ .x = -0.833, .y = 0.335, .z = 1.257 }, .{ .x = -0.816, .y = 0.357, .z = -1.392 } },
+    .{ .{ .x = -0.833, .y = 0.335, .z = 1.257 }, .{ .x = -0.816, .y = 0.357, .z = -1.392 } },
 };
 
 pub const flat_time: f32 = 3;

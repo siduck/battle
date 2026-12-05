@@ -651,7 +651,8 @@ const lit_fs_car_head =
 const lit_fs_car_light =
     \\    vec4 mk = texture(texture1, uv);
     \\    vec3 g = normalize(worldNormal);
-    \\    vec3 n = normalize(mat3(matNormal) * (texture(texture2, uv).rgb * 2.0 - 1.0));
+    \\    vec3 tn = texture(texture2, uv).rgb * 2.0 - 1.0;
+    \\    vec3 n = dot(tn, tn) < 0.04 ? g : normalize(mat3(matNormal) * tn);
     \\    if (!gl_FrontFacing) {
     \\        g = -g;
     \\        n = -n;
@@ -720,7 +721,7 @@ const lit_fs_car_light =
     \\#ifndef CARLAB
     \\    col = airFog(col, dist);
     \\#endif
-    \\    finalColor = vec4(col, 1.0);
+    \\    finalColor = vec4(col, colDiffuse.a > 0.98 ? 1.0 : colDiffuse.a);
     \\}
 ;
 
@@ -868,6 +869,7 @@ var car_dirty = true;
 var car_eye = [3]f32{ 0, 0, 0 };
 pub var car_tune = [4]f32{ 1.4, 1, 0.45, 1.6 };
 pub var car_look = [3]f32{ 1, 1, 1 };
+var glass_maps: ?CarMaps = null;
 var car_photo = [2]f32{ 0, 0 };
 pub var car_lab = false;
 pub const car_fit_names = [16][]const u8{ "diffuse", "spec", "ao", "exposure", "floor", "floor_h", "down", "aces", "coat", "coat_lod", "paint_rough", "rough_b", "metal", "horizon", "sun", "track" };
@@ -2628,6 +2630,29 @@ pub const Renderer = struct {
     }
 
     pub fn drawCar(r: *Renderer, model: rl.Model, transform: rl.Matrix, maps: CarMaps) void {
+        r.drawCarLayer(model, transform, maps, false);
+    }
+
+    pub fn drawCarGlass(r: *Renderer, model: rl.Model, transform: rl.Matrix) void {
+        if (r.skip or r.phase != .main) return;
+
+        if (glass_maps == null) {
+            const mask = rl.GenImageColor(4, 4, .{ .r = 8, .g = 0, .b = 255, .a = 255 });
+            const flat = rl.GenImageColor(4, 4, .{ .r = 128, .g = 128, .b = 128, .a = 255 });
+
+            glass_maps = .{ .mask = rl.LoadTextureFromImage(mask), .normal = rl.LoadTextureFromImage(flat) };
+            rl.UnloadImage(mask);
+            rl.UnloadImage(flat);
+        }
+
+        r.blend(true);
+        rlgl.rlDisableDepthMask();
+        r.drawCarLayer(model, transform, glass_maps.?, true);
+        r.blend(false);
+        rlgl.rlEnableDepthMask();
+    }
+
+    fn drawCarLayer(r: *Renderer, model: rl.Model, transform: rl.Matrix, maps: CarMaps, glass: bool) void {
         if (r.skip) return;
 
         if (r.phase != .main) return r.drawModelLit(model, transform);
@@ -2649,7 +2674,7 @@ pub const Renderer = struct {
         for (0..@intCast(model.meshCount)) |i| {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            if (material.maps[0].color.a < 250) continue;
+            if ((material.maps[0].color.a < 250) != glass) continue;
 
             material.shader = cs.shader;
             material.maps[rl.MATERIAL_MAP_METALNESS].texture = maps.mask;

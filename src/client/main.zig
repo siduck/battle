@@ -65,6 +65,7 @@ const keyrepeat = @import("keyrepeat.zig");
 const adslog = @import("adslog.zig");
 const tags = @import("tags.zig");
 const race = @import("race.zig");
+const carlabels = @import("carlabels.zig");
 const raceonline = @import("raceonline.zig");
 const memlog = @import("memlog.zig");
 
@@ -1857,7 +1858,7 @@ fn session(ui_dir: []const u8) bool {
     } else if (std.c.getenv("DF_CAR")) |pick| {
         want_cars = @splat(false);
 
-        for ([_]?[*:0]const u8{ pick, std.c.getenv("DF_CARNEXT") }) |name| {
+        for ([_]?[*:0]const u8{ pick, std.c.getenv("DF_CARNEXT"), std.c.getenv("DF_CARTHIRD") }) |name| {
             const kind = std.fmt.parseInt(usize, std.mem.sliceTo(name orelse continue, 0), 10) catch continue;
 
             if (kind < want_cars.len) want_cars[kind] = true;
@@ -2652,6 +2653,7 @@ fn session(ui_dir: []const u8) bool {
         }
         touch_mod.shown = touch_mod.active() and !(pad.id != null and pad.active);
         hud.asking = confirm.what != null;
+        carlabels.draw(&game, cam);
 
         if (!render.clean_shot) {
             const uncovered = playing and !net.dialogUp() and !bench.screen;
