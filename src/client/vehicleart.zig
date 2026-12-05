@@ -491,7 +491,7 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32)
         if (!shadow and far2 < 14 * 14) r.drawModelLit(g, mesh.transform(shell, tilt, h.scale));
     }
 
-    if (whole) return r.setSurface(.{ .roughness = 0.5 });
+    if (whole or body_only) return r.setSurface(.{ .roughness = 0.5 });
 
     if (ha.wheel) |w| {
         var front: [2]rl.Matrix = undefined;
@@ -957,6 +957,7 @@ fn underfoot(p: Vec3) Vec3 {
 }
 
 pub var soft_on = true;
+pub var body_only = false;
 
 pub fn flushShadows(r: *gfx.Renderer) void {
     if (!soft_on) soft_count = 0;

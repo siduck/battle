@@ -505,6 +505,25 @@ fn staticWanted() bool {
 var shadow_draws: u64 = 0;
 var shadow_tris: u64 = 0;
 
+fn nearestCar(game: *const Game, eye: shared.math.Vec3) ?shared.vehicle.Vehicle {
+    var best: ?shared.vehicle.Vehicle = null;
+    var reach: f32 = 14 * 14;
+
+    for (game.vehicles) |car| {
+        if (!car.alive()) continue;
+
+        const d = car.pos.sub(eye);
+        const gap = d.dot(d);
+
+        if (gap < reach) {
+            reach = gap;
+            best = car;
+        }
+    }
+
+    return best;
+}
+
 fn dynamicWanted() bool {
     const map = shared.terrain.current;
 
@@ -2570,6 +2589,14 @@ fn session(ui_dir: []const u8) bool {
             renderer.beginDynamic(eye, ahead);
             render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, frame_dt);
             renderer.endShadow();
+
+            if (if (std.c.getenv("DF_NOCARMAP") == null) driving.current(&game) orelse nearestCar(&game, eye) else null) |car| {
+                const alpha = game.accumulator / shared.movement.dt;
+
+                renderer.beginCar(car.prev.lerp(car.pos, alpha).add(.{ .y = 0.7 }));
+                render.carCasters(&renderer, &cars, game);
+                renderer.endShadow();
+            }
             shadow_draws = gfx.draw_calls - draws_from;
             shadow_tris = gfx.draw_tris - tris_from;
         }
@@ -2741,6 +2768,7 @@ fn session(ui_dir: []const u8) bool {
         rl.EndDrawing();
         gputime.endFrame();
         renderer.dyn_on = false;
+        renderer.car_on = false;
 
         if (bench.active) {
             const fresh = gputime.serial != bench_gpu;

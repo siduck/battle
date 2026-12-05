@@ -64,6 +64,11 @@ pub const far_plane: f32 = 800;
 const shadow_slot: c_int = 13;
 pub const dyn_slot: c_int = 12;
 const dyn_res: c_int = if (assets.mobile) 1024 else 2048;
+const car_res: c_int = if (assets.mobile) 512 else 1024;
+const atlas_w: c_int = dyn_res + car_res;
+pub const car_span: f32 = 7;
+var car_focus: Vec3 = .{};
+var car_axes: [2]Vec3 = .{ .{ .x = 1 }, .{ .z = 1 } };
 pub const dyn_span: f32 = 32;
 pub var dyn_focus: Vec3 = .{};
 var dyn_axes: [2]Vec3 = .{ .{ .x = 1 }, .{ .z = 1 } };
@@ -327,6 +332,9 @@ const lit_fs_head =
     \\uniform mediump sampler2DShadow dynMap;
     \\uniform highp mat4 dynVP;
     \\uniform highp vec4 dynBias;
+    \\uniform highp mat4 carVP;
+    \\uniform highp vec4 carBias;
+    \\uniform highp vec4 shadowAtlas;
     \\uniform vec3 shadeFill;
     \\uniform float detail;
     \\uniform vec3 sunDir;
@@ -385,20 +393,23 @@ const lit_fs_head =
     \\    highp vec2 rim = min(dq.xy, 1.0 - dq.xy);
     \\    if (min(rim.x, rim.y) <= 0.0 || dq.z >= 1.0) return 1.0;
     \\    highp float ref = dq.z - dynBias.z;
-    \\    float d = texture(dynMap, vec3(dq.xy, ref));
-    \\    if (dynBias.w > 1.5) d = diskShadow(dynMap, vec3(dq.xy, ref), 1.0 / 2048.0);
+    \\    highp vec2 du = vec2(dq.x * shadowAtlas.x, dq.y);
+    \\    float d = texture(dynMap, vec3(du, ref));
+    \\    if (dynBias.w > 1.5) d = diskShadow(dynMap, vec3(du, ref), shadowAtlas.x / 2048.0);
     \\    return mix(1.0, d, smoothstep(0.0, 0.08, min(rim.x, rim.y)));
     \\}
-    \\float shadowAt(highp vec3 p, vec3 n, float ndl) {
-    \\    if (ndl <= 0.0) return 1.0;
-    \\    float vis = dynShadow(p, n, ndl);
-    \\    if (staticShadow < 0.5) return vis;
+    \\float staticAt(highp vec3 p, vec3 n, float ndl) {
+    \\    if (staticShadow < 0.5) return 1.0;
     \\    highp vec4 lp = lightVP * vec4(p + n * (shadowBias.x + shadowBias.y * (1.0 - ndl)), 1.0);
     \\    highp vec3 sp = lp.xyz * 0.5 + 0.5;
     \\    highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
-    \\    if (min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return vis;
+    \\    if (min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return 1.0;
     \\    float lit = diskShadow(shadowMap, vec3(sp.xy, sp.z - shadowBias.z), shadowTexel);
-    \\    return min(vis, mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y))));
+    \\    return mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
+    \\}
+    \\float shadowAt(highp vec3 p, vec3 n, float ndl) {
+    \\    if (ndl <= 0.0) return 1.0;
+    \\    return min(dynShadow(p, n, ndl), staticAt(p, n, ndl));
     \\}
     \\float sunShadow(vec3 n, float ndl) {
     \\    return shadowAt(worldPos, n, ndl);
@@ -406,7 +417,17 @@ const lit_fs_head =
     \\float carShadow(highp vec3 p) {
     \\    vec3 g = normalize(worldNormal);
     \\    if (!gl_FrontFacing) g = -g;
-    \\    return shadowAt(p, g, max(dot(g, sunDir), 0.0));
+    \\    float ndl = max(dot(g, sunDir), 0.0);
+    \\    if (ndl <= 0.0) return 1.0;
+    \\    if (carBias.w > 0.0) {
+    \\        highp vec3 cq = (carVP * vec4(p + g * (carBias.x + carBias.y * (1.0 - ndl)), 1.0)).xyz * 0.5 + 0.5;
+    \\        highp vec2 rim = min(cq.xy, 1.0 - cq.xy);
+    \\        if (min(rim.x, rim.y) > 0.01 && cq.z < 1.0) {
+    \\            float c = diskShadow(dynMap, vec3(shadowAtlas.y + cq.x * shadowAtlas.z, cq.y * shadowAtlas.w, cq.z - carBias.z), carBias.w);
+    \\            return min(c, staticAt(p, g, ndl));
+    \\        }
+    \\    }
+    \\    return shadowAt(p, g, ndl);
     \\}
     \\
 ;
@@ -954,6 +975,9 @@ const Locs = struct {
     dyn_map: c_int,
     dyn_vp: c_int,
     dyn_bias: c_int,
+    car_vp: c_int,
+    car_bias: c_int,
+    atlas: c_int,
     static_on: c_int,
     detail: c_int,
     prism: c_int,
@@ -989,6 +1013,9 @@ fn locsFor(sh: rl.Shader) Locs {
         .dyn_map = rl.GetShaderLocation(sh, "dynMap"),
         .dyn_vp = rl.GetShaderLocation(sh, "dynVP"),
         .dyn_bias = rl.GetShaderLocation(sh, "dynBias"),
+        .car_vp = rl.GetShaderLocation(sh, "carVP"),
+        .car_bias = rl.GetShaderLocation(sh, "carBias"),
+        .atlas = rl.GetShaderLocation(sh, "shadowAtlas"),
         .shade_fill = rl.GetShaderLocation(sh, "shadeFill"),
         .static_on = rl.GetShaderLocation(sh, "staticShadow"),
         .detail = rl.GetShaderLocation(sh, "detail"),
@@ -1202,6 +1229,19 @@ pub fn pixelSize(c: Vec3, size: f32) f32 {
     const d = c.sub(cull_eye).length();
 
     return size / (@max(d, 0.01) * pixel_angle);
+}
+
+pub fn shadowAtlas() [4]f32 {
+    const w: f32 = @floatFromInt(atlas_w);
+
+    return .{ @as(f32, @floatFromInt(dyn_res)) / w, @as(f32, @floatFromInt(dyn_res)) / w, @as(f32, @floatFromInt(car_res)) / w, @as(f32, @floatFromInt(car_res)) / @as(f32, @floatFromInt(dyn_res)) };
+}
+
+pub fn inCarBox(p: Vec3, radius: f32) bool {
+    const d = p.sub(car_focus);
+    const half = car_span / 2 + radius;
+
+    return @abs(d.dot(car_axes[0])) < half and @abs(d.dot(car_axes[1])) < half;
 }
 
 pub fn inDynamic(p: Vec3, radius: f32) bool {
@@ -1492,6 +1532,8 @@ pub const Renderer = struct {
     dyn_target: [2]c_uint = .{ 0, 0 },
     dyn_vp: rl.Matrix = .{},
     dyn_on: bool = false,
+    car_vp: rl.Matrix = .{},
+    car_on: bool = false,
     inst_locs: Locs,
     sky: rl.Shader,
     lit_material: rl.Material,
@@ -1693,7 +1735,7 @@ pub const Renderer = struct {
 
     pub fn beginDynamic(r: *Renderer, eye: Vec3, forward: Vec3) void {
         if (r.dyn_target[0] == 0) {
-            r.dyn_target = depthTarget(dyn_res);
+            r.dyn_target = depthAtlas(atlas_w, dyn_res);
             r.depth_skin = shader(depth_skin_vs, depth_fs);
             r.depth_skin.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEIDS)] = rl.GetShaderLocationAttrib(r.depth_skin, "vertexBoneIndices");
             r.depth_skin.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(r.depth_skin, "vertexBoneWeights");
@@ -1728,8 +1770,9 @@ pub const Renderer = struct {
         rlgl.rlDrawRenderBatchActive();
         rlgl.rlSetClipPlanes(1, 200);
         rlgl.rlEnableFramebuffer(r.dyn_target[0]);
-        rlgl.rlViewport(0, 0, dyn_res, dyn_res);
+        rlgl.rlViewport(0, 0, atlas_w, dyn_res);
         rlgl.rlClearScreenBuffers();
+        rlgl.rlViewport(0, 0, dyn_res, dyn_res);
         rl.BeginMode3D(light_cam);
         lightOrtho(dyn_span / 2, dyn_span / 2);
 
@@ -1738,6 +1781,40 @@ pub const Renderer = struct {
 
         r.dyn_vp = retype(rl.Matrix, rm.MatrixMultiply(view, proj));
         r.dyn_on = true;
+        r.car_on = false;
+    }
+
+    pub fn beginCar(r: *Renderer, focus: Vec3) void {
+        const look = r.sun_dir.neg();
+        const ref: Vec3 = if (@abs(r.sun_dir.y) > 0.97) .{ .z = 1 } else .{ .y = 1 };
+        const side = look.cross(ref).normalize();
+        const lift = side.cross(look);
+        const at = focus.add(r.sun_dir.scale(30));
+        const light_cam: rl.Camera3D = .{
+            .position = .{ .x = at.x, .y = at.y, .z = at.z },
+            .target = .{ .x = focus.x, .y = focus.y, .z = focus.z },
+            .up = .{ .x = lift.x, .y = lift.y, .z = lift.z },
+            .fovy = car_span,
+            .projection = rl.CAMERA_ORTHOGRAPHIC,
+        };
+
+        car_focus = focus;
+        car_axes = .{ side, lift };
+        cullOff();
+        r.phase = .shadow;
+        r.skip = false;
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlSetClipPlanes(1, 60);
+        rlgl.rlEnableFramebuffer(r.dyn_target[0]);
+        rlgl.rlViewport(dyn_res, 0, car_res, car_res);
+        rl.BeginMode3D(light_cam);
+        lightOrtho(car_span / 2, car_span / 2);
+
+        const view = retype(rm.Matrix, rlgl.rlGetMatrixModelview());
+        const proj = retype(rm.Matrix, rlgl.rlGetMatrixProjection());
+
+        r.car_vp = retype(rl.Matrix, rm.MatrixMultiply(view, proj));
+        r.car_on = true;
     }
 
     fn staticTarget(r: *Renderer) void {
@@ -1761,11 +1838,15 @@ pub const Renderer = struct {
     }
 
     pub fn depthTarget(res: c_int) [2]c_uint {
+        return depthAtlas(res, res);
+    }
+
+    fn depthAtlas(w: c_int, h: c_int) [2]c_uint {
         var tex: c_uint = 0;
 
         glGenTextures(1, &tex);
         glBindTexture(gl_texture_2d, tex);
-        glTexImage2D(gl_texture_2d, 0, @intCast(gl_depth_component16), res, res, 0, gl_depth_component, gl_unsigned_short, null);
+        glTexImage2D(gl_texture_2d, 0, @intCast(gl_depth_component16), w, h, 0, gl_depth_component, gl_unsigned_short, null);
         glTexParameteri(gl_texture_2d, gl_texture_min_filter, @intCast(gl_linear));
         glTexParameteri(gl_texture_2d, gl_texture_mag_filter, @intCast(gl_linear));
         glTexParameteri(gl_texture_2d, gl_texture_wrap_s, @intCast(gl_clamp_to_edge));
@@ -2053,6 +2134,12 @@ pub const Renderer = struct {
         return .{ t * 1.5, t * 3, t * 0.5 / 199, if (r.dyn_on) taps else 0 };
     }
 
+    pub fn carBias(r: *const Renderer) [4]f32 {
+        const t = car_span / @as(f32, @floatFromInt(car_res));
+
+        return .{ t * 1.5, t * 3, t * 1.0 / 59, if (r.car_on) 1 / @as(f32, @floatFromInt(atlas_w)) else 0 };
+    }
+
     pub fn shadeFill(r: *const Renderer) [3]f32 {
         const sky = r.sky_fill;
         const lum = @max(sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11, 0.01);
@@ -2121,6 +2208,13 @@ pub const Renderer = struct {
         rlgl.rlSetUniform(l.dyn_map, &dyn_unit, rl.SHADER_UNIFORM_INT, 1);
         rl.SetShaderValueMatrix(sh, l.dyn_vp, r.dyn_vp);
         rl.SetShaderValue(sh, l.dyn_bias, &dyn, rl.SHADER_UNIFORM_VEC4);
+
+        const car = r.carBias();
+        const atlas = shadowAtlas();
+
+        rl.SetShaderValueMatrix(sh, l.car_vp, r.car_vp);
+        rl.SetShaderValue(sh, l.car_bias, &car, rl.SHADER_UNIFORM_VEC4);
+        rl.SetShaderValue(sh, l.atlas, &atlas, rl.SHADER_UNIFORM_VEC4);
 
         const post_on: f32 = if (r.in_post) 1 else 0;
         const no_detail: f32 = 0;

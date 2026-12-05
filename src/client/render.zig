@@ -1896,6 +1896,21 @@ pub fn overlay(g: Game, v: View, cam: rl.Camera3D, font: rl.Font) void {
     }
 }
 
+pub fn carCasters(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game) void {
+    const alpha = g.accumulator / movement.dt;
+
+    vehicleart.body_only = true;
+
+    defer vehicleart.body_only = false;
+
+    for (g.vehicles, 0..) |car, car_i| {
+        if (!gfx.inCarBox(car.pos, 3)) continue;
+
+        vehicleart.draw_slot = car_i;
+        vehicleart.draw(r, cars, car, alpha);
+    }
+}
+
 pub fn hero(r: *gfx.Renderer, cars: *const vehicleart.Art, g: Game, v: View) void {
     const seat = driving.seat orelse return;
 

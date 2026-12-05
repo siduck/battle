@@ -95,6 +95,7 @@ const Program = struct {
     dyn_map: c_int,
     dyn_bias: c_int,
     dyn_shade: c_int,
+    dyn_scale: c_int,
 };
 
 const vs =
@@ -177,6 +178,7 @@ const fs_head =
     \\uniform mediump sampler2DShadow dynMap;
     \\uniform highp vec4 dynBias;
     \\uniform float dynShade;
+    \\uniform highp float dynScale;
     \\in highp vec3 dynPos;
     \\out vec4 finalColor;
     \\vec3 airColor() {
@@ -187,10 +189,11 @@ const fs_head =
     \\    highp vec2 rim = min(dynPos.xy, 1.0 - dynPos.xy);
     \\    if (min(rim.x, rim.y) <= 0.0 || dynPos.z >= 1.0) return 1.0;
     \\    highp float ref = dynPos.z - dynBias.z;
-    \\    float d = texture(dynMap, vec3(dynPos.xy, ref));
+    \\    highp vec2 du = vec2(dynPos.x * dynScale, dynPos.y);
+    \\    float d = texture(dynMap, vec3(du, ref));
     \\    if (dynBias.w > 1.5) {
-    \\        highp float o = 0.5 / 2048.0;
-    \\        d = 0.25 * (texture(dynMap, vec3(dynPos.xy + vec2(-o, -o), ref)) + texture(dynMap, vec3(dynPos.xy + vec2(o, -o), ref)) + texture(dynMap, vec3(dynPos.xy + vec2(-o, o), ref)) + texture(dynMap, vec3(dynPos.xy + vec2(o, o), ref)));
+    \\        highp vec2 o = vec2(dynScale, 1.0) * (0.5 / 2048.0);
+    \\        d = 0.25 * (texture(dynMap, vec3(du - o, ref)) + texture(dynMap, vec3(du + o, ref)) + texture(dynMap, vec3(du + vec2(o.x, -o.y), ref)) + texture(dynMap, vec3(du + vec2(-o.x, o.y), ref)));
     \\    }
     \\    return mix(1.0, d, smoothstep(0.0, 0.08, min(rim.x, rim.y)));
     \\}
@@ -301,6 +304,7 @@ fn program(comptime fragment: [:0]const u8) Program {
         .dyn_map = rl.GetShaderLocation(sh, "dynMap"),
         .dyn_bias = rl.GetShaderLocation(sh, "dynBias"),
         .dyn_shade = rl.GetShaderLocation(sh, "dynShade"),
+        .dyn_scale = rl.GetShaderLocation(sh, "dynScale"),
     };
 }
 
@@ -664,6 +668,10 @@ fn pass(r: *gfx.Renderer, eye: Vec3, kind: Kind, mvp: rlgl.Matrix) void {
     rlgl.rlSetUniform(p.dyn_map, &dyn_unit, rl.SHADER_UNIFORM_INT, 1);
     rlgl.rlSetUniform(p.dyn_bias, &dyn, rl.SHADER_UNIFORM_VEC4, 1);
     rlgl.rlSetUniform(p.dyn_shade, &shade, rl.SHADER_UNIFORM_FLOAT, 1);
+
+    const scale = gfx.shadowAtlas()[0];
+
+    rlgl.rlSetUniform(p.dyn_scale, &scale, rl.SHADER_UNIFORM_FLOAT, 1);
     rlgl.rlActiveTextureSlot(texture_slot);
     glBindTexture(tex_array, textures[@intFromEnum(set)]);
 
