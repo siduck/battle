@@ -671,6 +671,7 @@ var tps_yaw: ?f32 = null;
 var tps_walk: f32 = 0;
 var tps_run = false;
 var tps_jog = false;
+var tps_slow = false;
 var fire_test = false;
 var fire_log: u32 = 0;
 var gun_test_frames: u32 = 240;
@@ -2034,6 +2035,7 @@ fn session(ui_dir: []const u8) bool {
     if (std.c.getenv("DF_TPSWALK")) |t| tps_walk = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0;
     tps_run = std.c.getenv("DF_TPSRUN") != null;
     tps_jog = std.c.getenv("DF_TPSJOG") != null;
+    tps_slow = std.c.getenv("DF_TPSSLOW") != null;
     if (std.c.getenv("DF_TPSYAW")) |t| tps_yaw = std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch null;
     if (std.c.getenv("DF_SEAT")) |pick| driving.start_place = std.fmt.parseInt(u8, std.mem.sliceTo(pick, 0), 10) catch 0;
     if (vehicle_art) if (std.c.getenv("DF_DRIVE")) |pick| driving.start(&game, std.fmt.parseInt(usize, std.mem.sliceTo(pick, 0), 10) catch 0);
@@ -2408,6 +2410,8 @@ fn session(ui_dir: []const u8) bool {
         }
 
         if (tps_jog) controls.forward = 1;
+
+        if (tps_slow) controls.forward = 0.3;
 
         if (tps_walk != 0 and game.time > 1) {
             game.player.pos = game.player.pos.add(shared.math.lookDir(game.yaw, 0).scale(tps_walk));

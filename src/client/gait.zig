@@ -42,6 +42,7 @@ pub const Sight = struct {
     reloading: bool,
     shooting: bool,
     alert: bool,
+    ready: bool,
     gun: bool,
 };
 
@@ -104,7 +105,7 @@ pub const Gait = struct {
         if (s.shooting or s.alert) g.ready = ready_hold else g.ready = @max(0, g.ready - dt);
 
         const sideways = g.move != .stand and (g.back or @abs(heading) > ready_angle);
-        const raised = s.gun and g.move != .sprint and (g.ready > 0 or sideways);
+        const raised = s.gun and (s.ready or (g.move != .sprint and (g.ready > 0 or sideways)));
         const act: ?Clip = if (s.dead) .death else if (s.reloading) .reload else if (s.shooting) .shoot else if (raised) .aim else null;
         const legs: Clip = if (s.dead) .death else if (g.move != .stand) loco(g.move) else act orelse .idle;
 

@@ -381,6 +381,7 @@ pub const Bot = struct {
     reload: f32 = 0,
     fire_cd: f32 = 0,
     seen: f32 = 0,
+    ready: bool = false,
     stuck: f32 = 0,
     foe: u8 = nobody,
     attacker: u8 = nobody,

@@ -1367,6 +1367,7 @@ fn selfOf(g: Game) game_mod.Bot {
         .prev = g.prev_pos,
         .yaw = g.yaw + selfTurn(),
         .pitch = g.pitch + g.recoil,
+        .ready = true,
         .weapon = a.current().weapon,
         .reload = if (a.reloading > 0) a.reloading else 0,
         .shot = a.flash,

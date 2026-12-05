@@ -743,6 +743,7 @@ const Posing = struct {
     rig: *const Rig,
     shown: []const usize,
     holds: []const ?Vec3,
+    pitches: []const f32,
     skin: bool,
 };
 
@@ -750,7 +751,7 @@ const carry_drop: f32 = 0.35;
 const carry_pole: rl.Vector3 = .{ .x = 0.6, .y = -1, .z = -0.1 };
 
 fn carryAim(b: game_mod.Bot, walk: *const gait.Gait) Vec3 {
-    const down: f32 = if (walk.move == .sprint and !(b.shot > 0)) carry_drop else 0;
+    const down: f32 = if (walk.move == .sprint and !(b.shot > 0) and !b.ready) carry_drop else 0;
 
     return shared.math.lookDir(b.yaw, b.pitch - down);
 }
@@ -806,6 +807,16 @@ fn posedModel(rig: *const Rig, n: usize) rl.Model {
     return model;
 }
 
+fn pitchUp(rig: *const Rig, joints: []rl.Transform, pitch: f32) void {
+    const stages = [_]struct { tier: u8, bone: usize, share: f32 }{
+        .{ .tier = 1, .bone = rig.spine1, .share = 0.3 },
+        .{ .tier = 2, .bone = rig.spine2, .share = 0.3 },
+        .{ .tier = 3, .bone = rig.bones.chest, .share = 0.4 },
+    };
+
+    for (stages) |s| twistStage(joints, rig.tier, s.tier, s.bone, qaxis(1, 0, 0, -pitch * s.share));
+}
+
 fn pose(job: *const Posing, n: usize) void {
     const rig = job.rig;
 
@@ -814,6 +825,8 @@ fn pose(job: *const Posing, n: usize) void {
     } else {
         compose(rig, &rig.gaits[job.shown[n] % rig.gaits.len], poses[n].joints[0..rig.tier.len]);
     }
+
+    if (job.pitches[n] != 0) pitchUp(rig, poses[n].joints[0..rig.tier.len], job.pitches[n]);
 
     if (job.holds[n]) |rel| holdFore(rig, poses[n].joints[0..rig.tier.len], rel);
 
@@ -930,6 +943,7 @@ fn sightOf(b: game_mod.Bot, pos: Vec3) gait.Sight {
         .reloading = b.reload > 0,
         .shooting = b.shot > 0,
         .alert = b.seen > 0,
+        .ready = b.ready,
         .gun = !shared.weapons.isMelee(shared.weapons.specs[b.weapon]),
     };
 }
@@ -1014,14 +1028,19 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
     const parallel = gpuSkinned(rig);
     var holds: [poses.len]?Vec3 = @splat(null);
+    var pitches: [poses.len]f32 = @splat(0);
 
     for (shown[0..count], 0..) |i, n| {
         const size: f32 = if (me != null and i == g.bots.items.len) 1.35 else 1;
 
-        holds[n] = carryOf(rig, arts, slotBot(g, me, i), &rig.gaits[i % rig.gaits.len], size);
+        const who = slotBot(g, me, i);
+
+        holds[n] = carryOf(rig, arts, who, &rig.gaits[i % rig.gaits.len], size);
+
+        if (who.ready and holds[n] != null) pitches[n] = std.math.clamp(who.pitch, -twist_pitch_limit, twist_pitch_limit);
     }
 
-    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .holds = holds[0..count], .skin = parallel }, pose);
+    jobs.each(count, &Posing{ .rig = rig, .shown = shown[0..count], .holds = holds[0..count], .pitches = pitches[0..count], .skin = parallel }, pose);
 
     for (shown[0..count], levels[0..count], 0..) |i, level, n| {
         const b = slotBot(g, me, i);
