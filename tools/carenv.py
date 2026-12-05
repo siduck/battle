@@ -38,7 +38,12 @@ def studio():
     img += base[..., None] * np.array([1.0, 1.0, 1.02])
 
     top = np.exp(-((x / np.maximum(y, 0.05)) ** 2) / 0.35 - ((z / np.maximum(y, 0.05)) ** 2) / 1.0) * (y > 0)
-    img += top[..., None] * 3.2
+    img += top[..., None] * 3.8
+
+    for centre in (70.0, 250.0):
+        d = np.abs((az - centre + 180) % 360 - 180)
+        strip = soft(d, 5.0, 2.5) * soft(np.abs(el - 30), 38, 8.0)
+        img += strip[..., None] * 3.6
 
     ring = np.exp(-((el - 32) ** 2) / (2 * 12**2))
     img += ring[..., None] * 0.6
@@ -63,7 +68,7 @@ def chain(lin):
     while min(levels[-1].size) > 4:
         h, w = cur.shape[:2]
         cur = cur.reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3))
-        im = Image.fromarray(np.clip(cur / RANGE * 255, 0, 255).astype(np.uint8), "RGB").filter(ImageFilter.GaussianBlur(1.2))
+        im = Image.fromarray(np.clip(cur / RANGE * 255, 0, 255).astype(np.uint8), "RGB").filter(ImageFilter.GaussianBlur(0.6))
         cur = np.asarray(im, dtype=np.float64) / 255 * RANGE
         levels.append(encode(cur))
 
