@@ -224,8 +224,7 @@ fn loco(move: Move) Clip {
     return switch (move) {
         .stand => .idle,
         .walk => .walk,
-        .jog => .run,
-        .sprint => .sprint,
+        .jog, .sprint => .run,
     };
 }
 
