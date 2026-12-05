@@ -1401,11 +1401,13 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     const third = thirdcam.visible(thirdDistance(g, view));
     const v = if (third) thirdView(g, view) else view;
 
+    const casting = r.phase == .shadow;
+
     r.ambientBoost(if (indoors(v.eye)) 1.8 else 1);
     r.setDetailMode(0);
     r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
     r.setPropDetail(true);
-    if (on(4)) scenery.draw(r, v.eye, v.forward);
+    if (on(4) and !casting) scenery.draw(r, v.eye, v.forward);
 
     for (test_models, test_spots) |m, at| {
         if (m) |model| r.drawModel(model, at);
@@ -1417,15 +1419,17 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     r.setSurface(.{ .roughness = 1, .metallic = 0 });
     r.setDeco(true);
 
-    if (on(16)) r.draw(models.world, mesh.identity, true);
+    if (on(16) and !casting) r.draw(models.world, mesh.identity, true);
 
-    for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+    if (!casting) {
+        for (models_mod.extraMeshes()) |em| r.draw(em, mesh.identity, true);
+    }
 
     r.setDeco(false);
 
-    if (shared.terrain.current != .courtyard and on(2)) drawChunks(r, v);
+    if (shared.terrain.current != .courtyard and on(2) and !casting) drawChunks(r, v);
 
-    if (on(4)) {
+    if (on(4) and !casting) {
         r.setDetailMode(0);
         r.setSurface(.{ .roughness = 0.9, .metallic = 0 });
         r.setPropDetail(true);
@@ -1442,7 +1446,9 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         const gap = d.pos.sub(v.eye).length();
 
-        if (gap > 90 or (gap > 3 and (!gfx.sphereVisible(d.pos, 1.5) or !pvs.visible(v.eye, d.pos, 1)))) continue;
+        if (casting and !gfx.inDynamic(d.pos, 1)) continue;
+
+        if (gap > 90 or (gap > 3 and !casting and (!gfx.sphereVisible(d.pos, 1.5) or !pvs.visible(v.eye, d.pos, 1)))) continue;
 
         if (r.phase == .main and gap > 3 and occlude.around(d.pos, 2.5, 1.5, 6)) continue;
 
@@ -1462,7 +1468,9 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         const gap = p.pos.sub(v.eye).length();
 
-        if (gap > 90 or (gap > 3 and (!gfx.sphereVisible(p.pos, 1) or !pvs.visible(v.eye, p.pos, 1)))) continue;
+        if (casting and !gfx.inDynamic(p.pos, 1)) continue;
+
+        if (gap > 90 or (gap > 3 and !casting and (!gfx.sphereVisible(p.pos, 1) or !pvs.visible(v.eye, p.pos, 1)))) continue;
 
         if (r.phase == .main and gap > 3 and occlude.around(p.pos, 1.5, 1, 1.5)) continue;
 
@@ -1501,9 +1509,9 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         const to = car.pos.sub(v.eye);
         const dist = to.length();
-        const limit: f32 = if (r.phase == .shadow) 45 else if (g.racing) 650 else 220;
+        const limit: f32 = if (r.phase == .shadow) 80 else if (g.racing) 650 else 220;
 
-        if (dist > limit) continue;
+        if (dist > limit or (casting and !gfx.inDynamic(car.pos, 3))) continue;
 
         if (dist > 6 and r.phase != .shadow and (!gfx.sphereVisible(car.pos, 6) or !pvs.visible(v.eye, car.pos, 4))) continue;
 
@@ -1624,6 +1632,8 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
     if (on(256)) r.draw(models.backdrop, mesh.identity, false);
 
     r.setSea(false);
+
+    if (casting) return;
 
     if (on(1)) r.drawSky();
     scenery.drawGlass(r, v.eye, v.forward);

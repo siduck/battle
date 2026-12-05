@@ -462,8 +462,8 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32)
 
     const shadow = r.phase == .shadow;
     const px = gfx.pixelSize(pos, v.spec().length);
-    const level: u8 = if (shadow) 2 else capped(v, sizeLevel(&car_level[draw_slot % car_level.len], px, car_full_px, car_mid_px));
-    const tiny = shadow or px < car_far_px;
+    const level: u8 = if (shadow) (if (far2 < shadow_mid * shadow_mid) 1 else 2) else capped(v, sizeLevel(&car_level[draw_slot % car_level.len], px, car_full_px, car_mid_px));
+    const tiny = (shadow and level == 2) or px < car_far_px;
     const body = switch (level) {
         0 => ha.body,
         1 => ha.mid orelse ha.body,
@@ -868,6 +868,7 @@ var soft_pixels: [64 * 128]rl.Color = undefined;
 var softs: [96]Soft = undefined;
 var soft_count: usize = 0;
 const soft_reach: f32 = 45;
+const shadow_mid: f32 = if (assets.mobile) 9 else 18;
 const soft_lift: f32 = 0.018;
 const soft_bias: f32 = 0.06;
 
@@ -927,11 +928,11 @@ fn contactShadow(pos: Vec3, v: vehicle.Vehicle, h: Hero) void {
         return;
     }
 
-    soften(base, ground, s.width * 0.64, s.length * 0.63, 128 * fade, false);
+    soften(base, ground, s.width * 0.64, s.length * 0.63, 160 * fade, false);
 
     for ([_]Vec3{ h.front, h.rear }) |axle| {
         for ([_]f32{ 1, -1 }) |side| {
-            soften(base.add(ground.x.scale(axle.x * side * 0.96)).add(ground.z.scale(axle.z)), ground, 0.4, 0.58, 150 * fade, true);
+            soften(base.add(ground.x.scale(axle.x * side * 0.96)).add(ground.z.scale(axle.z)), ground, 0.4, 0.58, 185 * fade, true);
         }
     }
 }

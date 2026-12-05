@@ -502,6 +502,15 @@ fn staticWanted() bool {
     return std.c.getenv("DF_NOSTATIC") == null and static_map != map and map != .prism and map != .courtyard and map != .facility;
 }
 
+var shadow_draws: u64 = 0;
+var shadow_tris: u64 = 0;
+
+fn dynamicWanted() bool {
+    const map = shared.terrain.current;
+
+    return std.c.getenv("DF_NODYN") == null and map != .prism and map != .courtyard and map != .facility;
+}
+
 fn bakeStatic(r: *gfx.Renderer, set: anytype, scenery: anytype, now: anytype) void {
     var centre = now;
 
@@ -993,6 +1002,7 @@ fn placeTestAssets(g: *Game, list: []const u8) void {
 
     const dist = if (std.c.getenv("DF_ASSET_DIST")) |t| std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 4 else 4;
     const turn = if (std.c.getenv("DF_ASSET_YAW")) |t| std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0 else 0;
+    const lift = if (std.c.getenv("DF_ASSET_LIFT")) |t| std.fmt.parseFloat(f32, std.mem.sliceTo(t, 0)) catch 0 else 0;
     const fwd = shared.math.flatDir(g.yaw);
     const side = fwd.cross(shared.math.up);
     var offset: f32 = -(row - 1.5) / 2;
@@ -1004,7 +1014,7 @@ fn placeTestAssets(g: *Game, list: []const u8) void {
         const ground = shared.terrain.height(at.x, at.z);
 
         offset += half * 2 + 1.5;
-        render.test_spots[i] = mesh_mod.transform(.{ .x = at.x, .y = ground, .z = at.z }, mesh_mod.Basis.yawed(g.yaw + std.math.pi + turn), 1);
+        render.test_spots[i] = mesh_mod.transform(.{ .x = at.x, .y = ground + lift, .z = at.z }, mesh_mod.Basis.yawed(g.yaw + std.math.pi + turn), 1);
     }
 
     g.bots_off = true;
@@ -2550,6 +2560,20 @@ fn session(ui_dir: []const u8) bool {
 
         camLog(&game, cam);
 
+        if (dynamicWanted()) {
+            const eye = shared.math.Vec3{ .x = cam.position.x, .y = cam.position.y, .z = cam.position.z };
+            const ahead = shared.math.Vec3{ .x = cam.target.x - cam.position.x, .y = cam.target.y - cam.position.y, .z = cam.target.z - cam.position.z };
+
+            const draws_from = gfx.draw_calls;
+            const tris_from = gfx.draw_tris;
+
+            renderer.beginDynamic(eye, ahead);
+            render.scene(&renderer, &models, &arts, scenery, &rig, kit, &cars, game, now, frame_dt);
+            renderer.endShadow();
+            shadow_draws = gfx.draw_calls - draws_from;
+            shadow_tris = gfx.draw_tris - tris_from;
+        }
+
         if (ao_map != shared.terrain.current) bakeSky(&renderer, &models, scenery, now);
 
         if (staticWanted()) bakeStatic(&renderer, &models, scenery, now);
@@ -2716,6 +2740,7 @@ fn session(ui_dir: []const u8) bool {
         dropDepth(true);
         rl.EndDrawing();
         gputime.endFrame();
+        renderer.dyn_on = false;
 
         if (bench.active) {
             const fresh = gputime.serial != bench_gpu;
@@ -2729,7 +2754,7 @@ fn session(ui_dir: []const u8) bool {
         if (std.c.getenv("DF_TRIS") != null and !bench.active) {
             if (@mod(rl.GetTime(), 5) < frame_dt) {
                 propart.dumpTris();
-                std.debug.print("frame draws {d} tris {d} trackside {d} cars {d} parts {any}\n", .{ gfx.draw_calls, gfx.draw_tris, trackside.drawn_tris, render.car_tris, render.part_tris });
+                std.debug.print("frame draws {d} tris {d} trackside {d} cars {d} parts {any} shadow draws {d} tris {d}\n", .{ gfx.draw_calls, gfx.draw_tris, trackside.drawn_tris, render.car_tris, render.part_tris, shadow_draws, shadow_tris });
             }
 
             gfx.draw_calls = 0;

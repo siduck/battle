@@ -62,6 +62,11 @@ pub fn sceneLens(fovy_deg: f32) kick.Lens {
 pub const far_plane: f32 = 800;
 
 const shadow_slot: c_int = 13;
+pub const dyn_slot: c_int = 12;
+const dyn_res: c_int = if (assets.mobile) 1024 else 2048;
+pub const dyn_span: f32 = 32;
+pub var dyn_focus: Vec3 = .{};
+var dyn_axes: [2]Vec3 = .{ .{ .x = 1 }, .{ .z = 1 } };
 const shade_dark: f32 = 0.66;
 const env_slot: c_int = 14;
 const cloud_slot: c_int = 11;
@@ -229,6 +234,25 @@ const depth_inst_vs =
     \\}
 ;
 
+const depth_skin_vs =
+    \\#version 330
+    \\in vec3 vertexPosition;
+    \\in vec2 vertexTexCoord;
+    \\in vec4 vertexBoneIndices;
+    \\in vec4 vertexBoneWeights;
+    \\uniform mat4 mvp;
+    \\uniform mat4 boneMatrices[56];
+    \\out vec2 uv;
+    \\void main() {
+    \\    mat4 s = boneMatrices[int(vertexBoneIndices.x)] * vertexBoneWeights.x
+    \\        + boneMatrices[int(vertexBoneIndices.y)] * vertexBoneWeights.y
+    \\        + boneMatrices[int(vertexBoneIndices.z)] * vertexBoneWeights.z
+    \\        + boneMatrices[int(vertexBoneIndices.w)] * vertexBoneWeights.w;
+    \\    uv = vertexTexCoord;
+    \\    gl_Position = mvp * (s * vec4(vertexPosition, 1.0));
+    \\}
+;
+
 const depth_fs =
     \\#version 330
     \\in vec2 uv;
@@ -300,6 +324,9 @@ const lit_fs_head =
     \\uniform vec3 ambGround;
     \\uniform vec3 shadeTint;
     \\uniform highp vec4 shadowBias;
+    \\uniform mediump sampler2DShadow dynMap;
+    \\uniform highp mat4 dynVP;
+    \\uniform highp vec4 dynBias;
     \\uniform vec3 shadeFill;
     \\uniform float detail;
     \\uniform vec3 sunDir;
@@ -341,19 +368,45 @@ const lit_fs_head =
     \\uniform float tinted;
     \\const float layScale[64] = float[64](0.25, 1.25, 0.8, 0.5, 0.8, 1.0, 0.8, 0.6, 1.4, 2.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.8, 1.0, 0.83, 1.0, 0.63, 1.0, 0.42, 1.0, 0.9, 1.0, 0.9, 1.0, 1.0, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.25, 1.0, 0.33, 1.0, 1.0, 1.0, 0.67, 1.0, 0.33, 1.0, 0.83, 1.0, 0.83, 1.0, 0.5, 1.0, 1.0, 1.0, 0.67, 1.0, 0.5, 1.0, 0.5, 1.0);
     \\out vec4 finalColor;
-    \\float sunShadow(vec3 n, float ndl) {
-    \\    if (staticShadow < 0.5 || ndl <= 0.0) return 1.0;
-    \\    highp vec4 lp = lightVP * vec4(worldPos + n * (shadowBias.x + shadowBias.y * (1.0 - ndl)), 1.0);
+    \\float diskShadow(mediump sampler2DShadow map, highp vec3 p, highp float radius) {
+    \\    float a = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    \\    highp vec2 c = vec2(cos(a), sin(a)) * radius;
+    \\    highp mat2 rot = mat2(c.x, c.y, -c.y, c.x);
+    \\    float lit = texture(map, vec3(p.xy + rot * vec2(0.3536, 0.0), p.z));
+    \\    lit += texture(map, vec3(p.xy + rot * vec2(-0.4516, 0.4137), p.z));
+    \\    lit += texture(map, vec3(p.xy + rot * vec2(0.0692, -0.7876), p.z));
+    \\    lit += texture(map, vec3(p.xy + rot * vec2(0.5691, 0.7424), p.z));
+    \\    return lit * 0.25;
+    \\}
+    \\float dynShadow(highp vec3 p, vec3 n, float ndl) {
+    \\    if (dynBias.w < 0.5) return 1.0;
+    \\    highp vec4 dp = dynVP * vec4(p + n * (dynBias.x + dynBias.y * (1.0 - ndl)), 1.0);
+    \\    highp vec3 dq = dp.xyz * 0.5 + 0.5;
+    \\    highp vec2 rim = min(dq.xy, 1.0 - dq.xy);
+    \\    if (min(rim.x, rim.y) <= 0.0 || dq.z >= 1.0) return 1.0;
+    \\    highp float ref = dq.z - dynBias.z;
+    \\    float d = texture(dynMap, vec3(dq.xy, ref));
+    \\    if (dynBias.w > 1.5) d = diskShadow(dynMap, vec3(dq.xy, ref), 1.0 / 2048.0);
+    \\    return mix(1.0, d, smoothstep(0.0, 0.08, min(rim.x, rim.y)));
+    \\}
+    \\float shadowAt(highp vec3 p, vec3 n, float ndl) {
+    \\    if (ndl <= 0.0) return 1.0;
+    \\    float vis = dynShadow(p, n, ndl);
+    \\    if (staticShadow < 0.5) return vis;
+    \\    highp vec4 lp = lightVP * vec4(p + n * (shadowBias.x + shadowBias.y * (1.0 - ndl)), 1.0);
     \\    highp vec3 sp = lp.xyz * 0.5 + 0.5;
     \\    highp vec2 rim = min(sp.xy, 1.0 - sp.xy);
-    \\    if (min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return 1.0;
-    \\    highp float o = shadowTexel * 0.5;
-    \\    highp float ref = sp.z - shadowBias.z;
-    \\    float lit = texture(shadowMap, vec3(sp.xy + vec2(-o, -o), ref));
-    \\    lit += texture(shadowMap, vec3(sp.xy + vec2(o, -o), ref));
-    \\    lit += texture(shadowMap, vec3(sp.xy + vec2(-o, o), ref));
-    \\    lit += texture(shadowMap, vec3(sp.xy + vec2(o, o), ref));
-    \\    return mix(1.0, lit * 0.25, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y)));
+    \\    if (min(rim.x, rim.y) <= 0.0 || sp.z >= 1.0) return vis;
+    \\    float lit = diskShadow(shadowMap, vec3(sp.xy, sp.z - shadowBias.z), shadowTexel);
+    \\    return min(vis, mix(1.0, lit, smoothstep(0.0, shadowBias.w, min(rim.x, rim.y))));
+    \\}
+    \\float sunShadow(vec3 n, float ndl) {
+    \\    return shadowAt(worldPos, n, ndl);
+    \\}
+    \\float carShadow(highp vec3 p) {
+    \\    vec3 g = normalize(worldNormal);
+    \\    if (!gl_FrontFacing) g = -g;
+    \\    return shadowAt(p, g, max(dot(g, sunDir), 0.0));
     \\}
     \\
 ;
@@ -654,7 +707,7 @@ const lit_fs_car_light =
     \\    base *= mix(1.0, carTune.z, glass);
     \\    rough = max(rough, 0.05);
     \\    float ndl0 = max(dot(n, sunDir), 0.0);
-    \\    float sunVis = sunShadow(g, max(dot(g, sunDir), 0.0));
+    \\    float sunVis = carShadow(worldPos);
     \\    float ndl = ndl0 * sunVis;
     \\    vec3 fill = mix(groundFill.rgb, skyFill.rgb, n.y * 0.5 + 0.5);
     \\    fill *= mix(shadeFill, vec3(1.0), sunVis * smoothstep(0.0, 0.25, ndl0));
@@ -898,6 +951,9 @@ const Locs = struct {
     fog_color: c_int,
     shadow_bias: c_int,
     shade_fill: c_int,
+    dyn_map: c_int,
+    dyn_vp: c_int,
+    dyn_bias: c_int,
     static_on: c_int,
     detail: c_int,
     prism: c_int,
@@ -930,6 +986,9 @@ fn locsFor(sh: rl.Shader) Locs {
         .post = rl.GetShaderLocation(sh, "postFx"),
         .fog_color = rl.GetShaderLocation(sh, "fogColor"),
         .shadow_bias = rl.GetShaderLocation(sh, "shadowBias"),
+        .dyn_map = rl.GetShaderLocation(sh, "dynMap"),
+        .dyn_vp = rl.GetShaderLocation(sh, "dynVP"),
+        .dyn_bias = rl.GetShaderLocation(sh, "dynBias"),
         .shade_fill = rl.GetShaderLocation(sh, "shadeFill"),
         .static_on = rl.GetShaderLocation(sh, "staticShadow"),
         .detail = rl.GetShaderLocation(sh, "detail"),
@@ -1143,6 +1202,13 @@ pub fn pixelSize(c: Vec3, size: f32) f32 {
     const d = c.sub(cull_eye).length();
 
     return size / (@max(d, 0.01) * pixel_angle);
+}
+
+pub fn inDynamic(p: Vec3, radius: f32) bool {
+    const d = p.sub(dyn_focus);
+    const half = dyn_span / 2 + radius;
+
+    return @abs(d.dot(dyn_axes[0])) < half and @abs(d.dot(dyn_axes[1])) < half;
 }
 
 pub fn cullOff() void {
@@ -1421,6 +1487,11 @@ pub const Renderer = struct {
     solid_material: rl.Material,
     depth: rl.Shader,
     depth_inst: rl.Shader,
+    depth_skin: rl.Shader = undefined,
+    depth_bones: c_int = -1,
+    dyn_target: [2]c_uint = .{ 0, 0 },
+    dyn_vp: rl.Matrix = .{},
+    dyn_on: bool = false,
     inst_locs: Locs,
     sky: rl.Shader,
     lit_material: rl.Material,
@@ -1620,6 +1691,55 @@ pub const Renderer = struct {
         photo.want(p.sky, p.sky_sun);
     }
 
+    pub fn beginDynamic(r: *Renderer, eye: Vec3, forward: Vec3) void {
+        if (r.dyn_target[0] == 0) {
+            r.dyn_target = depthTarget(dyn_res);
+            r.depth_skin = shader(depth_skin_vs, depth_fs);
+            r.depth_skin.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEIDS)] = rl.GetShaderLocationAttrib(r.depth_skin, "vertexBoneIndices");
+            r.depth_skin.locs[@intCast(rl.SHADER_LOC_VERTEX_BONEWEIGHTS)] = rl.GetShaderLocationAttrib(r.depth_skin, "vertexBoneWeights");
+            r.depth_bones = rl.GetShaderLocation(r.depth_skin, "boneMatrices");
+        }
+
+        const flat = Vec3{ .x = forward.x, .z = forward.z };
+        const ahead = if (flat.length() > 0.01) flat.normalize() else Vec3{ .z = 1 };
+        const focus = eye.add(ahead.scale(dyn_span * 0.3));
+        const look = r.sun_dir.neg();
+        const ref: Vec3 = if (@abs(r.sun_dir.y) > 0.97) .{ .z = 1 } else .{ .y = 1 };
+        const side = look.cross(ref).normalize();
+        const lift = side.cross(look);
+        const snap = dyn_span / @as(f32, @floatFromInt(dyn_res));
+        const a = @round(focus.dot(side) / snap) * snap;
+        const b = @round(focus.dot(lift) / snap) * snap;
+        const center = side.scale(a).add(lift.scale(b)).add(look.scale(focus.dot(look)));
+        const at = center.add(r.sun_dir.scale(100));
+        const light_cam: rl.Camera3D = .{
+            .position = .{ .x = at.x, .y = at.y, .z = at.z },
+            .target = .{ .x = center.x, .y = center.y, .z = center.z },
+            .up = .{ .x = lift.x, .y = lift.y, .z = lift.z },
+            .fovy = dyn_span,
+            .projection = rl.CAMERA_ORTHOGRAPHIC,
+        };
+
+        dyn_focus = center;
+        dyn_axes = .{ side, lift };
+        cullOff();
+        r.phase = .shadow;
+        r.skip = false;
+        rlgl.rlDrawRenderBatchActive();
+        rlgl.rlSetClipPlanes(1, 200);
+        rlgl.rlEnableFramebuffer(r.dyn_target[0]);
+        rlgl.rlViewport(0, 0, dyn_res, dyn_res);
+        rlgl.rlClearScreenBuffers();
+        rl.BeginMode3D(light_cam);
+        lightOrtho(dyn_span / 2, dyn_span / 2);
+
+        const view = retype(rm.Matrix, rlgl.rlGetMatrixModelview());
+        const proj = retype(rm.Matrix, rlgl.rlGetMatrixProjection());
+
+        r.dyn_vp = retype(rl.Matrix, rm.MatrixMultiply(view, proj));
+        r.dyn_on = true;
+    }
+
     fn staticTarget(r: *Renderer) void {
         if (r.static_fbo != 0) return;
 
@@ -1760,6 +1880,7 @@ pub const Renderer = struct {
 
         r.static_metres = @max(hw, hh) * 2 / @as(f32, @floatFromInt(r.static_size));
         r.staticTarget();
+        cullOff();
         r.phase = .shadow;
         r.skip = false;
         rlgl.rlDrawRenderBatchActive();
@@ -1846,6 +1967,8 @@ pub const Renderer = struct {
         glproc.bindSampler(@intCast(macro_slot), macro_sampler);
         rlgl.rlActiveTextureSlot(shadow_slot);
         rlgl.rlEnableTexture(r.static_depth);
+        rlgl.rlActiveTextureSlot(dyn_slot);
+        rlgl.rlEnableTexture(r.dyn_target[1]);
 
         for (r.mats, 0..) |m, i| {
             if (m.id == 0) continue;
@@ -1922,7 +2045,15 @@ pub const Renderer = struct {
         if (on) rlgl.rlEnableColorBlend() else rlgl.rlDisableColorBlend();
     }
 
-    fn shadeFill(r: *const Renderer) [3]f32 {
+    pub fn dynBias(r: *const Renderer) [4]f32 {
+        const t = dyn_span / @as(f32, @floatFromInt(dyn_res));
+
+        const taps: f32 = if (assets.mobile) 1 else 2;
+
+        return .{ t * 1.5, t * 3, t * 0.5 / 199, if (r.dyn_on) taps else 0 };
+    }
+
+    pub fn shadeFill(r: *const Renderer) [3]f32 {
         const sky = r.sky_fill;
         const lum = @max(sky[0] * 0.3 + sky[1] * 0.59 + sky[2] * 0.11, 0.01);
         var out: [3]f32 = undefined;
@@ -1983,6 +2114,13 @@ pub const Renderer = struct {
         rl.SetShaderValue(sh, l.static_on, &static_on, rl.SHADER_UNIFORM_FLOAT);
         rl.SetShaderValue(sh, l.shadow_bias, &bias, rl.SHADER_UNIFORM_VEC4);
         rl.SetShaderValue(sh, l.shade_fill, &fill, rl.SHADER_UNIFORM_VEC3);
+
+        const dyn_unit = dyn_slot;
+        const dyn = r.dynBias();
+
+        rlgl.rlSetUniform(l.dyn_map, &dyn_unit, rl.SHADER_UNIFORM_INT, 1);
+        rl.SetShaderValueMatrix(sh, l.dyn_vp, r.dyn_vp);
+        rl.SetShaderValue(sh, l.dyn_bias, &dyn, rl.SHADER_UNIFORM_VEC4);
 
         const post_on: f32 = if (r.in_post) 1 else 0;
         const no_detail: f32 = 0;
@@ -2287,7 +2425,10 @@ pub const Renderer = struct {
         if (r.skip) return;
 
         if (r.phase == .shadow) {
-            if (cast) rl.DrawMesh(m, r.depth_material, transform);
+            if (!cast) return;
+
+            tally(m, 1);
+            rl.DrawMesh(m, r.depth_material, transform);
 
             return;
         }
@@ -2398,12 +2539,27 @@ pub const Renderer = struct {
             rl.SetShaderValue(r.lit_open, skinned_loc[1], &off, rl.SHADER_UNIFORM_FLOAT);
         };
 
+        const skin_depth = r.phase == .shadow and r.depth_bones >= 0 and model.boneMatrices != null and model.skeleton.boneCount > 0 and model.skeleton.boneCount <= 56;
+
+        if (skin_depth) {
+            const count: usize = @intCast(model.skeleton.boneCount);
+            var flat: [56][16]f32 = undefined;
+
+            for (0..count) |b| flat[b] = flatMatrix(model.boneMatrices[b]);
+
+            rlgl.rlEnableShader(r.depth_skin.id);
+            glUniformMatrix4fv(r.depth_bones, @intCast(count), 0, @ptrCast(&flat));
+        }
+
         var i: usize = 0;
 
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            material.shader = if (r.phase == .shadow) r.depth else r.litFor(material);
+            material.shader = if (skin_depth) r.depth_skin else if (r.phase == .shadow) r.depth else r.litFor(material);
+
+            if (skin_depth) material.maps[0].texture = .{ .id = rlgl.rlGetTextureIdDefault(), .width = 1, .height = 1, .mipmaps = 1, .format = rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 };
+
             tally(model.meshes[i], 1);
             rl.DrawMesh(model.meshes[i], material, transform);
         }
@@ -2643,6 +2799,8 @@ pub const Renderer = struct {
         glproc.bindSampler(@intCast(macro_slot), 0);
         rlgl.rlEnableColorBlend();
         rlgl.rlActiveTextureSlot(shadow_slot);
+        rlgl.rlDisableTexture();
+        rlgl.rlActiveTextureSlot(dyn_slot);
         rlgl.rlDisableTexture();
         rlgl.rlActiveTextureSlot(env_slot);
         rlgl.rlDisableTexture();

@@ -868,6 +868,8 @@ pub fn draw(r: *gfx.Renderer, rig: *Rig, kit: Kit, models: *const models_mod.Mod
 
         if (!b.active or b.riding or count == poses.len) continue;
 
+        if (r.phase == .shadow and !gfx.inDynamic(b.body.pos, 2)) continue;
+
         if (r.phase == .main and b.body.pos.sub(eye).length() > 4) {
             const mid = b.body.pos.add(.{ .y = 1 });
 
