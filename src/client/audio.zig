@@ -1415,7 +1415,7 @@ fn feed(g: *const Game) void {
 
         if (f.active and f.life > mem.feed[i] + 0.01) {
             switch (f.kind) {
-                .weapon, .ammo, .health => near(.pickup, 0.7, 0.05),
+                .weapon, .ammo => near(.pickup, 0.7, 0.05),
                 else => {},
             }
         }

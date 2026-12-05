@@ -431,7 +431,7 @@ pub const BotHit = struct {
     zone: weapons.Zone = .torso,
 };
 
-pub const PickupKind = enum { ammo, health };
+pub const PickupKind = enum { ammo };
 
 pub const Pickup = struct {
     active: bool = false,
@@ -467,7 +467,7 @@ pub const Drop = struct {
     spot: ?u8 = null,
 };
 
-pub const FeedKind = enum { ammo, health, weapon, eliminated };
+pub const FeedKind = enum { ammo, weapon, eliminated };
 
 pub const eliminated_life: f32 = 2.6;
 
@@ -2133,7 +2133,7 @@ pub const Game = struct {
 
         const ground = b.body.pos;
 
-        if (g.rand() < 0.35) g.pickups.spawn(.{ .kind = if (g.rand() < 0.6) .ammo else .health, .pos = ground.add(.{ .x = 0.8, .y = 0.4 }), .life = 25, .phase = g.rand() * tau });
+        if (g.rand() < 0.21) g.pickups.spawn(.{ .kind = .ammo, .pos = ground.add(.{ .x = 0.8, .y = 0.4 }), .life = 25, .phase = g.rand() * tau });
     }
 
     fn groundBelow(at: Vec3) f32 {
@@ -2144,14 +2144,9 @@ pub const Game = struct {
     }
 
     fn dropLoot(g: *Game, at: Vec3) void {
-        const roll = g.rand();
         const ground: Vec3 = .{ .x = at.x, .y = groundBelow(at), .z = at.z };
 
-        if (roll < 0.5) {
-            g.pickups.spawn(.{ .kind = .ammo, .pos = ground.add(.{ .y = 0.4 }), .life = 25, .phase = g.rand() * tau });
-        } else if (roll < 0.62) {
-            g.pickups.spawn(.{ .kind = .health, .pos = ground.add(.{ .y = 0.4 }), .life = 25, .phase = g.rand() * tau });
-        }
+        if (g.rand() < 0.5) g.pickups.spawn(.{ .kind = .ammo, .pos = ground.add(.{ .y = 0.4 }), .life = 25, .phase = g.rand() * tau });
     }
 
     fn hurt(g: *Game, amount: f32, from: Vec3) void {
@@ -2230,24 +2225,6 @@ pub const Game = struct {
 
     fn edgeAhead(pos: Vec3, input: movement.Input) bool {
         return shared.botmind.edgeAhead(pieces, pos, input);
-    }
-
-    fn healNear(g: *const Game, at: Vec3) ?usize {
-        var best: ?usize = null;
-        var near: f32 = 18;
-
-        for (g.pickups.items, 0..) |p, i| {
-            if (!p.active or p.kind != .health) continue;
-
-            const d = p.pos.sub(at).flatLength();
-
-            if (d < near) {
-                near = d;
-                best = i;
-            }
-        }
-
-        return best;
     }
 
     fn updateFireball(g: *Game, dt: f32, c: Controls, v: View) void {
@@ -2915,7 +2892,6 @@ pub const Game = struct {
             if (b.hurt_t > regen_delay) b.hp = @min(b.max_hp, b.hp + regen_rate * b.max_hp / max_hp * dt);
 
             const spec_now = weapons.specs[b.weapon];
-            const heal = g.healNear(b.body.pos);
             const me: shared.botmind.Me = .{
                 .slot = @intCast(bot_i),
                 .pos = b.body.pos,
@@ -2927,22 +2903,12 @@ pub const Game = struct {
                 .spec = spec_now,
                 .mag = b.mag,
                 .reloading = b.reload > 0,
-                .heal = if (heal) |h| g.pickups.items[h].pos else null,
                 .ease = botEase(),
                 .hubs = hubs[0..hub_count],
             };
 
             b.mind.update(me, others[0..count], pieces, g.prng.random(), dt);
             b.foe = b.mind.foe;
-
-            if (heal) |h| {
-                const p = &g.pickups.items[h];
-
-                if (b.hp < b.max_hp and p.pos.sub(b.body.pos).flatLength() < 1.5) {
-                    p.active = false;
-                    b.hp = @min(b.max_hp, b.hp + 35 * b.max_hp / max_hp);
-                }
-            }
 
             const target = g.foeAt(b.foe);
             const eye = me.eye;
@@ -3145,10 +3111,6 @@ pub const Game = struct {
 
                     g.arsenal.grenades = @min(4, g.arsenal.grenades + 1);
                     g.feed.spawn(.{ .kind = .ammo, .life = 2.5 });
-                },
-                .health => {
-                    g.hp = @min(max_hp, g.hp + 35);
-                    g.feed.spawn(.{ .kind = .health, .value = 35, .life = 2.5 });
                 },
             }
         }

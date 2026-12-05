@@ -1040,7 +1040,6 @@ fn feed(g: Game, font: rl.Font, u: f32, w: f32, top: f32, buf: []u8) void {
 
         const line = switch (f.kind) {
             .ammo => print(buf, "Ammo restocked", .{}),
-            .health => print(buf, "Healed  +{d}", .{f.value}),
             .weapon => print(buf, "{s} {s}", .{ weapons.rarity_names[@backingInt(f.rarity)], weapons.specs[f.weapon].name }),
             .eliminated => continue,
         };
@@ -1048,7 +1047,7 @@ fn feed(g: Game, font: rl.Font, u: f32, w: f32, top: f32, buf: []u8) void {
         const color = switch (f.kind) {
             .weapon => ui.rarity[@backingInt(f.rarity)],
             .eliminated => kit.yellow,
-            .ammo, .health => ui.green,
+            .ammo => ui.green,
         };
         const tw = ui.width(font, line, size);
         const alpha = @min(1, f.life * 2);

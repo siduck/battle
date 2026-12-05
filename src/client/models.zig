@@ -128,7 +128,6 @@ pub const Models = struct {
     orb: rl.Mesh,
     blast: rl.Mesh,
     pickup: rl.Mesh,
-    medkit: rl.Mesh,
     sky: rl.Mesh,
     sleeve: rl.Mesh,
     block_sleeve: rl.Mesh,
@@ -176,7 +175,6 @@ pub const Models = struct {
         models.orb = buildOrb(.orange, 255);
         models.blast = buildOrb(.yellow, 200);
         models.pickup = buildPickup();
-        models.medkit = buildMedkit();
         models.sky = buildSky();
         models.sleeve = buildLimb(.glove, 14);
         models.cuff = buildLimb(.glove, 14);
@@ -1657,20 +1655,6 @@ fn buildPickup() rl.Mesh {
     b.paint(.yellow);
     b.box(vec(0, 0, 0.225), Basis.world, vec(0.14, 0.04, 0.01));
     b.box(vec(0, 0, 0.225), Basis.world, vec(0.04, 0.14, 0.01));
-
-    return b.finish();
-}
-
-fn buildMedkit() rl.Mesh {
-    var b: Builder = .{};
-
-    b.paint(.white);
-    b.box(.{}, Basis.world, vec(0.26, 0.18, 0.18));
-    b.paint(.red);
-    b.box(vec(0, 0, 0.185), Basis.world, vec(0.12, 0.035, 0.01));
-    b.box(vec(0, 0, 0.185), Basis.world, vec(0.035, 0.12, 0.01));
-    b.box(vec(0, 0, -0.185), Basis.world, vec(0.12, 0.035, 0.01));
-    b.box(vec(0, 0, -0.185), Basis.world, vec(0.035, 0.12, 0.01));
 
     return b.finish();
 }

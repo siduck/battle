@@ -1478,10 +1478,9 @@ pub fn scene(r: *gfx.Renderer, models: *const Models, arts: *const [weapons.coun
 
         if (r.phase == .main and gap > 3 and occlude.around(p.pos, 1.5, 1, 1.5)) continue;
 
-        const m = if (p.kind == .ammo) models.pickup else models.medkit;
         const at = p.pos.add(.{ .y = @sin(p.phase) * 0.12 });
 
-        r.draw(m, mesh.transform(at, Basis.yawed(p.phase * 0.6), 1), true);
+        r.draw(models.pickup, mesh.transform(at, Basis.yawed(p.phase * 0.6), 1), true);
     }
 
     if (!g.racing) jumppadart.solid(r, v.eye);

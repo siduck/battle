@@ -148,7 +148,6 @@ pub const Me = struct {
     spec: weapons.Spec,
     mag: u16,
     reloading: bool,
-    heal: ?Vec3 = null,
     ease: f32 = 1,
     hubs: []const Vec3 = &.{},
 };
@@ -879,15 +878,6 @@ pub const Mind = struct {
     }
 
     fn seekCover(m: *Mind, me: Me, pieces: []const map.Piece) void {
-        if (me.heal) |h| {
-            if (h.sub(me.pos).flatLength() < 18 and h.sub(m.threat).flatLength() > me.pos.sub(m.threat).flatLength() * 0.6) {
-                m.goal = h;
-                m.cover = true;
-
-                return;
-            }
-        }
-
         if (m.cover and m.goal.sub(me.pos).flatLength() < 1.5 and m.visible != 0) m.cover = false;
 
         if (m.cover) return;
