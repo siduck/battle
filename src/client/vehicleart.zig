@@ -62,6 +62,7 @@ pub const Art = struct {
     pub fn addBody(a: *Art, cars_dir: []const u8, kind: usize) bool {
         const body = load(cars_dir, heroes[kind].dir, "body") orelse return false;
 
+        rl.SetTextureFilter(albedo(body).*, rl.TEXTURE_FILTER_ANISOTROPIC_4X);
         a.models[kind] = .{ .body = body };
 
         return true;
@@ -809,6 +810,12 @@ const looks = [_]Look{
     .{ .name = "Fat Boy", .look = .{ 1, 0.15, 1 } },
     .{ .name = "Chiron", .look = .{ 1, 1, 1.45 } },
     .{ .name = "Huayra", .look = .{ 1, 1, 1.45 } },
+    .{ .name = "W1", .look = .{ 1, 1, 0.7 } },
+    .{ .name = "Supercar GT", .look = .{ 1, 1, 0.78 } },
+    .{ .name = "488 Challenge", .look = .{ 1, 1, 0.65 } },
+    .{ .name = "Nevera", .look = .{ 1, 1, 1.3 } },
+    .{ .name = "CSL Hommage", .look = .{ 1, 1, 1.15 } },
+    .{ .name = "Trevita", .look = .{ 1, 1, 0.8 } },
 };
 
 fn lookFor(kind: usize) [3]f32 {
