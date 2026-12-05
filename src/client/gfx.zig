@@ -713,7 +713,7 @@ const lit_fs_car_light =
     \\    float rimk = pow(1.0 - ndv, 3.0) * spocc * (0.3 + 0.7 * max(dot(-v, sunDir), 0.0)) * smoothstep(-0.3, 0.4, g.y);
     \\    col += mix(reflHorizon, sunLight.rgb, 0.6) * rimk * carRim;
     \\    col = airFog(col, dist);
-    \\    finalColor = vec4(col, 1.0);
+    \\    finalColor = vec4(col, colDiffuse.a > 0.98 ? 1.0 : colDiffuse.a);
     \\}
 ;
 
@@ -853,6 +853,7 @@ var car_dirty = true;
 var car_eye = [3]f32{ 0, 0, 0 };
 pub var car_tune = [4]f32{ 1.4, 1, 0.45, 0.72 };
 pub var car_look = [3]f32{ 1, 1, 1 };
+var glass_maps: ?CarMaps = null;
 var car_photo = [2]f32{ 0, 0 };
 
 fn gradeColor(r: *const Renderer, c0: [3]f32) [3]f32 {
@@ -2584,6 +2585,29 @@ pub const Renderer = struct {
     }
 
     pub fn drawCar(r: *Renderer, model: rl.Model, transform: rl.Matrix, maps: CarMaps) void {
+        r.drawCarLayer(model, transform, maps, false);
+    }
+
+    pub fn drawCarGlass(r: *Renderer, model: rl.Model, transform: rl.Matrix) void {
+        if (r.skip or r.phase != .main) return;
+
+        if (glass_maps == null) {
+            const mask = rl.GenImageColor(4, 4, .{ .r = 8, .g = 0, .b = 255, .a = 255 });
+            const flat = rl.GenImageColor(4, 4, .{ .r = 128, .g = 128, .b = 128, .a = 255 });
+
+            glass_maps = .{ .mask = rl.LoadTextureFromImage(mask), .normal = rl.LoadTextureFromImage(flat) };
+            rl.UnloadImage(mask);
+            rl.UnloadImage(flat);
+        }
+
+        r.blend(true);
+        rlgl.rlDisableDepthMask();
+        r.drawCarLayer(model, transform, glass_maps.?, true);
+        r.blend(false);
+        rlgl.rlEnableDepthMask();
+    }
+
+    fn drawCarLayer(r: *Renderer, model: rl.Model, transform: rl.Matrix, maps: CarMaps, glass: bool) void {
         if (r.skip) return;
 
         if (r.phase != .main) return r.drawModelLit(model, transform);
@@ -2605,7 +2629,7 @@ pub const Renderer = struct {
         for (0..@intCast(model.meshCount)) |i| {
             var material = model.materials[@intCast(model.meshMaterial[i])];
 
-            if (material.maps[0].color.a < 250) continue;
+            if ((material.maps[0].color.a < 250) != glass) continue;
 
             material.shader = cs.shader;
             material.maps[rl.MATERIAL_MAP_METALNESS].texture = maps.mask;

@@ -488,7 +488,7 @@ pub fn draw(r: *gfx.Renderer, art: *const Art, raw: vehicle.Vehicle, alpha: f32)
     drawPart(r, body, mesh.transform(shell, tilt, h.scale), ha.shine);
 
     if (ha.glass) |g| {
-        if (!shadow and far2 < 14 * 14) r.drawModelLit(g, mesh.transform(shell, tilt, h.scale));
+        if (!shadow and far2 < 14 * 14) r.drawCarGlass(g, mesh.transform(shell, tilt, h.scale));
     }
 
     if (whole) return r.setSurface(.{ .roughness = 0.5 });
