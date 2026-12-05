@@ -193,3 +193,5 @@ ground, leaves and shadow mesh removed, handlebar and headlamp turned straight, 
 melted left side (exhaust kept on the right only), scanned wheels and lower forks replaced with modelled spoked wheels and forks,
 maps baked onto one atlas with normal and roughness/metal/occlusion maps (tools/blender/vehicles/fleet/bikes/moj69).
 This work is based on "YAMAHA BIKE MOJ69" (https://sketchfab.com/3d-models/yamaha-bike-moj69-ccb38f9907374d7c88735ae46ea15887) by Jimmy Gunawan (https://sketchfab.com/jimmygunawan) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+Car shader lighting technique (GGX with height-correlated Smith visibility, Burley diffuse, split-sum image based lighting with the Karis analytic environment BRDF, Lagarde specular occlusion, Fdez-Aguera multiple scattering) follows the approach of rlights and R3D by Le Juez Victor (Bigfoot71), zlib licence. Reimplemented, no code copied.

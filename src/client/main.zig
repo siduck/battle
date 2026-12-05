@@ -3,6 +3,7 @@ const brawl = @import("brawl.zig");
 const brawlview = @import("brawlview.zig");
 const nitro = @import("nitro.zig");
 const nitroview = @import("nitroview.zig");
+const carlab = @import("carlab.zig");
 const nitrofx = @import("nitrofx.zig");
 const builtin = @import("builtin");
 const rl = @import("raylib");
@@ -1372,6 +1373,7 @@ fn releaseHeap() void {
 }
 
 pub fn main() void {
+    carlab.init();
     memlog.at("main");
     walkcam.lodSwitch();
 
@@ -2549,6 +2551,8 @@ fn session(ui_dir: []const u8) bool {
         const cam = if (std.c.getenv("DF_RCAM")) |spec| rideCamera(&game, render.camera(game, now), std.mem.sliceTo(spec, 0)) else render.camera(game, now);
 
         camLog(&game, cam);
+
+        if (carlab.active()) carlab.frame(&renderer, &cars, &game);
 
         renderer.shadows_on = settings.shadows > 0 and shared.terrain.current != .prism and shared.terrain.current != .courtyard and shared.terrain.current != .facility;
 
